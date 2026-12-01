@@ -298,7 +298,8 @@ CLI 内部维护 `WorkingMemory` 实例：
 - 所有数据请求走 `ethan serve` 暴露的 FastAPI（默认 `http://localhost:8900`）
 - 流式回复使用 SSE（`/chat` 端点 `stream: true`）
 - 工具调用过程通过 SSE 事件分块推送，前端实时渲染调用详情
-- 生成与连接解耦：一次生成是一个后台 `ChatRun`（`ethan/core/run_manager.py`），SSE 响应只是订阅者。刷新页面断开连接不会中断生成——producer 照常跑完并入库。前端加载会话时若 `active_run` 为真，调 `GET /chat/{id}/stream` 重连，回放缓冲 + 继续实时
+- 生成与连接解耦：一次生成是一个后台 `ChatRun`（`ethan/core/run_manager.py`），SSE 响应只是订阅者。刷新页面断开连接不会中断生成——producer 照常跑完并入库。前端加载会话时若 `active_run` 为真，调 `GET /chat/{id}/stream` 重连。每条事件带 `id:`（内部 `event_id`，不复用工具 `id`）；请求可带 `Last-Event-ID` 只回放之后的事件，并可带 `run_id` 绑定具体一轮。正数游标必须同时带 `run_id`（否则 400）；旧 run 的游标遇到同会话新 run 返回 409，前端据此拉取落库结果而不续接新任务。活跃 run 还按用户校验归属，另一个用户不能顶替或停止它。
+- watchdog 只诊断静默与异常退出：运行中的 producer 即使长时间没有新 SSE 事件，也不会被看门狗自动取消。工具、模型传输、外部内核、交互等待各自承担 timeout；只有 task 已结束却没 `finish()` 才补错误并清理 `running`。用户停止写 `stopped`；系统取消写 `interrupted + error`，不伪装成用户停止。
 - 空闲会话自动刷新：一条会话已跑完、但别处（定时任务 / 另一个窗口 / CLI / 渠道）又追加了一轮时，本窗口没有 SSE 流、也不会有人手动切会话，内容本会一直停在旧样子。为此前端 `useLiveSessions`（`{web,desktop}/…/chat/use-live-sessions.ts`，两端同源）每 3s 拉一次 `/poll`，比对 `sessions[].updated_at` 相对上一轮是否前进（`collectChangedSessions`），前进则广播 `idle-refresh`，`ChatView` 若当前会话在其中就拉一页尾部核对。判据只用 `updated_at`——`/poll` 的 `active_sessions` 在 producer 落库瞬间就翻掉，实测只有毫秒级窗口为真，3s 轮询抓不到。为此后端 `RunManager.create()` 在**每轮开始**也 `touch` 一次 `updated_at`（原先只有结束时推），否则「刚开始」与「已结束」对客户端是同一个观测，长的一轮跑完前界面不知道有事在发生
 
 ### 打开会话的性能（不要往回退）
@@ -680,7 +681,7 @@ iOS 标题同样加了 `maxLines: 1 + ellipsis`，否则长标题会折行把三
 | GET | `/health` | 健康检查，返回版本号 |
 | GET | `/models` | 列出所有已配置模型 |
 | POST | `/chat` | 对话（支持 stream），使用 HOT_SIZE=20 滑动窗口截断历史 |
-| GET | `/chat/{session_id}/stream` | 重连仍在进行的生成：回放缓冲 + 继续实时推送；无活跃生成返回 204 |
+| GET | `/chat/{session_id}/stream` | 重连仍在进行的生成：按 `Last-Event-ID` 增量回放 + 继续实时推送；可带 `run_id` 绑定具体一轮；无活跃生成返回 204，游标属于已替换的旧 run 返回 409 |
 | POST | `/knowledge/search` | 语义检索知识库，返回最相关的条目 |
 | GET | `/channels` | 列出所有已配置渠道 |
 | PATCH | `/channels` | 更新渠道配置 |
@@ -752,9 +753,16 @@ blob 的落盘文件不移动，归档/恢复期间保持原位。GET 归档路�
 ### /chat 响应（SSE 流式）
 
 ```
+id: 1
 data: {"content": "你"}
+
+id: 2
 data: {"content": "好"}
+
+id: 3
 data: {"content": "！"}
+
+id: 4
 data: {"done": true, "model": "...", "usage": {...}}
 ```
 
@@ -765,7 +773,9 @@ SSE chunk 类型汇总：
 | `content` | 文本片段（流式输出） |
 | `done` | 生成结束，附带 `model` / `usage` |
 | `error` | 生成出错，附带错误描述字符串 |
-| `heartbeat` | 任务卡住超 3 分钟无新事件时由 watchdog 发出，附带 `elapsed`（已用秒数），前端渲染等待提示 |
+| `heartbeat` | 超过 3 分钟无真实进展时由 watchdog 发出，附带 `elapsed`（已用秒数）；只用于保活与诊断，不会取消任务 |
+| `event_id` / `run_id` | 每条事件的增量游标与运行身份；重连带 `Last-Event-ID` / `run_id`，工具事件的 `id` 仍是 tool_call_id |
+| `stopped` | 仅用户主动停止时下发；系统取消使用 `interrupted + error`，可显式续跑 |
 | `tool_*` | 工具调用进度（见下方工具调用事件），tool 事件额外带 `id`（tool_call_id）/ `gen_ms` / `duration_ms` |
 
 ### 工具事件计时字段

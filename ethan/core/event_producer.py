@@ -57,7 +57,7 @@ async def prepare_event(settings: EventSettings, event: dict, source: str, deliv
     run = RunManager.instance().create(session.id, user_id=settings.user_id)
     DeliveryLedger(settings).update(source, delivery, "running", session.id)
     task = asyncio.create_task(_produce(agent, run, store, message, settings, source, delivery))
-    run.task = task
+    run.attach_task(task)
     _TASKS.add(task)
     task.add_done_callback(_TASKS.discard)
     return session.id
@@ -94,6 +94,7 @@ async def _produce(agent, run, store, message, settings, source, delivery):
     collector = StreamCollector().bind(agent)
     try:
         progress_id = await _save_progress(store, run.session_id, None, [], None)
+        run.progress_msg_id = progress_id
         if hasattr(store, "save_run_checkpoint"):
             from ethan.core.run_checkpoint import RunCheckpointRecorder
 
@@ -151,7 +152,7 @@ async def _produce(agent, run, store, message, settings, source, delivery):
         if recorder is not None:
             agent._checkpoint_callback = None
         run.finish()
-        RunManager.instance().schedule_removal(run.session_id)
+        RunManager.instance().schedule_removal(run.session_id, expected_run=run)
 
 
 async def stop_event_tasks():

@@ -18,6 +18,12 @@ Web 续跑经认证、SessionStore 当前profile查找与 interrupted 状态 CAS
 检查点后走常规 chat。完成部分可供下一请求参考，外部 CLI 内部工具和已有进程不会重连；
 没有已知结果时先核验，无法核验应报告未知。进程内任务中心注册表不等于持久执行队列。
 
+看门狗不因 SSE 静默取消运行中的 producer；工具、模型、外部内核和交互等待各自承担
+timeout。用户主动停止写 `stopped`，系统取消写 `interrupted + error`，可显式续跑；
+首个取消原因不会被随后的替换请求覆盖。最终回复保存成功后，标题/浏览器/后台轮询等
+收尾失败只记录 warning，不把 `completed` 改回中断；尚未保存时发生异常则落
+`interrupted + error` 并关闭流，不遗留 `running`。
+
 验证仅使用 owned child process 与临时数据库：真实 SIGKILL/os._exit、保存与取消回滚、
 逐工具完成、真实 producer→SQLite→下一请求严格配对、错误/停止/兜底，以及原生渠道兼容。
 不通过杀常驻服务制造测试，也不调用真实外部副作用工具。

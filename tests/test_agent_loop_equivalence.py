@@ -329,7 +329,9 @@ def test_agent_owned_consent_extra_survives_multiple_tools(monkeypatch):
         def create(self, *args, **kwargs):
             future = asyncio.get_running_loop().create_future()
             future.set_result(ConsentResult(True, "extra"))
-            return "consent-event", future
+            return SimpleNamespace(request_id="consent-event"), future
+        def expire(self, request_id):
+            return None
 
     monkeypatch.setattr(consent, "get_consent_provider", lambda: Provider())
     provider = ScriptProvider([Message("assistant", "", tool_calls=[

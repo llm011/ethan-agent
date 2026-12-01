@@ -62,7 +62,7 @@ async def _run_delegate_generation(
             pass
         run.emit({"done": True, "usage": {}})
         run.finish()
-        _RunManager_schedule_removal(run.session_id)
+        _RunManager_schedule_removal(run.session_id, run)
         return
 
     result = None
@@ -80,7 +80,7 @@ async def _run_delegate_generation(
     except asyncio.CancelledError:
         run.emit({"stopped": True, "usage": {}})
         run.finish()
-        _RunManager_schedule_removal(run.session_id)
+        _RunManager_schedule_removal(run.session_id, run)
         raise
     except Exception as e:
         err_text = _friendly_error(e, None)
@@ -110,4 +110,4 @@ async def _run_delegate_generation(
 
     run.emit({"done": True, "usage": {}})
     run.finish()
-    _RunManager_schedule_removal(run.session_id)
+    _RunManager_schedule_removal(run.session_id, run)

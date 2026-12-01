@@ -9,18 +9,18 @@ from typing import AsyncGenerator
 _SSE_HEARTBEAT_INTERVAL = 15.0
 
 
-async def _sse_from_run(run) -> AsyncGenerator[str, None]:
-    """Consumer：把一个 ChatRun 的事件流转成 SSE。
+async def _sse_from_run(run, *, after_event_id: int = 0) -> AsyncGenerator[str, None]:
+    """Consumer：把一个 ChatRun 的事件流转成 Server-Sent Events。
 
-    先回放缓冲（断线重连补齐已生成内容），再实时读队列直到收到结束哨兵。
+    按游标回放缓冲（断线重连只补新事件），再实时读队列直到收到结束哨兵。
+    每条事件带 SSE `id:`，客户端用 Last-Event-ID 请求头续接。
     本生成器被取消（客户端断开）只退订，不影响 producer。
 
-    心跳：队列空闲时每 15 秒发 `: keepalive\\n\\n`（SSE 注释，前端忽略但连接保活），
-    防止 WebKit/WebView2 的空闲超时静默断连导致桌面端输出停住。
+    心跳：队列空闲时每 15 秒发一个注释行，防止 WebKit/WebView2 空闲断连。
     """
     from ethan.core.run_manager import SENTINEL
 
-    q, backlog = run.subscribe()
+    q, backlog = run.subscribe(after_event_id=after_event_id)
     try:
         for evt in backlog:
             # 跳过已解决的 consent 事件：刷新重连时不要再弹已回应过的授权弹窗
@@ -50,9 +50,10 @@ async def _sse_from_run(run) -> AsyncGenerator[str, None]:
                     from ethan.core.ask_user import _REGISTRY as _ASK_REGISTRY
                     if req_id not in _ASK_REGISTRY:
                         continue
-            yield f"data: {json.dumps(evt, ensure_ascii=False)}\n\n"
-        # 缓冲已含结束事件且 producer 已完成：无需再等队列
-        if run.done:
+            yield _format_sse_event(evt)
+        # 若 subscribe 之后 producer 又 emit 并 finish，这些事件在 q 里且带有哨兵；
+        # 不能只因 run.done 就跳过队列，否则本次连接会漏事件（只能靠再次重连补救）。
+        if run.done and q.empty():
             return
         while True:
             try:
@@ -63,6 +64,11 @@ async def _sse_from_run(run) -> AsyncGenerator[str, None]:
                 continue
             if item is SENTINEL:
                 break
-            yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
+            yield _format_sse_event(item)
     finally:
         run.unsubscribe(q)
+
+
+def _format_sse_event(event: dict) -> str:
+    """事件带稳定 id，重连按 Last-Event-ID 只取增量。"""
+    return f"id: {event['event_id']}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"

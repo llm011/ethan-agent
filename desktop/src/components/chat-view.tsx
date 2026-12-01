@@ -523,7 +523,7 @@ export function ChatView({ initialSessionId }: ChatViewProps = {}) {
     const ac = new AbortController();
     streamAbortRef.current = ac;
     try {
-      const stream = resumeFromMessage(activeSession, msg.id, selectedModel);
+      const stream = resumeFromMessage(activeSession, msg.id, selectedModel, ac.signal);
       await consumeStream(stream, messages, {
         setMessages, setConsentRequest, setCleanupConfirm, setAskUserRequest, setWaitForUserRequest, setBgPolling,
         setSessionTitle, setKernelSessionId, setKernelKind, setSessionUsage, setStopping, setStreaming: _setStreaming, setPendingInjected,
@@ -679,7 +679,7 @@ export function ChatView({ initialSessionId }: ChatViewProps = {}) {
           _setStreaming(true);
           const resumeAc = new AbortController();
           streamAbortRef.current = resumeAc;
-          const stream = await streamResume(initialSessionId, resumeAc.signal).catch(() => null);
+          const stream = await streamResume(initialSessionId, resumeAc.signal);
           if (cancelled) { resumeAc.abort(); return; }
           if (stream) {
             const base = loaded.length > 0 && loaded[loaded.length - 1].role === "assistant"
@@ -715,12 +715,19 @@ export function ChatView({ initialSessionId }: ChatViewProps = {}) {
           }
         }
       })
-      .catch(() => {
+      .catch((err) => {
         if (cancelled) return;
+        // streamResume 只有 204 才返回 null；网络/HTTP 错误必须显式提示并退出 streaming，
+        // 不能被误当成「run 已结束」后继续拉一份过期的最终结果。
+        const message = err instanceof Error ? err.message : "连接中断";
         setLoadingSession(false);
-        setActiveSession(null);
-        setSessionTitle("");
-        setMessages([]);
+        setMessages(prev => [...prev, {
+          role: "assistant",
+          content: `⚠️ 恢复生成失败：${message}`,
+          created_at: Date.now() / 1000,
+        }]);
+        _setStreaming(false);
+        setStopping(false);
       });
 
     return () => {
@@ -1141,7 +1148,7 @@ export function ChatView({ initialSessionId }: ChatViewProps = {}) {
     // 不指派的话流启动瞬间 ref 仍停在旧值，这个流自己的 chunk 会被守卫误丢。
     displayedSessionRef.current = sessionId;
     await consumeStream(
-      streamChat(chatMessages, selectedModel, sessionId, { quote: sentQuote, mode, btw: isBtw, review: isReview, autoConsent }),
+      streamChat(chatMessages, selectedModel, sessionId, { quote: sentQuote, mode, btw: isBtw, review: isReview, autoConsent, signal: ac.signal }),
       newMessages,
       {
         setMessages, setConsentRequest, setCleanupConfirm, setAskUserRequest, setWaitForUserRequest, setBgPolling,

@@ -156,6 +156,8 @@ export async function consumeStream(
   const writeMsgs = (next: React.SetStateAction<Message[]>) => writeActive(() => setMessages(next));
 
   let failed = false;
+  let lastEventId = 0;
+  let runId: string | undefined;
   let hadBackgroundPolling = false;
   let assistantContent = "";
   let lastError: string | undefined;
@@ -234,252 +236,271 @@ export async function consumeStream(
     cancelScheduledFlush();
   };
 
+  // 首发与断线重连共用同一套 chunk 语义，避免重连漏掉终态、新工具或元数据。
+  // 返回 true 表示本事件终结整条流（error/stopped），调用方应停止读取。
+  const handleChunk = (chunk: StreamChunk): boolean => {
+    if (trackTtft && ttft === undefined) ttft = Date.now() - sendTime;
+
+    // 模型在回复一开始就被后端 emit，立即记下并刷新气泡底部（与开始时间并列显示），
+    // 不再等到 done 事件才出现。done 事件也带 model（error/stopped 不带），但各事件要走自己的分支逻辑，
+    // 所以这里只对「纯 model 事件」单独重渲染，其他情况交给下方各分支 + 定稿。
+    // 用白名单判定：除 model 外无任何其它字段才算纯 model 事件，
+    // 避免以后新增字段（如带上 consent_request）时被黑名单漏判而 continue 跳过。
+    if (chunk.model) {
+      finalModel = chunk.model;
+      // 只带 event_id/run_id/model 的事件仍是纯 model 事件，游标元数据不影响判定。
+      const onlyModel = Object.keys(chunk).every(k => k === "model" || k === "event_id" || k === "run_id");
+      if (onlyModel) {
+        writeMsgs(prev =>
+          prev.length && prev[prev.length - 1]?.role === "assistant"
+            ? prev.map((m, i) => (i === prev.length - 1 ? { ...m, model: finalModel } : m))
+            : prev,
+        );
+        return false;
+      }
+    }
+
+    if (chunk.consent_request) {
+      setConsentRequest({
+        request_id: chunk.request_id || "",
+        tool: chunk.tool || "",
+        description: chunk.description || "",
+        detail: chunk.detail,
+      });
+      return false;
+    }
+    if (chunk.confirm_browser_cleanup) {
+      setCleanupConfirm({
+        request_id: chunk.request_id || "",
+        sessions: chunk.sessions || [],
+        timeout: chunk.timeout || 120,
+      });
+      return false;
+    }
+    if (chunk.ask_user_request) {
+      setAskUserRequest({
+        request_id: chunk.request_id || "",
+        question: chunk.question || "",
+        options: chunk.options || [],
+        default: chunk.default || "",
+        timeout: chunk.timeout || 20,
+      });
+      return false;
+    }
+    if (chunk.wait_for_user_request) {
+      setWaitForUserRequest({
+        request_id: chunk.request_id || "",
+        prompt: chunk.prompt || "",
+        input_type: (chunk.input_type as "confirm" | "text") || "confirm",
+        placeholder: chunk.placeholder || "",
+        confirm_label: chunk.confirm_label || "已完成",
+        cancel_label: chunk.cancel_label || "取消",
+        timeout: chunk.timeout || 300,
+      });
+      return false;
+    }
+    if (chunk.skills_matched) {
+      currentMatchedSkills = chunk.skills_matched;
+      return false;
+    }
+    if (chunk.background_polling) {
+      hadBackgroundPolling = true;
+      setBgPolling(chunk.polling_message || "\u{1f4e1} 后台任务运行中...");
+      return false;
+    }
+    if (chunk.new_message) {
+      setBgPolling(null);
+      // 旁路消息必须带**自己的** id：不生成的话它是无 id 的，会与占位气泡一起退化成
+      // 下标 key（同 key → 重复渲染）；更要命的是不能拿占位气泡的 id（会撞成同 key）。
+      writeMsgs(prev => [...prev, {
+        role: "assistant",
+        content: chunk.content || "",
+        created_at: Date.now() / 1000,
+        id: makeTempId(),
+      }]);
+      if (!document.hasFocus()) {
+        // 按 grapheme 截断前 80 字符，避免切断 surrogate pairs（emoji 等）
+        const bodyText = chunk.content ?? "新消息";
+        const body = Array.from(bodyText).slice(0, 80).join("");
+        void notifyDesktop({ title: "Ethan Agent", body });
+      }
+      return false;
+    }
+    if (chunk.injected_added) {
+      // 新补充一条待处理信息（含断线重连回放）：按 id 去重
+      const item = chunk.injected_added;
+      writeActive(() => setPendingInjected(prev => (prev.some(p => p.id === item.id) ? prev : [...prev, item])));
+      return false;
+    }
+    if (chunk.injected_removed) {
+      // 用户在待处理区删除了一条（处理前）
+      writeActive(() => setPendingInjected(prev => prev.filter(p => p.id !== chunk.injected_removed)));
+      return false;
+    }
+    if (chunk.injected && !chunk.tool) {
+      // 被模型消费：从待处理区移除（drain 一次性取走全部，按内容匹配；
+      // 注意 tool start 事件也带 injected 字段，需排除）
+      const consumed = new Set(chunk.injected);
+      writeActive(() => setPendingInjected(prev => prev.filter(p => !consumed.has(p.content))));
+      return false;
+    }
+    if (chunk.heartbeat) {
+      const elapsed = chunk.elapsed || 0;
+      const mins = Math.floor(elapsed / 60);
+      const secs = elapsed % 60;
+      const timeStr = mins > 0 ? `${mins} 分 ${secs} 秒` : `${secs} 秒`;
+      const statusNote = `_⏳ 任务仍在运行中，已用时 ${timeStr}，请稍候…_`;
+      flushAssistant({ content: assistantContent || statusNote });
+      return false;
+    }
+    if (chunk.error) {
+      failed = true;
+      // error 是终态，后续 done 不会再读：先收下服务器身份与用量，确保占位气泡能提升。
+      if (chunk.message_id != null) messageId = chunk.message_id;
+      if (chunk.usage) {
+        finalUsage = { input: chunk.usage.input || 0, output: chunk.usage.output || 0, cache: chunk.usage.cache || 0 };
+      }
+      if (chunk.model) finalModel = chunk.model;
+      // 错误原因走独立 error 字段（message-bubble 的「已中断」提示条读取），
+      // 不混入 content 正文，避免把错误文案当正常回复渲染、同一信息展示两遍。
+      lastError = chunk.error;
+      return true;
+    }
+    if (chunk.tool && chunk.state === "start") {
+      const preToolThought = assistantContent.trim();
+      // 不再往 intermediateOutput 累积工具调用前的文本：
+      // 这些文本已作为 tool_step.thought 存在 ToolTimeline 里，重复记录会让"过程记录"臃肿。
+      // 但保留 assistantContent 展示直到下一个动作完成，让用户能看到思考过程
+      currentToolSteps.push({
+        tool: chunk.tool, args: chunk.args || "", intent: chunk.intent || undefined, state: "running", id: chunk.id,
+        thought: preToolThought || undefined,
+        entity_type: chunk.entity_type || undefined,
+        entity_id: chunk.entity_id || undefined,
+        injected: chunk.injected || undefined,
+        gen_ms: chunk.gen_ms ?? undefined,
+      });
+      cancelScheduledFlush();
+      flushAssistant();
+    }
+    if (chunk.tool && (chunk.state === "done" || chunk.state === "error")) {
+      // 动作完成时清除之前的思考文本
+      assistantContent = "";
+      let matchedIdx = -1;
+      if (chunk.id) {
+        for (let i = currentToolSteps.length - 1; i >= 0; i--) {
+          if (currentToolSteps[i].id === chunk.id && currentToolSteps[i].state === "running") {
+            matchedIdx = i; break;
+          }
+        }
+      }
+      if (matchedIdx < 0) {
+        for (let i = currentToolSteps.length - 1; i >= 0; i--) {
+          if (currentToolSteps[i].tool === chunk.tool && currentToolSteps[i].state === "running") {
+            matchedIdx = i; break;
+          }
+        }
+      }
+      if (matchedIdx >= 0) {
+        currentToolSteps[matchedIdx] = {
+          ...currentToolSteps[matchedIdx],
+          state: chunk.state as "done" | "error",
+          duration_ms: chunk.duration_ms,
+          gen_ms: chunk.gen_ms ?? undefined,
+          ended_at: chunk.ended_at ?? undefined,
+          result_preview: chunk.result_preview,
+          result_detail: chunk.result_detail,
+          cards: (chunk.cards as ToolStep["cards"]) || currentToolSteps[matchedIdx].cards,
+          entity_type: chunk.entity_type || currentToolSteps[matchedIdx].entity_type,
+          entity_id: chunk.entity_id || currentToolSteps[matchedIdx].entity_id,
+          sub_steps: chunk.sub_steps?.map((s) => ({
+            tool: s.tool,
+            args: s.args,
+            state: s.state as "running" | "done" | "error",
+            duration_ms: s.duration_ms ?? undefined,
+            result_preview: s.result_preview,
+          })),
+        };
+      }
+      // 工具产出图片时往过程记录记一条简短信息（不记工具详情，只记关键产出）
+      if (chunk.cards && Array.isArray(chunk.cards)) {
+        cardsCollected.push(...chunk.cards);
+        for (const c of chunk.cards) {
+          if (c.type === "image") {
+            const action = c.source === "file_read" ? "读取" : "下载";
+            const loc = c.local_path ? `：\`${c.local_path}\`` : "";
+            intermediateOutput += (intermediateOutput ? "\n\n" : "") + `🖼️ ${action}了图片 **${c.title}**（${c.source || ""}）${loc}`;
+          }
+        }
+      }
+      if (Array.isArray(chunk.ui)) a2uiSurfaces.push(...chunk.ui);
+      if (chunk.mcp_app) mcpAppsCollected.push(chunk.mcp_app);
+      cancelScheduledFlush();
+      flushAssistant();
+    }
+    if (chunk.content) {
+      setBgPolling(null);
+      assistantContent += chunk.content;
+      scheduleFlush();
+    }
+    // 顶层 cards 事件（无 tool 字段）：正文兜底补的文件卡片，直播中即时渲染。
+    if (chunk.cards && !chunk.tool && Array.isArray(chunk.cards)) {
+      cardsCollected.push(...chunk.cards);
+      cancelScheduledFlush();
+      flushAssistant({ cards: [...cardsCollected] as unknown as Message["cards"] });
+    }
+    if (chunk.done && chunk.message_id != null) messageId = chunk.message_id;
+    if (chunk.done && chunk.usage) {
+      finalUsage = { input: chunk.usage.input || 0, output: chunk.usage.output || 0, cache: chunk.usage.cache || 0 };
+      if (chunk.ttfb_ms != null) ttfbMs = chunk.ttfb_ms;
+      if (chunk.total_ms != null) totalMs = chunk.total_ms;
+      if (chunk.message_id != null) messageId = chunk.message_id;
+      if (chunk.model) finalModel = chunk.model;
+      // 外部内核自己的 session id（DSH 的 session-xxx / Claude 的 UUID）
+      if (chunk.kernel_session_id) {
+        writeActive(() => setKernelSessionId(chunk.kernel_session_id as string));
+        writeActive(() => setKernelKind((chunk.kernel_kind as string) || ""));
+      }
+      if (chunk.title) {
+        // 只更新「当前会话」的标题栏；侧边栏那条事件按会话 id 定位，切走后照样要发
+        writeActive(() => setSessionTitle(chunk.title!));
+        window.dispatchEvent(new CustomEvent("session:title-updated", {
+          detail: { sessionId: activeSession, title: chunk.title }
+        }));
+      }
+      writeActive(() => setSessionUsage(prev => ({
+        input: prev.input + finalUsage!.input,
+        output: prev.output + finalUsage!.output,
+        cache: prev.cache + finalUsage!.cache,
+      })));
+    }
+    if (chunk.done) {
+      if (hadBackgroundPolling && !document.hasFocus()) {
+        void notifyDesktop({ title: "Ethan Agent", body: "后台任务已完成" });
+      }
+      setBgPolling(null);
+    }
+    if (chunk.stopped) {
+      // stopped 同样是终态：服务器身份、模型和用量必须在终止前捕获。
+      if (chunk.message_id != null) messageId = chunk.message_id;
+      if (chunk.model) finalModel = chunk.model;
+      if (chunk.usage) {
+        finalUsage = { input: chunk.usage.input || 0, output: chunk.usage.output || 0, cache: chunk.usage.cache || 0 };
+      }
+      if (!assistantContent.trimEnd().endsWith("（已停止）")) {
+        assistantContent = assistantContent.trim()
+          ? `${assistantContent}\n\n_（已停止）_`
+          : "_（已停止）_";
+      }
+      return true;
+    }
+    return false;
+  };
+
   try {
     for await (const chunk of stream) {
-      if (trackTtft && ttft === undefined) ttft = Date.now() - sendTime;
-
-      // 模型在回复一开始就被后端 emit，立即记下并刷新气泡底部（与开始时间并列显示），
-      // 不再等到 done 事件才出现。done 事件也带 model（error/stopped 不带），但各事件要走自己的分支逻辑，
-      // 所以这里只对「纯 model 事件」单独重渲染，其他情况交给下方各分支 + 定稿。
-      // 用白名单判定：除 model 外无任何其它字段才算纯 model 事件，
-      // 避免以后新增字段（如带上 consent_request）时被黑名单漏判而 continue 跳过。
-      if (chunk.model) {
-        finalModel = chunk.model;
-        const onlyModel = Object.keys(chunk).every(k => k === "model");
-        if (onlyModel) {
-          writeMsgs(prev =>
-            prev.length && prev[prev.length - 1]?.role === "assistant"
-              ? prev.map((m, i) => (i === prev.length - 1 ? { ...m, model: finalModel } : m))
-              : prev,
-          );
-          continue;
-        }
-      }
-
-      if (chunk.consent_request) {
-        setConsentRequest({
-          request_id: chunk.request_id || "",
-          tool: chunk.tool || "",
-          description: chunk.description || "",
-          detail: chunk.detail,
-        });
-        continue;
-      }
-      if (chunk.confirm_browser_cleanup) {
-        setCleanupConfirm({
-          request_id: chunk.request_id || "",
-          sessions: chunk.sessions || [],
-          timeout: chunk.timeout || 120,
-        });
-        continue;
-      }
-      if (chunk.ask_user_request) {
-        setAskUserRequest({
-          request_id: chunk.request_id || "",
-          question: chunk.question || "",
-          options: chunk.options || [],
-          default: chunk.default || "",
-          timeout: chunk.timeout || 20,
-        });
-        continue;
-      }
-      if (chunk.wait_for_user_request) {
-        setWaitForUserRequest({
-          request_id: chunk.request_id || "",
-          prompt: chunk.prompt || "",
-          input_type: (chunk.input_type as "confirm" | "text") || "confirm",
-          placeholder: chunk.placeholder || "",
-          confirm_label: chunk.confirm_label || "已完成",
-          cancel_label: chunk.cancel_label || "取消",
-          timeout: chunk.timeout || 300,
-        });
-        continue;
-      }
-      if (chunk.skills_matched) {
-        currentMatchedSkills = chunk.skills_matched;
-        continue;
-      }
-      if (chunk.background_polling) {
-        hadBackgroundPolling = true;
-        setBgPolling(chunk.polling_message || "\u{1f4e1} 后台任务运行中...");
-        continue;
-      }
-      if (chunk.new_message) {
-        setBgPolling(null);
-        // 旁路消息必须带**自己的** id：不生成的话它是无 id 的，会与占位气泡一起退化成
-        // 下标 key（同 key → 重复渲染）；更要命的是不能拿占位气泡的 id（会撞成同 key）。
-        writeMsgs(prev => [...prev, {
-          role: "assistant",
-          content: chunk.content || "",
-          created_at: Date.now() / 1000,
-          id: makeTempId(),
-        }]);
-        if (!document.hasFocus()) {
-          // 按 grapheme 截断前 80 字符，避免切断 surrogate pairs（emoji 等）
-          const bodyText = chunk.content ?? "新消息";
-          const body = Array.from(bodyText).slice(0, 80).join("");
-          void notifyDesktop({ title: "Ethan Agent", body });
-        }
-        continue;
-      }
-      if (chunk.injected_added) {
-        // 新补充一条待处理信息（含断线重连回放）：按 id 去重
-        const item = chunk.injected_added;
-        writeActive(() => setPendingInjected(prev => (prev.some(p => p.id === item.id) ? prev : [...prev, item])));
-        continue;
-      }
-      if (chunk.injected_removed) {
-        // 用户在待处理区删除了一条（处理前）
-        writeActive(() => setPendingInjected(prev => prev.filter(p => p.id !== chunk.injected_removed)));
-        continue;
-      }
-      if (chunk.injected && !chunk.tool) {
-        // 被模型消费：从待处理区移除（drain 一次性取走全部，按内容匹配；
-        // 注意 tool start 事件也带 injected 字段，需排除）
-        const consumed = new Set(chunk.injected);
-        writeActive(() => setPendingInjected(prev => prev.filter(p => !consumed.has(p.content))));
-        continue;
-      }
-      if (chunk.heartbeat) {
-        const elapsed = chunk.elapsed || 0;
-        const mins = Math.floor(elapsed / 60);
-        const secs = elapsed % 60;
-        const timeStr = mins > 0 ? `${mins} 分 ${secs} 秒` : `${secs} 秒`;
-        const statusNote = `_⏳ 任务仍在运行中，已用时 ${timeStr}，请稍候…_`;
-        flushAssistant({ content: assistantContent || statusNote });
-        continue;
-      }
-      if (chunk.error) {
-        failed = true;
-        // 错误原因走独立 error 字段（message-bubble 的「已中断」提示条读取），
-        // 不混入 content 正文，避免把错误文案当正常回复渲染、同一信息展示两遍。
-        lastError = chunk.error;
-        break;
-      }
-      if (chunk.tool && chunk.state === "start") {
-        const preToolThought = assistantContent.trim();
-        // 不再往 intermediateOutput 累积工具调用前的文本：
-        // 这些文本已作为 tool_step.thought 存在 ToolTimeline 里，重复记录会让"过程记录"臃肿。
-        // 但保留 assistantContent 展示直到下一个动作完成，让用户能看到思考过程
-        currentToolSteps.push({
-          tool: chunk.tool, args: chunk.args || "", intent: chunk.intent || undefined, state: "running", id: chunk.id,
-          thought: preToolThought || undefined,
-          entity_type: chunk.entity_type || undefined,
-          entity_id: chunk.entity_id || undefined,
-          injected: chunk.injected || undefined,
-          gen_ms: chunk.gen_ms ?? undefined,
-        });
-        cancelScheduledFlush();
-        flushAssistant();
-      }
-      if (chunk.tool && (chunk.state === "done" || chunk.state === "error")) {
-        // 动作完成时清除之前的思考文本
-        assistantContent = "";
-        let matchedIdx = -1;
-        if (chunk.id) {
-          for (let i = currentToolSteps.length - 1; i >= 0; i--) {
-            if (currentToolSteps[i].id === chunk.id && currentToolSteps[i].state === "running") {
-              matchedIdx = i; break;
-            }
-          }
-        }
-        if (matchedIdx < 0) {
-          for (let i = currentToolSteps.length - 1; i >= 0; i--) {
-            if (currentToolSteps[i].tool === chunk.tool && currentToolSteps[i].state === "running") {
-              matchedIdx = i; break;
-            }
-          }
-        }
-        if (matchedIdx >= 0) {
-          currentToolSteps[matchedIdx] = {
-            ...currentToolSteps[matchedIdx],
-            state: chunk.state as "done" | "error",
-            duration_ms: chunk.duration_ms,
-            gen_ms: chunk.gen_ms ?? undefined,
-            ended_at: chunk.ended_at ?? undefined,
-            result_preview: chunk.result_preview,
-            result_detail: chunk.result_detail,
-            cards: (chunk.cards as ToolStep["cards"]) || currentToolSteps[matchedIdx].cards,
-            entity_type: chunk.entity_type || currentToolSteps[matchedIdx].entity_type,
-            entity_id: chunk.entity_id || currentToolSteps[matchedIdx].entity_id,
-            sub_steps: chunk.sub_steps?.map((s) => ({
-              tool: s.tool,
-              args: s.args,
-              state: s.state as "running" | "done" | "error",
-              duration_ms: s.duration_ms ?? undefined,
-              result_preview: s.result_preview,
-            })),
-          };
-        }
-        // 工具产出图片时往过程记录记一条简短信息（不记工具详情，只记关键产出）
-        if (chunk.cards && Array.isArray(chunk.cards)) {
-          cardsCollected.push(...chunk.cards);
-          for (const c of chunk.cards) {
-            if (c.type === "image") {
-              const action = c.source === "file_read" ? "读取" : "下载";
-              const loc = c.local_path ? `：\`${c.local_path}\`` : "";
-              intermediateOutput += (intermediateOutput ? "\n\n" : "") + `🖼️ ${action}了图片 **${c.title}**（${c.source || ""}）${loc}`;
-            }
-          }
-        }
-        if (Array.isArray(chunk.ui)) a2uiSurfaces.push(...chunk.ui);
-        if (chunk.mcp_app) mcpAppsCollected.push(chunk.mcp_app);
-        cancelScheduledFlush();
-        flushAssistant();
-      }
-      if (chunk.content) {
-        setBgPolling(null);
-        assistantContent += chunk.content;
-        scheduleFlush();
-      }
-      // 顶层 cards 事件（无 tool 字段）：正文兜底补的文件卡片，直播中即时渲染。
-      if (chunk.cards && !chunk.tool && Array.isArray(chunk.cards)) {
-        cardsCollected.push(...chunk.cards);
-        cancelScheduledFlush();
-        flushAssistant({ cards: [...cardsCollected] as unknown as Message["cards"] });
-      }
-      if (chunk.done && chunk.message_id != null) messageId = chunk.message_id;
-      if (chunk.done && chunk.usage) {
-        finalUsage = { input: chunk.usage.input || 0, output: chunk.usage.output || 0, cache: chunk.usage.cache || 0 };
-        if (chunk.ttfb_ms != null) ttfbMs = chunk.ttfb_ms;
-        if (chunk.total_ms != null) totalMs = chunk.total_ms;
-        if (chunk.message_id != null) messageId = chunk.message_id;
-        if (chunk.model) finalModel = chunk.model;
-        // 外部内核自己的 session id（DSH 的 session-xxx / Claude 的 UUID）
-        if (chunk.kernel_session_id) {
-          writeActive(() => setKernelSessionId(chunk.kernel_session_id as string));
-          writeActive(() => setKernelKind((chunk.kernel_kind as string) || ""));
-        }
-        if (chunk.title) {
-          // 只更新「当前会话」的标题栏；侧边栏那条事件按会话 id 定位，切走后照样要发
-          writeActive(() => setSessionTitle(chunk.title!));
-          window.dispatchEvent(new CustomEvent("session:title-updated", {
-            detail: { sessionId: activeSession, title: chunk.title }
-          }));
-        }
-        writeActive(() => setSessionUsage(prev => ({
-          input: prev.input + finalUsage!.input,
-          output: prev.output + finalUsage!.output,
-          cache: prev.cache + finalUsage!.cache,
-        })));
-      }
-      if (chunk.done) {
-        if (hadBackgroundPolling && !document.hasFocus()) {
-          void notifyDesktop({ title: "Ethan Agent", body: "后台任务已完成" });
-        }
-        setBgPolling(null);
-      }
-      if (chunk.stopped) {
-        if (!assistantContent.trimEnd().endsWith("（已停止）")) {
-          assistantContent = assistantContent.trim()
-            ? `${assistantContent}\n\n_（已停止）_`
-            : "_（已停止）_";
-        }
-        if (chunk.usage) {
-          finalUsage = { input: chunk.usage.input || 0, output: chunk.usage.output || 0, cache: chunk.usage.cache || 0 };
-        }
-        break;
-      }
+      if (chunk.event_id !== undefined) lastEventId = chunk.event_id;
+      if (chunk.run_id) runId = chunk.run_id;
+      if (handleChunk(chunk)) break;
     }
   } catch (err) {
     if ((err as { name?: string })?.name === "AbortError") {
@@ -508,91 +529,17 @@ export async function consumeStream(
       try {
         if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
         const { streamResume } = await import("@/lib/api-chat");
-        const resumed = await streamResume(activeSession, signal);
+        const resumed = await streamResume(activeSession, signal, lastEventId, runId);
         if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
         if (resumed) {
-          // 后端仍有活跃 run：续接 SSE 流，继续接收后续事件
+          // 后端按游标只回放新事件；若服务端仍返回旧事件，再按 event_id 去重兜底。
           for await (const chunk of resumed) {
-            // 断线可能发生在首个事件送达之前，model 事件会在重连后才到，这里同样记下来，
-            // 定稿时写入气泡（model: finalModel ?? last.model），避免重连后气泡不显示模型。
-            if (chunk.model) finalModel = chunk.model;
-            // 重连后后端会回放仍在 pending 的交互事件，必须与主分支对齐处理，
-            // 否则断线重连后卡片不再弹出、agent 卡在等待直到超时。
-            if (chunk.consent_request) {
-              setConsentRequest({
-                request_id: chunk.request_id || "",
-                tool: chunk.tool || "",
-                description: chunk.description || "",
-                detail: chunk.detail,
-              });
-              continue;
+            if (chunk.event_id !== undefined) {
+              if (chunk.event_id <= lastEventId) continue;
+              lastEventId = chunk.event_id;
             }
-            if (chunk.confirm_browser_cleanup) {
-              setCleanupConfirm({
-                request_id: chunk.request_id || "",
-                sessions: chunk.sessions || [],
-                timeout: chunk.timeout || 120,
-              });
-              continue;
-            }
-            if (chunk.ask_user_request) {
-              setAskUserRequest({
-                request_id: chunk.request_id || "",
-                question: chunk.question || "",
-                options: chunk.options || [],
-                default: chunk.default || "",
-                timeout: chunk.timeout || 20,
-              });
-              continue;
-            }
-            if (chunk.wait_for_user_request) {
-              setWaitForUserRequest({
-                request_id: chunk.request_id || "",
-                prompt: chunk.prompt || "",
-                input_type: (chunk.input_type as "confirm" | "text") || "confirm",
-                placeholder: chunk.placeholder || "",
-                confirm_label: chunk.confirm_label || "已完成",
-                cancel_label: chunk.cancel_label || "取消",
-                timeout: chunk.timeout || 300,
-              });
-              continue;
-            }
-            // 复用主循环的核心处理逻辑
-            if (chunk.content) assistantContent += chunk.content;
-            if (chunk.tool || chunk.state) {
-              // 工具事件：更新 tool steps（与主循环相同逻辑）
-              if (chunk.id && chunk.tool) {
-                const toolId = chunk.id;
-                writeMsgs(prev => {
-                  const msgs = [...prev];
-                  const last = msgs[msgs.length - 1];
-                  if (last?.role === "assistant" && last.toolSteps) {
-                    const idx = last.toolSteps.findIndex(s => s.id === toolId);
-                    if (idx >= 0) {
-                      const updated = [...last.toolSteps];
-                      updated[idx] = {
-                        ...updated[idx],
-                        state: chunk.state as "running" | "done" | "error",
-                        duration_ms: chunk.duration_ms ?? updated[idx].duration_ms,
-                        gen_ms: chunk.gen_ms ?? updated[idx].gen_ms,
-                        ended_at: chunk.ended_at ?? updated[idx].ended_at,
-                        result_preview: chunk.result_preview ?? updated[idx].result_preview,
-                        result_detail: chunk.result_detail ?? updated[idx].result_detail,
-                      };
-                      msgs[msgs.length - 1] = { ...last, toolSteps: updated };
-                    }
-                  }
-                  return msgs;
-                });
-              }
-            }
-            if (chunk.done) {
-              if (chunk.message_id != null) messageId = chunk.message_id;
-              if (chunk.usage) {
-                finalUsage = { input: chunk.usage.input || 0, output: chunk.usage.output || 0, cache: chunk.usage.cache || 0 };
-              }
-              break;
-            }
+            if (chunk.run_id) runId = chunk.run_id;
+            if (handleChunk(chunk)) break;
           }
           // 重连成功，正常结束
           setBgPolling(null);
@@ -603,7 +550,6 @@ export async function consumeStream(
           writeActive(() => setPendingInjected([]));
           setStopping(false);
           setStreaming(false);
-          failed = false;
           // 跳过下方的错误渲染，直接进 finally 后的 setMessages
         } else {
           // 无活跃 run：后端已完成，拉最终结果。
@@ -646,7 +592,31 @@ export async function consumeStream(
           setStreaming(false);
           return { failed: false };
         }
+        // 只有后端明确确认「没有活跃 run」时才拉最终结果；恢复出错要显示错误，
+        // 不能把旧游标误用到同会话的新 run 上。
+        if (reconnectErr instanceof Error && reconnectErr.message.includes("（409）")) {
+          try {
+            const { fetchSessionPage } = await import("@/lib/api-sessions");
+            const fresh = await fetchSessionPage(activeSession, { limit: MESSAGE_PAGE_SIZE });
+            if (fresh?.messages?.length) {
+              const { mapDetailMessages } = await import("@/components/chat/chat-helpers");
+              const mergedMsgs = mergeMissingUserMessages(baseMessages, mapDetailMessages(fresh));
+              finishFlushes();
+              writeMsgs(prev => settleFromFreshPage(prev, mergedMsgs));
+              setBgPolling(null);
+              setConsentRequest(null);
+              setCleanupConfirm(null);
+              setAskUserRequest(null);
+              setWaitForUserRequest(null);
+              writeActive(() => setPendingInjected([]));
+              setStopping(false);
+              setStreaming(false);
+              return { failed: false };
+            }
+          } catch {}
+        }
         failed = true;
+        lastError = reconnectErr instanceof Error ? reconnectErr.message : "连接中断";
       }
     }
     if (failed) {

@@ -30,6 +30,9 @@ Web 成本报表已部署；Backend 已部署含 #501/#502 的 main `4d56ccb0`�
 
 原生多工具轮的 reasoning 与 tool-call ID 单独持久化，最终 UI 汇总消息与 wire 历史同事务提交；
 下一请求只展开完整配对轮次。见 [协议历史](docs/wire-transcripts.md)。
+SSE 重连带 `Last-Event-ID` 与 `run_id`，Web/Desktop 只补收新事件，不重复正文，也不会把旧流接到新一轮。
+看门狗只诊断静默并兜底异常退出，不再因长工具无输出而自动杀任务；用户停止与系统中断分别落库。
+见 [回复流恢复](docs/chat-stream-replay.md)。
 官方 DeepSeek 已知端点/型号的带工具请求不会因最近一轮空 reasoning 丢弃较早思考；真实 SDK→本地 HTTP→临时 SQLite 回归覆盖原文配对与篡改400，仅是离线契约，不证明官方线上或 Trae 透传验收。见 [协议边界](docs/agent-loop.md#deepseek-历史回传与离线-http-契约)。
 
 持久原生会话按 iteration、授权前与单个工具完成保存检查点；续跑保留完成事实，未知副作用禁止自动重放。
@@ -50,7 +53,7 @@ GitHub 已记录签名正文按 body 摘要去重，改 delivery id 不重复唤
 旧账本无法追溯未保存正文的摘要。可选本地变化检查跳过无变化心跳；未配置时保留原周期任务。
 见 [事件触发](docs/event-triggers.md)。
 
-Web / Desktop 回复恢复按本流占位 ID 与服务器消息 ID 归并，保留合法旁路与不同轮相同正文；fresh-page 收尾后不接受迟到刷新。见 [回复流恢复](docs/chat-stream-replay.md)。源码回归不代表具体用户会话已确诊或已部署。
+Web / Desktop 回复恢复按本流占位 ID 与服务器消息 ID 归并，保留合法旁路与不同轮相同正文；fresh-page 收尾后不接受迟到刷新。SSE 重连带 `Last-Event-ID` 与 `run_id`，只补收新事件，不重复正文，也不会把旧流接到新一轮。看门狗只诊断静默并兜底异常退出，不再因长工具无输出而自动杀任务；用户停止与系统中断分别落库。见 [回复流恢复](docs/chat-stream-replay.md)。源码回归不代表具体用户会话已确诊或已部署。
 
 ## 特性
 

@@ -167,7 +167,7 @@ async def test_stream_event_carries_fields(tmp_path, monkeypatch, kernel_kind, k
     # 仅隔离内核执行及与字段契约无关的后台服务，保留 collector / done / DB 真逻辑。
     for name in ("_maybe_consolidate", "_maybe_generate_skill", "_maybe_regen_title", "_close_browser_sessions"):
         monkeypatch.setattr(producers, name, noop)
-    monkeypatch.setattr(producers, "_RunManager_schedule_removal", lambda session_id: None)
+    monkeypatch.setattr(producers, "_RunManager_schedule_removal", lambda *args: None)
 
     class Runner:
         model = "fixture-model"

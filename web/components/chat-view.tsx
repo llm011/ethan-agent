@@ -508,13 +508,13 @@ export function ChatView({ initialSessionId }: ChatViewProps = {}) {
     const ac = new AbortController();
     streamAbortRef.current = ac;
     try {
-      const stream = resumeFromMessage(activeSession, msg.id, selectedModel);
+      const stream = resumeFromMessage(activeSession, msg.id, selectedModel, ac.signal);
       await consumeStream(stream, messages, {
         setMessages, setConsentRequest, setCleanupConfirm, setAskUserRequest, setWaitForUserRequest, setBgPolling,
         setSessionTitle, setKernelSessionId, setKernelKind, setSessionUsage, setStopping, setStreaming: _setStreaming, setPendingInjected,
         activeSession,
         isSessionActive: sessionActiveChecker(activeSession),
-      });
+      }, false, ac.signal);
     } catch {
       _setStreaming(false);
     }
@@ -663,8 +663,8 @@ export function ChatView({ initialSessionId }: ChatViewProps = {}) {
           _setStreaming(true);
           const ac = new AbortController();
           streamAbortRef.current = ac;
-          const stream = await streamResume(initialSessionId, ac.signal).catch(() => null);
-          if (cancelled) return;
+          const stream = await streamResume(initialSessionId, ac.signal);
+          if (cancelled) { ac.abort(); return; }
           if (stream) {
             const base = loaded.length > 0 && loaded[loaded.length - 1].role === "assistant"
               ? loaded.slice(0, -1)
@@ -698,13 +698,20 @@ export function ChatView({ initialSessionId }: ChatViewProps = {}) {
           }
         }
       })
-      .catch(() => {
+      .catch((err) => {
         if (cancelled) return;
+        // streamResume 只有 204 才返回 null；网络/HTTP 错误必须显式提示并退出 streaming，
+        // 不能被误当成「run 已结束」后继续拉一份过期的最终结果。
+        const message = err instanceof Error ? err.message : "连接中断";
         setLoadingSession(false);
         window.dispatchEvent(new CustomEvent("session:loaded", { detail: { sessionId: initialSessionId } }));
-        setActiveSessionBoth(null);
-        setSessionTitle("");
-        setMessages([]);
+        setMessages(prev => [...prev, {
+          role: "assistant",
+          content: `⚠️ 恢复生成失败：${message}`,
+          created_at: Date.now() / 1000,
+        }]);
+        _setStreaming(false);
+        setStopping(false);
       });
 
     return () => {

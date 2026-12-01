@@ -175,7 +175,7 @@ def test_real_producer_persists_wire_and_terminal_paths(tmp_path, monkeypatch, t
             agent._provider_for_route = lambda route: provider
             agent._prepare_session_memory = noop
             agent._skills = None
-            chat_run = ChatRun(session.id)
+            chat_run = ChatRun(session.id, cancel_reason="watchdog" if termination == "cancelled" else None)
             task = producers._run_generation(chat_run, agent, [Message("user", "fixture goal")], store, session.id)
             if termination == "cancelled":
                 with pytest.raises(asyncio.CancelledError):
