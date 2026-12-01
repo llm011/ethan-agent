@@ -5,10 +5,10 @@ from ethan.memory.session import SessionStore
 from ethan.providers.base import Message
 
 
-def _RunManager_schedule_removal(session_id: str) -> None:
+def _RunManager_schedule_removal(session_id: str, run=None) -> None:
     from ethan.core.run_manager import RunManager
 
-    RunManager.instance().schedule_removal(session_id)
+    RunManager.instance().schedule_removal(session_id, expected_run=run)
 
 
 async def _save_progress(

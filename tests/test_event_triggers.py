@@ -238,7 +238,7 @@ def test_prepare_event_isolated_and_tool_free(settings, monkeypatch):
         def create(self, sid, **kwargs):
             seen["run_owner"] = kwargs["user_id"]
             return ChatRun(sid, **kwargs)
-        def schedule_removal(self, sid):
+        def schedule_removal(self, sid, expected_run=None):
             pass
     monkeypatch.setattr("ethan.core.agent.Agent", FakeAgent)
     monkeypatch.setattr("ethan.core.users.get_user_store", lambda: SimpleNamespace(all_user_ids=lambda: [""]))
@@ -317,7 +317,7 @@ def test_real_event_agent_route_and_stream_provider(settings, tmp_path, monkeypa
             run = ChatRun(sid, **kwargs)
             runs.append(run)
             return run
-        def schedule_removal(self, sid):
+        def schedule_removal(self, sid, expected_run=None):
             pass
     monkeypatch.setattr("ethan.core.run_manager.RunManager.instance", lambda: Manager())
     async def run():

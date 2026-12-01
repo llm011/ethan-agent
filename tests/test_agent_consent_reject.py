@@ -19,6 +19,8 @@ import asyncio
 from typing import Any
 from unittest.mock import patch
 
+import pytest
+
 from ethan.core.agent import Agent, UsageStats
 from ethan.core.consent import (
     AutoConsentProvider,
@@ -227,17 +229,16 @@ def test_auto_provider_high_risk_reject_label():
 # ── 4. 生成取消（停止生成） ──────────────────────────────────────
 
 def test_cancelled_not_labeled_user_reject():
-    """等待授权期间生成被取消 → 「已取消」，不得标成「用户拒绝」。"""
+    """等待授权期间生成被取消 → CancelledError 向上传播，不伪造用户拒绝。"""
     provider_llm = FakeProvider(ToolCall(id="call_1", name="fake_get_secret", arguments={}))
     agent = _make_agent(SecretTool(), provider_llm, session_id="t-cancel")
-    set_consent_provider(CancelledConsentProvider(session_id="t-cancel"))
+    consent = CancelledConsentProvider(session_id="t-cancel")
+    set_consent_provider(consent)
 
-    events = _drive(agent)
-    previews = [e.result_preview for e in _tool_events(events) if e.state == "error"]
-    assert previews == ["已取消"]
-    msg = _tool_message_of_second_round(provider_llm)
-    assert "已取消" in msg
-    assert "用户拒绝" not in msg
+    with pytest.raises(asyncio.CancelledError):
+        _drive(agent)
+    assert consent._pending == {}, "取消后不能留下可被迟到响应批准的授权项"
+    assert len(provider_llm.seen_rounds) == 1, "取消后不得继续调用模型或伪造 tool result"
 
 
 # ── 5. 超级权限分级（2026-08-22 调整） ─────────────────────────

@@ -190,6 +190,18 @@ async def chat(req: ChatRequest, request: Request, user_id: str = Depends(verify
 
     set_session_id(req.session_id)  # browser 工具按对话隔离/授权
 
+    # 多用户数据库可能撞出相同 session_id。全局 RunManager 只按 id 索引，
+    # 必须在写用户消息/建 agent 之前拒绝接管他人正在生成的会话。
+    if req.session_id:
+        active_run = RunManager.instance().get(req.session_id)
+        if (
+            active_run is not None
+            and not active_run.done
+            and active_run.user_id
+            and active_run.user_id != user_id
+        ):
+            raise HTTPException(status_code=403, detail="该会话正在由其他用户生成，不能接管")
+
     # 用户消息「先落库，再建 agent」：落库必须早于任何可能失败的步骤。
     # 过去这件事放在下面 try 块里、且在 create_agent 之后，于是 provider 未配置
     # api_key / model 非法等「建 agent 失败」的场景下，用户消息根本没进库 ——
@@ -390,10 +402,10 @@ async def chat(req: ChatRequest, request: Request, user_id: str = Depends(verify
         if minfo and req.session_id:
             prompt = (req.messages[-1].get("content", "") if req.messages else "").strip()
             run = RunManager.instance().create(req.session_id, user_id=user_id)
-            run.task = asyncio.create_task(
+            run.attach_task(asyncio.create_task(
                 _run_delegate_generation(run, prompt, minfo["agent"], minfo["cwd"],
                                          store, req.session_id, user_id)
-            )
+            ))
             return StreamingResponse(
                 _sse_from_run(run),
                 media_type="text/event-stream",
@@ -431,7 +443,7 @@ async def chat(req: ChatRequest, request: Request, user_id: str = Depends(verify
         # 进入 working 后能读到，不额外占上下文窗口）。
         if req.resume_summary:
             _emit_resume_summary(run, req.resume_summary)
-        run.task = asyncio.create_task(
+        run.attach_task(asyncio.create_task(
             _run_generation(
                 run,
                 agent,
@@ -443,7 +455,7 @@ async def chat(req: ChatRequest, request: Request, user_id: str = Depends(verify
                 mode=req.mode,
                 requested_model=req.model or "",
             )
-        )
+        ))
         return StreamingResponse(
             _sse_from_run(run),
             media_type="text/event-stream",
@@ -506,8 +518,13 @@ async def chat(req: ChatRequest, request: Request, user_id: str = Depends(verify
 
 
 @router.get("/chat/{session_id}/stream")
-async def reconnect_stream(session_id: str, user_id: str = Depends(verify_token)):
-    """重连一个仍在进行的生成：刷新页面后前端调此端点，回放缓冲 + 继续实时推送。
+async def reconnect_stream(
+    session_id: str,
+    request: Request,
+    run_id: str | None = None,
+    user_id: str = Depends(verify_token),
+):
+    """重连一个仍在进行的生成：按 Last-Event-ID 回放增量 + 继续实时推送。
 
     无活跃 run（已结束或从未开始）返回 204，前端据此走普通 fetchSession 拿落库结果。
     传 user_id 校验会话归属——不属于当前用户的 session_id 一律当作不存在（204），
@@ -516,11 +533,22 @@ async def reconnect_stream(session_id: str, user_id: str = Depends(verify_token)
     from fastapi import Response
 
     from ethan.core.run_manager import RunManager
+    try:
+        after_event_id = int(request.headers.get("Last-Event-ID", "0"))
+    except ValueError:
+        after_event_id = 0
+    after_event_id = max(0, after_event_id)
+    # 数字游标必须绑定具体 run；否则同会话新 run 会把它当自己的游标，
+    # 直接把新一轮开头的事件吞掉。前端始终先取到 run_id 再带游标重连。
+    if after_event_id > 0 and not run_id:
+        raise HTTPException(status_code=400, detail="Last-Event-ID 必须与 run_id 一起使用")
     run = RunManager.instance().get(session_id, user_id=user_id)
-    if run is None:
-        return Response(status_code=204)
+    if run is None or (run_id is not None and run.run_id != run_id):
+        # 游标属于某一次具体运行。旧 run 已结束且同会话已开新 run 时，返回冲突，
+        # 防止前端把旧游标套到新任务、静默吞掉新一轮的事件。
+        return Response(status_code=409 if run is not None else 204)
     return StreamingResponse(
-        _sse_from_run(run),
+        _sse_from_run(run, after_event_id=after_event_id),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

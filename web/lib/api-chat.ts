@@ -11,17 +11,19 @@ export interface ChatMessage {
   files?: { name: string; path: string; rel_path?: string; size?: number; media_type?: string }[];
 }
 
-export type StreamChunk = { content?: string; done?: boolean; stopped?: boolean; error?: string; model?: string; usage?: Record<string, number>; ttfb_ms?: number; total_ms?: number; message_id?: number; title?: string; tool?: string; args?: string; intent?: string; state?: string; id?: string; duration_ms?: number; gen_ms?: number | null; ended_at?: number | null; result_preview?: string; result_detail?: string; entity_type?: string; entity_id?: string; injected?: string[]; injected_added?: { id: string; content: string }; injected_removed?: string; sub_steps?: Array<{ tool: string; args: string; state: string; duration_ms?: number | null; result_preview?: string }>; ui?: unknown[]; mcp_app?: { uri: string; data?: Record<string, unknown>; html?: string; csp?: Record<string, string[]> }; cards?: Array<{ type: string; [key: string]: unknown }>; consent_request?: boolean; request_id?: string; description?: string; detail?: string; thinking?: boolean; heartbeat?: boolean; elapsed?: number; skills_matched?: Array<{ name: string; is_default?: boolean }>; kernel?: string; kernel_name?: string; kernel_session_id?: string; kernel_kind?: string; background_polling?: boolean; polling_message?: string; new_message?: boolean; confirm_browser_cleanup?: boolean; sessions?: Array<{ sessionId: string; title: string; tabCount: number }>; ask_user_request?: boolean; question?: string; options?: Array<{ label: string; value: string }>; default?: string; timeout?: number; wait_for_user_request?: boolean; prompt?: string; input_type?: string; placeholder?: string; confirm_label?: string; cancel_label?: string };
+export type StreamChunk = { event_id?: number; run_id?: string; content?: string; done?: boolean; stopped?: boolean; error?: string; model?: string; usage?: Record<string, number>; ttfb_ms?: number; total_ms?: number; message_id?: number; title?: string; tool?: string; args?: string; intent?: string; state?: string; id?: string; duration_ms?: number; gen_ms?: number | null; ended_at?: number | null; result_preview?: string; result_detail?: string; entity_type?: string; entity_id?: string; injected?: string[]; injected_added?: { id: string; content: string }; injected_removed?: string; sub_steps?: Array<{ tool: string; args: string; state: string; duration_ms?: number | null; result_preview?: string }>; ui?: unknown[]; mcp_app?: { uri: string; data?: Record<string, unknown>; html?: string; csp?: Record<string, string[]> }; cards?: Array<{ type: string; [key: string]: unknown }>; consent_request?: boolean; request_id?: string; description?: string; detail?: string; thinking?: boolean; heartbeat?: boolean; elapsed?: number; skills_matched?: Array<{ name: string; is_default?: boolean }>; kernel?: string; kernel_name?: string; kernel_session_id?: string; kernel_kind?: string; background_polling?: boolean; polling_message?: string; new_message?: boolean; confirm_browser_cleanup?: boolean; sessions?: Array<{ sessionId: string; title: string; tabCount: number }>; ask_user_request?: boolean; question?: string; options?: Array<{ label: string; value: string }>; default?: string; timeout?: number; wait_for_user_request?: boolean; prompt?: string; input_type?: string; placeholder?: string; confirm_label?: string; cancel_label?: string };
 
 /** 把一个 SSE Response body 解析成事件流（streamChat / streamResume 共用）。
+ *  SSE 的 `id:` 行是恢复游标的权威来源，覆盖 JSON 数据里的同名字段。
  *  如果连接被静默断开（未收到 done 事件就 EOF），抛错让调用方触发重连。 */
-async function* parseSSE(res: Response): AsyncGenerator<StreamChunk> {
+export async function* parseSSE(res: Response): AsyncGenerator<StreamChunk> {
   const reader = res.body?.getReader();
   if (!reader) throw new Error("No response body");
 
   const decoder = new TextDecoder();
   let buffer = "";
   let sawDone = false;
+  let eventId: number | undefined;
 
   while (true) {
     const { done, value } = await reader.read();
@@ -35,13 +37,24 @@ async function* parseSSE(res: Response): AsyncGenerator<StreamChunk> {
     const lines = buffer.split("\n");
     buffer = lines.pop() || "";
 
-    for (const line of lines) {
-      if (line.startsWith("data: ")) {
+    for (const rawLine of lines) {
+      const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+      if (line.startsWith("id:")) {
+        const parsed = Number(line.slice(3).trim());
+        if (Number.isSafeInteger(parsed) && parsed >= 0) eventId = parsed;
+        continue;
+      }
+      if (line.startsWith("data:")) {
         try {
-          const chunk = JSON.parse(line.slice(6));
+          const chunk = JSON.parse(line.slice(5).trim());
+          // SSE id 行优先；没有 id 行时只认独立游标字段，绝不回退到工具 id。
+          if (eventId !== undefined) chunk.event_id = eventId;
+          else if (!Number.isSafeInteger(chunk.event_id) || chunk.event_id < 0) delete chunk.event_id;
           if (chunk.done) sawDone = true;
           yield chunk;
         } catch {}
+        // 一条 data 事件消费完后重置 id，下一条事件必须重新声明。
+        eventId = undefined;
       }
       // SSE 注释行（如 ": keepalive"）忽略即可，不需要处理
     }
@@ -53,6 +66,7 @@ export async function* resumeFromMessage(
   sessionId: string,
   messageId: number,
   model?: string,
+  signal?: AbortSignal,
 ): AsyncGenerator<StreamChunk> {
   let res: Response;
   // 沿用当前窗口选中的模型，避免 resume 回退到默认模型
@@ -61,8 +75,10 @@ export async function* resumeFromMessage(
     res = await fetchWithTimeout(`${API_URL}/chat/${encodeURIComponent(sessionId)}/resume/${encodeURIComponent(messageId)}${query}`, {
       method: "POST",
       headers: headers(),
+      signal,
     });
-  } catch {
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "AbortError") throw e;
     throw new Error("连接不上 Ethan 服务，请确认后端已启动后重试。");
   }
   if (!res.ok) {
@@ -130,12 +146,23 @@ async function friendlyHttpError(res: Response): Promise<string> {
  *  错误也归成 `null`，调用方就会在半途既走收尾分支、又继续等一条其实没接上的流 ——
  *  两者交错替换消息列表，是「同一条回复出现两个气泡」的来源之一（服务端仍有活跃
  *  run 时尤其明显：DB 里那条还是空的进度行）。这里按 `streamChat` 的口径抛中文错误，
- *  让调用方走自己的失败分支，而不是伪装成「没有 run」。 */
-export async function streamResume(sessionId: string, signal?: AbortSignal): Promise<AsyncGenerator<StreamChunk> | null> {
+ *  让调用方走自己的失败分支，而不是伪装成「没有 run」。
+ *  lastEventId 非空时只回放该游标之后的事件，供同流断线重连避免重复追加正文。 */
+export async function streamResume(
+  sessionId: string,
+  signal?: AbortSignal,
+  lastEventId?: number,
+  runId?: string,
+): Promise<AsyncGenerator<StreamChunk> | null> {
   let res: Response;
+  const requestHeaders = new Headers(headers());
+  if (lastEventId !== undefined) {
+    requestHeaders.set("Last-Event-ID", String(lastEventId));
+  }
+  const runQuery = runId ? `?run_id=${encodeURIComponent(runId)}` : "";
   try {
-    res = await fetchWithTimeout(`${API_URL}/chat/${encodeURIComponent(sessionId)}/stream`, {
-      headers: headers(),
+    res = await fetchWithTimeout(`${API_URL}/chat/${encodeURIComponent(sessionId)}/stream${runQuery}`, {
+      headers: requestHeaders,
       signal,
     });
   } catch (e) {
@@ -143,7 +170,10 @@ export async function streamResume(sessionId: string, signal?: AbortSignal): Pro
     if (e instanceof DOMException && e.name === "AbortError") throw e;
     throw new Error("连接不上 Ethan 服务，请确认后端已启动后重试。");
   }
-  if (res.status === 204 || !res.ok) return null;
+  if (res.status === 204) return null;
+  if (!res.ok) {
+    throw new Error(await friendlyHttpError(res));
+  }
   return parseSSE(res);
 }
 

@@ -15,6 +15,7 @@ vi.mock("@/components/chat/chat-helpers", () => ({ mapDetailMessages: (detail: {
 let frameCallbacks: Array<() => void>;
 let timerCallbacks: Array<() => void>;
 beforeEach(() => {
+  vi.mocked(streamResume).mockReset().mockResolvedValue(null);
   frameCallbacks = []; timerCallbacks = [];
   vi.stubGlobal("requestAnimationFrame", (cb: () => void) => frameCallbacks.push(cb));
   vi.stubGlobal("cancelAnimationFrame", vi.fn());
@@ -28,16 +29,20 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 function harness(deferred = false) {
   let messages: Message[] = [];
   const queued: Array<React.SetStateAction<Message[]>> = [];
+  const setSessionTitle = vi.fn();
+  const setSessionUsage = vi.fn();
+  const setBgPolling = vi.fn();
   const apply = (next: React.SetStateAction<Message[]>) => { messages = typeof next === "function" ? next(messages) : next; };
   const noop = () => {};
   const actions: ConsumeStreamActions = {
     setMessages: next => { if (deferred) queued.push(next); else apply(next); },
     setConsentRequest: noop, setCleanupConfirm: noop, setAskUserRequest: noop, setWaitForUserRequest: noop,
-    setBgPolling: noop, setSessionTitle: noop, setKernelSessionId: noop, setKernelKind: noop,
-    setSessionUsage: noop, setStopping: noop, setStreaming: noop, setPendingInjected: noop,
+    setBgPolling, setSessionTitle, setKernelSessionId: noop, setKernelKind: noop,
+    setSessionUsage, setStopping: noop, setStreaming: noop, setPendingInjected: noop,
     activeSession: "fixture-session", isSessionActive: () => true,
   };
-  return { actions, messages: () => messages, drainOne: () => { if (queued.length) apply(queued.shift()!); },
+  return { actions, messages: () => messages, setSessionTitle, setSessionUsage, setBgPolling,
+    drainOne: () => { if (queued.length) apply(queued.shift()!); },
     drain: () => { while (queued.length) apply(queued.shift()!); } };
 }
 const user: Message = { id: 1, role: "user", content: "hi" };
@@ -124,6 +129,207 @@ for (const [name, consume] of [["Desktop", consumeDesktop], ["Web", consumeWeb]]
         expect(final.matchedSkills).toEqual(persisted.matchedSkills);
       });
     }
+    it("renders a model event immediately even with cursor and run metadata", async () => {
+      const h = harness();
+      await consume(chunks([
+        { event_id: 1, run_id: "run-1", model: "new-model" },
+        { event_id: 2, run_id: "run-1", done: true, message_id: 42 },
+      ]), [user], h.actions);
+      expect(h.messages().find(m => m.id === 42)?.model).toBe("new-model");
+    });
+    it("applies a reconnected error to the partial assistant response", async () => {
+      const h = harness();
+      async function* dropped() {
+        yield { event_id: 1, run_id: "run-1", content: "partial" };
+        throw new Error("SSE connection dropped");
+      }
+      vi.mocked(streamResume).mockResolvedValueOnce(chunks([
+        { event_id: 2, run_id: "run-1", error: "provider exploded" },
+        // The terminal event must stop consumption even if the server keeps sending.
+        { event_id: 3, run_id: "run-1", content: "must-not-appear", done: true, message_id: 99 },
+      ]));
+      const result = await consume(dropped(), [user], h.actions);
+      const assistant = h.messages().find(m => m.role === "assistant")!;
+      expect(assistant.content).toBe("partial");
+      expect(assistant.error).toBe("provider exploded");
+      expect(h.messages().some(m => m.id === 99)).toBe(false);
+      if (name === "Desktop") expect(result.failed).toBe(true);
+    });
+    it("marks a reconnected stopped response without losing partial content", async () => {
+      const h = harness();
+      async function* dropped() {
+        yield { event_id: 1, run_id: "run-1", content: "partial" };
+        throw new Error("SSE connection dropped");
+      }
+      vi.mocked(streamResume).mockResolvedValueOnce(chunks([
+        { event_id: 2, run_id: "run-1", stopped: true, usage: { input: 3, output: 4, cache: 5 } },
+        { event_id: 3, run_id: "run-1", content: "must-not-appear", done: true, message_id: 99 },
+      ]));
+      const result = await consume(dropped(), [user], h.actions);
+      const assistant = h.messages().find(m => m.role === "assistant")!;
+      expect(assistant.content).toBe("partial\n\n_（已停止）_");
+      expect(assistant.error).toBeUndefined();
+      expect(assistant.usage).toEqual({ input: 3, output: 4, cache: 5 });
+      expect(h.messages().some(m => m.id === 99)).toBe(false);
+      if (name === "Desktop") expect(result.failed).toBe(false);
+    });
+    it("promotes a reconnected error using the terminal event's server identity and usage", async () => {
+      const h = harness();
+      async function* dropped() {
+        yield { event_id: 1, run_id: "run-1", content: "partial" };
+        throw new Error("SSE connection dropped");
+      }
+      vi.mocked(streamResume).mockResolvedValueOnce(chunks([
+        { event_id: 2, run_id: "run-1", error: "watchdog interrupted", message_id: 42,
+          model: "error-model", usage: { input: 3, output: 4, cache: 5 } },
+      ]));
+      await consume(dropped(), [user], h.actions);
+      expect(h.messages().filter(m => m.role === "assistant")).toHaveLength(1);
+      const assistant = h.messages().find(m => m.id === 42)!;
+      expect(assistant).toMatchObject({
+        content: "partial", error: "watchdog interrupted", model: "error-model",
+        usage: { input: 3, output: 4, cache: 5 },
+      });
+      expect(h.messages().some(m => typeof m.id === "string" && m.id.startsWith("tmp:"))).toBe(false);
+    });
+    it("promotes a reconnected stopped response using its terminal message_id", async () => {
+      const h = harness();
+      async function* dropped() {
+        yield { event_id: 1, run_id: "run-1", content: "partial" };
+        throw new Error("SSE connection dropped");
+      }
+      vi.mocked(streamResume).mockResolvedValueOnce(chunks([
+        { event_id: 2, run_id: "run-1", stopped: true, message_id: 42, model: "stopped-model" },
+      ]));
+      await consume(dropped(), [user], h.actions);
+      expect(h.messages().filter(m => m.role === "assistant")).toHaveLength(1);
+      expect(h.messages().find(m => m.id === 42)).toMatchObject({
+        content: "partial\n\n_（已停止）_", model: "stopped-model",
+      });
+      expect(h.messages().some(m => typeof m.id === "string" && m.id.startsWith("tmp:"))).toBe(false);
+    });
+    it("keeps new tool start and done events received only after reconnect", async () => {
+      const h = harness();
+      async function* dropped() {
+        yield { event_id: 1, run_id: "run-1", content: "before" };
+        throw new Error("SSE connection dropped");
+      }
+      vi.mocked(streamResume).mockResolvedValueOnce(chunks([
+        { event_id: 2, run_id: "run-1", tool: "read", id: "call-1", state: "start", args: "a.txt" },
+        { event_id: 3, run_id: "run-1", tool: "read", id: "call-1", state: "done", duration_ms: 12,
+          result_preview: "file contents", result_detail: "full contents" },
+        { event_id: 4, run_id: "run-1", content: "after", done: true, message_id: 42 },
+      ]));
+      await consume(dropped(), [user], h.actions);
+      const assistant = h.messages().find(m => m.id === 42)!;
+      expect(assistant.toolSteps).toEqual([expect.objectContaining({
+        tool: "read", id: "call-1", args: "a.txt", state: "done", duration_ms: 12,
+        result_preview: "file contents", result_detail: "full contents",
+      })]);
+      expect(assistant.content).toBe("after");
+    });
+    it("renders a reconnected pure model event before the stream finishes", async () => {
+      const h = harness();
+      async function* dropped() { throw new Error("SSE connection dropped"); }
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      async function* resumed() {
+        yield { event_id: 1, run_id: "run-1", model: "resumed-model" };
+        await gate;
+        yield { event_id: 2, run_id: "run-1", done: true, message_id: 42 };
+      }
+      vi.mocked(streamResume).mockResolvedValueOnce(resumed());
+      const pending = consume(dropped(), [user], h.actions);
+      await vi.waitFor(() => {
+        expect(h.messages().find(m => m.role === "assistant")?.model).toBe("resumed-model");
+      });
+      release();
+      await pending;
+    });
+    it("keeps reconnected done metadata and heartbeat behavior aligned with the first stream", async () => {
+      const h = harness();
+      async function* dropped() {
+        yield { event_id: 1, run_id: "run-1", content: "partial" };
+        throw new Error("SSE connection dropped");
+      }
+      vi.mocked(streamResume).mockResolvedValueOnce(chunks([
+        { event_id: 2, run_id: "run-1", heartbeat: true, elapsed: 65 },
+        { event_id: 3, run_id: "run-1", done: true, message_id: 42, model: "final-model",
+          title: "resumed title", usage: { input: 7, output: 8, cache: 9 }, ttfb_ms: 11, total_ms: 22 },
+      ]));
+      await consume(dropped(), [user], h.actions);
+      const assistant = h.messages().find(m => m.id === 42)!;
+      expect(assistant.content).toBe("partial");
+      expect(assistant.model).toBe("final-model");
+      expect(assistant.usage).toEqual({ input: 7, output: 8, cache: 9 });
+      expect(assistant.ttfb_ms).toBe(11);
+      expect(assistant.total_ms).toBe(22);
+      expect(h.setSessionTitle).toHaveBeenCalledWith("resumed title");
+      expect(h.setSessionUsage).toHaveBeenCalled();
+      expect(h.setBgPolling).toHaveBeenCalledWith(null);
+    });
+    it("resumes after the last SSE cursor and appends only new content", async () => {
+      const h = harness();
+      const ac = new AbortController();
+      async function* dropped() {
+        yield { event_id: 1, content: "hel" };
+        yield { event_id: 2, content: "lo" };
+        throw new Error("SSE connection dropped");
+      }
+      vi.mocked(streamResume).mockResolvedValueOnce(chunks([
+        // Defensive dedupe: even an accidentally replayed old event must not duplicate text.
+        { event_id: 1, content: "hel" },
+        { event_id: 2, content: "lo" },
+        { event_id: 3, content: " world" },
+        { event_id: 4, done: true, message_id: 42 },
+      ]));
+      await consume(dropped(), [user], h.actions, false, ac.signal);
+      expect(streamResume).toHaveBeenCalledWith("fixture-session", ac.signal, 2, undefined);
+      expect(h.messages().find(m => m.id === 42)?.content).toBe("hello world");
+    });
+    it("passes the observed run identity so an old cursor cannot attach to a new run", async () => {
+      const h = harness();
+      async function* dropped() {
+        yield { event_id: 3, run_id: "run-old", content: "old" };
+        throw new Error("SSE connection dropped");
+      }
+      vi.mocked(streamResume).mockResolvedValueOnce(chunks([
+        { event_id: 4, run_id: "run-old", content: " new" },
+        { event_id: 5, run_id: "run-old", done: true, message_id: 42 },
+      ]));
+      await consume(dropped(), [user], h.actions);
+      expect(streamResume).toHaveBeenCalledWith("fixture-session", undefined, 3, "run-old");
+      expect(h.messages().find(m => m.id === 42)?.content).toBe("old new");
+    });
+    it("does not continue an old run when resume reports a run mismatch", async () => {
+      const h = harness();
+      async function* dropped() {
+        yield { event_id: 3, run_id: "run-old", content: "stale" };
+        throw new Error("SSE connection dropped");
+      }
+      vi.mocked(streamResume).mockRejectedValueOnce(new Error("请求失败（409）。"));
+      await consume(dropped(), [user], h.actions);
+      expect(h.messages().filter(m => m.role === "assistant")).toHaveLength(1);
+      expect(h.messages().find(m => m.id === 42)?.content).toBe("main");
+    });
+    it("passes cursor zero before the first event so reconnect does not replay it", async () => {
+      const h = harness();
+      async function* dropped() { throw new Error("SSE connection dropped"); }
+      vi.mocked(streamResume).mockResolvedValueOnce(chunks([
+        { event_id: 1, content: "first" }, { event_id: 2, done: true, message_id: 42 },
+      ]));
+      await consume(dropped(), [user], h.actions);
+      expect(streamResume).toHaveBeenCalledWith("fixture-session", undefined, 0, undefined);
+      expect(h.messages().find(m => m.id === 42)?.content).toBe("first");
+    });
+    it("surfaces a reconnect HTTP error instead of the original network error", async () => {
+      const h = harness();
+      async function* dropped() { throw new Error("SSE connection dropped"); }
+      vi.mocked(streamResume).mockRejectedValueOnce(new Error("Ethan 服务内部错误（503）"));
+      const result = await consume(dropped(), [user], h.actions);
+      expect(h.messages().find(m => m.role === "assistant")?.error).toContain("503");
+      if (name === "Desktop") expect(result.failed).toBe(true);
+    });
     it("promotes its placeholder without changing a later legitimate side message", async () => {
       const h = harness();
       await consume(chunks([{ content: "main" }, { new_message: true, content: "side" },

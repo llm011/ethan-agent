@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import secrets
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -30,10 +31,9 @@ _GRACE_SECONDS = 90
 # 订阅队列收到此哨兵表示「流结束」，消费者据此关闭 SSE。
 _SENTINEL = object()
 
-# Watchdog 参数
+# Watchdog 只诊断静默并兜底 producer 已崩溃但未 finish 的异常，不取消运行中的任务。
 _WATCHDOG_INTERVAL = 180  # 每次检查间隔（秒），3 分钟
-_WATCHDOG_MAX_CHECKS = 2  # 最多检查次数（超过则放弃）
-_WATCHDOG_STALL_SECS = 180  # 超过此时间无新事件视为卡住（秒）
+_WATCHDOG_STALL_SECS = 180  # 超过此时间无真实进展时发保活并记录诊断（秒）
 
 
 @dataclass
@@ -48,9 +48,11 @@ class ChatRun:
     task: asyncio.Task | None = None  # producer 任务引用
     consent: Any = None  # WebConsentProvider，收尾时 cancel_all
     stop_requested: bool = False  # 用户主动停止（区别于「新 run 替换旧 run」的取消）：前者保存已生成的部分内容
+    cancel_reason: str | None = None  # user | replaced | watchdog；系统取消不得伪装成用户停止
+    finalizing: bool = False  # 最终回复已产出，正在落库/标题/浏览器收尾：不得因静默而取消
     start_time: float = field(default_factory=time.monotonic)
-    last_event_time: float = field(default_factory=time.monotonic)
-    watchdog_checks: int = 0  # 已执行的 watchdog 检查次数
+    last_event_time: float = field(default_factory=time.monotonic)  # 最后一次真实进展，heartbeat 不刷新
+    watchdog_checks: int = 0  # 最近一次检查是否处于静默状态（0/1，仅用于诊断）
     watchdog_task: asyncio.Task | None = None  # watchdog 强引用，finish() 时取消
     # 用户「运行中补充信息」收件箱：inject() 入队，agent loop 每轮开头 drain_injected() 取走。
     # asyncio 单线程下 list.append / clear 原子，无需 lock。
@@ -64,13 +66,47 @@ class ChatRun:
     # 本 run 弹出的交互请求 ID（consent/ask_user/wait_for_user）：
     # producer 收尾时按 id 精确清理注册表，避免全量清理误杀其他并发 run。
     interaction_ids: set[str] = field(default_factory=set)
+    # 每次 run 的唯一身份：客户端断线重连时绑定，防止旧游标附着到同会话的新 run。
+    run_id: str = field(default_factory=lambda: secrets.token_hex(16))
+    # 本 run 当前进度消息行。watchdog 崩溃兜底只能更新这一行，绝不能按 session 批量改。
+    progress_msg_id: int | None = None
 
     def emit(self, event: dict) -> None:
         """记录一个事件并扇出给所有当前订阅者（同步，无 await）。"""
+        # 不修改调用方字典：同一 dict 若被重复 emit，游标不能覆盖历史事件。
+        event = {**event, "event_id": len(self.events) + 1, "run_id": self.run_id}
         self.events.append(event)
-        self.last_event_time = time.monotonic()
+        # watchdog 自己发的保活不是进展；若用它刷新计时，日志会永远只显示一个 stall 窗口，
+        # 真实静默时长被掩盖，且工具执行被误判后还会被自己的 heartbeat 续命一轮。
+        if not event.get("heartbeat"):
+            self.last_event_time = time.monotonic()
         for q in self.subscribers:
             q.put_nowait(event)
+
+    def request_cancel(self, reason: str, *, stop_requested: bool = False) -> bool:
+        """请求取消并记录首个来源；返回是否实际发起了取消。
+
+        用户停止后立刻换题、或 watchdog 取消后恰好被新请求替换时，
+        不能覆盖最早的取消原因，否则落库状态会随竞态漂移。
+        """
+        if self.done or self.cancel_reason is not None:
+            return False
+        self.cancel_reason = reason
+        if stop_requested:
+            self.stop_requested = True
+        if self.task is not None:
+            self.task.cancel()
+        return True
+
+    def attach_task(self, task: asyncio.Task) -> None:
+        """绑定 producer，并补发绑定前已经到达的取消请求。
+
+        create() 与 task 赋值之间没有 await，但 stop/替换仍可能先被其他入口观察到；
+        不能因为 task 当时还是 None 就让取消原因丢失、让 producer 继续跑。
+        """
+        self.task = task
+        if self.cancel_reason is not None and not task.done():
+            task.cancel()
 
     def inject(self, item: dict) -> None:
         """外部异步注入补充信息：等下一轮调模型前由 agent loop 消费。
@@ -110,14 +146,15 @@ class ChatRun:
             return True
         return False
 
-    def subscribe(self) -> tuple[asyncio.Queue, list[dict]]:
-        """注册一个订阅者，返回 (队列, 当前缓冲快照)。
+    def subscribe(self, after_event_id: int = 0) -> tuple[asyncio.Queue, list[dict]]:
+        """注册一个订阅者，返回 (队列, 游标之后的事件快照)。
 
-        同步执行，与 emit 互不交错：快照里的事件 = 注册前已 emit 的，
-        注册后 emit 的事件会进队列。两者拼接 = 完整且不重复。
+        事件 id 从 1 开始单调递增。同步执行，与 emit 互不交错：快照边界之后
+        emit 的事件会进队列，因此断线重连既不丢事件也不重复。
         """
         q: asyncio.Queue = asyncio.Queue()
-        backlog = list(self.events)
+        cursor = max(0, min(after_event_id, len(self.events)))
+        backlog = list(self.events[cursor:])
         self.subscribers.add(q)
         return q, backlog
 
@@ -134,14 +171,12 @@ class ChatRun:
 
 
 async def _run_watchdog(run: ChatRun, manager: "RunManager") -> None:
-    """轻量看门狗：任务启动后定期检查是否正常，最多检查 _WATCHDOG_MAX_CHECKS 次。
+    """诊断静默并兜底崩溃；绝不因「没有新 SSE 事件」取消仍在运行的任务。
 
-    检查逻辑：
-    1. run.done → 任务已正常结束，直接退出
-    2. run 被替换（manager 里已是新 run）→ 直接退出
-    3. producer task 已结束但 run.done=False → 任务崩溃未 finish，补发 error 并 finish
-    4. producer task 在跑但超过 _WATCHDOG_STALL_SECS 无新事件 → emit heartbeat 通知用户
-    5. 检查次数超上限 → 放弃监控
+    工具、模型传输、外部内核、用户交互和最终收尾都可能是合法的长静默阶段，
+    且各自有 deadline。事件流安静只能说明用户看不到进展，不能证明 producer 已死。
+    因此本看门狗对运行中的任务只发保活与诊断日志；只有 task 已结束却未 finish
+    才补 error/落库 interrupted。取消由用户停止、替换或各执行层自己的 timeout 触发。
     """
     try:
         await asyncio.sleep(_WATCHDOG_INTERVAL)
@@ -174,53 +209,55 @@ async def _run_watchdog(run: ChatRun, manager: "RunManager") -> None:
                         err_msg = str(exc)[:200]
                 # producer 崩溃没走到定稿时，DB 里可能残留 status='running' 的进度
                 # 占位行（content 空），不处理的话刷新后该行会无限转圈。标记 interrupted。
+                # 只更新本 run 记录的 row id；按 session 批量更新会误伤随后创建的新 run。
+                n = 0
                 try:
                     from ethan.memory.session import get_session_store, retry_on_db_locked
 
                     store = await get_session_store()
-                    n = await retry_on_db_locked(store.interrupt_running_messages, run.session_id, err_msg)
-                    if n:
-                        logger.info(
-                            "[Watchdog] %s 已将 %d 条 running 消息标记为 interrupted",
-                            run.session_id,
-                            n,
+                    if run.progress_msg_id:
+                        ok = await retry_on_db_locked(
+                            store.update_message_status,
+                            run.progress_msg_id,
+                            "interrupted",
+                            expected="running",
                         )
+                        n = 1 if ok else 0
                 except Exception:
                     logger.exception("[Watchdog] %s 标记 interrupted 失败", run.session_id)
+
+                # DB await 期间可能已被同会话新 run 替换：旧 run 只关闭自己的流，
+                # 不得 emit 到新 run，也不得安排一次会误删新 run 的延迟清理。
+                if manager._runs.get(run.session_id) is not run or run.done:
+                    run.finish()
+                    return
+
+                if n:
+                    logger.info(
+                        "[Watchdog] %s 已将进度行 %s 标记为 interrupted",
+                        run.session_id,
+                        run.progress_msg_id,
+                    )
                 run.emit({"error": err_msg})
                 run.finish()
-                manager.schedule_removal(run.session_id)
+                manager.schedule_removal(run.session_id, expected_run=run)
             return
 
-        # task 仍在运行，检查是否卡住
+        # task 仍在运行：事件流安静不是死亡证明。只诊断，绝不自动取消；
+        # 工具/模型/内核/交互各自承担 deadline，收尾另有异常兜底。
         stall_secs = time.monotonic() - run.last_event_time
+        protected = bool(run.tool_tasks or run.interaction_ids or run.finalizing)
         if stall_secs >= _WATCHDOG_STALL_SECS:
-            run.watchdog_checks += 1  # 只在真正 stall 时才累计
-            elapsed = int(time.monotonic() - run.start_time)
-            run.emit({"heartbeat": True, "elapsed": elapsed})
+            run.watchdog_checks = 1
+            run.emit({"heartbeat": True, "elapsed": int(time.monotonic() - run.start_time)})
             logger.info(
-                "[Watchdog] %s stalled %.0fs, emitted heartbeat (check %d/%d)",
+                "[Watchdog] %s silent %.0fs (%s); task still running, not cancelling",
                 run.session_id,
                 stall_secs,
-                run.watchdog_checks,
-                _WATCHDOG_MAX_CHECKS,
+                "expected long phase" if protected else "no new events",
             )
         else:
-            # 任务活跃（有新事件），重置计数器
             run.watchdog_checks = 0
-
-        if run.watchdog_checks >= _WATCHDOG_MAX_CHECKS:
-            if run.task and not run.task.done():
-                logger.warning("[Watchdog] %s reached max checks, cancelling stalled task", run.session_id)
-                # 标记 stop_requested 使 producer 的 CancelledError 走"保存已有内容"路径，
-                # 而非"新 run 替换旧 run"的删除路径——否则已实时落库的 tool_steps 会被删掉。
-                # 注意：不在此处 finish/schedule_removal，由 producer 的 CancelledError 分支统一处理，
-                # 避免重复调用导致前端收到矛盾事件。
-                run.stop_requested = True
-                run.task.cancel()
-            else:
-                logger.info("[Watchdog] %s reached max checks, task already done", run.session_id)
-            return
 
         # 下一轮
         try:
@@ -269,10 +306,7 @@ class RunManager:
         run = self.get(session_id, user_id)
         if run is None or run.done:
             return False
-        run.stop_requested = True
-        if run.task is not None:
-            run.task.cancel()
-        return True
+        return run.request_cancel("user", stop_requested=True)
 
     def cancel_tool(self, session_id: str, tool_call_id: str, user_id: str | None = None) -> bool:
         """用户取消单个工具调用（不影响整轮生成）。
@@ -287,9 +321,19 @@ class RunManager:
     def create(self, session_id: str, consent: Any = None, user_id: str = "") -> ChatRun:
         """为 session 创建新 run。若已有未完成的 run，先取消它，避免两个 writer。"""
         old = self._runs.get(session_id)
-        if old is not None and not old.done and old.task is not None:
+        if (
+            old is not None
+            and not old.done
+            and old.user_id
+            and user_id
+            and old.user_id != user_id
+        ):
+            # session_id 在多用户库里可能撞名；全局注册表只按 id 索引，
+            # 绝不能让后来的用户取消/顶替前一个人的活跃生成。
+            raise PermissionError("该会话正在由其他用户生成，不能接管")
+        if old is not None and not old.done:
             logger.warning("session %s 已有活跃 run，取消旧任务", session_id)
-            old.task.cancel()
+            old.request_cancel("replaced")
         run = ChatRun(session_id=session_id, user_id=user_id, consent=consent)
         self._runs[session_id] = run
         run.watchdog_task = asyncio.create_task(_run_watchdog(run, self))
@@ -342,15 +386,19 @@ class RunManager:
             # 拉起循环，这一轮自己的收尾 touch 一样会让前端看到变化。
             pass
 
-    def schedule_removal(self, session_id: str) -> None:
+    def schedule_removal(
+        self, session_id: str, *, expected_run: ChatRun | None = None,
+    ) -> None:
         """生成结束后，宽限期到点把 run 从注册表移除。"""
-        asyncio.create_task(self._delayed_remove(session_id))
+        asyncio.create_task(self._delayed_remove(session_id, expected_run))
 
-    async def _delayed_remove(self, session_id: str) -> None:
+    async def _delayed_remove(
+        self, session_id: str, expected_run: ChatRun | None = None,
+    ) -> None:
         await asyncio.sleep(_GRACE_SECONDS)
         run = self._runs.get(session_id)
-        # 仅当还是同一个已完成的 run 才移除（期间可能被新 run 替换）
-        if run is not None and run.done:
+        # 绑定对象时只移除发起清理的那一轮；否则旧 timer 可能删掉同会话已完成的新 run。
+        if run is not None and run.done and (expected_run is None or run is expected_run):
             self._runs.pop(session_id, None)
 
 

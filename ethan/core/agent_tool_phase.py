@@ -44,15 +44,18 @@ class StreamToolPhase:
 
                 _ask_provider = AskUserProvider()
                 _ask_event, _ask_fut = _ask_provider.create(question, options, default, timeout)
-                yield _ask_event
-
                 try:
-                    # 后端比前端倒计时多留 5s 余量：用户在倒计时最后几秒点击时，
-                    # POST 有网络延迟，若与前端倒计时同刻超时会导致用户选择被丢弃
-                    _ask_result = await _aio.wait_for(_ask_fut, timeout=timeout + 5)
-                except (_aio.CancelledError, _aio.TimeoutError):
-                    _ask_result = default
-                    _ask_provider.cancel_all()
+                    yield _ask_event
+
+                    try:
+                        # 后端比前端倒计时多留 5s 余量：用户在倒计时最后几秒点击时，
+                        # POST 有网络延迟，若与前端倒计时同刻超时会导致用户选择被丢弃
+                        _ask_result = await _aio.wait_for(_ask_fut, timeout=timeout + 5)
+                    except _aio.TimeoutError:
+                        _ask_result = default
+                finally:
+                    # aclose/取消可能停在 yield，await 阶段的异常分支无法覆盖。
+                    _ask_provider.cancel(_ask_event.request_id)
 
                 yield ToolEvent(
                     tool_name=tc.name,
@@ -99,17 +102,16 @@ class StreamToolPhase:
                     cancel_label,
                     timeout,
                 )
-                yield _wfu_event
-
                 try:
-                    # 后端比前端倒计时多留 5s 余量，避免用户最后时刻点击被超时丢弃
-                    _wfu_result = await _aio.wait_for(_wfu_fut, timeout=timeout + 5)
-                except _aio.CancelledError:
-                    _wfu_provider.cancel_all()
-                    raise
-                except _aio.TimeoutError:
-                    _wfu_result = "timeout"
-                    _wfu_provider.cancel_all()
+                    yield _wfu_event
+
+                    try:
+                        # 后端比前端倒计时多留 5s 余量，避免用户最后时刻点击被超时丢弃
+                        _wfu_result = await _aio.wait_for(_wfu_fut, timeout=timeout + 5)
+                    except _aio.TimeoutError:
+                        _wfu_result = "timeout"
+                finally:
+                    _wfu_provider.cancel(_wfu_event.request_id)
 
                 if _wfu_result == "timeout":
                     _wfu_preview = "等待超时"
@@ -193,31 +195,32 @@ class StreamToolPhase:
                     # Web：向流注入 ConsentEvent，await 前端响应（加超时兜底，
                     # 避免用户一直不点导致 producer 永久挂起、run 不结束）
                     event, fut = consent_provider.create(desc, tc.name, detail, always=always)
-                    yield event
                     try:
-                        from ethan.core.consent import ConsentResult
+                        yield event
+                        try:
+                            from ethan.core.consent import ConsentResult
 
-                        result = await _aio.wait_for(fut, timeout=300)
-                        if isinstance(result, ConsentResult):
-                            ok = result.allowed
-                            consent_msg = result.message
-                        else:
-                            ok = bool(result)
+                            result = await _aio.wait_for(fut, timeout=300)
+                            if isinstance(result, ConsentResult):
+                                ok = result.allowed
+                                consent_msg = result.message
+                            else:
+                                ok = bool(result)
+                                consent_msg = ""
+                        except _aio.TimeoutError:
+                            ok = False
                             consent_msg = ""
-                    except _aio.TimeoutError:
-                        ok = False
-                        consent_msg = ""
-                        consent_timed_out = True
-                        # 超时即摘除注册：fut 已被 wait_for 取消，但条目仍在
-                        # _pending/_REGISTRY——迟到的「允许」会让前端误以为已批准
-                        # （实际早已按拒绝处理），且条目要等到 cancel_all 才清
+                            consent_timed_out = True
+                        except _aio.CancelledError:
+                            # 「停止生成」等外层取消：非用户拒绝，单独标记，
+                            # 避免模型误以为用户表达过否定意见而停下来追问
+                            ok = False
+                            consent_msg = ""
+                            consent_cancelled = True
+                            raise
+                    finally:
+                        # aclose/取消可能停在 yield，必须按本 request_id 摘除。
                         consent_provider.expire(event.request_id)
-                    except _aio.CancelledError:
-                        # 「停止生成」等外层取消：非用户拒绝，单独标记，
-                        # 避免模型误以为用户表达过否定意见而停下来追问
-                        ok = False
-                        consent_msg = ""
-                        consent_cancelled = True
                 else:
                     ok = await consent_provider.request(desc, tc.name, detail, always=always)
                     consent_msg = ""

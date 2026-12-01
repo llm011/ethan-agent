@@ -15,6 +15,375 @@ from .tasks import _maybe_consolidate, _maybe_generate_skill, _maybe_regen_title
 
 logger = logging.getLogger(__name__)
 
+_WATCHDOG_CANCEL_ERROR = (
+    "任务长时间无真实进展，已自动中止。可继续执行；"
+    "未完成工具可能已产生副作用，请先核实。"
+)
+
+
+def _finish_run(run) -> None:
+    """Close SSE and schedule eviction exactly once for every terminal path."""
+    try:
+        run.finish()
+    finally:
+        _RunManager_schedule_removal(run.session_id, run)
+
+
+def _cancel_kind(run) -> str:
+    """Classify cancellation without letting system cancels look like /stop."""
+    reason = getattr(run, "cancel_reason", None)
+    if reason == "watchdog":
+        return "watchdog"
+    if reason == "replaced":
+        return "replaced"
+    if reason == "user" or getattr(run, "stop_requested", False):
+        return "user"
+    # Legacy callers cancelled replacement runs without setting either field.
+    return "replaced"
+
+
+def _collector_message(collector, runner, *, content, status, error=None, cards=None) -> Message:
+    msg = Message(
+        role="assistant",
+        content=content,
+        thought=collector.thought,
+        reasoning=collector.reasoning,
+        usage=collector.usage_dict,
+        tool_steps=collector.tool_steps or [],
+        a2ui=collector.a2ui or None,
+        mcp_apps=collector.mcp_apps or None,
+        cards=cards if cards is not None else (collector.cards or None),
+        matched_skills=collector.matched_skills or None,
+        ttfb_ms=collector.ttfb_ms,
+        total_ms=collector.total_ms,
+        status=status,
+        model=runner.model,
+        error=error,
+    )
+    msg._wire_transcript = collector.wire_transcript
+    return msg
+
+
+async def _persist_collector_message(store, session_id, progress_msg_id, msg):
+    if progress_msg_id:
+        await retry_on_db_locked(store.update_message, progress_msg_id, session_id, msg)
+        return progress_msg_id
+    return await retry_on_db_locked(store.save_message, session_id, msg)
+
+
+async def _finish_checkpoint(checkpoint, status: str) -> None:
+    if checkpoint is None:
+        return
+    try:
+        await asyncio.shield(checkpoint.finish(status))
+    except Exception:
+        logger.exception("保存 %s 检查点失败", status)
+
+
+async def _mark_row_interrupted(store, progress_msg_id) -> None:
+    """Last-resort CAS: never leave this run's placeholder running."""
+    if not progress_msg_id:
+        return
+    try:
+        await asyncio.shield(
+            store.update_message_status(progress_msg_id, "interrupted", expected="running")
+        )
+    except Exception:
+        logger.exception("标记进度行 interrupted 失败 row=%s", progress_msg_id)
+
+
+async def _handle_cancelled_generation(
+    run, collector, runner, store, session_id, progress_msg_id, checkpoint,
+) -> None:
+    kind = _cancel_kind(run)
+    for step in collector.tool_steps or []:
+        if step.get("state") == "running":
+            step["state"] = "cancelled"
+
+    if kind == "replaced":
+        # Do not clear the session-wide injected mirror here: a replacement run
+        # may already have written new pending input for this same session.
+        # Only touch the old run's row id. A session-wide cleanup could erase the
+        # replacement run's newly-created placeholder.
+        await _finish_checkpoint(checkpoint, "interrupted")
+        if progress_msg_id and session_id:
+            try:
+                if checkpoint is not None:
+                    # Keep crash/resume facts, but never present this as stopped.
+                    await asyncio.shield(store.update_message_status(progress_msg_id, "interrupted"))
+                else:
+                    await asyncio.shield(store.delete_message_by_id(progress_msg_id))
+            except Exception:
+                logger.exception("清理被替换运行的进度行失败 row=%s", progress_msg_id)
+                await _mark_row_interrupted(store, progress_msg_id)
+        return
+
+    if kind == "watchdog":
+        await _clear_pending_injected(store, session_id)
+        msg_id = progress_msg_id
+        if session_id:
+            err_msg = _collector_message(
+                collector, runner, content=collector.full, status="interrupted",
+                error=_WATCHDOG_CANCEL_ERROR,
+            )
+            try:
+                msg_id = await asyncio.shield(
+                    _persist_collector_message(store, session_id, progress_msg_id, err_msg)
+                )
+                await asyncio.shield(store.touch(session_id, mark_read=bool(run.subscribers)))
+            except Exception:
+                logger.exception("保存 watchdog 中断消息失败 session=%s", session_id)
+                await _mark_row_interrupted(store, progress_msg_id)
+        await _finish_checkpoint(checkpoint, "interrupted")
+        err_evt = {"error": _WATCHDOG_CANCEL_ERROR, "usage": collector.usage_dict}
+        if msg_id:
+            err_evt["message_id"] = msg_id
+        run.emit(err_evt)
+        run.emit({"done": True, "usage": collector.usage_dict, "message_id": msg_id})
+        return
+
+    # User stop (including legacy stop_requested=True without cancel_reason).
+    await _clear_pending_injected(store, session_id)
+    stopped_content = (collector.full or "") + "\n\n_（已停止）_"
+    msg_id = progress_msg_id
+    if session_id and (progress_msg_id or collector.full or collector.thought):
+        stopped_msg = _collector_message(
+            collector, runner, content=stopped_content, status="stopped",
+        )
+        try:
+            msg_id = await asyncio.shield(
+                _persist_collector_message(store, session_id, progress_msg_id, stopped_msg)
+            )
+            await asyncio.shield(store.touch(session_id, mark_read=bool(run.subscribers)))
+        except Exception:
+            logger.exception("保存已停止生成的部分内容失败 session=%s", session_id)
+            await _mark_row_interrupted(store, progress_msg_id)
+    await _finish_checkpoint(checkpoint, "stopped")
+    stopped_evt = {"stopped": True, "usage": collector.usage_dict, "message_id": msg_id}
+    if session_id:
+        try:
+            stopped_title = await _maybe_regen_title(session_id)
+            if stopped_title:
+                stopped_evt["title"] = stopped_title
+        except Exception:
+            logger.debug("停止后生成标题失败 session=%s", session_id, exc_info=True)
+    run.emit(stopped_evt)
+
+
+async def _clear_pending_injected(store, session_id) -> None:
+    if not session_id:
+        return
+    try:
+        await retry_on_db_locked(store.save_pending_injected, session_id, [])
+    except Exception:
+        logger.debug("清空补充信息镜像失败 session=%s", session_id, exc_info=True)
+
+
+async def _handle_generation_error(
+    run, collector, runner, agent, store, session_id, progress_msg_id, checkpoint, exc,
+) -> None:
+    await _clear_pending_injected(store, session_id)
+    await _finish_checkpoint(checkpoint, "interrupted")
+    logger.error(
+        "Generation failed session=%s", session_id,
+        exc_info=(type(exc), exc, exc.__traceback__),
+    )
+    try:
+        err_text = _friendly_error(exc, agent)
+    except Exception:
+        err_text = str(exc)[:300]
+    if isinstance(exc, asyncio.CancelledError) and not err_text:
+        err_text = "回复收尾被取消，尚未保存成功。请重发这条消息重试。"
+    msg_id = progress_msg_id
+    if session_id:
+        err_msg = _collector_message(
+            collector, runner, content=collector.full, status="interrupted", error=err_text or None,
+        )
+        try:
+            msg_id = await asyncio.shield(
+                _persist_collector_message(store, session_id, progress_msg_id, err_msg)
+            )
+            await asyncio.shield(store.touch(session_id, mark_read=bool(run.subscribers)))
+        except Exception:
+            logger.exception("保存错误消息失败 session=%s", session_id)
+            await _mark_row_interrupted(store, progress_msg_id)
+    if err_text:
+        err_evt = {"error": err_text, "message_id": msg_id}
+        run.emit(err_evt)
+    run.emit({"done": True, "usage": collector.usage_dict, "message_id": msg_id})
+
+
+async def _finalize_generation(
+    run, agent, collector, runner, store, session_id, progress_msg_id, checkpoint,
+    user_id, mode, state,
+) -> None:
+    """Persist the final reply, then run fallible cleanup without downgrading it."""
+    usage_dict = collector.usage_dict
+    warnings: list[str] = []
+    await _clear_pending_injected(store, session_id)
+
+    def warn(stage: str, exc: Exception) -> None:
+        logger.warning("最终回复已保存，%s失败 session=%s", stage, session_id, exc_info=True)
+        warnings.append(f"{stage}失败")
+
+    collector.flush_pending_injected()
+    final_cards = list(collector.cards or [])
+    try:
+        from ethan.core.services.file_jail import scan_file_cards_in_text
+
+        existing_paths = {c.get("path") for c in final_cards if c.get("type") == "file"}
+        fallback_cards = scan_file_cards_in_text(collector.full or "", existing_paths)
+        if fallback_cards:
+            final_cards.extend(fallback_cards)
+            logger.info("正文兜底补文件卡片 %d 张 session=%s", len(fallback_cards), session_id)
+            try:
+                run.emit({"cards": fallback_cards})
+            except Exception:
+                logger.debug("兜底文件卡片 emit 失败 session=%s", session_id, exc_info=True)
+    except Exception:
+        logger.exception("正文兜底扫描文件卡片失败 session=%s", session_id)
+
+    msg_id = progress_msg_id
+    if session_id and (collector.full or collector.thought):
+        asst_msg = _collector_message(
+            collector, runner, content=collector.full, status="completed", cards=final_cards or None,
+        )
+        save = asyncio.ensure_future(_persist_collector_message(
+            store, session_id, progress_msg_id, asst_msg,
+        ))
+        try:
+            msg_id = await asyncio.shield(save)
+        except asyncio.CancelledError:
+            # A cancellation can arrive after SQLite committed but before the
+            # await returned. Let the shielded write finish, then report the
+            # durable outcome instead of overwriting a completed reply.
+            try:
+                msg_id = await save
+            except Exception as exc:
+                logger.exception("最终回复落库失败 session=%s row=%s", session_id, progress_msg_id)
+                raise RuntimeError("回复已生成，但写数据库时保存失败。请重发这条消息重试。") from exc
+            state.update(saved=True, msg_id=msg_id, row_terminal=True)
+            raise
+        except Exception as exc:
+            logger.exception("最终回复落库失败（重试耗尽）session=%s row=%s", session_id, progress_msg_id)
+            detail = "一直被锁，" if "locked" in str(exc).lower() or "busy" in str(exc).lower() else ""
+            raise RuntimeError(f"回复已生成，但写数据库时{detail}保存失败。请重发这条消息重试。") from exc
+        state.update(saved=True, msg_id=msg_id, row_terminal=True)
+        try:
+            if agent._skills and agent.last_matched_skills:
+                for name in agent.last_matched_skills:
+                    asyncio.create_task(asyncio.to_thread(agent._skills.record_hit, name))
+            real_model = getattr(runner, "real_model", runner.model)
+            asyncio.create_task(_maybe_consolidate(session_id, real_model, user_id, mode=mode))
+            asyncio.create_task(_maybe_generate_skill(session_id, real_model, user_id))
+        except Exception as exc:
+            warn("后台任务调度", exc)
+        try:
+            await retry_on_db_locked(store.touch, session_id, mark_read=bool(run.subscribers))
+        except Exception as exc:
+            warn("会话时间戳更新", exc)
+    else:
+        # No final content means the placeholder itself is the completed result.
+        # Mark it durable BEFORE declaring saved, otherwise cancellation between
+        # these awaits would leave the empty placeholder permanently running.
+        if progress_msg_id:
+            complete = asyncio.ensure_future(
+                store.update_message_status(progress_msg_id, "completed", expected="running")
+            )
+            try:
+                await asyncio.shield(complete)
+            except asyncio.CancelledError:
+                await complete
+                state.update(saved=True, msg_id=progress_msg_id, row_terminal=True)
+                raise
+        state.update(saved=True, msg_id=progress_msg_id, row_terminal=True)
+
+    if checkpoint is not None:
+        try:
+            if not state["row_terminal"]:
+                await asyncio.shield(
+                    store.update_message_status(progress_msg_id, "completed", expected="running")
+                )
+                state["row_terminal"] = True
+            await asyncio.shield(checkpoint({
+                "kind": "completed", "phase": "completed", "messages": collector.wire_transcript,
+            }))
+        except Exception as exc:
+            warn("检查点写入", exc)
+
+    # Get笔记 polling is post-save work: failures must never downgrade the reply.
+    try:
+        from ethan.core.services.background_polling import extract_task_id, poll_getnote_task
+
+        task_id = extract_task_id(collector.full or "")
+        if task_id:
+            bg_store = await get_session_store()
+            run.emit({"background_polling": True, "polling_message": "\U0001f4e1 Get笔记正在提取视频内容，请稍候..."})
+
+            async def _on_progress(status, note_id):
+                if status in ("processing", "pending"):
+                    run.emit({"background_polling": True, "polling_message": "\u23f3 仍在提取中..."})
+
+            result = await poll_getnote_task(task_id, on_progress=_on_progress)
+            if result and result.get("content"):
+                note_content = result["content"]
+                note_title = result.get("title", "")
+                header = "\U0001f4dd Get笔记提取完成" + (f"：{note_title}" if note_title else "")
+                bg_msg = f"{header}\n\n{note_content}"
+                run.emit({"new_message": True, "content": bg_msg})
+                await bg_store.save_message(session_id, Message(role="assistant", content=bg_msg))
+                await bg_store.touch(session_id, mark_read=bool(run.subscribers))
+            elif result and result.get("detail_failed"):
+                detail_msg = (
+                    f"✅ Get笔记任务已完成（note_id: {result.get('note_id', '?')}, "
+                    f"task_id: {result.get('task_id', '?')}），但内容拉取失败，请用「查一下笔记」重试。"
+                )
+                run.emit({"new_message": True, "content": detail_msg})
+                await bg_store.save_message(session_id, Message(role="assistant", content=detail_msg))
+                await bg_store.touch(session_id, mark_read=bool(run.subscribers))
+            else:
+                timeout_msg = "\u23f3 Get笔记提取超时，请稍后用「查一下笔记」重试。"
+                run.emit({"new_message": True, "content": timeout_msg})
+                await bg_store.save_message(session_id, Message(role="assistant", content=timeout_msg))
+                await bg_store.touch(session_id, mark_read=bool(run.subscribers))
+    except Exception as exc:
+        warn("后台轮询", exc)
+
+    new_title = None
+    try:
+        new_title = await _maybe_regen_title(session_id)
+    except Exception as exc:
+        warn("标题生成", exc)
+    try:
+        await _close_browser_sessions(session_id, run=run)
+    except Exception as exc:
+        warn("浏览器清理", exc)
+
+    done_evt = {
+        "done": True,
+        "usage": usage_dict,
+        "ttfb_ms": collector.ttfb_ms,
+        "total_ms": collector.total_ms,
+        "message_id": msg_id,
+        "model": runner.model,
+    }
+    if new_title:
+        done_evt["title"] = new_title
+    if warnings:
+        done_evt["warning"] = "；".join(warnings)
+    ksid = getattr(runner, "kernel_session_id", "") or ""
+    if ksid and getattr(runner, "kernel_kind", "ethan") != "ethan":
+        done_evt["kernel_session_id"] = ksid
+        done_evt["kernel_kind"] = runner.kernel_kind
+        if session_id:
+            try:
+                await store.save_kernel_session(session_id, ksid, runner.kernel_kind)
+            except Exception as exc:
+                warn("内核会话信息保存", exc)
+                done_evt["warning"] = "；".join(warnings)
+    run.emit(done_evt)
+
+
 async def _run_generation(
     run,
     agent,
@@ -91,6 +460,9 @@ async def _run_generation(
             if leftover:
                 run.injected_messages.extend(leftover)
                 logger.info("恢复 %d 条遗留补充信息进新 run session=%s", len(leftover), session_id)
+        except asyncio.CancelledError:
+            _finish_run(run)
+            raise
         except Exception:
             logger.debug("恢复遗留补充信息失败 session=%s", session_id, exc_info=True)
 
@@ -106,7 +478,20 @@ async def _run_generation(
     if session_id and hasattr(store, "persist_run_checkpoint"):
         from ethan.core.run_checkpoint import RunCheckpointRecorder
         try:
-            progress_msg_id = await store.save_message(session_id, Message(role="assistant", content="", status="running"))
+            # The SQLite commit may succeed just before the producer is cancelled.
+            # Keep the row-id task alive long enough to claim that exact row; the
+            # outer BaseException handler then CASes it out of running instead of
+            # leaving an orphaned placeholder that the watchdog cannot identify.
+            save_progress = asyncio.ensure_future(store.save_message(
+                session_id, Message(role="assistant", content="", status="running"),
+            ))
+            try:
+                progress_msg_id = await asyncio.shield(save_progress)
+            except asyncio.CancelledError:
+                progress_msg_id = await save_progress
+                run.progress_msg_id = progress_msg_id
+                raise
+            run.progress_msg_id = progress_msg_id
             checkpoint = RunCheckpointRecorder(store, session_id, progress_msg_id, messages)
             await checkpoint({"kind": "created"})
             agent._checkpoint_callback = checkpoint
@@ -114,8 +499,7 @@ async def _run_generation(
             if progress_msg_id is not None:
                 await asyncio.shield(store.update_message_status(progress_msg_id, "interrupted"))
             run.emit({"error": "无法保存运行检查点，已停止执行以避免丢失副作用状态。"})
-            run.finish()
-            _RunManager_schedule_removal(run.session_id)
+            _finish_run(run)
             raise
     from ethan.providers.openai_compat import set_retry_status_hook
     def _on_retry_status(msg: str | None) -> None:
@@ -124,8 +508,13 @@ async def _run_generation(
         else:
             run.emit({"bg_polling": False})
     _retry_hook_token = set_retry_status_hook(_on_retry_status)
+    finalizing_state = {"saved": False, "row_terminal": False, "msg_id": progress_msg_id}
     try:
         async for item in runner.stream_chat(messages):
+            # The stream is serial: once the next item arrives the previous
+            # interaction has resolved/timed out, so only the current wait
+            # should protect this run from watchdog diagnosis.
+            run.interaction_ids.clear()
             if isinstance(item, ConsentEvent):
                 run.interaction_ids.add(item.request_id)
                 evt = {
@@ -265,151 +654,29 @@ async def _run_generation(
                             collector.mcp_apps or None,
                             collector.cards or None,
                         )
+                        run.progress_msg_id = progress_msg_id
                     except Exception:
                         logger.exception("实时保存工具进度失败 session=%s", session_id)
             else:
                 collector.feed(item)
                 run.emit({"content": item})
     except asyncio.CancelledError:
-        if checkpoint is not None:
-            await asyncio.shield(checkpoint.finish("interrupted"))
-            await asyncio.shield(store.update_message_status(progress_msg_id, "interrupted"))
-        # 被取消有两种情形：
-        # (1) 用户主动 /stop（run.stop_requested=True）：保存已生成的部分内容，标记 [已停止]
-        # (2) 新 run 替换旧 run：直接丢弃，不入库
-        if consent is not None:
-            consent.cancel_all()
-        # 进度占位行：用户主动停止则就地更新成最终内容（含 tool_steps）+ [已停止] 标记，
-        # 复用同一行；新 run 替换则删除占位行，不残留空壳。
-        for step in collector.tool_steps or []:
-            if step.get("state") == "running":
-                step["state"] = "cancelled"
-        if progress_msg_id and session_id:
-            try:
-                if getattr(run, "stop_requested", False):
-                    stopped_content = (collector.full or "") + "\n\n_（已停止）_"
-                    stopped_msg = Message(
-                        role="assistant",
-                        content=stopped_content,
-                        thought=collector.thought,
-                        reasoning=collector.reasoning,
-                        usage=collector.usage_dict,
-                        tool_steps=collector.tool_steps or [],
-                        a2ui=collector.a2ui or None,
-                        mcp_apps=collector.mcp_apps or None,
-                        cards=collector.cards or None,
-                        matched_skills=collector.matched_skills or None,
-                        ttfb_ms=collector.ttfb_ms,
-                        total_ms=collector.total_ms,
-                        status="stopped",
-                        model=runner.model,
-                    )
-                    stopped_msg._wire_transcript = collector.wire_transcript
-                    await store.update_message(progress_msg_id, session_id, stopped_msg)
-                    await store.touch(session_id, mark_read=bool(run.subscribers))
-                else:
-                    if checkpoint is not None:
-                        await store.update_message_status(progress_msg_id, "interrupted")
-                    else:
-                        await store.delete_message_by_id(progress_msg_id)
-            except Exception:
-                logger.exception("清理/定稿进度占位行失败 session=%s row=%s", session_id, progress_msg_id)
-        elif getattr(run, "stop_requested", False) and session_id and (collector.full or collector.thought):
-            # 没走过实时落库（如非 web 渠道）的兜底：直接新建一条
-            try:
-                stopped_msg = Message(
-                    role="assistant",
-                    content=(collector.full or "") + "\n\n_（已停止）_",
-                    thought=collector.thought,
-                    reasoning=collector.reasoning,
-                    usage=collector.usage_dict,
-                    tool_steps=collector.tool_steps or [],
-                    a2ui=collector.a2ui or None,
-                    mcp_apps=collector.mcp_apps or None,
-                    cards=collector.cards or None,
-                    matched_skills=collector.matched_skills or None,
-                    ttfb_ms=collector.ttfb_ms,
-                    total_ms=collector.total_ms,
-                    status="stopped",
-                    model=runner.model,
-                )
-                stopped_msg._wire_transcript = collector.wire_transcript
-                await store.save_message(session_id, stopped_msg)
-                await store.touch(session_id, mark_read=bool(run.subscribers))
-            except Exception:
-                logger.exception("保存已停止生成的部分内容失败 session=%s", session_id)
-        # 被 stop/watchdog cancel 时也尝试生成标题（新会话第一轮就被 cancel 则没有标题）
-        stopped_title = None
-        if session_id and getattr(run, "stop_requested", False):
-            try:
-                stopped_title = await _maybe_regen_title(session_id)
-            except Exception:
-                pass
-        stopped_evt: dict = {"stopped": True, "usage": collector.usage_dict}
-        if stopped_title:
-            stopped_evt["title"] = stopped_title
-        run.emit(stopped_evt)
-        run.finish()
-        _RunManager_schedule_removal(run.session_id)
+        try:
+            if consent is not None:
+                consent.cancel_all()
+            await asyncio.shield(_handle_cancelled_generation(
+                run, collector, runner, store, session_id, progress_msg_id, checkpoint,
+            ))
+        finally:
+            _finish_run(run)
         raise
-    except Exception as e:
-        if checkpoint is not None:
-            try:
-                await checkpoint.finish("interrupted")
-            except Exception:
-                logger.exception("保存异常检查点失败 session=%s", session_id)
-        logger.exception("Generation failed session=%s", session_id)
-        err_text = _friendly_error(e, agent)
-        if not err_text:
-            # transient DB error (e.g. locked) — suppress, task already done
-            logger.warning("Suppressed transient error in generation: %s", e)
-            # 进度占位行可能还停在 running 态（本次异常没人定稿它），标记
-            # interrupted，否则刷新后 UI 会无限转圈
-            if progress_msg_id:
-                try:
-                    await retry_on_db_locked(store.update_message_status, progress_msg_id, "interrupted", "running")
-                except Exception:
-                    logger.exception("标记进度行 interrupted 失败 session=%s row=%s", session_id, progress_msg_id)
-            run.emit({"done": True, "usage": collector.usage_dict})
-            run.finish()
-            _RunManager_schedule_removal(run.session_id)
-            return
-        run.emit({"error": err_text})
-        # 异常中断：把错误信息持久化，保证刷新后用户仍能看到出了什么问题。
-        # 已有进度行（有 tool_steps）则 UPDATE；否则新建一条 assistant 消息。
-        # 两种情形都覆盖：(1) 工具调用中途报错 (2) provider 直接失败、无任何工具步骤。
-        if session_id:
-            # 异常中断：错误原因放独立 error 字段（前端「已中断 + 原因」提示条读取），
-            # content 只保留已产出的正文，避免把错误文案混入回复正文语义。
-            err_msg = Message(
-                role="assistant",
-                content=collector.full,
-                thought=collector.thought,
-                reasoning=collector.reasoning,
-                usage=collector.usage_dict,
-                tool_steps=collector.tool_steps or [],
-                a2ui=collector.a2ui or None,
-                mcp_apps=collector.mcp_apps or None,
-                cards=collector.cards or None,
-                matched_skills=collector.matched_skills or None,
-                ttfb_ms=collector.ttfb_ms,
-                total_ms=collector.total_ms,
-                status="interrupted",
-                model=runner.model,
-                error=err_text,
-            )
-            err_msg._wire_transcript = collector.wire_transcript
-            try:
-                if progress_msg_id:
-                    await store.update_message(progress_msg_id, session_id, err_msg)
-                else:
-                    await store.save_message(session_id, err_msg)
-                await store.touch(session_id, mark_read=bool(run.subscribers))
-            except Exception:
-                logger.exception("保存错误消息失败 session=%s", session_id)
-        run.emit({"done": True, "usage": collector.usage_dict})
-        run.finish()
-        _RunManager_schedule_removal(run.session_id)
+    except Exception as exc:
+        try:
+            await asyncio.shield(_handle_generation_error(
+                run, collector, runner, agent, store, session_id, progress_msg_id, checkpoint, exc,
+            ))
+        finally:
+            _finish_run(run)
         return
     finally:
         agent._checkpoint_callback = previous_checkpoint_callback
@@ -430,209 +697,50 @@ async def _run_generation(
                 if provider is not None:
                     provider.cancel(req_id)
         run.interaction_ids.clear()
-        # run 结束（正常/停止/替换/异常）：清空 DB 中的「补充信息」待消费镜像。
-        # 已消费的留在工具时间线的 injected 信息里；未消费的随 run 结束丢弃，不再展示。
-        if session_id:
-            try:
-                await retry_on_db_locked(store.save_pending_injected, session_id, [])
-            except Exception:
-                logger.debug("清空补充信息镜像失败 session=%s", session_id, exc_info=True)
-        # 浏览器 session 清理移至 done 事件之前（见下方），
-        # 因为 finally 在 stop/error 路径已 run.finish() 之后才执行，
-        # 此时 SSE 连接已断，无法送达 confirm 卡片。
+    # No await may separate stream exhaustion from finalizing=True: a stop or
+    # replacement arriving here must still persist an interrupted final reply.
+    # Pending-injected cleanup runs inside the protected handlers below.
 
-    usage_dict = collector.usage_dict
-
-    # inject 之后模型只回文本、没再调工具时，补充信息仍留在 _pending_injected 里，
-    # 挂到最后一个工具步骤上一并持久化，避免静默丢失。
-    collector.flush_pending_injected()
-
-    # 兜底：agent 忘了调 deliver_file、直接把产物绝对路径写进正文时，扫正文补文件卡片。
-    # 补进 cards 列 = 同时补下载授权（/files 路由授权源自持久化的 cards），卡片才点得动。
-    final_cards = list(collector.cards or [])
+    # Everything after stream exhaustion is finalization: protect the saved
+    # reply from title/browser/polling failures and from late watchdog cancels.
+    finalizing_state = {"saved": False, "row_terminal": False, "msg_id": progress_msg_id}
+    run.finalizing = True
     try:
-        from ethan.core.services.file_jail import scan_file_cards_in_text
-
-        existing_paths = {c.get("path") for c in final_cards if c.get("type") == "file"}
-        fallback_cards = scan_file_cards_in_text(collector.full or "", existing_paths)
-        if fallback_cards:
-            final_cards.extend(fallback_cards)
-            logger.info("正文兜底补文件卡片 %d 张 session=%s", len(fallback_cards), session_id)
-            # 直播中也推给前端，让当前这轮就渲染出卡片（否则要刷新会话才出现）
-            try:
-                run.emit({"cards": fallback_cards})
-            except Exception:
-                logger.debug("兜底文件卡片 emit 失败 session=%s", session_id, exc_info=True)
-    except Exception:
-        logger.exception("正文兜底扫描文件卡片失败 session=%s", session_id)
-
-    msg_id = None
-    if session_id and (collector.full or collector.thought):
-        asst_msg = Message(
-            role="assistant",
-            content=collector.full,
-            thought=collector.thought,
-            reasoning=collector.reasoning,  # DeepSeek/Anthropic reasoning 模型续轮回传用
-            usage=usage_dict,
-            tool_steps=collector.tool_steps or [],
-            a2ui=collector.a2ui or None,
-            mcp_apps=collector.mcp_apps or None,
-            cards=final_cards or None,
-            matched_skills=collector.matched_skills or None,
-            ttfb_ms=collector.ttfb_ms,
-            total_ms=collector.total_ms,
-            model=runner.model,
+        await _finalize_generation(
+            run, agent, collector, runner, store, session_id, progress_msg_id,
+            checkpoint, user_id, mode, finalizing_state,
         )
-        asst_msg._wire_transcript = collector.wire_transcript
-        # 正常结束：把实时进度行就地更新为最终回复（content/usage/tool_steps/a2ui 全写全），
-        # 复用同一行，避免「占位行 + 最终行」重复两条 assistant 消息。无进度行则照常新建。
-        # 最终回复只存在于内存 collector.full，这里是唯一落库点：并发写库（定时任务、
-        # heartbeat、其他会话）撞 database is locked 时，异常若裸冒出去会绕过上方所有
-        # 兜底分支——run 不 finish、SSE 挂死、回复永久丢失、占位行永远停在 running。
-        # 所以锁冲突退避重试；重试耗尽也不能崩溃：标记 interrupted 并 emit error，
-        # 让 run 走正常收尾。
-        try:
-            if progress_msg_id:
-                await retry_on_db_locked(store.update_message, progress_msg_id, session_id, asst_msg)
-                msg_id = progress_msg_id
-            else:
-                msg_id = await retry_on_db_locked(store.save_message, session_id, asst_msg)
-        except Exception:
-            logger.exception("最终回复落库失败（重试耗尽）session=%s row=%s", session_id, progress_msg_id)
-            if progress_msg_id:
-                try:
-                    await retry_on_db_locked(store.update_message_status, progress_msg_id, "interrupted", "running")
-                except Exception:
-                    logger.exception(
-                        "落库失败后标记 interrupted 也失败 session=%s row=%s",
-                        session_id,
-                        progress_msg_id,
-                    )
-            run.emit({"error": "回复已生成，但写数据库时一直被锁，保存失败。请重发这条消息重试。"})
+    except asyncio.CancelledError:
+        if finalizing_state["saved"]:
+            # The final reply is durable. A late cancellation can only skip
+            # optional cleanup/done, never rewrite that completed row.
+            logger.warning("已保存回复的收尾被取消 session=%s", session_id)
+            run.emit({
+                "done": True, "message_id": finalizing_state["msg_id"],
+                "usage": collector.usage_dict, "model": runner.model,
+                "warning": "回复已保存，收尾被中止",
+            })
         else:
-            if agent._skills and agent.last_matched_skills:
-                for _name in agent.last_matched_skills:
-                    asyncio.create_task(asyncio.to_thread(agent._skills.record_hit, _name))
-            # 后台任务用 real_model：它们走 Ethan 自己的 provider，与前台内核无关。
-            # 用 runner.model 的话，外部内核下会拿到 "DSH" 这种非 model id，
-            # create_provider 直接报 Provider 'openai_compat' not found。
-            asyncio.create_task(
-                _maybe_consolidate(session_id, runner.real_model, user_id, mode=mode)
-            )
-            asyncio.create_task(_maybe_generate_skill(session_id, runner.real_model, user_id))
-
-        # touch 只更新会话列表的 updated_at 排序时间戳，与主消息落库解耦：
-        # 极端情况下主消息已保存成功、touch 撞锁重试耗尽时，不该给前端报
-        # 「保存失败」，更不该把已成功的定稿误标 interrupted——单独容错，失败仅记日志。
-        # mark_read=有活跃订阅者：用户窗口正开着这轮对话、正接收实时流，落消息
-        # 时同步推进未读水位，避免「正在看的会话因后台 touch 闪烁红点」。
-        try:
-            await retry_on_db_locked(store.touch, session_id, mark_read=bool(run.subscribers))
-        except Exception:
-            logger.warning("touch 会话时间戳失败（重试耗尽）session=%s", session_id, exc_info=True)
-
-    if checkpoint is not None:
-        await store.update_message_status(progress_msg_id, "completed", expected="running")
-        await checkpoint({"kind": "completed", "phase": "completed", "messages": collector.wire_transcript})
-
-    # --- Get笔记 异步任务后台轮询 ---
-    # 从 agent 回复中提取 getnote task_id，后台轮询直到完成，
-    # 完成后把笔记内容作为独立消息推送给前端（复用 SSE 流）。
-    # 用独立变量引用 store 以保持语义清晰。
-    from ethan.core.services.background_polling import extract_task_id, poll_getnote_task
-
-    task_id = extract_task_id(collector.full or "")
-    if task_id:
-        bg_store = await get_session_store()
-        run.emit({"background_polling": True, "polling_message": "\U0001f4e1 Get笔记正在提取视频内容，请稍候..."})
-        try:
-
-            async def _on_progress(status, note_id):
-                if status in ("processing", "pending"):
-                    run.emit({"background_polling": True, "polling_message": "\u23f3 仍在提取中..."})
-
-            result = await poll_getnote_task(task_id, on_progress=_on_progress)
-        except Exception as e:
-            logger.exception("getnote 后台轮询异常: %s", e)
-            result = None
-        if result and result.get("content"):
-            note_content = result["content"]
-            note_title = result.get("title", "")
-            header = "\U0001f4dd Get笔记提取完成" + (f"：{note_title}" if note_title else "")
-            bg_msg = f"{header}\n\n{note_content}"
-            # 用 new_message 事件推送独立消息（不拼到当前消息末尾）
-            run.emit({"new_message": True, "content": bg_msg})
-            try:
-                await bg_store.save_message(
-                    session_id,
-                    Message(
-                        role="assistant",
-                        content=bg_msg,
-                    ),
-                )
-                await bg_store.touch(session_id, mark_read=bool(run.subscribers))
-            except Exception:
-                logger.exception("保存 getnote 后台结果失败 session=%s", session_id)
-        elif result and result.get("detail_failed"):
-            # 任务成功但 detail 拉取失败
-            detail_msg = f"\u2705 Get笔记任务已完成（note_id: {result.get('note_id', '?')}, task_id: {result.get('task_id', '?')}），但内容拉取失败，请用「查一下笔记」重试。"
-            run.emit({"new_message": True, "content": detail_msg})
-            try:
-                await bg_store.save_message(
-                    session_id,
-                    Message(
-                        role="assistant",
-                        content=detail_msg,
-                    ),
-                )
-                await bg_store.touch(session_id, mark_read=bool(run.subscribers))
-            except Exception:
-                logger.exception("保存 getnote detail 失败提示失败 session=%s", session_id)
+            await asyncio.shield(_handle_generation_error(
+                run, collector, runner, agent, store, session_id, progress_msg_id,
+                checkpoint, asyncio.CancelledError(),
+            ))
+        raise
+    except Exception as exc:
+        if finalizing_state["saved"]:
+            logger.warning("已保存回复的可选收尾失败 session=%s", session_id, exc_info=True)
+            if not finalizing_state["row_terminal"] and progress_msg_id:
+                await _mark_row_interrupted(store, progress_msg_id)
+            run.emit({
+                "done": True, "usage": collector.usage_dict,
+                "message_id": finalizing_state["msg_id"],
+                "warning": f"收尾失败：{str(exc)[:200]}",
+            })
         else:
-            timeout_msg = "\u23f3 Get笔记提取超时，请稍后用「查一下笔记」重试。"
-            run.emit({"new_message": True, "content": timeout_msg})
-            try:
-                await bg_store.save_message(
-                    session_id,
-                    Message(
-                        role="assistant",
-                        content=timeout_msg,
-                    ),
-                )
-                await bg_store.touch(session_id, mark_read=bool(run.subscribers))
-            except Exception:
-                logger.exception("保存 getnote 超时提示失败 session=%s", session_id)
-
-    # 标题生成：await 以便把结果带进 done 事件，前端实时更新
-    new_title = await _maybe_regen_title(session_id)
-
-    # 浏览器 session 清理：必须在 done/finish 之前，否则 SSE 已断无法送达 confirm 卡片
-    await _close_browser_sessions(session_id, run=run)
-
-    # 通知所有订阅者「流结束」并附最终 usage
-    done_evt: dict = {
-        "done": True,
-        "usage": usage_dict,
-        "ttfb_ms": collector.ttfb_ms,
-        "total_ms": collector.total_ms,
-        "message_id": msg_id,
-        "model": runner.model,
-    }
-    if new_title:
-        done_evt["title"] = new_title
-    # 外部内核自己的 session id（DSH 的 session-xxx / Claude 的 UUID）。
-    # 用户要拿它去命令行定位具体对话，所以随 done 事件下发，前端在标题下展示 + 可复制。
-    # 原生内核下为空——那时用 Ethan 自己的会话 id，不需要额外展示。
-    _ksid = getattr(runner, "kernel_session_id", "") or ""
-    if _ksid and getattr(runner, "kernel_kind", "ethan") != "ethan":
-        done_evt["kernel_session_id"] = _ksid
-        done_evt["kernel_kind"] = runner.kernel_kind
-        # 落库：刷新页面后还要能展示（否则只有当前这一轮的页面能看到）
-        if session_id:
-            try:
-                await store.save_kernel_session(session_id, _ksid, runner.kernel_kind)
-            except Exception:
-                logger.debug("保存 kernel_session_id 失败 session=%s", session_id, exc_info=True)
-    run.emit(done_evt)
-    run.finish()
-    _RunManager_schedule_removal(run.session_id)
+            await asyncio.shield(_handle_generation_error(
+                run, collector, runner, agent, store, session_id, progress_msg_id,
+                checkpoint, exc,
+            ))
+    finally:
+        run.finalizing = False
+        _finish_run(run)

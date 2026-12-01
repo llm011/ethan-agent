@@ -198,7 +198,7 @@ class MirrorSession:
                     self._run.emit({"done": True, "usage": {}})
                     self._run.finish()
                     from ethan.core.run_manager import RunManager
-                    RunManager.instance().schedule_removal(self.session_id)
+                    RunManager.instance().schedule_removal(self.session_id, expected_run=self._run)
                 except Exception:
                     logger.debug("MirrorSession run finish failed", exc_info=True)
 
