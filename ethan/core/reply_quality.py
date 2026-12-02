@@ -34,10 +34,66 @@ _IMAGE_ERROR_PATTERNS = (
     "valid string, field",
 )
 
+# `_IMAGE_ERROR_PATTERNS` 里属于「图片太大」的那部分：剥图重试后要告诉用户
+# 究竟是被尺寸卡了还是模型根本不收图，两者的下一步动作不同。
+_IMAGE_SIZE_PATTERNS = (
+    "image_dimension_exceeded",
+    "image too large",
+    "image dimension",
+    "dimensions exceed",
+    "dimensions exceeded",
+    "max allowed size",
+    "图片过大",
+    "图片尺寸",
+)
+
+# 反序列化类错误：上游模型不认 image_url content block（non-VLM）。
+_IMAGE_REJECT_PATTERNS = (
+    "unknown variant",
+    "image_url, expected",
+    "should be a valid string",
+    "valid string, field",
+)
+
+
 def _is_image_error(e: Exception) -> bool:
     """判断异常是否为图片相关错误（尺寸超限 / non-VLM 模型拒绝 image_url）。"""
     msg = str(e).lower()
     return any(p in msg for p in _IMAGE_ERROR_PATTERNS)
+
+
+def _inline_image_count(messages: list[Message]) -> int:
+    """统计上下文里仍内联的图片张数（剥图前后各调一次即可算出移除了几张）。"""
+    return sum(len(m.images or ()) for m in messages)
+
+
+def _image_error_reason(e: Exception) -> str:
+    """把上游图片错误归成一句人话，用于用户提示。
+
+    刻意不透传原始报文：provider 的 400 里常混着 request id / 账号信息，
+    而且对用户没有任何可操作性。
+    """
+    msg = str(e).lower()
+    if any(p in msg for p in _IMAGE_SIZE_PATTERNS):
+        return "图片尺寸超出上游限制"
+    if any(p in msg for p in _IMAGE_REJECT_PATTERNS):
+        return "上游模型不接受图片内容"
+    return "上游报错，已按图片问题处理"
+
+
+def _image_strip_notice(e: Exception, count: int) -> str:
+    """剥图重试前推给用户看的提示（并入 assistant 正文，刷新后仍在）。
+
+    此前这条路径是完全静默的：图片被悄悄拿掉、重试后模型答非所问，用户只会
+    看到「我看不到图」这种没有任何线索的回复，连该换模型还是该压图都不知道。
+    """
+    n = max(count, 1)
+    return (
+        f"> ⚠️ 图片没能送达模型（{_image_error_reason(e)}），"
+        f"已自动移除 {n} 张图、只发送文字继续。\n"
+        ">\n"
+        "> 如果确实需要我看图，换一个支持图片输入的模型后重发即可。\n\n"
+    )
 
 
 def _is_retriable_connect_error(e: Exception) -> bool:

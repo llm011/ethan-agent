@@ -37,6 +37,8 @@ from ethan.core.reply_quality import (  # noqa: E402,F401
     _IMAGE_ERROR_PATTERNS,
     _SYNTHETIC_USER_PREFIXES,
     _empty_reply_fallback_text,
+    _image_strip_notice,
+    _inline_image_count,
     _is_degenerate_reply,
     _is_image_error,
     _is_retriable_connect_error,
