@@ -105,7 +105,9 @@ def parse_dsml_tool_calls(content: str) -> list[ToolCall]:
 
     # 全角和半角竖线都匹配
     sep = r'[｜|]'
-    tag = sep + sep + r'DSML' + sep + sep
+    # 网关可能在 DSML 前缀与标签名之间插入空白（如 `｜｜DSML｜｜ invoke`）。
+    # 开闭标签共用此规则；不要改参数正文，以免损坏 shell 等原始参数。
+    tag = sep + sep + r'DSML' + sep + sep + r'\s*'
 
     if "DSML" not in content:
         return []

@@ -274,7 +274,7 @@ providers:
 | 形状 | 示例 | 备注 |
 |---|---|---|
 | 标记型 | `<tool_call>{"name": "shell", "arguments": {...}}</tool_call>` | 也认 `<tool_use>`、嵌套 `{"function": {...}}` |
-| DSML | `<｜｜DSML｜｜invoke name="shell"><｜｜DSML｜｜parameter …>` | DeepSeek 风格，带 `｜｜DSML｜｜` 前缀 |
+| DSML | `<｜｜DSML｜｜invoke name="shell"><｜｜DSML｜｜parameter …>` | DeepSeek 风格；支持全/半角竖线，以及前缀与开闭标签名之间的空格、制表符、换行（如 `｜｜DSML｜｜ invoke`）；不改写参数正文 |
 | Anthropic 风格 | `<tool_calls><invoke name="shell"><parameter name="command">ls</parameter></invoke></tool_calls>` | **无** DSML 前缀；anthropic 兼容代理接非 Claude 模型时常见 |
 | cliproxy | `call:default_api:shell{command:ls,intent:…}` | 参数不是 JSON，宽松解析 |
 
