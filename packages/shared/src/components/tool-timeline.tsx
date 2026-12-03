@@ -651,6 +651,14 @@ function StepRow({ step, isLast, highlight, fallbackCards, onCancelTool, session
                 {searchResults ? <SearchResultList results={searchResults} /> : <DetailOutput detail={step.result_detail} onFetchFull={fetchResult} />}
               </div>
             )}
+            <button
+              type="button"
+              aria-label="收起操作详情"
+              onClick={() => setDetailOpen(false)}
+              className="flex min-h-9 w-full items-center justify-center text-xs text-muted-foreground hover:bg-muted/50 hover:text-foreground transition-colors"
+            >
+              收起 ↑
+            </button>
           </div>
         )}
       </div>
@@ -691,6 +699,8 @@ export function ToolTimeline({ steps: rawSteps, defaultExpanded = false, highlig
       <button
         className="w-full flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground
                    hover:text-foreground hover:bg-muted/50 transition-colors text-left"
+        type="button"
+        aria-expanded={expanded}
         onClick={() => setExpanded(e => !e)}
       >
         {expanded
@@ -708,6 +718,14 @@ export function ToolTimeline({ steps: rawSteps, defaultExpanded = false, highlig
           {steps.map((step, i) => (
             <StepRow key={i} step={step} isLast={i === steps.length - 1} highlight={i === highlightIndex} fallbackCards={fallbackCards} onCancelTool={onCancelTool} sessionId={sessionId} messageId={messageId} stepIndex={i} fetchToolRaw={fetchToolRaw} />
           ))}
+          <button
+            type="button"
+            aria-label="收起操作列表"
+            onClick={() => setExpanded(false)}
+            className="mt-2 flex min-h-9 w-full items-center justify-center gap-1 rounded text-xs text-muted-foreground hover:bg-muted/50 hover:text-foreground transition-colors"
+          >
+            收起 ↑
+          </button>
         </div>
       )}
     </div>
