@@ -14,16 +14,25 @@ export function mergeFindHistory<M extends IdentifiedMessage>(current: M[], full
   for (const m of full) if (isPersistedId(m.id)) byId.set(m.id, m);
   for (const m of current) if (isPersistedId(m.id)) byId.set(m.id, m);
   const persisted = [...byId.entries()].sort((a, b) => a[0] - b[0]).map(([, m]) => m);
-  // Match newly persisted optimistic users by occurrence, without conflating repeat queries.
+  // Only server users newer than the last loaded persisted message can claim a
+  // local optimistic tail. Missing prefix/history with the same text is not evidence
+  // of persistence. Without an anchor, preserve locals rather than guess by content.
   const key = (m: M) => `${m.role}\u0000${(m as M & { content?: string }).content ?? ""}`;
   const unclaimed = new Map<string, number>();
   const currentIds = new Set(current.map(m => m.id));
+  const anchor = current.reduce<number | null>((latest, m) =>
+    isPersistedId(m.id) ? Math.max(latest ?? m.id, m.id) : latest, null);
   for (const m of full) {
-    if (m.role === "user" && !currentIds.has(m.id)) unclaimed.set(key(m), (unclaimed.get(key(m)) ?? 0) + 1);
+    if (anchor !== null && isPersistedId(m.id) && m.id > anchor &&
+        m.role === "user" && !currentIds.has(m.id)) {
+      unclaimed.set(key(m), (unclaimed.get(key(m)) ?? 0) + 1);
+    }
   }
-  const local = current.filter(m => {
+  let anchorIndex = -1;
+  current.forEach((m, index) => { if (isPersistedId(m.id)) anchorIndex = index; });
+  const local = current.filter((m, index) => {
     if (isPersistedId(m.id)) return false;
-    if (m.id == null && m.role === "user" && (unclaimed.get(key(m)) ?? 0) > 0) {
+    if (index > anchorIndex && m.id == null && m.role === "user" && (unclaimed.get(key(m)) ?? 0) > 0) {
       unclaimed.set(key(m), unclaimed.get(key(m))! - 1);
       return false;
     }

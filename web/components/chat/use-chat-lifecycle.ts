@@ -155,6 +155,8 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
         // 就不要再用 DB 里的旧消息覆盖正在写入的实时消息；也不要重设 activeSession/title 等。
         if (justFinishedRef.current === initialSessionId) {
           justFinishedRef.current = null;
+          // The live send owns the list now; release find's initial-page wait.
+          historyReadyRef.current = true;
           return;
         }
         setLoadingSession(false);

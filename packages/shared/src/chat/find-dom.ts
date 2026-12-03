@@ -16,36 +16,58 @@ export function findRenderedText(root: HTMLElement, query: string): RenderedFind
   if (!query) return [];
   const matches: RenderedFindMatch[] = [];
   root.querySelectorAll<HTMLElement>('[data-msg-idx]').forEach(message => {
-    const nodes: { node: Text; start: number; end: number }[] = [];
+    let nodes: { node: Text; start: number; end: number }[] = [];
     let text = "";
-    const walker = document.createTreeWalker(message, NodeFilter.SHOW_TEXT);
-    while (walker.nextNode()) {
-      const node = walker.currentNode as Text;
-      let parent = node.parentElement;
-      let hidden = false;
-      while (parent && parent !== message) {
-        const style = getComputedStyle(parent);
-        if (parent.matches('script, style, button, textarea, [data-find-ignore], [aria-hidden="true"]') ||
-            parent.hidden || style.display === "none" || style.visibility === "hidden" ||
-            (parent.tagName === "DETAILS" && !(parent as HTMLDetailsElement).open && !parent.querySelector('summary')?.contains(node))) {
-          hidden = true; break;
-        }
-        parent = parent.parentElement;
+    let offset = 0;
+    // Separate searchable runs at block/line boundaries and excluded subtrees.
+    // Never create a Range that jumps over hidden/button text; inline formatting
+    // (strong, links, annotation marks, syntax tokens) remains one contiguous run.
+    const flush = () => {
+      for (const span of literalMatches(text, query)) {
+        const first = nodes.find(n => n.end > span.start);
+        const last = nodes.find(n => n.end >= span.end);
+        if (!first || !last) continue;
+        const range = document.createRange();
+        range.setStart(first.node, span.start - first.start);
+        range.setEnd(last.node, span.end - last.start);
+        matches.push({ messageIndex: Number(message.dataset.msgIdx),
+          start: offset + span.start, end: offset + span.end, range });
       }
-      if (hidden || !node.data) continue;
-      const start = text.length;
-      text += node.data;
-      nodes.push({ node, start, end: text.length });
-    }
-    for (const span of literalMatches(text, query)) {
-      const first = nodes.find(n => n.end > span.start);
-      const last = nodes.find(n => n.end >= span.end);
-      if (!first || !last) continue;
-      const range = document.createRange();
-      range.setStart(first.node, span.start - first.start);
-      range.setEnd(last.node, span.end - last.start);
-      matches.push({ messageIndex: Number(message.dataset.msgIdx), ...span, range });
-    }
+      offset += text.length + 1;
+      text = "";
+      nodes = [];
+    };
+    const visit = (node: Node) => {
+      if (node.nodeType === Node.TEXT_NODE) {
+        const leaf = node as Text;
+        if (!leaf.data) return;
+        const start = text.length;
+        text += leaf.data;
+        nodes.push({ node: leaf, start, end: text.length });
+        return;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) return;
+      const el = node as HTMLElement;
+      const style = getComputedStyle(el);
+      if (el.matches('script, style, button, textarea, [data-find-ignore], [aria-hidden="true"]') ||
+          el.hidden || style.display === "none" || style.visibility === "hidden") {
+        flush();
+        return;
+      }
+      const block = el.matches('p, div, section, article, header, footer, blockquote, pre, ul, ol, li, table, tr, td, th, h1, h2, h3, h4, h5, h6, hr, br, details, summary') ||
+        /^(block|flex|grid|table|list-item|flow-root)/.test(style.display);
+      if (block) flush();
+      if (el.tagName === "DETAILS" && !(el as HTMLDetailsElement).open) {
+        const summary = Array.from(el.children).find(child => child.tagName === "SUMMARY");
+        if (summary) visit(summary);
+        flush();
+      } else {
+        Array.from(el.childNodes).forEach(visit);
+      }
+      if (block) flush();
+    };
+    Array.from(message.childNodes).forEach(visit);
+    flush();
   });
   return matches;
 }

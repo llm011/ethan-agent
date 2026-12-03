@@ -108,10 +108,41 @@ describe("conversation find", () => {
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
     expect(load).toHaveBeenCalledTimes(2);
   });
-  it("fills history even with only an optimistic tail and reconciles persisted users", () => {
+  it("preserves an optimistic tail without a persisted anchor, even for identical old history", () => {
     const optimistic: { id?: number; role: string; content: string } = { role: "user", content: "same" };
-    expect(mergeFindHistory([optimistic], [{ id: 1, role: "user", content: "same" }])).toHaveLength(1);
-    expect(mergeFindHistory([optimistic, optimistic], [{ id: 1, role: "user", content: "same" }])).toHaveLength(2);
+    const old = { id: 1, role: "user", content: "same" };
+    expect(mergeFindHistory([optimistic], [old])).toEqual([old, optimistic]);
+    expect(mergeFindHistory([optimistic, optimistic], [old])).toEqual([old, optimistic, optimistic]);
+    expect(mergeFindHistory([optimistic], [])).toEqual([optimistic]);
+  });
+  it("only newly persisted tail users claim optimistic occurrences, not unloaded old repeats", () => {
+    const old = { id: 1, role: "user", content: "same" };
+    const anchor = m(40, "loaded reply");
+    const optimistic = { role: "user", content: "same" };
+    const newlySaved = { id: 41, role: "user", content: "same" };
+    expect(mergeFindHistory([anchor, optimistic], [old, anchor])).toEqual([old, anchor, optimistic]);
+    expect(mergeFindHistory([anchor, optimistic], [old, anchor, newlySaved])).toEqual([old, anchor, newlySaved]);
+    expect(mergeFindHistory([anchor, optimistic, optimistic], [old, anchor, newlySaved]))
+      .toEqual([old, anchor, newlySaved, optimistic]);
+    // Existing persisted users consume their own identities, never local-tail quotas.
+    expect(mergeFindHistory([newlySaved, anchor, optimistic], [old, anchor, newlySaved]))
+      .toEqual([old, anchor, newlySaved, optimistic]);
+  });
+  it("does not match across paragraphs, line breaks or excluded subtrees, but preserves inline matches", () => {
+    const { container } = render(<div data-msg-idx="0">
+      <p>foo</p><p>bar</p>
+      <p>nee<button>excluded</button>dle</p>
+      <p>nee<span hidden>hidden</span>dle</p>
+      <p>nee<span data-find-ignore>ignored</span>dle</p>
+      <p>nee<br />dle</p>
+      <p>nee<strong>dle</strong></p>
+      <p>nee<a href="https://example.com"><mark data-anno-id="7">dle</mark></a></p>
+    </div>);
+    expect(findRenderedText(container, "foobar")).toEqual([]);
+    const matches = findRenderedText(container, "needle");
+    expect(matches).toHaveLength(2);
+    expect(matches.map(match => match.range.toString())).toEqual(["needle", "needle"]);
+    expect(findRenderedText(container, "excluded")).toEqual([]);
   });
   it("keeps full prefix when resume replaces the base without reviving old placeholders", () => {
     const next = [m(39, "base"), { id: "tmp:new", role: "assistant", content: "" }];
