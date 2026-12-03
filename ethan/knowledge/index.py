@@ -1,0 +1,429 @@
+"""Independent, read-only-to-vault SQLite knowledge retrieval.
+
+API: KnowledgeIndex(root, db_path, parse_file), sync(), search(), read(),
+build_vectors(). Cold sync builds keywords only; embeddings are explicit work.
+All operations share a process-local DB-path RLock plus SQLite transactions.
+The DB is bound to one canonical root, never the shared memory database.
+"""
+import hashlib
+import json
+import math
+import re
+import sqlite3
+import threading
+import time
+import uuid
+from collections import Counter
+from dataclasses import asdict
+from pathlib import Path
+from typing import Callable
+from urllib.parse import urlsplit, urlunsplit
+
+from .chunk import chunk_markdown, keywords
+from .contracts import KnowledgeItem
+from .index_vectors import EmbeddingUnavailable, VectorEncoder, build_vectors, vector_scores
+
+_LOCKS: dict[str, threading.RLock] = {}
+_LOCKS_GUARD = threading.Lock()
+
+
+class StaleChunkError(ValueError):
+    """The document changed or disappeared since this chunk ref was issued."""
+
+
+def _url(value) -> str:
+    if not isinstance(value, str):
+        return ""
+    try:
+        parts = urlsplit(value.strip())
+        if parts.scheme not in ("http", "https") or not parts.hostname or parts.username:
+            return ""
+        # Preserve query: it may be the document ID. Fragment is not identity.
+        return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), parts.path or "/",
+                           parts.query, ""))
+    except ValueError:
+        return ""
+
+
+def _frontmatter(text: str) -> dict:
+    if not re.match(r"\A---\s*\n", text):
+        return {}
+    parts = re.split(r"(?m)^---\s*$", text, maxsplit=2)
+    if len(parts) < 3:
+        return {}
+    import yaml
+    try:
+        value = yaml.safe_load(parts[1])
+        return value if isinstance(value, dict) else {}
+    except yaml.YAMLError:
+        return {}
+
+
+def _default_parser(path: Path) -> KnowledgeItem:
+    text = path.read_text(encoding="utf-8")
+    fm = _frontmatter(text)
+    if fm:
+        text = re.split(r"(?m)^---\s*$", text, maxsplit=2)[-1].strip()
+    title = str(fm.get("title") or path.stem)
+    heading = re.search(r"(?m)^#\s+(.+)$", text)
+    if heading and not fm.get("title"):
+        title = heading.group(1).strip()
+    tags = fm.get("tags", [])
+    if isinstance(tags, str):
+        tags = [t.strip() for t in tags.split(",") if t.strip()]
+    return KnowledgeItem(title=title, content=text, source=str(path),
+                         tags=[str(t) for t in tags] if isinstance(tags, list) else [])
+
+
+class KnowledgeIndex:
+    def __init__(self, root: Path, db_path: Path,
+                 parse_file: Callable[[Path], KnowledgeItem | None] | None = None,
+                 *, ttl: float = 5.0, embedder=None, model_id: str = "",
+                 count_tokens=None):
+        self.root = Path(root).resolve()
+        self.db_path = Path(db_path).resolve()
+        if self.db_path.name in {"memory.db", "sessions.db"}:
+            raise ValueError("knowledge index requires a dedicated database")
+        if self.db_path.is_relative_to(self.root):
+            raise ValueError("index DB must be outside the read-only vault")
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        with _LOCKS_GUARD:
+            self._lock = _LOCKS.setdefault(str(self.db_path), threading.RLock())
+        self.parse_file = parse_file or _default_parser
+        self.ttl = max(0.0, ttl)
+        self._last_sync = float("-inf")
+        self._count_tokens = count_tokens
+        self._encoder = VectorEncoder(embedder, model_id)
+        self._db = sqlite3.connect(self.db_path, timeout=30, check_same_thread=False)
+        self._db.row_factory = sqlite3.Row
+        with self._lock, self._db:
+            self._db.execute("PRAGMA foreign_keys=ON")
+            self._db.execute("PRAGMA journal_mode=WAL")
+            self._db.executescript("""
+                CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS docs(
+                    path TEXT PRIMARY KEY,doc_id TEXT NOT NULL,copy_id TEXT NOT NULL,
+                    hash TEXT NOT NULL,mtime INTEGER,size INTEGER,ctime INTEGER,
+                    identity TEXT,url TEXT,date TEXT,source_type TEXT,item TEXT);
+                CREATE INDEX IF NOT EXISTS docs_id ON docs(doc_id);
+                CREATE TABLE IF NOT EXISTS chunks(
+                    ref TEXT PRIMARY KEY,path TEXT REFERENCES docs(path) ON DELETE CASCADE,
+                    ordinal INTEGER,paragraph INTEGER,section TEXT,text TEXT,
+                    embedding_text TEXT,length INTEGER);
+                CREATE TABLE IF NOT EXISTS postings(
+                    term TEXT,ref TEXT REFERENCES chunks(ref) ON DELETE CASCADE,tf INTEGER,
+                    PRIMARY KEY(term,ref));
+                CREATE TABLE IF NOT EXISTS vectors(
+                    ref TEXT PRIMARY KEY REFERENCES chunks(ref) ON DELETE CASCADE,
+                    vector TEXT);
+            """)
+            bound = self._meta("root")
+            if bound and bound != str(self.root):
+                raise ValueError("database is bound to another knowledge root")
+            self._set_meta("root", str(self.root))
+            self.scope = hashlib.sha256(str(self.root).encode()).hexdigest()[:16]
+
+    def _meta(self, key: str) -> str:
+        row = self._db.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        return row[0] if row else ""
+
+    def _set_meta(self, key: str, value: str) -> None:
+        self._db.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (key, value))
+
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
+
+    def _safe(self, source: str | Path) -> Path:
+        path = Path(source)
+        if not path.is_absolute():
+            path = self.root / path
+        if not path.resolve().is_relative_to(self.root):
+            raise ValueError("path outside knowledge root")
+        # Do not index symlinks, including parent directories, even internal ones.
+        current = path
+        while current != self.root and current.is_relative_to(self.root):
+            if current.is_symlink():
+                raise ValueError("symlink knowledge paths are not permitted")
+            current = current.parent
+        return path.resolve()
+
+    @staticmethod
+    def _signature(path: Path) -> tuple[int, int, int]:
+        stat = path.stat()
+        return stat.st_mtime_ns, stat.st_size, stat.st_ctime_ns
+
+    def sync(self, force: bool = False) -> int:
+        """Stat scan per TTL; hash only changed stats, or every file with force.
+
+        ctime catches same-size rewrites with restored mtime. force additionally
+        detects edits on filesystems with insufficient timestamp granularity.
+        Missing/unreadable root fails rather than purging the whole index.
+        """
+        with self._lock:
+            if not force and time.monotonic() - self._last_sync < self.ttl:
+                return 0
+            if not self.root.is_dir():
+                raise FileNotFoundError(f"knowledge root unavailable: {self.root}")
+            with self._db:
+                # Serialize the snapshot and its writes across processes, not
+                # only within the process-local RLock.
+                self._db.execute("BEGIN IMMEDIATE")
+                old = {row["path"]: row for row in self._db.execute("SELECT * FROM docs")}
+                paths: set[str] = set()
+                changed = []
+                for candidate in sorted(self.root.rglob("*")):
+                    if candidate.suffix.lower() != ".md":
+                        continue
+                    try:
+                        path = self._safe(candidate)
+                    except ValueError:
+                        continue
+                    if not path.is_file():
+                        continue
+                    key = str(path)
+                    paths.add(key)
+                    signature = self._signature(path)
+                    previous = old.get(key)
+                    if not force and previous and signature == (
+                            previous["mtime"], previous["size"], previous["ctime"]):
+                        continue
+                    raw = path.read_bytes()
+                    digest = hashlib.sha256(raw).hexdigest()
+                    if previous and digest == previous["hash"]:
+                        self._db.execute("UPDATE docs SET mtime=?,size=?,ctime=? WHERE path=?",
+                                         (*signature, key))
+                        continue
+                    item = self.parse_file(path)
+                    if self._signature(path) != signature:
+                        raise RuntimeError(f"knowledge file changed during parsing: {path}")
+                    if item is None:
+                        paths.discard(key)
+                        continue
+                    fm = _frontmatter(raw.decode("utf-8"))
+                    explicit = fm.get("ethan_doc_id")
+                    url = _url(fm.get("source")) or _url(fm.get("url")) or _url(item.source)
+                    identity = "id:" + str(explicit).strip() if explicit else (
+                        "url:" + url if url else "")
+                    changed.append((key, signature, digest, item, fm, identity, url))
+                removed = {key: row for key, row in old.items() if key not in paths}
+                new_hashes = Counter(entry[2] for entry in changed if entry[0] not in old)
+                for key in removed:
+                    self._db.execute("DELETE FROM docs WHERE path=?", (key,))
+                for key, signature, digest, item, fm, identity, url in changed:
+                    previous = old.get(key)
+                    move_matches = [row for row in removed.values() if row["hash"] == digest]
+                    # Never claim move+edit support without explicit identity.
+                    moved = (move_matches[0] if len(move_matches) == 1
+                             and new_hashes[digest] == 1 else None)
+                    if identity:
+                        doc_id = str(uuid.uuid5(uuid.NAMESPACE_URL, identity))
+                    elif previous and not previous["identity"]:
+                        doc_id = previous["doc_id"]
+                    elif moved and not moved["identity"]:
+                        doc_id = moved["doc_id"]
+                    else:
+                        doc_id = str(uuid.uuid4())
+                    copy_id = (previous or moved)["copy_id"] if previous or moved else str(uuid.uuid4())
+                    self._db.execute("DELETE FROM docs WHERE path=?", (key,))
+                    date = str(fm.get("created") or fm.get("date") or "")
+                    source_type = str(fm.get("source_type") or fm.get("type") or "")
+                    payload = {k: asdict(item)[k] for k in ("title", "content", "source", "tags")}
+                    self._db.execute("INSERT INTO docs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                                     (key, doc_id, copy_id, digest, *signature, identity, url,
+                                      date, source_type, json.dumps(payload, ensure_ascii=False)))
+                    chunks = chunk_markdown(item.content, count_tokens=self._count_tokens)
+                    for chunk in chunks:
+                        ref = f"kbc:{self.scope}:{doc_id}:{copy_id}:{digest}:{chunk.ordinal}"
+                        terms = keywords(item.title + " " + " ".join(item.tags) + " " + chunk.embedding_text)
+                        self._db.execute("INSERT INTO chunks VALUES (?,?,?,?,?,?,?,?)",
+                                         (ref, key, chunk.ordinal, chunk.paragraph,
+                                          json.dumps(chunk.section), chunk.text,
+                                          chunk.embedding_text, sum(terms.values())))
+                        self._db.executemany("INSERT INTO postings VALUES (?,?,?)",
+                                             [(term, ref, tf) for term, tf in terms.items()])
+                if changed or removed:
+                    self._set_meta("vector_version", str(int(self._meta("vector_version") or "0") + 1))
+                self._last_sync = time.monotonic()
+                return len(changed) + len(removed)
+
+    def build_vectors(self, limit: int = 256) -> int:
+        return build_vectors(self, limit)
+
+    def _keyword_scores(self, query: str, allowed: set[str]) -> dict[str, float]:
+        terms = list(keywords(query))
+        if not terms or not allowed:
+            return {}
+        total, average = self._db.execute("SELECT COUNT(*),AVG(length) FROM chunks").fetchone()
+        if not total:
+            return {}
+        scores: dict[str, float] = {}
+        # Bounded query avoids SQLite variable limits and pathological inputs.
+        for term in terms[:256]:
+            rows = self._db.execute(
+                "SELECT p.ref,p.tf,c.length,c.path FROM postings p JOIN chunks c ON c.ref=p.ref "
+                "WHERE p.term=?", (term,)).fetchall()
+            idf = math.log(1 + (total - len(rows) + 0.5) / (len(rows) + 0.5))
+            for row in rows:
+                if row["path"] in allowed:
+                    norm = 1.2 * (0.25 + 0.75 * row["length"] / max(1, average))
+                    scores[row["ref"]] = scores.get(row["ref"], 0) + idf * row["tf"] * 2.2 / (row["tf"] + norm)
+        return scores
+
+    @staticmethod
+    def _decorate(row, content: str, refs: list[str], score=None, truncated=False) -> KnowledgeItem:
+        payload = json.loads(row["item"])
+        payload["content"] = content
+        item = KnowledgeItem(**payload)
+        # Coordinator extends contracts; dynamic fields keep older constructors compatible.
+        item.doc_id = row["doc_id"]
+        item.ref = "kb:" + row["scope"] + ":" + row["doc_id"]
+        item.chunk_refs = refs
+        item.score = score
+        item.truncated = truncated
+        return item
+
+    def _scoped(self, row) -> dict:
+        return dict(row) | {"scope": self.scope}
+
+    def search(self, query: str, limit: int = 5, mode: str = "hybrid",
+               before: str = "", after: str = "", source_type: str = "") -> list[KnowledgeItem]:
+        from datetime import date
+        for boundary in (before, after):
+            if boundary:
+                if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", boundary):
+                    raise ValueError("date filters must be YYYY-MM-DD")
+                try:
+                    date.fromisoformat(boundary)
+                except ValueError:
+                    raise ValueError("invalid calendar date") from None
+        if mode not in {"hybrid", "keyword", "semantic"}:
+            raise ValueError("mode must be hybrid, keyword, or semantic")
+        if not query.strip() or limit <= 0:
+            return []
+        self.sync()
+        with self._lock, self._db:
+            # Keep document metadata, scores, chunks and payloads in one WAL
+            # snapshot even if another process synchronizes during retrieval.
+            self._db.execute("BEGIN")
+            docs = {row["path"]: row for row in self._db.execute(
+                    "SELECT path,doc_id,hash,date,source_type FROM docs")
+                    if (not before or row["date"] and row["date"][:10] <= before)
+                    and (not after or row["date"] and row["date"][:10] >= after)
+                    and (not source_type or row["source_type"] == source_type)}
+            allowed = set(docs)
+            lexical = self._keyword_scores(query, allowed) if mode != "semantic" else {}
+            semantic = {}
+            if mode != "keyword":
+                try:
+                    semantic = vector_scores(self, query, allowed)
+                except EmbeddingUnavailable:
+                    if mode == "semantic":
+                        raise
+            if mode == "semantic" and not semantic and not self._meta("vector_model"):
+                raise EmbeddingUnavailable("vectors not built; schedule build_vectors first")
+            scores: dict[str, float] = {}
+            for ranking in (lexical, semantic):
+                for rank, (ref, _) in enumerate(sorted(ranking.items(), key=lambda p: (-p[1], p[0])), 1):
+                    scores[ref] = scores.get(ref, 0) + 1 / (60 + rank)
+            results = []
+            seen: set[str] = set()
+            seen_hashes: set[str] = set()
+            for ref, score in sorted(scores.items(), key=lambda p: (-p[1], p[0])):
+                chunk = self._db.execute("SELECT * FROM chunks WHERE ref=?", (ref,)).fetchone()
+                path = chunk["path"]
+                row = docs[path]
+                if path in seen or row["hash"] in seen_hashes:
+                    continue
+                seen.add(path)
+                seen_hashes.add(row["hash"])
+                neighbors = self._db.execute(
+                    "SELECT * FROM chunks WHERE path=? AND ordinal BETWEEN ? AND ? ORDER BY ordinal",
+                    (path, max(0, chunk["ordinal"] - 1), chunk["ordinal"] + 1)).fetchall()
+                content = "\n\n".join(c["embedding_text"] for c in neighbors)
+                # Load full JSON only for final selected hits, never candidates.
+                payload = self._db.execute("SELECT item FROM docs WHERE path=?", (path,)).fetchone()
+                if payload is None:
+                    continue  # another process removed this document
+                selected_row = self._scoped(row) | {"item": payload["item"]}
+                item = self._decorate(selected_row, content[:6000],
+                                      [c["ref"] for c in neighbors], score, True)
+                # Keep the ranked, concrete copy addressable even when doc_id
+                # corresponds to several local copies. Doc ref remains useful
+                # for callers that intentionally want ambiguity detection.
+                item.ref = ref
+                results.append(item)
+                if len(results) >= min(10, limit):
+                    break
+            return results
+
+    def _resolve(self, source: str):
+        chunk = None
+        if source.startswith("kbc:"):
+            parts = source.split(":")
+            if len(parts) != 6 or parts[1] != self.scope:
+                raise ValueError("invalid or foreign chunk reference")
+            chunk = self._db.execute("SELECT * FROM chunks WHERE ref=?", (source,)).fetchone()
+            if chunk is None:
+                raise StaleChunkError("chunk reference expired; search again")
+            rows = self._db.execute("SELECT * FROM docs WHERE path=?", (chunk["path"],)).fetchall()
+        elif source.startswith("kb:"):
+            parts = source.split(":")
+            if len(parts) != 3 or parts[1] != self.scope:
+                raise ValueError("invalid or foreign document reference")
+            rows = self._db.execute("SELECT * FROM docs WHERE doc_id=?", (parts[2],)).fetchall()
+        elif _url(source):
+            rows = self._db.execute("SELECT * FROM docs WHERE url=?", (_url(source),)).fetchall()
+        else:
+            path = self._safe(source)
+            rows = self._db.execute("SELECT * FROM docs WHERE path=?", (str(path),)).fetchall()
+        if len(rows) > 1:
+            raise ValueError("ambiguous document: multiple local copies; use a local path or chunk ref")
+        return (rows[0] if rows else None), chunk
+
+    def read(self, source: str, query: str = "", max_chars: int = 6000,
+             full: bool = False, offset: int = 0) -> KnowledgeItem | None:
+        if max_chars < 1 or offset < 0:
+            raise ValueError("max_chars must be positive and offset nonnegative")
+        max_chars = min(max_chars, 100000)
+        self.sync()
+        with self._lock:
+            row, selected = self._resolve(source)
+            if row is None:
+                return None
+            path = self._safe(row["path"])
+            try:
+                digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            except FileNotFoundError:
+                if selected:
+                    raise StaleChunkError("chunk document disappeared")
+                return None
+            if digest != row["hash"]:
+                self.sync(force=True)
+                if selected:
+                    raise StaleChunkError("chunk document changed; search again")
+                row, selected = self._resolve(source)
+                if row is None:
+                    return None
+            chunks = self._db.execute("SELECT * FROM chunks WHERE path=? ORDER BY ordinal",
+                                      (row["path"],)).fetchall()
+            total = json.loads(row["item"])["content"]
+            if full:
+                return self._decorate(self._scoped(row), total, [], truncated=False)
+            if selected is None and query:
+                scores = self._keyword_scores(query, {row["path"]})
+                selected = max(chunks, key=lambda c: scores.get(c["ref"], 0), default=None)
+            center = selected["ordinal"] if selected else 0
+            evidence = [c for c in chunks if max(0, center - 1) <= c["ordinal"] <= center + 1]
+            # Only expose refs whose evidence is actually present in the bounded output.
+            text = ""
+            refs = []
+            for chunk in evidence:
+                addition = ("\n\n" if text else "") + chunk["embedding_text"]
+                if len(text) >= offset + max_chars:
+                    break
+                text += addition
+                refs.append(chunk["ref"])
+            content = text[offset:offset + max_chars]
+            return self._decorate(self._scoped(row), content, refs,
+                                  truncated=len(evidence) < len(chunks) or offset > 0 or len(text) > max_chars)

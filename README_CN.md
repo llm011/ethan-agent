@@ -664,7 +664,8 @@ POST /skills/evolve             # 手动触发 Skill 自动更新
 GET  /schedule                  # 定时任务列表
 GET  /system-prompt-preview     # 当前 system prompt 预览
 GET  /channels                  # 渠道列表
-GET  /knowledge/search          # 语义检索
+GET  /knowledge/search          # 中文关键词 + 正文分段混合检索
+GET  /knowledge/read            # 稳定引用读取证据；full=true 显式读全文
 GET  /ui-resources              # MCP Apps UI 资源（SEP-1865）：列出
 GET  /ui-resources/read?uri=    # MCP Apps UI 资源：读取 HTML + _meta
 ```

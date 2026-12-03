@@ -1,377 +1,88 @@
-# 知识库设计文档
+# 知识库：独立索引与按需证据读取
 
-## 概述
+## 分工
 
-知识库让 Agent 能够存储和检索用户积累的笔记、参考资料、决策记录等信息。与短期的工作记忆不同，知识库条目由用户或 Agent 主动写入，永久保留，支持关键词和语义两种检索方式。
+个人长期记忆保存偏好、约定、决定与当前任务；知识库保存原始文档，不把全库摘要自动注入每轮对话。Filesystem、Obsidian、Notion、External 共用工具契约；本地 Markdown 后端使用独立 SQLite 索引，远端后端保留其搜索能力。
 
-知识库采用**多后端抽象架构**：上层工具接口统一，底层存储可在本地 Markdown、Obsidian Vault、外部 REST API 之间切换。
-
----
-
-## 架构
+## 本地检索链路
 
 ```
-用户 / Agent
-    │
-    ▼
-KnowledgeAddTool / KnowledgeSearchTool    ← LLM 直接调用
-    │                                     （ethan/tools/builtin/knowledge.py）
-    ▼
-Registry (get_knowledge_backend)          ← 工厂函数，根据 config 选择后端
-    │                                     （ethan/knowledge/registry.py）
-    ▼
-┌───────────────────────────────────────────────────────┐
-│              KnowledgeBase (ABC)                       │
-│                                                       │
-│  ┌─────────────────┐  ┌──────────────────────┐       │
-│  │ Filesystem (默认) │  │ Obsidian Vault       │       │
-│  │ ~/.ethan/knowledge│  │ 用户指定 vault path   │       │
-│  │ *.md             │  │ YAML frontmatter     │       │
-│  └─────────────────┘  └──────────────────────┘       │
-│                                                       │
-│  ┌──────────────────────┐                             │
-│  │ External REST API    │                             │
-│  │ 第三方知识库/API      │                             │
-│  └──────────────────────┘                             │
-└───────────────────────────────────────────────────────┘
-    │
-    └─ VectorStore（sqlite-vec）   ← 向量索引（Filesystem/Obsidian 共用）
-           ~/.ethan/memory/vectors.db
+短查询 / 拆子问题 → 中文关键词 + 正文分段向量 → 命中证据与引用
+                                             ↓
+                           按需读取邻接段落 → 证据不足续搜或分页读全文
 ```
 
----
+- 中文2-gram/英文关键词的长度归一化评分，避免整篇长群聊仅凭覆盖词多占据结果。
+- 按章节/段落切块，超长段落按 tokenizer 预算再拆，保留章节、段落和邻接信息。
+- hybrid 使用关键词与向量 RRF；无需摘要生成 LLM。初次同步先建立关键词索引，后台按批次构建向量，尚未完成时先用关键词。
+- 索引位于当前 profile 的 `db/knowledge/<root-hash>.db`，绑定规范化知识根目录，与 `memory.db` 分离。
+- 统计扫描有短 TTL，正文只在文件变化时解析；写入/编辑/删除后立即强制同步。外部修改在下次同步时进入索引。
+- 多进程同步在读取旧索引前取得 SQLite 写事务，避免并发冷同步重分配文档身份；一次搜索的元数据、评分和正文读取共用一致快照。
+- 向量模型身份记录在索引中，模型变更需重建，不混用 BGE 和 hash 向量。没有可用语义模型时关键词仍可用。
+- 首次同步大型目录仍需建关键词索引；向量后台批量推进，完整覆盖不是第一次请求就保证。
 
-## 后端选择
+## 稳定引用与边界
 
-在 `~/.ethan/config.yaml` 中配置：
+搜索返回 `doc_id`、不透明 `ref` 和 `chunk_refs`；调用方必须原样复制，不拆解。引用绑定知识根目录，不能跨 scene 根目录使用。
+
+- 优先读取笔记已有 frontmatter `ethan_doc_id`，其次可靠原始文档 URL。
+- 没有持久身份时索引分配 UUID；移动/重命名且内容完全一致、匹配唯一，可更新位置保留 ID。
+- **没有持久身份的“移动同时修改”不保证追踪。** 不自动写入 vault；需要可靠支持时可由用户显式为笔记保存 `ethan_doc_id`。
+- 多个本地副本共享身份时，文档级引用报歧义，不随便选文件；明确路径或具体分段引用可定位副本。
+- 分段引用含内容版本，原文变化后旧分段引用报过期，要求重新搜索。
+- 删除清理索引；拒绝路径越界、符号链接和跨根引用。
+
+## Agent 工具
+
+### `knowledge_search`
+
+```python
+knowledge_search(query="评论侧栏 active tabs", scene="work", limit=3)
+knowledge_search(query="下载上线计划", scene="work", after="2026-11-01", before="2026-12-03")
+```
+
+返回命中正文段落与来源，不是前800字假摘要。限制最多10篇。复杂跨文档问题应拆成多个查询；日期过滤依据文档元数据，不推断实际实施状态。`source_type` 精确匹配文档 frontmatter 来源分类；没有元数据的文档不满足过滤条件。
+
+### `knowledge_read`
+
+```python
+knowledge_read(source="搜索返回的ref", query="侧栏如何定位所属tab", scene="work")
+knowledge_read(source="搜索返回的ref", full=True, max_chars=6000, offset=0, scene="work")
+```
+
+默认返回相关段落及邻接上下文，6000字符预算；工具显式全文模式仍有20000字符上限，用 offset 分页。证据不足扩大范围或继续检索，不能把计划、开发完成、验证通过、实际上线混为一谈。search/read 输出含需原样复用引用，因此禁用自动压缩。
+
+### CRUD
+
+`knowledge_add` 新建、`knowledge_edit(mode="append"|"replace")` 编辑，写入由用户/Agent明确调用。现有 source 路径仍支持；本地编辑前需读取完整文档，不能拿证据片段替换全文。
+
+## HTTP 与双端 UI
+
+| API | 行为 |
+|---|---|
+| `GET /knowledge` | 现有完整列表，保留 CRUD 兼容 |
+| `GET /knowledge/search?q=&mode=hybrid&limit=10` | 返回 `results` 证据列表；mode 支持 keyword/hybrid/semantic；旧 semantic 布尔参数保留，true 对应 semantic |
+| `GET /knowledge/read?source=&query=&max_chars=6000` | 返回 `item`，默认限量证据 |
+| `GET /knowledge/read?source=&full=true` | UI 显式读取完整原文；与工具的限量分页规则不同 |
+| `POST /knowledge` | 新增 |
+| `PUT /knowledge/{source}` | 更新 |
+| `DELETE /knowledge/{source}` | 删除 |
+| `POST /settings/knowledge/validate` | 后端配置校验 |
+
+搜索响应保持 title/content/source/tags，并增加 doc_id/ref/chunk_refs/score/truncated。Web 与 Desktop 均可选择 hybrid/keyword，查看证据预览，按需读取详情、复制引用，原 CRUD 保留。ref 经 URLSearchParams 一次编码，不做手工拆解或重复编码。
+
+## 配置
 
 ```yaml
 tools:
   knowledge:
-    backend: filesystem        # "filesystem" | "obsidian" | "external"
-    obsidian_vault_path: ""    # backend=obsidian 时必填，vault 根目录绝对路径
-    obsidian_folder: "Knowledge"  # vault 内知识库子目录（"." 表示根目录）
-    external_base_url: ""      # backend=external 时必填
-    external_api_key: ""       # backend=external 时必填
+    backend: obsidian
+    obsidian_vault_path: /Users/example/Documents/obsidian
+    obsidian_folder: work
 ```
 
-### Filesystem（默认）
+Filesystem 默认目录为当前 profile 的 `knowledge/`。Obsidian 使用已有 vault 与 folder；scene 延续既有目录隔离规则。Notion/External 不自动复制到本地索引。远端后端的 semantic 搜索（包括列表查询）沿用其 `semantic_search` 协议，本地 semantic 仍走 hybrid 兜底；日期与来源过滤目前仅本地后端支持。Obsidian CLI 的标签统计能力保留，搜索默认走独立本地索引，不再依赖 CLI 搜索。
 
-- 存储路径：`~/.ethan/knowledge/*.md`
-- 无需额外配置，开箱即用
-- 格式：`# 标题\ntags: a, b\n\n正文`
+## 尚未实现的能力
 
-### Obsidian Vault
-
-- 要求目标路径是合法的 Obsidian vault（含 `.obsidian/` 目录）
-- 格式：YAML frontmatter + Markdown 正文
-- 支持递归扫描子目录（`rglob("*.md")`）
-- 写入格式示例：
-
-```markdown
----
-title: 笔记标题
-tags:
-  - python
-  - async
----
-
-# 笔记标题
-
-正文内容
-```
-
-### External REST API
-
-- 通过 HTTP 调用外部知识库服务
-- 需配置 `base_url` 和 `api_key`
-- 接口约定：`GET /search?q=&limit=`、`POST /items`、`GET /items/{id}`、`DELETE /items/{id}`
-
----
-
-## 连通性校验
-
-每个后端实现 `health_check() -> tuple[bool, str]` 方法：
-
-| 后端 | 校验内容 |
-|------|---------|
-| Filesystem | 目录是否存在且可访问 |
-| Obsidian | vault 路径存在 + `.obsidian/` 目录存在 + knowledge folder 存在 |
-| External | HTTP GET `{base_url}/health` 返回 200 |
-
-设置页面提供 `POST /settings/knowledge/validate` 端点，允许用户在切换后端时实时验证连通性。
-
----
-
-## 存储格式
-
-### Filesystem 格式
-
-每个条目存为一个 Markdown 文件，文件名由标题自动 slugify 生成：
-
-```markdown
-# 笔记标题
-tags: python, async, 备忘
-
-正文内容，支持完整 Markdown 格式。
-```
-
-文件命名示例：`python-asyncio-备忘.md`，遇到同名自动加 `-1`、`-2` 后缀。
-
-### Obsidian 格式
-
-使用 YAML frontmatter（兼容 Obsidian Properties）：
-
-```markdown
----
-title: 笔记标题
-tags:
-  - python
-  - async
----
-
-# 笔记标题
-
-正文内容
-```
-
----
-
-## 两种检索模式
-
-### 关键词检索（keyword）
-
-对标题、内容、tags 做词频打分，按命中词数排序。无需预先生成 embedding，速度快。
-
-```python
-kb.search("Python asyncio", limit=5)
-```
-
-### 语义检索（semantic）
-
-基于 `sqlite-vec` 向量相似度（余弦距离）。写入时自动生成 512 维 embedding，查询时向量化后做 ANN 检索。
-
-```python
-await kb.semantic_search("异步编程最佳实践", limit=5)
-```
-
-**Embedding 引擎**：BGE-small-zh-v1.5 INT8 ONNX（24MB，中文专项优化，512 维）。
-- 优先使用 BGE（装 `pip install 'ethan-agent[embedding]'` 后自动启用）
-- 未安装时回退到内置 char n-gram 特征哈希 embedding（同为 512 维，schema 不变）
-
----
-
-## LLM 工具
-
-### `knowledge_search`
-
-文件：`ethan/tools/builtin/knowledge.py`
-
-在知识库中搜索相关条目（返回标题/摘要列表，含 source 路径）。Agent 会在使用 `web_search` 之前先查知识库，优先使用用户已记录的信息。
-
-```python
-knowledge_search(query="HA REST API 地址", limit=3)
-```
-
-### `knowledge_read`
-
-文件：`ethan/tools/builtin/knowledge.py`
-
-按 source 读取某一条的完整内容（标题/标签/正文全文）。`knowledge_search` 只返回摘要列表，需要看某条全文（或在编辑前先读全文）时用它。
-
-```python
-knowledge_read(source="/Users/x/.ethan/knowledge/ha-rest-api.md")
-```
-
-### `knowledge_add`
-
-文件：`ethan/tools/builtin/knowledge.py`
-
-将笔记、参考资料**新建**到知识库。同时写入 Markdown 文件和向量索引。
-
-```python
-knowledge_add(
-    title="HA REST API 地址",
-    content="Home Assistant 的 REST API 地址是 http://192.168.1.x:8123，token 在长效 token 管理页生成。",
-    tags=["home-assistant", "api", "地址"]
-)
-```
-
-### `knowledge_edit`
-
-文件：`ethan/tools/builtin/knowledge.py`
-
-编辑**已有**条目而非新建，解决「在同一条笔记/知识里追加或修改」每次都新建文档的问题：
-
-- `mode=append`（默认）：把 `content` 追加到原正文末尾（中间空行分隔），保留原标题/标签。适合「再记一条 / 补充一点」。
-- `mode=replace`：整篇替换正文；`title`/`tags` 不传则沿用原值。适合修订。
-
-`source` 用 `knowledge_search` 结果里的路径；不确定原文时先 `knowledge_read` 看全文。写入后会重建该条的向量索引。
-
-```python
-knowledge_edit(source="...ha-rest-api.md", content="补充：token 有效期 10 年", mode="append")
-knowledge_edit(source="...ha-rest-api.md", content="修订后的完整正文", mode="replace")
-```
-
----
-
-## HTTP API
-
-| 方法 | 路径 | 说明 |
-|------|------|------|
-| GET | `/knowledge` | 列出所有条目，支持 `q` 参数关键词过滤，`mode=keyword\|semantic` |
-| POST | `/knowledge` | 新增条目（`title`、`content`、`tags`） |
-| PUT | `/knowledge/{source}` | 更新指定条目（按文件路径） |
-| DELETE | `/knowledge/{source}` | 删除指定条目（同时清理向量索引） |
-| GET | `/knowledge/search` | 语义检索，参数 `q`、`limit`、`semantic=true\|false` |
-| POST | `/settings/knowledge/validate` | 校验当前后端连通性（body: `{backend, obsidian_vault_path, ...}`） |
-
-### 新增条目
-
-```bash
-curl -X POST http://localhost:8900/knowledge \
-  -H "Content-Type: application/json" \
-  -d '{"title": "部署 checklist", "content": "1. 运行测试\n2. 检查 diff\n3. 更新文档", "tags": ["deploy"]}'
-```
-
-### 语义检索
-
-```bash
-curl "http://localhost:8900/knowledge/search?q=部署流程&limit=5&semantic=true"
-```
-
-### 校验后端连通性
-
-```bash
-curl -X POST http://localhost:8900/settings/knowledge/validate \
-  -H "Content-Type: application/json" \
-  -d '{"backend": "obsidian", "obsidian_vault_path": "/Users/x/Documents/obsidian/work", "obsidian_folder": "."}'
-```
-
----
-
-## Web UI
-
-知识库页面（`/knowledge`）提供：
-
-- 全部条目列表，支持关键词搜索
-- 点击条目查看完整内容（Markdown 渲染）
-- 编辑、删除现有条目
-- 手动新增条目
-
----
-
-## 设置项
-
-在设置页面（`/settings`）中，知识库后端配置包含：
-
-| 字段 | 类型 | 说明 |
-|------|------|------|
-| `tools.knowledge.backend` | choice | 后端选择：filesystem / obsidian / external |
-| `tools.knowledge.obsidian_vault_path` | str | Obsidian vault 根目录绝对路径 |
-| `tools.knowledge.obsidian_folder` | str | vault 内知识库子目录名（默认 Knowledge，"." 为根目录） |
-| `tools.knowledge.external_base_url` | str | 外部知识库 REST API 的 base URL |
-| `tools.knowledge.external_api_key` | str | 外部知识库认证 key |
-
-切换后端时，UI 会调用 `/settings/knowledge/validate` 校验连通性，通过后才保存。
-
----
-
-## Obsidian CLI 增强（可选插件）
-
-Obsidian 后端默认使用纯文件系统操作（`rglob`、`open`），无需额外依赖即可工作。安装 **Obsidian CLI** 后可获得更快的搜索和标签管理能力，但**不安装也完全不影响基本功能**。
-
-### 工作原理
-
-```
-ObsidianKnowledgeBase
-    │
-    ├─ CLI 可用？  → obsidian search / obsidian tags counts  (索引搜索，更快更准)
-    │
-    └─ CLI 不可用？→ 纯文件系统遍历 + 关键词匹配  (兜底，始终可用)
-```
-
-启动时自动通过 `shutil.which("obsidian")` 检测 CLI 是否在 PATH 中，无需手动配置。
-
-### 安装方式
-
-通过 Ethan 插件系统一键引导：
-
-```bash
-ethan plugin add obsidian-cli
-```
-
-该命令会：
-1. 检测 `obsidian` 命令是否已在 PATH 中
-2. 如果未找到，提示安装步骤（见下文）
-3. 安装完成后，显示配置提示
-
-#### 手动安装步骤
-
-Obsidian CLI 是 Obsidian 桌面端（v1.12+）自带的功能，需在 app 内开启：
-
-1. 确保 Obsidian 桌面版 ≥ v1.12
-2. 打开 **Settings → General → Command line interface**
-3. 点击 **Register** 注册 CLI 到系统 PATH
-4. 验证：`obsidian --version`
-
-> macOS 用户也可通过 Homebrew：`brew install --cask obsidian`（安装 app 后仍需在 app 内注册 CLI）
-
-### 配置
-
-**无需额外配置**。只要 `obsidian` 命令在 PATH 中可被发现，知识库后端就会自动使用 CLI 加速。
-
-如果你希望显式禁用 CLI（强制走文件系统兜底），当前无独立开关——移除 PATH 中的 `obsidian` 命令即可。
-
-### CLI 提供的能力
-
-| 操作 | CLI 命令 | 对应方法 |
-|------|---------|---------|
-| 搜索笔记 | `obsidian search query=<keyword> --json` | `ObsidianKnowledgeBase.search()` |
-| 标签统计 | `obsidian tags counts --json` | `ObsidianKnowledgeBase.list_tags()` |
-| 创建笔记 | `obsidian create <path> --content "..."` | 预留，暂走文件系统 |
-| 反向链接 | `obsidian backlinks <note>` | 预留 |
-
-### 兜底策略
-
-所有 CLI 操作都有文件系统兜底：
-
-- **CLI 不存在**：启动时 `shutil.which("obsidian")` 返回 None → 全程走文件系统
-- **CLI 存在但执行失败**（超时、返回非 0、JSON 解析失败）→ 自动 fallback 到文件系统方法
-- **兜底搜索**：遍历所有 `.md` 文件，对标题+内容+标签做词频匹配
-- **兜底标签**：遍历所有文件的 frontmatter `tags:` 字段统计
-
-这意味着：
-- 新用户无需关心 CLI → 文件系统兜底保证开箱即用
-- 进阶用户安装 CLI → 自动获得性能提升，零配置
-
----
-
-## 与记忆系统的区别
-
-| 维度 | 知识库 | 工作记忆（Facts） |
-|------|--------|-----------------|
-| 写入方式 | 用户/Agent 主动调用工具 | 后台压缩自动提炼 |
-| 内容类型 | 任意长度笔记、参考资料、文档 | 简短的事实条目（一句话） |
-| 检索方式 | 关键词 + 语义向量检索 | 置信度排序后注入 prompt |
-| 存储位置 | 取决于后端配置 | `~/.ethan/memory/memory.db` |
-| 是否注入 prompt | 不自动注入，由 Agent 主动检索 | 自动注入 top-15 |
-
----
-
-## 文件索引
-
-| 文件 | 说明 |
-|------|------|
-| `ethan/knowledge/base.py` | KnowledgeBase ABC + Filesystem/Obsidian/External 三个实现 |
-| `ethan/knowledge/registry.py` | 工厂函数，根据 config 选择并缓存后端实例 |
-| `ethan/knowledge/__init__.py` | 模块导出 |
-| `ethan/tools/builtin/knowledge.py` | LLM 工具（search / add / edit / read） |
-| `ethan/core/config.py` | KnowledgeConfig 模型定义 |
-| `ethan/core/config_schema.py` | 暴露知识库设置字段给 UI |
-| `ethan/interface/routers/settings.py` | `/settings/knowledge/validate` 校验端点 |
-| `ethan/interface/routers/knowledge.py` | HTTP API 路由 |
-| `ethan/memory/vector_store.py` | sqlite-vec 向量存储 |
-| `ethan/memory/embeddings.py` | Embedding 生成（BGE-small-zh INT8 / n-gram 回退） |
-| `~/.ethan/knowledge/` | Filesystem 后端条目存储 |
-| `~/.ethan/memory/memory.db` | 向量索引（SQLite） |
+没有生成式摘要通道、专门 LLM 重排、自动多子问题规划、正确拒答评分，也没有保证“最新文档等于最新实际状态”。这些由后续真实 Agent 评测决定是否添加。文件监听、后台持续全量向量构建和 UI 索引进度也可后续完善。

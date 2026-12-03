@@ -4,9 +4,10 @@ from pathlib import Path
 
 from ._helpers import _safe_subpath, _strip_redundant_title_line
 from .contracts import KnowledgeBase, KnowledgeItem
+from .local import LocalIndexMixin
 
 
-class ObsidianKnowledgeBase(KnowledgeBase):
+class ObsidianKnowledgeBase(LocalIndexMixin, KnowledgeBase):
     """Obsidian vault 作为知识库后端，遵循 Obsidian 约定（YAML frontmatter、wikilinks 等）。"""
 
     def __init__(self, vault_path: Path, folder: str = ".", scene: str = ""):
@@ -29,7 +30,6 @@ class ObsidianKnowledgeBase(KnowledgeBase):
             self._dir.mkdir(parents=True, exist_ok=True)
         except OSError:
             pass  # health_check() will report the issue
-        self._vector_store: "VectorStore | None" = None  # noqa: F821
         import shutil
         self._cli_available = shutil.which("obsidian") is not None
         self._migrate_double_nested()
@@ -112,12 +112,6 @@ class ObsidianKnowledgeBase(KnowledgeBase):
         except OSError:
             return False
 
-    def _get_vector_store(self):
-        if self._vector_store is None:
-            from ethan.memory.vector_store import VectorStore
-            self._vector_store = VectorStore()
-        return self._vector_store
-
     # ── Write ──────────────────────────────────────────────────────────────
 
     def _strip_scene_prefix(self, tags: list[str] | None) -> list[str] | None:
@@ -190,19 +184,25 @@ class ObsidianKnowledgeBase(KnowledgeBase):
 
         text = self._build_file_content(title, content, tags, frontmatter=frontmatter)
         path.write_text(text, encoding="utf-8")
+        self._invalidate_index()
         return str(path)
 
     def update(self, source: str, title: str, content: str, tags: list[str] | None = None,
                frontmatter: dict | None = None) -> None:
         tags = self._strip_scene_prefix(tags)
-        path = self._resolve_in_dir(source)
+        path = self._resolve_item_path(source)
         if not path.exists():
             raise FileNotFoundError(f"Knowledge item not found: {source}")
         # 读取原文件的 created 字段（append/update 时保留创建时间）
         created = self._read_created_from_file(path)
+        # Preserve persistent identity/source and custom metadata on append/edit.
+        from .index import _frontmatter
+        existing = _frontmatter(path.read_text(encoding="utf-8"))
+        metadata = {**existing, **(frontmatter or {})}
         text = self._build_file_content(title, content, tags, created=created,
-                                        frontmatter=frontmatter)
+                                        frontmatter=metadata)
         path.write_text(text, encoding="utf-8")
+        self._invalidate_index()
 
     def _read_created_from_file(self, path: Path) -> str | None:
         """从已有文件的 front matter 提取 created 字段。
@@ -230,17 +230,13 @@ class ObsidianKnowledgeBase(KnowledgeBase):
             return None
 
     def delete(self, source: str) -> None:
-        path = self._resolve_in_dir(source)
+        path = self._resolve_item_path(source)
         if not path.exists():
             raise FileNotFoundError(f"Knowledge item not found: {source}")
         path.unlink()
+        self._invalidate_index()
 
     # ── Search ─────────────────────────────────────────────────────────────
-
-    def search(self, query: str, limit: int = 5) -> list[KnowledgeItem]:
-        # 2-gram 关键词搜索对中文更友好（CLI 的 Obsidian 索引对中文分词较弱），
-        # CLI 搜索保留作为 list_tags 等其他能力的依赖
-        return self._filesystem_search(query, limit)
 
     def _cli_search(self, query: str, limit: int = 5) -> list[KnowledgeItem]:
         """使用 Obsidian CLI 的索引搜索（更快更准）。CLI 成功但无结果时返回空，不 fallback。"""
@@ -281,22 +277,7 @@ class ObsidianKnowledgeBase(KnowledgeBase):
 
     def _filesystem_search(self, query: str, limit: int = 5) -> list[KnowledgeItem]:
         """纯文件系统关键词搜索（CLI 不可用时的兜底）。"""
-        return self._keyword_search(query, limit)
-
-    async def semantic_search(self, query: str, limit: int = 5) -> list[KnowledgeItem]:
-        from ethan.memory.embeddings import embed
-
-        query_embedding = await embed(query)
-        vs = self._get_vector_store()
-        hits = vs.search(query_embedding, limit=limit)
-
-        items: list[KnowledgeItem] = []
-        for hit in hits:
-            source = hit["metadata"].get("source") or hit["id"]
-            item = self.get(source)
-            if item:
-                items.append(item)
-        return items
+        return self.search(query, limit)
 
     # ── Read ───────────────────────────────────────────────────────────────
 
@@ -309,7 +290,7 @@ class ObsidianKnowledgeBase(KnowledgeBase):
         return items
 
     def get(self, source: str) -> KnowledgeItem | None:
-        path = self._resolve_in_dir(source)
+        path = self._resolve_item_path(source)
         if path.exists():
             return self._parse_obsidian_file(path)
         return None
