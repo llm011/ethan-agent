@@ -2,6 +2,8 @@
 
 一个轻量、可扩展的个人 AI Agent，用 Python 构建。设计为在自有硬件上持久运行，具备随时间增长的记忆、定时任务和可插拔的工具/技能系统。
 
+Web/Desktop：Ctrl+F / Cmd+F 查找当前对话完整历史的字面文本，显示匹配数、精确定位上一处/下一处，Escape 关闭后重开保留查询；保留原 Markdown、卡片与阅读标注，支持思考和 actions 参数/结果的渲染文字。见 [对话内查找](docs/conversation-find.md)。
+
 Web/Desktop 与 Android 的 actions 列表、单条工具详情展开后均可在底部收起；iOS 工具详情提供相同入口。收起只改变展示，不会取消运行中的工具。
 
 工具调用兼容：DSML 前缀与标签名之间允许空白（如 `｜｜DSML｜｜ invoke`），保持参数原文，避免工具调用泄漏到聊天正文。见 [Provider 兼容说明](docs/providers.md#文本型工具调用网关把-tool-call-序列化成了正文)。

@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import desktopChatViewSource from "../src/components/chat-view.tsx?raw";
-import webChatViewSource from "../../web/components/chat-view.tsx?raw";
+import desktopSendSource from "../src/components/chat/use-chat-send.ts?raw";
+import desktopLifecycleSource from "../src/components/chat/use-chat-lifecycle.ts?raw";
+const desktopChatViewSource = desktopSendSource + desktopLifecycleSource;
+import webSendSource from "../../web/components/chat/use-chat-send.ts?raw";
+import webLifecycleSource from "../../web/components/chat/use-chat-lifecycle.ts?raw";
+const webChatViewSource = webSendSource + webLifecycleSource;
 import type { StreamChunk } from "../src/lib/api-chat";
 
 // Runtime API contract tests use global fetch so both platforms' real

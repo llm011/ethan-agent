@@ -1,4 +1,5 @@
 import { useRef, useEffect, useCallback, useState } from "react";
+import { ConversationFindContext, useRenderedConversationFind, type ConversationFindState } from "@ethan/shared/chat/conversation-find";
 import { ArrowDown } from "lucide-react";
 import { MessageBubble } from "./message-bubble";
 import { QueryDots } from "./query-dots";
@@ -22,6 +23,7 @@ const PROGRAMMATIC_IGNORE_MS = 150;
 
 interface MessageListProps {
   messages: Message[];
+  find?: ConversationFindState;
   streaming: boolean;
   sessionId?: string | null;
   onQuote?: (msg: Message) => void;
@@ -45,8 +47,9 @@ interface MessageListProps {
   annotationsByMessage?: Record<number, Annotation[]>;
 }
 
-export function MessageList({ messages, streaming, sessionId, onQuote, onCardAction, onRead, onShare, onDelete, onInject, pendingInjected, onRemoveInjected, onCancelTool, onActionConfirm, onResume, onRefresh, onLoadOlder, hasOlder, loadingOlder, annotationsByMessage }: MessageListProps) {
+export function MessageList({ find, messages, streaming, sessionId, onQuote, onCardAction, onRead, onShare, onDelete, onInject, pendingInjected, onRemoveInjected, onCancelTool, onActionConfirm, onResume, onRefresh, onLoadOlder, hasOlder, loadingOlder, annotationsByMessage }: MessageListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const findStyle = useRenderedConversationFind(scrollRef, find);
   const sentinelRef = useRef<HTMLDivElement>(null);
 
   // 当前可见消息数（从末尾算）；消息列表变短（切换会话）时重置
@@ -102,7 +105,7 @@ export function MessageList({ messages, streaming, sessionId, onQuote, onCardAct
     prevLenRef.current = messages.length;
   }, [messages.length]);
 
-  const hasMore = messages.length > visibleCount;
+  const hasMore = !find?.open && messages.length > visibleCount;
   const startIdx = hasMore ? messages.length - visibleCount : 0;
   const visibleMessages = messages.slice(startIdx);
 
@@ -115,7 +118,7 @@ export function MessageList({ messages, streaming, sessionId, onQuote, onCardAct
   // - 本地窗口还有未展开的消息 → 纯前端展开（快，无网络）
   // - 本地窗口已到已加载数据的开头，且服务端还有更早的 → 拉下一页
   const needOlder =
-    !hasMore && !!hasOlder && !!onLoadOlder && !loadingOlder && messages.length > 0;
+    !find?.open && !hasMore && !!hasOlder && !!onLoadOlder && !loadingOlder && messages.length > 0;
 
   // 向上滚动触顶时加载更多（IntersectionObserver 监听哨兵元素）
   useEffect(() => {
@@ -250,6 +253,11 @@ export function MessageList({ messages, streaming, sessionId, onQuote, onCardAct
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
+    if (find?.open) {
+      stickRef.current = false;
+      if (followRafRef.current != null) cancelAnimationFrame(followRafRef.current);
+      return;
+    }
     const userCount = messages.filter(m => m.role === "user").length;
     const hasNewUserMessage = userCount > prevUserCountRef.current;
     prevUserCountRef.current = userCount;
@@ -278,7 +286,7 @@ export function MessageList({ messages, streaming, sessionId, onQuote, onCardAct
       if (!stickRef.current) return;
       scrollToBottom();
     });
-  }, [messages, scrollToBottom]);
+  }, [messages, scrollToBottom, find?.open]);
 
   // 卸载时清掉待执行的跟随滚动（它捕获了容器引用，留着没有意义）。
   useEffect(() => {
@@ -297,11 +305,35 @@ export function MessageList({ messages, streaming, sessionId, onQuote, onCardAct
     setIsAtBottom(true);
   }, []);
 
+  const activeMatch = find?.open ? find.matches[find.index] : undefined;
+  useEffect(() => {
+    if (!find?.open || !activeMatch || find.loading) return;
+    stickRef.current = false;
+    if (followRafRef.current != null) cancelAnimationFrame(followRafRef.current);
+    const frame = requestAnimationFrame(() => {
+      const el = scrollRef.current;
+      const range = activeMatch.range;
+      if (!el || !range.startContainer.isConnected) return;
+      programmaticRef.current = Date.now() + PROGRAMMATIC_IGNORE_MS;
+      const rect = range.getBoundingClientRect();
+      el.scrollTop += rect.top - el.getBoundingClientRect().top - el.clientHeight / 2;
+      // Reveal matches in horizontally scrolling code blocks/card carousels as well.
+      let parent = range.startContainer.parentElement;
+      while (parent && parent !== el) {
+        if (parent.scrollWidth > parent.clientWidth) parent.scrollLeft += rect.left - parent.getBoundingClientRect().left - parent.clientWidth / 2;
+        parent = parent.parentElement;
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [find?.open, find?.index, find?.query, find?.loading, activeMatch?.messageIndex, activeMatch?.start]);
+
   return (
+    <ConversationFindContext.Provider value={!!find?.open}>
     <div className="relative flex-1 flex flex-col min-h-0">
+    <style>{findStyle + '\n[data-conversation-finding] [class*="line-clamp"] { -webkit-line-clamp: unset; }'}</style>
     {/* pl-7 给左侧圆点导航让位——圆点栏是 absolute left-0 w-7 叠在容器上的，
         不留padding 会被消息内容压住。 */}
-    <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto p-4 pl-7">
+    <div ref={scrollRef} data-conversation-finding={find?.open || undefined} className="flex-1 min-h-0 overflow-y-auto p-4 pl-7">
       <div className="max-w-3xl mx-auto w-full flex flex-col gap-6">
         {/* 顶部加载更多指示器：
             本地还有未展开的消息、或服务端还有更早一页时都要挂哨兵。
@@ -375,5 +407,6 @@ export function MessageList({ messages, streaming, sessionId, onQuote, onCardAct
         </button>
       )}
     </div>
+    </ConversationFindContext.Provider>
   );
 }
