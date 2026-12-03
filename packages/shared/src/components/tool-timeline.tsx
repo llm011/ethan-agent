@@ -1,4 +1,5 @@
 
+import { useConversationFindActive } from "../chat/conversation-find";
 import { useState, useEffect, useRef, useMemo } from "react";
 import {
   ChevronDown, ChevronRight, Terminal, Globe, FileText,
@@ -375,6 +376,7 @@ function SearchResultList({ results }: { results: SearchResultCard[] }) {
  *  使用 Tooltip(Portal+Positioner) 弹出：超出容器/视口时自动翻转方向，不会被祖先 overflow 裁剪 */
 function ArgsPopover({ text, maxW = "max-w-[800px]", onFetchFull }: { text: string; maxW?: string; onFetchFull?: () => Promise<string | undefined> }) {
   const [copied, setCopied] = useState(false);
+  const finding = useConversationFindActive();
 
   const handleCopy = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -395,7 +397,7 @@ function ArgsPopover({ text, maxW = "max-w-[800px]", onFetchFull }: { text: stri
 
   const trigger = (
     <span className="inline-flex items-center max-w-full group/args cursor-default">
-      <span className={`text-sm text-muted-foreground truncate min-w-0 ${maxW}`}>
+      <span className={`text-sm text-muted-foreground ${finding ? "whitespace-pre-wrap break-all" : "truncate"} min-w-0 ${maxW}`}>
         ({text})
       </span>
       <button
@@ -426,6 +428,7 @@ function ArgsPopover({ text, maxW = "max-w-[800px]", onFetchFull }: { text: stri
 }
 
 function StepRow({ step, isLast, highlight, fallbackCards, onCancelTool, sessionId, messageId, stepIndex, fetchToolRaw }: { step: ToolStep; isLast: boolean; highlight: boolean; fallbackCards?: SearchResultCard[]; onCancelTool?: (toolCallId: string) => void; sessionId?: string; messageId?: number | string; stepIndex: number; fetchToolRaw?: (sessionId: string, messageId: number, index: number, field: "args" | "result" | "both", toolCallId?: string) => Promise<{ args?: string; result?: string }> }) {
+  const finding = useConversationFindActive();
   const hasSubs = step.sub_steps && step.sub_steps.length > 0;
   const [subOpen, setSubOpen] = useState(false);
   const isDelegate = step.tool === "delegate_coding";
@@ -452,7 +455,8 @@ function StepRow({ step, isLast, highlight, fallbackCards, onCancelTool, session
 
   const hasDetail = (step.thought || step.result_detail) && step.state !== "running";
   const endedAt = formatEndedAt(step.ended_at);
-  const [detailOpen, setDetailOpen] = useState(false);
+  const [detailOpenState, setDetailOpen] = useState(false);
+  const detailOpen = finding || detailOpenState;
   const rowRef = useRef<HTMLDivElement>(null);
   // web_search 详情优先用 step 自带的结构化卡片；老会话仅在 fallbackCards 门控放行时回退到消息级 cards；再兼容旧文本格式解析（不丢数据）
   const searchResults: SearchResultCard[] | null = step.tool === "web_search"
@@ -589,7 +593,7 @@ function StepRow({ step, isLast, highlight, fallbackCards, onCancelTool, session
           )}
         </div>
 
-        {hasSubs && subOpen && (
+        {hasSubs && (subOpen || finding) && (
           <div className="mt-1.5 ml-1 pl-3 border-l border-border/40 space-y-0.5">
             {step.sub_steps!.map((sub, j) => (
               <div key={j} className="flex items-start gap-1.5 py-0.5">
@@ -675,7 +679,9 @@ export function ToolTimeline({ steps: rawSteps, defaultExpanded = false, highlig
     return rawSteps.map(s => s.state === "running" ? { ...s, state: "interrupted" as const } : s);
   }, [rawSteps, onCancelTool]);
   const hasHighlight = highlightIndex !== undefined;
-  const [expanded, setExpanded] = useState(defaultExpanded || hasHighlight);
+  const finding = useConversationFindActive();
+  const [expandedState, setExpanded] = useState(defaultExpanded || hasHighlight);
+  const expanded = finding || expandedState;
   const hasRunning = steps.some(s => s.state === "running");
   const doneCount = steps.filter(s => s.state !== "running").length;
   const summaryNames = [...new Set(steps.map(s => s.tool))].join(", ");

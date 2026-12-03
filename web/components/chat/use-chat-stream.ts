@@ -1,5 +1,7 @@
 "use client";
 
+import { keepFindPrefix } from "@ethan/shared/chat/find-history";
+
 import type { StreamChunk } from "@/lib/api";
 import { updateStreamMessage } from "@ethan/shared/chat/stream-message";
 import type { ToolStep } from "@ethan/shared/components/tool-timeline";
@@ -176,7 +178,7 @@ export async function consumeStream(
   // 占位 assistant 气泡：先生成一个临时 id，让气泡从第一帧起就有稳定 React key
   // （分页后列表会整体前插，用下标当 key 会错位）。后端落库后 promoteMessageId 提升成真实 id。
   const placeholderId = makeTempId();
-  writeMsgs([...baseMessages, { role: "assistant", content: "", created_at: Date.now() / 1000, model: finalModel, id: placeholderId }]);
+  writeMsgs(prev => keepFindPrefix([...baseMessages, { role: "assistant", content: "", created_at: Date.now() / 1000, model: finalModel, id: placeholderId }], prev));
 
   let _rafId: number | null = null;
   let _flushTimer: ReturnType<typeof setTimeout> | null = null;

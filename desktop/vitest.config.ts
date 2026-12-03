@@ -4,6 +4,8 @@ import path from "node:path";
 export default defineConfig({
   resolve: {
     alias: {
+      // The dual-client lifecycle regression imports Web's IndexedDB dependency.
+      "@/lib/session-db": path.resolve(__dirname, "../web/lib/session-db.ts"),
       "@": path.resolve(__dirname, "./src"),
       "@ethan/shared": path.resolve(__dirname, "../packages/shared/src"),
     },

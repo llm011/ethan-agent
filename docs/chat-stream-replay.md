@@ -13,6 +13,8 @@ Web / Desktop 共用 `packages/shared/src/chat/stream-message.ts` 的纯身份�
 排队的增量 updater 使用事件时正文和卡片数组快照，不受后续数组追加影响。
 合法旁路 assistant、不同轮正文相同但 ID 不同的消息均保留，不按正文全局去重。
 
+开启 [对话内查找](conversation-find.md) 后加载的完整历史前缀，在续接流初始化和末页刷新时继续保留；查找结果随实时正文更新，不用旧全量快照覆盖实时尾部。
+
 无活跃 run 的断线恢复会拉最近一页。写入 fresh page 前终结刷新调度并取消 rAF/定时器；
 已交付的迟到回调也不能重新插入占位或覆盖定稿。正常结束及 AbortError 收尾同样关闭调度。
 React 延迟执行的合法增量 updater 使用事件时快照，之后定稿纯 updater 统一归并身份。
