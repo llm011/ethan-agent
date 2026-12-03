@@ -2,6 +2,8 @@
 
 一个轻量、可扩展的个人 AI Agent，用 Python 构建。设计为在自有硬件上持久运行，具备随时间增长的记忆、定时任务和可插拔的工具/技能系统。
 
+Web/Desktop 与 Android 的 actions 列表、单条工具详情展开后均可在底部收起；iOS 工具详情提供相同入口。收起只改变展示，不会取消运行中的工具。
+
 工具调用兼容：DSML 前缀与标签名之间允许空白（如 `｜｜DSML｜｜ invoke`），保持参数原文，避免工具调用泄漏到聊天正文。见 [Provider 兼容说明](docs/providers.md#文本型工具调用网关把-tool-call-序列化成了正文)。
 
 Ethan 融合了 [OpenClaw](https://github.com/openclaw/openclaw)（结构化 agent loop、分层记忆）、[Hermes Agent](https://github.com/NousResearch/hermes-agent)（自我进化技能、记忆整合）和 [nanobot](https://github.com/HKUDS/nanobot)（极简内核、可读代码）的设计理念。

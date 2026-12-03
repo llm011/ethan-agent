@@ -428,6 +428,12 @@ fun ToolTimeline(steps: List<ToolStep>, modifier: Modifier = Modifier, isStreami
                                 ToolStepRow(step, indent = 0)
                             }
                         }
+                        TextButton(
+                            onClick = { expanded = false },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("收起 ↑")
+                        }
                     }
                 }
             }
@@ -641,6 +647,12 @@ private fun ToolStepRow(step: ToolStep, indent: Int) {
                 }
                 step.resultDetail?.takeIf { it.isNotBlank() }?.let {
                     ToolDetailSection("结果", it)
+                }
+                TextButton(
+                    onClick = { detailOpen = false },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("收起 ↑")
                 }
             }
         }

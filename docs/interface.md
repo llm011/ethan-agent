@@ -324,6 +324,8 @@ CLI 内部维护 `WorkingMemory` 实例：
    时把历史内联 base64 卡片落盘为资产路径，幂等（只扫 `LENGTH(cards) > 2048` 或
    `LENGTH(tool_steps) > 8192` 的行，转换后不再匹配，重启跳过）。解析/落盘失败一律保留原值。
 
+**工具列表就地收起**：Web/Desktop 共用 `packages/shared/src/components/tool-timeline.tsx`，actions 列表与单条工具详情展开后都提供底部「收起 ↑」。Android 的操作列表和详情、iOS 的工具详情同样提供底部入口；各层只折叠自身，不取消工具，也不改变运行状态。iOS 聊天屏按职责拆分，公开 `ChatScreen` 接口保持不变。飞书、微信等无此展开列表的消息渠道不增加无意义的折叠按钮。
+
 4. **消息按页加载，首屏只取最近一页**。前三条治的是「单条消息过大」，但长会话的
    **条数**本身也是瓶颈：最大会话 953 条、11MB，全量返回要 1.6s。`SessionStore.load()`
    支持 `limit` / `before` 分页，`GET /sessions/{id}` 透传这两个参数并额外返回
