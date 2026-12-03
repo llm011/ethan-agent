@@ -277,14 +277,34 @@ export interface KnowledgeItem {
   title: string;
   content?: string;
   tags?: string[];
+  doc_id?: string;
+  ref?: string;
   score?: number | null;
+  chunk_refs?: string[];
+  truncated?: boolean;
 }
 
-export async function searchKnowledge(q: string, limit = 10, semantic = true): Promise<KnowledgeItem[]> {
-  const params = new URLSearchParams({ q, limit: String(limit), semantic: String(semantic) });
+export type KnowledgeSearchMode = "keyword" | "hybrid";
+
+export async function searchKnowledge(q: string, limit = 10, mode: KnowledgeSearchMode = "hybrid"): Promise<KnowledgeItem[]> {
+  const params = new URLSearchParams({ q, limit: String(Math.min(10, Math.max(1, Math.trunc(limit) || 10))), mode });
   const res = await fetchWithTimeout(`${getApiUrl()}/knowledge/search?${params}`, { headers: headers() });
-  if (!res.ok) throw new Error("Failed");
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Failed (${res.status})`);
+  }
   return res.json().then(d => d.results);
+}
+
+/** source 可以是原始路径、远端 URL 或不透明 ref；仅由 URLSearchParams 编码一次。 */
+export async function readKnowledge(source: string): Promise<KnowledgeItem> {
+  const params = new URLSearchParams({ source, full: "true" });
+  const res = await fetchWithTimeout(`${getApiUrl()}/knowledge/read?${params}`, { headers: headers() });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Failed (${res.status})`);
+  }
+  return res.json().then(d => d.item);
 }
 
 export async function fetchKnowledge(query?: string, mode: "keyword" | "semantic" = "keyword"): Promise<KnowledgeItem[]> {

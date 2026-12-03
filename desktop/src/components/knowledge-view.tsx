@@ -1,12 +1,14 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Loader2, Plus, Trash2, Search, Book, Save, Pencil, X, ChevronRight, ChevronDown, Folder, FolderOpen, FileText } from "lucide-react";
+import { Loader2, Plus, Trash2, Search, Book, Save, Pencil, X, ChevronRight, ChevronDown, Folder, FolderOpen, FileText, Copy, Check } from "lucide-react";
 import { Button } from "@ethan/shared/ui/button";
 import { Input } from "@ethan/shared/ui/input";
 import { ScrollArea } from "@ethan/shared/ui/scroll-area";
 import { MdEditor } from "@ethan/shared/components/md-editor";
 import {
   KnowledgeItem,
+  KnowledgeSearchMode,
+  readKnowledge,
   fetchKnowledge,
   addKnowledge,
   updateKnowledge,
@@ -70,9 +72,15 @@ export function KnowledgeView() {
   const deepLinkHandled = useRef(false);
 
   const [search, setSearch] = useState("");
-  const [searchMode, setSearchMode] = useState<"keyword" | "semantic">("keyword");
+  const [searchMode, setSearchMode] = useState<KnowledgeSearchMode>("hybrid");
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [listError, setListError] = useState("");
+  const [detailError, setDetailError] = useState("");
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const listRequest = useRef(0);
+  const detailRequest = useRef(0);
   const [confirmState, setConfirmState] = useState<{ open: boolean; source: string }>({ open: false, source: "" });
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [userToggled, setUserToggled] = useState(false);
@@ -114,35 +122,51 @@ export function KnowledgeView() {
   const [editContent, setEditContent] = useState("");
   const [editTags, setEditTags] = useState("");
 
-  const loadData = useCallback(async (q?: string, mode: "keyword" | "semantic" = "keyword") => {
+  const loadData = useCallback(async (q?: string, mode: KnowledgeSearchMode = "hybrid") => {
+    const request = ++listRequest.current;
     setLoading(true);
+    setListError("");
     try {
-      const data = q
-        ? await searchKnowledge(q, 20, mode === "semantic")
-        : await fetchKnowledge();
-      setItems(data);
+      const data = q ? await searchKnowledge(q, 10, mode) : await fetchKnowledge();
+      if (request === listRequest.current) setItems(data);
     } catch (err) {
-      console.error("Failed to load knowledge", err);
+      if (request === listRequest.current) {
+        setItems([]);
+        setListError(err instanceof Error ? err.message : "加载知识失败");
+      }
     } finally {
-      setLoading(false);
+      if (request === listRequest.current) setLoading(false);
     }
   }, []);
 
-  useEffect(() => { loadData(); }, [loadData]);
+  const handleSelect = useCallback(async (item: KnowledgeItem) => {
+    const request = ++detailRequest.current;
+    setSelected({ ...item, content: undefined });
+    setPanelMode("view");
+    setDetailLoading(true);
+    setDetailError("");
+    setCopied(false);
+    try {
+      const detail = await readKnowledge(item.ref || item.source);
+      if (request === detailRequest.current) setSelected({ ...item, ...detail });
+    } catch (err) {
+      if (request === detailRequest.current) {
+        setDetailError(err instanceof Error ? err.message : "读取知识失败");
+      }
+    } finally {
+      if (request === detailRequest.current) setDetailLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     const sourceParam = searchParams.get("source");
-    if (!sourceParam || deepLinkHandled.current || items.length === 0) return;
-    const target = items.find(i => i.source === sourceParam);
-    if (target) {
-      setSelected(target);
-      setPanelMode("view");
-    }
+    if (!sourceParam || deepLinkHandled.current) return;
+    void handleSelect({ source: sourceParam, title: sourceParam });
     deepLinkHandled.current = true;
     const next = new URLSearchParams(searchParams);
     next.delete("source");
     setSearchParams(next, { replace: true });
-  }, [items, searchParams, setSearchParams]);
+  }, [searchParams, setSearchParams, handleSelect]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -151,12 +175,10 @@ export function KnowledgeView() {
     return () => clearTimeout(timer);
   }, [search, searchMode, loadData]);
 
-  function handleSelect(item: KnowledgeItem) {
-    setSelected(item);
-    setPanelMode("view");
-  }
-
   function handleNewClick() {
+    ++detailRequest.current;
+    setDetailLoading(false);
+    setDetailError("");
     setSelected(null);
     setEditTitle("");
     setEditContent("");
@@ -165,7 +187,7 @@ export function KnowledgeView() {
   }
 
   function handleEditClick() {
-    if (!selected) return;
+    if (!selected || detailLoading || detailError) return;
     setEditTitle(selected.title);
     setEditContent(selected.content ?? "");
     setEditTags(selected.tags?.join(", ") ?? "");
@@ -199,7 +221,7 @@ export function KnowledgeView() {
         const tags = editTags.split(",").map(t => t.trim()).filter(Boolean);
         await updateKnowledge(selected.source, { title: editTitle, content: editContent, tags });
         const updated: KnowledgeItem = { ...selected, title: editTitle, content: editContent, tags };
-        setItems(prev => prev.map(i => i.source === selected.source ? updated : i));
+        await loadData(search.trim() || undefined, searchMode);
         setSelected(updated);
         setPanelMode("view");
       } catch (err) {
@@ -222,6 +244,9 @@ export function KnowledgeView() {
       await deleteKnowledge(source);
       setItems(prev => prev.filter(i => i.source !== source));
       if (selected?.source === source) {
+        ++detailRequest.current;
+        setDetailLoading(false);
+        setDetailError("");
         setSelected(null);
         setPanelMode("view");
       }
@@ -263,27 +288,35 @@ export function KnowledgeView() {
             <Input
               placeholder="搜索..."
               value={search}
-              onChange={e => setSearch(e.target.value)}
+              onChange={e => {
+                ++listRequest.current;
+                setSearch(e.target.value);
+              }}
               className="pl-8 h-8 text-xs"
             />
           </div>
           <button
             type="button"
-            onClick={() => setSearchMode(m => m === "keyword" ? "semantic" : "keyword")}
+            onClick={() => {
+              ++listRequest.current;
+              setSearchMode(m => m === "keyword" ? "hybrid" : "keyword");
+            }}
             className={
               "w-full rounded border px-2 py-1 text-[11px] font-medium transition-colors " +
-              (searchMode === "semantic"
+              (searchMode === "hybrid"
                 ? "border-primary bg-primary text-primary-foreground"
                 : "border-input bg-background text-muted-foreground hover:text-foreground hover:border-foreground/40")
             }
           >
-            {searchMode === "semantic" ? "语义检索" : "关键词检索"}
+            {searchMode === "hybrid" ? "混合检索" : "关键词检索"}
           </button>
         </div>
 
         <ScrollArea className="flex-1">
           <div className="p-2 space-y-0.5">
-            {loading && items.length === 0 ? (
+            {listError ? (
+              <div role="alert" className="p-4 text-xs text-destructive break-words">{listError}</div>
+            ) : loading ? (
               <div className="flex justify-center py-6">
                 <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
               </div>
@@ -308,6 +341,9 @@ export function KnowledgeView() {
                     <FileText className="w-3.5 h-3.5 mt-0.5 shrink-0 text-muted-foreground" />
                     <span className="min-w-0">
                       <span className="block text-sm truncate">{item.title}</span>
+                      {item.content && (
+                        <span className="block text-xs text-muted-foreground line-clamp-3 whitespace-pre-wrap break-words">{item.content}</span>
+                      )}
                       {segs.length > 0 && (
                         <span className="block text-[10px] text-muted-foreground truncate">{segs.join(" / ")}</span>
                       )}
@@ -360,7 +396,7 @@ export function KnowledgeView() {
               </>
             ) : selected ? (
               <>
-                <Button variant="ghost" size="sm" onClick={handleEditClick} className="gap-1.5">
+                <Button variant="ghost" size="sm" onClick={handleEditClick} disabled={detailLoading || !!detailError} className="gap-1.5">
                   <Pencil className="h-4 w-4" />
                   编辑
                 </Button>
@@ -368,6 +404,7 @@ export function KnowledgeView() {
                   variant="ghost"
                   size="sm"
                   className="text-muted-foreground hover:text-destructive gap-1.5"
+                  disabled={detailLoading || !!detailError}
                   onClick={() => handleDelete(selected.source)}
                 >
                   <Trash2 className="h-4 w-4" />
@@ -411,7 +448,30 @@ export function KnowledgeView() {
         ) : selected ? (
           <ScrollArea className="flex-1 p-6">
             <div className="max-w-3xl mx-auto pb-20 space-y-4">
-              <div className="text-xs text-muted-foreground">来源：{selected.source}</div>
+              <div className="text-xs text-muted-foreground break-all">来源：{selected.source}</div>
+              {selected.ref && (
+                <div className="flex items-start gap-2 text-xs text-muted-foreground">
+                  <span className="break-all select-all">引用：{selected.ref}</span>
+                  <Button variant="ghost" size="sm" className="shrink-0 gap-1" onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(selected.ref!);
+                      setCopied(true);
+                    } catch {
+                      alert("复制失败，请手动选择引用复制");
+                    }
+                  }}>
+                    {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    {copied ? "已复制" : "复制引用"}
+                  </Button>
+                </div>
+              )}
+              {detailLoading && <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />读取完整正文...</div>}
+              {detailError && (
+                <div role="alert" className="text-sm text-destructive">
+                  {detailError}
+                  <Button variant="ghost" size="sm" onClick={() => handleSelect(selected)}>重试</Button>
+                </div>
+              )}
               {selected.tags && selected.tags.length > 0 && (
                 <div className="flex flex-wrap gap-1">
                   {selected.tags.map(tag => (
@@ -421,7 +481,7 @@ export function KnowledgeView() {
                   ))}
                 </div>
               )}
-              {selected.content && (
+              {!detailLoading && !detailError && selected.content && (
                 <MdEditor
                   value={selected.content}
                   onChange={() => {}}

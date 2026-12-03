@@ -5,7 +5,7 @@
 import logging
 import re
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -17,6 +17,11 @@ class KnowledgeItem:
     content: str
     source: str  # file path or URL
     tags: list[str]
+    doc_id: str = ""
+    ref: str = ""
+    score: float | None = None
+    chunk_refs: list[str] = field(default_factory=list)
+    truncated: bool = False
 
     def snippet(self, max_len: int = 800) -> str:
         text = re.sub(r"\s+", " ", self.content).strip()
@@ -65,6 +70,23 @@ class KnowledgeBase(ABC):
     @abstractmethod
     def health_check(self) -> tuple[bool, str]:
         """Validate connectivity / accessibility. Returns (ok, message)."""
+
+    async def hybrid_search(self, query: str, limit: int = 5, **filters) -> list[KnowledgeItem]:
+        """Remote backends retain keyword behavior unless they implement hybrid retrieval."""
+        import asyncio
+        return await asyncio.to_thread(self.search, query, limit)
+
+    def read(self, source: str, *, query: str = "", max_chars: int = 6000,
+             full: bool = False, offset: int = 0) -> KnowledgeItem | None:
+        """Bounded default read; explicit full=True is for UI/intentional expansion."""
+        item = self.get(source)
+        if item is None or full:
+            return item
+        from dataclasses import replace
+        budget = max(100, min(int(max_chars), 20000))
+        offset = max(0, int(offset))
+        text = item.content[offset:offset + budget]
+        return replace(item, content=text, truncated=offset + budget < len(item.content))
 
     def append(self, source: str, content: str) -> str:
         """把内容追加到已有条目正文末尾。默认基于 get+update 实现，子类可 override 优化。"""

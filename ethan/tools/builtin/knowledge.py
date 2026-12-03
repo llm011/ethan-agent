@@ -30,13 +30,17 @@ _FRONTMATTER_DESC = (
 class KnowledgeSearchTool(BaseTool):
     fast_path = True  # 常驻：本地个人知识库是高频核心能力，fast 档也要直接可见，
                       # 否则模型看不到它、会被 getnote 等「知识库」字样的 skill 抢走
+    no_compress = True  # refs must survive verbatim
     name = "knowledge_search"
     description = "搜索本地个人知识库（knowledge base）。**优先级高于 web_search**：用户问任何业务/项目/团队/文档相关问题时，必须先调本工具搜知识库，只有知识库无结果或确认无相关条目时才 fallback 到 web_search。scene 必传：自由字符串，常用值 'work'（工作/业务）、'life'（生活/个人），也可以按分类自定义（如 'docs'/'books'/'legal'）；留空仅用于跨场景搜索；scene 选错会搜不到。注意：这是 ethan 内置的本地知识库，不是 Get笔记等外部笔记服务。"
     parameters = {
         "type": "object",
         "properties": {
-            "query": {"type": "string", "description": "Search query"},
+            "query": {"type": "string", "description": "Concise project keywords or a focused question. Split cross-document questions into multiple searches."},
             "limit": {"type": "integer", "description": "Max results (default 3)", "default": 3},
+            "before": {"type": "string", "description": "Optional latest date YYYY-MM-DD"},
+            "after": {"type": "string", "description": "Optional earliest date YYYY-MM-DD"},
+            "source_type": {"type": "string", "description": "Optional source category; leave empty unless known"},
             "scene": {"type": "string", "description": _SCENE_DESC, "default": ""},
         },
         "required": ["query"],
@@ -45,19 +49,25 @@ class KnowledgeSearchTool(BaseTool):
     def __init__(self, user_id: str = ""):
         self._user_id = user_id
 
-    async def run(self, query: str, limit: int = 3, scene: str = "") -> str:
+    async def run(self, query: str, limit: int = 3, scene: str = "", before: str = "",
+                  after: str = "", source_type: str = "") -> str:
         kb = _kb_for(self._user_id, scene)
-        results = kb.search(query, limit=limit)
+        try:
+            results = await kb.hybrid_search(query, limit=max(1, min(limit, 10)),
+                                             before=before, after=after, source_type=source_type)
+        except ValueError as exc:
+            return f"知识库检索参数错误：{exc}"
         if not results:
             return f"No results found in knowledge base for: {query}"
         lines = []
         for item in results:
             lines.append(
-                f"## {item.title}\n{item.snippet()}\n[source: {item.source}]"
+                f"## {item.title}\n{item.content[:1800]}\n[source: {item.source}]\n[ref: {item.ref or item.source}]"
             )
         lines.append(
-            "\n---\n以上为摘要预览。要看某条完整正文，调 knowledge_read(source=对应 source, scene=\"work\")。"
-            "回答用户问题前若摘要信息不足，**务必**先 knowledge_read 读全文，不要跳到 web_search 或外部链接。"
+            f'\n---\n以上为命中证据，不是完整结论。证据不足时调用 knowledge_read(source=ref, '
+            f'query=当前子问题, scene="{scene}") 读取相关段落；必要时 full=true 并用 offset 分页。'
+            "跨文档问题分别查证；区分计划、开发完成、验证通过与实际上线。无证据不要猜测。"
         )
         return "\n\n".join(lines)
 
@@ -92,16 +102,21 @@ class KnowledgeAddTool(BaseTool):
 
 class KnowledgeReadTool(BaseTool):
     fast_path = True  # 与 search 成对：search 找到条目后常要读全文，fast 档也得直接可见
+    no_compress = True
     name = "knowledge_read"
     description = (
-        "读取本地个人知识库中某一条的完整正文（不截断）。"
-        "knowledge_search 只返回 800 字摘要预览，回答用户问题前若摘要信息不足，**务必**先调本工具读全文，"
-        "不要跳到 web_search 或拉外部链接。source 用 knowledge_search 返回的 source 字段。"
+        "读取知识库文档证据。默认按 query 选相关段落，最多6000字符；"
+        "source可用knowledge_search返回的稳定ref或路径。证据不足才full=true读取原文，"
+        "仍受max_chars限制，长文用offset分页。不要把计划当成完成状态。"
     )
     parameters = {
         "type": "object",
         "properties": {
             "source": {"type": "string", "description": "条目的 source（knowledge_search 返回的文件路径）"},
+            "query": {"type": "string", "description": "Focused question to select evidence"},
+            "max_chars": {"type": "integer", "default": 6000, "minimum": 100, "maximum": 20000},
+            "full": {"type": "boolean", "default": False, "description": "Read raw original text, bounded and paged"},
+            "offset": {"type": "integer", "default": 0, "minimum": 0},
             "scene": {"type": "string", "description": _SCENE_DESC, "default": ""},
         },
         "required": ["source"],
@@ -110,12 +125,25 @@ class KnowledgeReadTool(BaseTool):
     def __init__(self, user_id: str = ""):
         self._user_id = user_id
 
-    async def run(self, source: str, scene: str = "") -> str:
-        item = _kb_for(self._user_id, scene).get(source)
+    async def run(self, source: str, scene: str = "", query: str = "", max_chars: int = 6000,
+                  full: bool = False, offset: int = 0) -> str:
+        import asyncio
+        try:
+            item = await asyncio.to_thread(_kb_for(self._user_id, scene).read, source,
+                                           query=query, max_chars=max(100, min(max_chars, 20000)),
+                                           full=full, offset=max(0, offset))
+        except ValueError as exc:
+            return f"引用无效或有歧义，请重新搜索：{exc}"
         if item is None:
             return f"知识库中找不到该条目：{source}"
         tag_line = f"\ntags: {', '.join(item.tags)}" if item.tags else ""
-        return f"# {item.title}{tag_line}\n[source: {item.source}]\n\n{item.content}"
+        text = item.content
+        budget = max(100, min(max_chars, 20000))
+        if full:
+            text = text[max(0, offset):max(0, offset) + budget]
+        more = item.truncated or (full and max(0, offset) + budget < len(item.content))
+        suffix = "\n[内容未完：可扩大读取范围或使用 full=true + offset 分页]" if more else ""
+        return f"# {item.title}{tag_line}\n[source: {item.source}]\n[ref: {item.ref or item.source}]\n\n{text}{suffix}"
 
 
 class KnowledgeEditTool(BaseTool):
