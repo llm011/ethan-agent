@@ -17,6 +17,7 @@
 - hybrid 使用关键词与向量 RRF；无需摘要生成 LLM。初次同步先建立关键词索引，后台按批次构建向量，尚未完成时先用关键词。
 - 索引位于当前 profile 的 `db/knowledge/<root-hash>.db`，绑定规范化知识根目录，与 `memory.db` 分离。
 - 统计扫描有短 TTL，正文只在文件变化时解析；写入/编辑/删除后立即强制同步。外部修改在下次同步时进入索引。
+- 多进程同步在读取旧索引前取得 SQLite 写事务，避免并发冷同步重分配文档身份；一次搜索的元数据、评分和正文读取共用一致快照。
 - 向量模型身份记录在索引中，模型变更需重建，不混用 BGE 和 hash 向量。没有可用语义模型时关键词仍可用。
 - 首次同步大型目录仍需建关键词索引；向量后台批量推进，完整覆盖不是第一次请求就保证。
 
@@ -60,7 +61,7 @@ knowledge_read(source="搜索返回的ref", full=True, max_chars=6000, offset=0,
 | API | 行为 |
 |---|---|
 | `GET /knowledge` | 现有完整列表，保留 CRUD 兼容 |
-| `GET /knowledge/search?q=&mode=hybrid&limit=10` | 返回 `results` 证据列表；mode 支持 keyword/hybrid/semantic；旧 semantic 布尔参数保留 |
+| `GET /knowledge/search?q=&mode=hybrid&limit=10` | 返回 `results` 证据列表；mode 支持 keyword/hybrid/semantic；旧 semantic 布尔参数保留，true 对应 semantic |
 | `GET /knowledge/read?source=&query=&max_chars=6000` | 返回 `item`，默认限量证据 |
 | `GET /knowledge/read?source=&full=true` | UI 显式读取完整原文；与工具的限量分页规则不同 |
 | `POST /knowledge` | 新增 |
@@ -80,7 +81,7 @@ tools:
     obsidian_folder: work
 ```
 
-Filesystem 默认目录为当前 profile 的 `knowledge/`。Obsidian 使用已有 vault 与 folder；scene 延续既有目录隔离规则。Notion/External 不自动复制到本地索引。Obsidian CLI 的标签统计能力保留，搜索默认走独立本地索引，不再依赖 CLI 搜索。
+Filesystem 默认目录为当前 profile 的 `knowledge/`。Obsidian 使用已有 vault 与 folder；scene 延续既有目录隔离规则。Notion/External 不自动复制到本地索引。远端后端的 semantic 搜索（包括列表查询）沿用其 `semantic_search` 协议，本地 semantic 仍走 hybrid 兜底；日期与来源过滤目前仅本地后端支持。Obsidian CLI 的标签统计能力保留，搜索默认走独立本地索引，不再依赖 CLI 搜索。
 
 ## 尚未实现的能力
 

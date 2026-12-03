@@ -166,6 +166,9 @@ class KnowledgeIndex:
             if not self.root.is_dir():
                 raise FileNotFoundError(f"knowledge root unavailable: {self.root}")
             with self._db:
+                # Serialize the snapshot and its writes across processes, not
+                # only within the process-local RLock.
+                self._db.execute("BEGIN IMMEDIATE")
                 old = {row["path"]: row for row in self._db.execute("SELECT * FROM docs")}
                 paths: set[str] = set()
                 changed = []
@@ -299,7 +302,10 @@ class KnowledgeIndex:
         if not query.strip() or limit <= 0:
             return []
         self.sync()
-        with self._lock:
+        with self._lock, self._db:
+            # Keep document metadata, scores, chunks and payloads in one WAL
+            # snapshot even if another process synchronizes during retrieval.
+            self._db.execute("BEGIN")
             docs = {row["path"]: row for row in self._db.execute(
                     "SELECT path,doc_id,hash,date,source_type FROM docs")
                     if (not before or row["date"] and row["date"][:10] <= before)

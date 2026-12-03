@@ -137,8 +137,10 @@ def vector_scores(index, query: str, allowed: set[str], top: int = 256) -> dict[
            index._db.execute("PRAGMA data_version").fetchone()[0], model)
     cache = getattr(index, "_vector_cache", None)
     if cache is None or cache[0] != key:
-        # Hold a read transaction to avoid caching mixed revisions across processes.
-        index._db.execute("BEGIN")
+        # Reuse search's snapshot; direct callers own their read transaction.
+        owns_snapshot = not index._db.in_transaction
+        if owns_snapshot:
+            index._db.execute("BEGIN")
         try:
             key = (index._meta("vector_version"),
                    index._db.execute("PRAGMA data_version").fetchone()[0],
@@ -154,7 +156,8 @@ def vector_scores(index, query: str, allowed: set[str], top: int = 256) -> dict[
                 paths.append(row["path"])
             cache = (key, matrix, refs, paths)
         finally:
-            index._db.rollback()
+            if owns_snapshot:
+                index._db.rollback()
         index._vector_cache = cache
     _, matrix, refs, paths = cache
     if not refs or cache[0][2] != index._encoder.model_id:

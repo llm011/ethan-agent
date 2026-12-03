@@ -5,6 +5,8 @@ from dataclasses import asdict
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
+from ethan.knowledge.local import LocalIndexMixin
+
 from .deps import verify_token
 
 router = APIRouter(prefix="/knowledge")
@@ -27,8 +29,12 @@ async def get_knowledge(q: str | None = None, mode: str = "keyword", scene: str 
     manager = get_knowledge_manager(user_id, scene)
     try:
         if q:
-            items = (await manager.hybrid_search(q) if mode in {"semantic", "hybrid"}
-                     else await asyncio.to_thread(manager.search, q))
+            if mode == "semantic":
+                items = await manager.semantic_search(q)
+            elif mode == "hybrid":
+                items = await manager.hybrid_search(q)
+            else:
+                items = await asyncio.to_thread(manager.search, q)
         else:
             items = await asyncio.to_thread(manager.list_all)
         return {"items": [asdict(i) for i in items]}
@@ -43,11 +49,16 @@ async def search_knowledge(q: str, limit: int = Query(10, ge=1, le=10),
                            source_type: str = "", user_id: str = Depends(verify_token)):
     manager = get_knowledge_manager(user_id, scene)
     if semantic is not None:
-        mode = "hybrid" if semantic else "keyword"
+        mode = "semantic" if semantic else "keyword"
     if mode not in {"keyword", "hybrid", "semantic"}:
         raise HTTPException(400, "mode must be keyword, hybrid or semantic")
     try:
-        if mode == "keyword" and not any((before, after, source_type)):
+        if mode == "semantic" and (not isinstance(manager, LocalIndexMixin)
+                                   or not any((before, after, source_type))):
+            # Preserve remote backends' existing semantic search protocol.
+            # Local backends already implement semantic_search via hybrid.
+            results = await manager.semantic_search(q, limit=limit)
+        elif mode == "keyword" and not any((before, after, source_type)):
             results = await asyncio.to_thread(manager.search, q, limit)
         else:
             results = await manager.hybrid_search(q, limit=limit, before=before,
