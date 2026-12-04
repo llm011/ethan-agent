@@ -232,16 +232,34 @@ async def _event_loop(event_key: str) -> None:
         backoff = min(backoff * 2, 60)
 
 
+_listener_app_id = ""
+
+
+async def _start_listener_group(app_id: str) -> None:
+    from .bus_lifecycle import stop_idle_bus
+    await stop_idle_bus(app_id)
+    tasks = [asyncio.create_task(_event_loop(key)) for key in _EVENT_KEYS]
+    try:
+        await asyncio.gather(*tasks)
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
 def start_lark_listener() -> None:
     """在当前 event loop 中启动飞书事件监听器（FastAPI startup 时调用）。
 
     为 _EVENT_KEYS 里每个 EventKey 各起一个 _event_loop task，独立断线重连、互不影响。
     多次调用幂等：已有 task 在跑则直接返回。
     """
-    global _listeners
+    global _listeners, _listener_app_id
     if _listeners and any(not t.done() for t in _listeners):
         return
-    _listeners = [asyncio.create_task(_event_loop(key)) for key in _EVENT_KEYS]
+    from ethan.core.config import get_config
+    cfg = getattr(get_config(), "lark", None)
+    _listener_app_id = getattr(cfg, "app_id", "") if cfg else ""
+    _listeners = [asyncio.create_task(_start_listener_group(_listener_app_id))]
     logger.info("[Lark] Event listener tasks created: %s", ", ".join(_EVENT_KEYS))
 
 
@@ -260,4 +278,6 @@ async def _wait_lark_listener_stopped() -> None:
     global _listeners
     if _listeners:
         await asyncio.gather(*_listeners, return_exceptions=True)
+        from .bus_lifecycle import stop_idle_bus
+        await stop_idle_bus(_listener_app_id)
     _listeners = []
