@@ -32,3 +32,8 @@ class Session:
     kernel_session_id: str = ""
     # 产生上面那个 id 的内核名（dsh / claude_code / pi …），用于 UI 标注来源
     kernel_kind: str = ""
+
+    @property
+    def is_scheduled(self) -> bool:
+        from .session_classification import is_scheduled_session
+        return is_scheduled_session(self)

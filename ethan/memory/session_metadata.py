@@ -15,10 +15,9 @@ class SessionMetadataMixin:
     async def create(self, model: str, source: str = "web", mode: str = "", title: str | None = None) -> Session:
         """新建会话。
 
-        `title` 让调用方把标题**随创建一起**落库（单次事务）。系统会话必须用它——
-        `[心跳]`/`[定时]`/`[后台]` 这些前缀是分组识别的唯一依据，先 create 再
-        update_title 的两次写之间若进程被打断（如 watchdog 重启风暴），就会留下
-        一条有 source 却没有前缀的孤儿会话，永远落不进对应分组、只能掉进「最新对话」。
+        `title` 让调用方把标题随创建一起落库（单次事务），避免系统会话
+        在两次写之间被打断而缺失展示标题。定时分类以 source=schedule 为主，
+        并兼容旧 [定时] 前缀；其他系统前缀仍需保留。
         """
         now = time.time()
         session = Session(
@@ -39,12 +38,12 @@ class SessionMetadataMixin:
         return session
 
 
-    async def create_with_id(self, session_id: str, model: str, source: str = "web", mode: str = "") -> Session:
+    async def create_with_id(self, session_id: str, model: str, source: str = "web", mode: str = "", title: str | None = None) -> Session:
         """使用指定的 session_id 创建 session（用于 CLI/API 预生成 id 的场景）。"""
         now = time.time()
         session = Session(
             id=session_id,
-            title="新对话",
+            title=title or "新对话",
             model=model,
             created_at=now,
             updated_at=now,
@@ -60,12 +59,18 @@ class SessionMetadataMixin:
         return session
 
 
+    async def update_source(self, session_id: str, source: str) -> None:
+        """Persist execution provenance without touching title/unread timestamps."""
+        await self._db.execute("UPDATE sessions SET source = ? WHERE id = ?", (source, session_id))
+        await self._db.commit()
+
     async def update_title(self, session_id: str, title: str) -> None:
         now = time.time()
         await self._db.execute(
             # 标题是元数据，不应制造未读：已读会话水位跟随 updated_at 保持已读，
             # 未读会话水位不动保持未读（SET 表达式取旧行值）。
             "UPDATE sessions SET title = ?, updated_at = ?, "
+            "source = CASE WHEN COALESCE(title, '') LIKE '[定时]%' THEN 'schedule' ELSE source END, "
             "last_read_at = CASE WHEN last_read_at >= updated_at THEN ? ELSE last_read_at END "
             "WHERE id = ?",
             (title, now, now, session_id),

@@ -3,6 +3,7 @@
 支持 cron 表达式 and interval 两种模式，Job 持久化到 SQLite，重启后自动恢复。
 """
 from typing import Callable
+from uuid import uuid4
 
 from apscheduler.jobstores.sqlalchemy import SQLAlchemyJobStore
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -137,6 +138,8 @@ class Scheduler:
         # 回写新 session_id 到 job（modify_kwargs），否则轮转无法生效
         kwargs["job_id"] = job_id
 
+        # Registration/replacement gets a new identity; metadata edits and rotation keep it.
+        kwargs["schedule_generation"] = uuid4().hex
         self._scheduler.add_job(
             func,
             trigger=trigger,
@@ -160,6 +163,8 @@ class Scheduler:
     ) -> None:
         """添加 interval 定时任务。end_date 到期后自动删除 job。"""
         kwargs["job_id"] = job_id  # 供 fire 时 session 轮转回写新 session_id
+        # Registration/replacement gets a new identity; metadata edits and rotation keep it.
+        kwargs["schedule_generation"] = uuid4().hex
         self._scheduler.add_job(
             func,
             trigger=IntervalTrigger(seconds=seconds, minutes=minutes, hours=hours, end_date=self._parse_end_date(end_date)),
@@ -187,6 +192,8 @@ class Scheduler:
         dt = datetime.strptime(run_date, "%Y-%m-%d %H:%M")
         aware = self._tz.localize(dt) if hasattr(self._tz, "localize") else dt.replace(tzinfo=self._tz)
         kwargs["job_id"] = job_id  # 供 fire 时 session 轮转回写新 session_id
+        # Registration/replacement gets a new identity; metadata edits and rotation keep it.
+        kwargs["schedule_generation"] = uuid4().hex
         self._scheduler.add_job(
             func,
             trigger=DateTrigger(run_date=aware, timezone=self._tz),

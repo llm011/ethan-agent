@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from ethan.core.config import get_config
 from ethan.memory.session import get_session_store
+from ethan.memory.session_classification import is_scheduled_session
 
 from .deps import verify_token
 
@@ -62,14 +63,16 @@ async def list_sessions(limit: int = 50, offset: int = 0, q: str | None = None,
                         hide_heartbeat: bool = False, hide_scheduled: bool = False,
                         hide_background: bool = False,
                         title_prefixes: str | None = None,
+                        category: str | None = None,
                         has_images: bool = False,
                         user_id: str = Depends(verify_token)):
     store = await get_session_store()
     exclude_prefixes = []
     if hide_heartbeat:
         exclude_prefixes.append("[心跳]")
-    if hide_scheduled:
-        exclude_prefixes.append("[定时]")
+    if category not in (None, "", "scheduled"):
+        raise HTTPException(400, "Invalid session category")
+    scheduled = False if hide_scheduled else (True if category == "scheduled" else None)
     # 后台任务会话（background_task 工具建的独立会话）不参与常规会话列表：
     # 一次 deep-review 之类的任务会扇出多条，全部堆进侧边栏/全部会话会把正常对话挤没。
     # 其入口是 /background-tasks 任务中心 + 主会话顶部的任务条。
@@ -82,16 +85,16 @@ async def list_sessions(limit: int = 50, offset: int = 0, q: str | None = None,
         sessions = await store.search(q, limit, offset=offset, source=source or "", mode=mode,
                                       exclude_title_prefixes=exclude_prefixes or None,
                                       include_title_prefixes=include_prefixes,
-                                      has_images=has_images)
+                                      has_images=has_images, scheduled=scheduled)
         total = await store.count_search(q, source=source or "", mode=mode,
                                          exclude_title_prefixes=exclude_prefixes or None,
                                          include_title_prefixes=include_prefixes,
-                                         has_images=has_images)
+                                         has_images=has_images, scheduled=scheduled)
     else:
         sessions = await store.list_recent(limit, offset, source=source or "", mode=mode,
                                            exclude_title_prefixes=exclude_prefixes or None,
                                            include_title_prefixes=include_prefixes,
-                                           has_images=has_images)
+                                           has_images=has_images, scheduled=scheduled)
         total = getattr(sessions, "total", len(sessions))
     return {"sessions": [
         {
@@ -102,6 +105,7 @@ async def list_sessions(limit: int = 50, offset: int = 0, q: str | None = None,
             "updated_at": s.updated_at,
             "snippet": getattr(s, "snippet", None),
             "source": getattr(s, "source", "web"),
+            "is_scheduled": is_scheduled_session(s),
             "mode": getattr(s, "mode", "") or "",
             "pinned_at": getattr(s, "pinned_at", 0) or 0,
             "last_read_at": getattr(s, "last_read_at", 0) or 0,
@@ -115,7 +119,7 @@ async def create_session(model: str | None = None, mode: str | None = None, sour
     config = get_config()
     store = await get_session_store()
     session = await store.create(model or config.defaults.model, source=source or "web", mode=mode or "")
-    return {"id": session.id, "title": session.title, "model": session.model, "mode": session.mode, "source": session.source}
+    return {"id": session.id, "title": session.title, "model": session.model, "mode": session.mode, "source": session.source, "is_scheduled": is_scheduled_session(session)}
 
 
 @router.get("/sessions/pinned")
@@ -130,6 +134,7 @@ async def list_pinned(user_id: str = Depends(verify_token)):
             "created_at": s.created_at,
             "updated_at": s.updated_at,
             "source": getattr(s, "source", "web"),
+            "is_scheduled": is_scheduled_session(s),
             "mode": getattr(s, "mode", "") or "",
             "pinned_at": s.pinned_at,
             "last_read_at": getattr(s, "last_read_at", 0) or 0,
@@ -225,6 +230,7 @@ async def get_session(
         "title": session.title,
         "model": session.model,
         "source": getattr(session, "source", "web"),
+        "is_scheduled": is_scheduled_session(session),
         "mode": getattr(session, "mode", "") or "",
         "pinned_at": getattr(session, "pinned_at", 0) or 0,
         # 分页元信息：has_more=False 时前端不再继续上滚请求
@@ -474,7 +480,7 @@ async def regen_title(session_id: str, user_id: str = Depends(verify_token)):
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
     # 受保护标题（定时/后台/心跳）前缀承载结构含义，不可被覆盖
-    if any(session.title.startswith(p) for p in _PROTECTED_PREFIXES):
+    if is_scheduled_session(session) or any(session.title.startswith(p) for p in _PROTECTED_PREFIXES):
         return {"ok": False, "title": session.title,
                 "error": "受保护标题（定时/后台/心跳）不可重新生成"}
     # 先按确定性规则取名（/review 链接等），命中零成本

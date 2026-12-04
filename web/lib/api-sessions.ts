@@ -11,9 +11,20 @@ export interface SessionInfo {
   updated_at: number;
   snippet?: string;
   source?: string;
+  is_scheduled?: boolean;
   mode?: string;
   pinned_at?: number;
   last_read_at?: number;
+}
+
+/** 分类只依赖来源、服务端标记或旧版保留前缀，不猜测标题语义。 */
+export function isScheduledSession(session: { title?: string; source?: string; is_scheduled?: boolean }): boolean {
+  return session.source === "schedule" || session.is_scheduled === true || !!session.title?.startsWith("[定时]");
+}
+
+/** 仅剥离实际存在的旧版前缀，保留无前缀/已重命名标题。 */
+export function scheduledSessionTitle(title: string): string {
+  return title.startsWith("[定时]") ? title.slice("[定时]".length).trimStart() : title;
 }
 
 export interface SessionDetail {
@@ -21,6 +32,7 @@ export interface SessionDetail {
   title: string;
   model: string;
   source?: string;
+  is_scheduled?: boolean;
   mode?: string;
   pinned_at?: number;
   active_run?: boolean;
@@ -67,7 +79,7 @@ export interface SessionDetail {
   }[];
 }
 
-export async function fetchSessions(limit = 50, offset = 0, q?: string, source?: string, mode?: string, hideHeartbeat?: boolean, hideScheduled?: boolean, titlePrefixes?: string, hasImages?: boolean, hideBackground?: boolean): Promise<SessionInfo[]> {
+export async function fetchSessions(limit = 50, offset = 0, q?: string, source?: string, mode?: string, hideHeartbeat?: boolean, hideScheduled?: boolean, titlePrefixes?: string, hasImages?: boolean, hideBackground?: boolean, category?: string): Promise<SessionInfo[]> {
   const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
   if (q) params.set("q", q);
   if (source) params.set("source", source);
@@ -77,10 +89,11 @@ export async function fetchSessions(limit = 50, offset = 0, q?: string, source?:
   if (hideBackground) params.set("hide_background", "true");
   if (titlePrefixes) params.set("title_prefixes", titlePrefixes);
   if (hasImages) params.set("has_images", "true");
+  if (category) params.set("category", category);
 
   // 离线时直接返回缓存
   if (isOffline()) {
-    const cacheKey = makeListKey({ limit, offset, q, source, mode, hideHeartbeat, hideScheduled, hideBackground, titlePrefixes, hasImages });
+    const cacheKey = makeListKey({ limit, offset, q, source, mode, hideHeartbeat, hideScheduled, hideBackground, titlePrefixes, hasImages }) + (category ? `|category=${encodeURIComponent(category)}` : "");
     const cached = await readSessionList(cacheKey);
     if (cached) return cached;
     throw new Error("离线模式：无可用缓存");
@@ -89,7 +102,7 @@ export async function fetchSessions(limit = 50, offset = 0, q?: string, source?:
   const res = await fetchWithTimeout(`${API_URL}/sessions?${params}`, { headers: headers() });
   if (!res.ok) {
     // 网络失败时降级到缓存，与 fetchSession 行为一致
-    const cacheKey = makeListKey({ limit, offset, q, source, mode, hideHeartbeat, hideScheduled, hideBackground, titlePrefixes, hasImages });
+    const cacheKey = makeListKey({ limit, offset, q, source, mode, hideHeartbeat, hideScheduled, hideBackground, titlePrefixes, hasImages }) + (category ? `|category=${encodeURIComponent(category)}` : "");
     const cached = await readSessionList(cacheKey);
     if (cached) return cached;
     throw new Error("Failed to fetch sessions");
@@ -98,7 +111,7 @@ export async function fetchSessions(limit = 50, offset = 0, q?: string, source?:
   const sessions = data.sessions as SessionInfo[];
   (sessions as SessionInfo[] & { total?: number }).total = data.total ?? undefined;
   // 写入缓存（fire-and-forget，不阻塞返回）
-  const cacheKey = makeListKey({ limit, offset, q, source, mode, hideHeartbeat, hideScheduled, hideBackground, titlePrefixes, hasImages });
+  const cacheKey = makeListKey({ limit, offset, q, source, mode, hideHeartbeat, hideScheduled, hideBackground, titlePrefixes, hasImages }) + (category ? `|category=${encodeURIComponent(category)}` : "");
   writeSessionList(cacheKey, sessions).catch(() => {});
   return sessions;
 }

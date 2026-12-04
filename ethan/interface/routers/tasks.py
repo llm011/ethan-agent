@@ -17,6 +17,9 @@ async def _maybe_regen_title(session_id: str) -> str | None:
         if not session:
             logger.warning("_maybe_regen_title: session %s not found", session_id)
             return None
+        from ethan.memory.session_classification import is_scheduled_session
+        if is_scheduled_session(session):
+            return None
         title = await decide_title(session.messages, session.title)
         if title and title != session.title:
             await store.update_title(session_id, title)

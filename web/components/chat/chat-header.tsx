@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Pencil, Check, X, RefreshCw, Pin, PinOff, Copy } from "lucide-react";
 import { Clock, Calendar } from "lucide-react";
 import { Button } from "@ethan/shared/ui/button";
-import { renameSession, regenSessionTitle } from "@/lib/api";
+import { isScheduledSession, scheduledSessionTitle, renameSession, regenSessionTitle } from "@/lib/api";
 import { HeaderFillet } from "@/components/header-fillet";
 import { fmtTokens } from "@/lib/utils";
 import { formatTrigger, formatNextRun } from "@/lib/utils";
@@ -16,6 +16,7 @@ interface ChatHeaderProps {
   sessionId: string | null;
   title: string;
   source: string;
+  isScheduled?: boolean;
   usage: Usage;
   schedules: any[];
   pinnedAt?: number;
@@ -41,7 +42,7 @@ const SOURCE_COLOR: Record<string, string> = {
   heartbeat: "bg-orange-500/15 text-orange-600 dark:text-orange-400",
 };
 
-export function ChatHeader({ sessionId, title, source, usage, schedules, pinnedAt, kernelSessionId, kernelKind, onTitleChange, onTogglePin }: ChatHeaderProps) {
+export function ChatHeader({ sessionId, title, source, isScheduled, usage, schedules, pinnedAt, kernelSessionId, kernelKind, onTitleChange, onTogglePin }: ChatHeaderProps) {
   const [isEditing, setIsEditing] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   const [editingTitle, setEditingTitle] = useState("");
@@ -65,8 +66,8 @@ export function ChatHeader({ sessionId, title, source, usage, schedules, pinnedA
 
   const cancelEdit = () => setIsEditing(false);
 
-  const scheduleBanner = title.startsWith("[定时]") ? (() => {
-    const jobId = title.replace("[定时] ", "").trim();
+  const scheduleBanner = isScheduledSession({ title, source, is_scheduled: isScheduled }) ? (() => {
+    const jobId = scheduledSessionTitle(title).trim();
     const job = schedules.find(j => j.id === jobId || j.name === jobId);
     if (!job) return null;
     return (
@@ -101,7 +102,7 @@ export function ChatHeader({ sessionId, title, source, usage, schedules, pinnedA
                 onClick={startEdit}
                 title="Click to rename"
               >
-                <span className="truncate">{title}</span>
+                <span className="truncate">{scheduledSessionTitle(title)}</span>
                 <Pencil className="h-3 w-3 opacity-0 group-hover:opacity-50 shrink-0" />
               </button>
               <button

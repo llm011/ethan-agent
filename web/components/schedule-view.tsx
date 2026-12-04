@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import {
   ScheduleJob, fetchSchedules, deleteSchedule, patchSchedule, updateSchedulePrompt, updateSchedule, triggerSchedule,
-  fetchSessions, SessionInfo,
+  fetchSessions, SessionInfo, isScheduledSession, scheduledSessionTitle,
 } from "@/lib/api";
 import { Badge } from "@ethan/shared/ui/badge";
 import { HeaderFillet } from "@/components/header-fillet";
@@ -157,10 +157,12 @@ export function ScheduleView() {
 
   useEffect(() => {
     loadData();
-    fetchSessions(100).then(all => {
-      setScheduledSessions(all.filter(s => s.title.startsWith("[定时]")));
-      setHeartbeatSessions(all.filter(s => s.title.startsWith("[心跳]")));
-    }).catch(e => console.error("Failed to load scheduled sessions", e));
+    fetchSessions(100, 0, undefined, undefined, undefined, false, false, undefined, undefined, undefined, "scheduled")
+      .then(all => setScheduledSessions(all.filter(isScheduledSession)))
+      .catch(e => console.error("Failed to load scheduled sessions", e));
+    fetchSessions(100, 0, undefined, undefined, undefined, false, false, "[心跳]")
+      .then(setHeartbeatSessions)
+      .catch(e => console.error("Failed to load heartbeat sessions", e));
   }, [loadData]);
 
   const toggleStatus = async (job: ScheduleJob) => {
@@ -778,9 +780,7 @@ export function ScheduleView() {
                   <div className="px-3 py-2.5 text-xs text-muted-foreground">暂无记录</div>
                 ) : (
                   scheduledSessions.map(s => {
-                    const displayTitle = s.title.startsWith("[定时] ")
-                      ? s.title.slice("[定时] ".length)
-                      : s.title.slice("[定时]".length);
+                    const displayTitle = scheduledSessionTitle(s.title);
                     const date = new Date(s.updated_at * 1000).toLocaleString("zh-CN", {
                       month: "2-digit", day: "2-digit",
                       hour: "2-digit", minute: "2-digit",

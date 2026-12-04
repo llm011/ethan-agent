@@ -80,7 +80,13 @@ schedule_create(
 )
 ```
 
-任务触发时，系统以 `prompt` 为输入创建一个独立 Agent 实例执行，结果保存在专属的 `[定时] <job_id>` Session 中，可在 Web UI 的「定时任务」页查看历史执行记录。
+任务触发时，系统以 `prompt` 为输入创建一个独立 Agent 实例执行，结果保存在 `source=schedule` 的专属 Session 中，可在 Web/Desktop「定时任务」页查看历史执行记录。
+
+会话分类以持久来源 `source=schedule` 为主，并兼容旧 `[定时]` 标题前缀；重命名或自动生成标题不影响归属。列表、分页总数、置顶列表和轮询统一输出 `is_scheduled`，`hide_scheduled=true` 不再仅按标题过滤；`category=scheduled` 专门查询定时执行会话。
+
+创建/迁移任务的普通聊天仍属于普通对话，不因内容提到“定时”就分类。API 或历史任务绑定普通会话时，执行前建立专属会话并更新任务绑定，保留原聊天，不把后续自动执行写进普通会话。
+
+内部工具即使使用默认账号 token，API 也按任务实际 `user_id` 创建执行会话，并在结束或异常时恢复鉴权上下文；工具展示 API 返回的实际 `session_id`。每次新注册/替换任务生成 `schedule_generation`，编辑参数和会话轮转保留它：排队中的旧执行不会跟随同 ID 的替换任务，也不会回写替换任务的绑定。旧持久化任务无 generation 时按 `user_id/prompt/channel/channel_context` 匹配（不比较可轮转的 session ID 和展示标题）；参数完全相同的旧任务替换无法仅凭指纹区分，重新注册后即有 generation。已移除的一次性任务继续使用本次触发携带的 session ID。
 
 如果配置了飞书渠道且设置了主会话（`config.lark.main_chat_id`），可以在 prompt 里要求 Agent 把结果通知到飞书。Agent 通过 `shell` 工具调用 Python 脚本，或未来直接调用通知工具实现。
 
