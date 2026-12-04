@@ -1,6 +1,7 @@
 """session queries responsibilities; public facade: memory.session."""
 from __future__ import annotations
 
+from .session_classification import scheduled_clause
 from .session_models import PaginatedList, Session
 
 
@@ -16,37 +17,23 @@ class SessionQueriesMixin:
         exclude_title_prefixes: list[str] | None = None,
         include_title_prefixes: list[str] | None = None,
         has_images: bool = False,
+        scheduled: bool | None = None,
     ) -> list[Session]:
         """最近会话列表。source 非空时按渠道过滤；mode 非 None 时按对话模式过滤
         （传空串可筛默认模式会话）。exclude_sources 排除指定渠道。过滤在 SQL 层做，分页对过滤后结果生效。
         include_title_prefixes 非空时只保留标题以任一前缀开头的会话（OR 关系）。
         has_images=True 时只返回含图片消息的会话（EXISTS 子查询，仅在开启时付出成本）。
         每行附带 first_query（第一条 user 消息前 80 字）填入 snippet，供列表卡片预览。"""
-        where = []
-        params: list = []
-        if source:
-            where.append("COALESCE(source, 'web') = ?")
-            params.append(source)
-        if mode is not None:
-            where.append("COALESCE(mode, '') = ?")
-            params.append(mode)
+        where, params = self._session_filter_clauses(
+            source=source, mode=mode,
+            exclude_title_prefixes=exclude_title_prefixes,
+            include_title_prefixes=include_title_prefixes,
+            has_images=has_images, scheduled=scheduled, alias="sessions",
+        )
         if exclude_sources:
             placeholders = ",".join("?" * len(exclude_sources))
             where.append(f"COALESCE(source, 'web') NOT IN ({placeholders})")
             params.extend(exclude_sources)
-        if exclude_title_prefixes:
-            for prefix in exclude_title_prefixes:
-                where.append("title NOT LIKE ?")
-                params.append(f"{prefix}%")
-        if include_title_prefixes:
-            ors = " OR ".join("title LIKE ?" for _ in include_title_prefixes)
-            where.append(f"({ors})")
-            params.extend(f"{prefix}%" for prefix in include_title_prefixes)
-        if has_images:
-            # EXISTS 短路：找到第一条 images 非空即命中，不走全表
-            where.append(
-                "EXISTS (SELECT 1 FROM messages m WHERE m.session_id = sessions.id AND m.images IS NOT NULL AND m.images != '[]' AND m.images != '')"
-            )
         where_sql = (" WHERE " + " AND ".join(where)) if where else ""
         count_params = list(params)
         params.extend([limit, offset])
@@ -200,11 +187,15 @@ class SessionQueriesMixin:
         exclude_title_prefixes: list[str] | None = None,
         include_title_prefixes: list[str] | None = None,
         has_images: bool = False,
+        scheduled: bool | None = None,
         alias: str = "s",
     ) -> tuple[list[str], list]:
         """构造会话级过滤 SQL 片段（search/count_search 与搜索词 AND 合成用）。
         与 list_recent 的过滤语义保持一致。返回 (sql_parts, params)，列统一带 alias 前缀。"""
         parts: list[str] = []
+        if scheduled is not None:
+            clause = scheduled_clause(alias)
+            parts.append(clause if scheduled else f"NOT {clause}")
         params: list = []
         if source:
             parts.append(f"COALESCE({alias}.source, 'web') = ?")
@@ -239,74 +230,48 @@ class SessionQueriesMixin:
         exclude_title_prefixes: list[str] | None = None,
         include_title_prefixes: list[str] | None = None,
         has_images: bool = False,
+        scheduled: bool | None = None,
     ) -> list[Session]:
         """全文搜索：匹配 session 标题或消息内容。返回去重后的 session 列表。
 
         支持与 list_recent 一致的会话级过滤（source/mode/标题前缀/含图），
         过滤条件在 SQL 层与搜索词 AND 合成。标题命中与内容命中需合并去重后统一按
-        updated_at 排序，故多取 offset+limit 条候选，再做内存切片实现分页。
+        updated_at 排序，在 SQL 层去重后分页。
         """
         q = f"%{query}%"
         filter_parts, filter_params = self._session_filter_clauses(
             source=source, mode=mode,
             exclude_title_prefixes=exclude_title_prefixes,
             include_title_prefixes=include_title_prefixes,
-            has_images=has_images,
+            has_images=has_images, scheduled=scheduled,
         )
         filter_sql = (" AND " + " AND ".join(filter_parts)) if filter_parts else ""
-        fetch_n = offset + limit
-        sessions: dict[str, Session] = {}
-        # 先搜标题
+        # EXISTS avoids duplicate messages consuming the page's LIMIT.
+        result = []
         async with self._db.execute(
-            "SELECT s.id, s.title, s.model, s.created_at, s.updated_at, COALESCE(s.mode, ''), COALESCE(s.last_read_at, 0) FROM sessions s "
-            f"WHERE s.title LIKE ?{filter_sql} ORDER BY s.updated_at DESC LIMIT ?",
-            tuple([q] + filter_params + [fetch_n]),
+            "SELECT s.id, s.title, s.model, s.created_at, s.updated_at, "
+            "COALESCE(s.source, 'web'), COALESCE(s.mode, ''), "
+            "COALESCE(s.pinned_at, 0), COALESCE(s.last_read_at, 0), "
+            "(SELECT m.content FROM messages m WHERE m.session_id = s.id "
+            "AND m.role IN ('user', 'assistant') AND m.content LIKE ? ORDER BY m.id LIMIT 1) "
+            "FROM sessions s WHERE (s.title LIKE ? OR EXISTS "
+            "(SELECT 1 FROM messages m WHERE m.session_id = s.id "
+            "AND m.role IN ('user', 'assistant') AND m.content LIKE ?))" + filter_sql +
+            " ORDER BY s.updated_at DESC LIMIT ? OFFSET ?",
+            tuple([q, q, q] + filter_params + [limit, offset]),
         ) as cursor:
             async for row in cursor:
-                sessions[row[0]] = Session(
-                    id=row[0], title=row[1], model=row[2], created_at=row[3], updated_at=row[4], mode=row[5],
-                    last_read_at=row[6],
-                )
-        # 再搜消息内容，找到对应的 session
-        async with self._db.execute(
-            """SELECT s.id, s.title, s.model, s.created_at, s.updated_at, m.content, COALESCE(s.mode, ''), COALESCE(s.last_read_at, 0)
-               FROM sessions s
-               JOIN messages m ON m.session_id = s.id
-               WHERE m.content LIKE ? AND m.role IN ('user', 'assistant')""" + filter_sql +
-            " ORDER BY s.updated_at DESC LIMIT ?",
-            tuple([q] + filter_params + [fetch_n * 2]),
-        ) as cursor:
-            async for row in cursor:
-                sid = row[0]
-                content = row[5]
+                content = row[9] or ""
                 idx = content.lower().find(query.lower())
-                if idx >= 0:
-                    start = max(0, idx - 20)
-                    end = min(len(content), idx + len(query) + 20)
-                    snippet = (
-                        ("..." if start > 0 else "")
-                        + content[start:end].replace("\n", " ")
-                        + ("..." if end < len(content) else "")
-                    )
-                else:
-                    snippet = None
-
-                if sid not in sessions:
-                    sessions[sid] = Session(
-                        id=row[0],
-                        title=row[1],
-                        model=row[2],
-                        created_at=row[3],
-                        updated_at=row[4],
-                        snippet=snippet,
-                        mode=row[6],
-                        last_read_at=row[7],
-                    )
-                elif snippet and not sessions[sid].snippet:
-                    sessions[sid].snippet = snippet
-        # 按 updated_at 倒序返回（含 offset 切片）
-        ordered = sorted(sessions.values(), key=lambda s: s.updated_at, reverse=True)
-        return ordered[offset:offset + limit]
+                start = max(0, idx - 20)
+                end = min(len(content), idx + len(query) + 20)
+                snippet = (("..." if start else "") + content[start:end].replace("\n", " ")
+                           + ("..." if end < len(content) else "")) if content else None
+                result.append(Session(
+                    id=row[0], title=row[1], model=row[2], created_at=row[3], updated_at=row[4],
+                    source=row[5], mode=row[6], pinned_at=row[7], last_read_at=row[8], snippet=snippet,
+                ))
+        return result
 
 
     async def count_search(
@@ -318,6 +283,7 @@ class SessionQueriesMixin:
         exclude_title_prefixes: list[str] | None = None,
         include_title_prefixes: list[str] | None = None,
         has_images: bool = False,
+        scheduled: bool | None = None,
     ) -> int:
         """统计搜索匹配的去重 session 总数（标题或消息内容匹配，含会话级过滤）。"""
         q = f"%{query}%"
@@ -325,7 +291,7 @@ class SessionQueriesMixin:
             source=source, mode=mode,
             exclude_title_prefixes=exclude_title_prefixes,
             include_title_prefixes=include_title_prefixes,
-            has_images=has_images,
+            has_images=has_images, scheduled=scheduled,
         )
         filter_sql = (" AND " + " AND ".join(filter_parts)) if filter_parts else ""
         async with self._db.execute(

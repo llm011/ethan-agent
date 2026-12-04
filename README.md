@@ -96,6 +96,8 @@ Web 成本报表已部署；Backend 已部署含 #501/#502 的 main `4d56ccb0`�
 持久原生会话按 iteration、授权前与单个工具完成保存检查点；续跑保留完成事实，未知副作用禁止自动重放。
 外部内核不自动重连原进程。见 [运行检查点](docs/run-checkpoints.md)。
 
+定时执行会话按 `source=schedule` 分类（兼容旧标题前缀），重命名后仍只进入定时菜单；创建任务的普通聊天保持独立。Web/Desktop 同步，见 [定时会话隔离](docs/scheduler.md)。
+
 ## 定时任务成本
 
 Web/Desktop 定时任务支持近 7 天成本报表，展示真实输入与缓存 token、最终运行次数及平均工具步数；按消息精确归因，无法归因的历史明确提示。见 [成本报表](docs/schedule-cost.md)。

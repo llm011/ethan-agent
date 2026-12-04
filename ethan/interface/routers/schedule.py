@@ -127,16 +127,33 @@ class ScheduleCreateRequest(BaseModel):
 
 @router.post("")
 async def create_schedule(req: ScheduleCreateRequest, user_id: str = Depends(verify_token)):
+    from ethan.core.context import ETHAN_USER_ID
+    # 内部工具以默认 token 鉴权，但会话必须在实际任务用户的库中创建。
+    token = ETHAN_USER_ID.set(req.user_id or user_id)
+    try:
+        return await _create_schedule_for_user(req, req.user_id or user_id)
+    finally:
+        ETHAN_USER_ID.reset(token)
+
+
+async def _create_schedule_for_user(req: ScheduleCreateRequest, job_user_id: str):
     scheduler = get_scheduler()
     from ethan.tools.builtin.schedule import fire_schedule_job
-    # 优先用请求里带的 user_id（来自 ScheduleCreateTool），否则用当前登录用户
-    job_user_id = req.user_id or user_id
     # category 兜底
     category = req.category or ("recurring" if req.cron or req.interval_minutes > 0 else "one_off")
     # scene 兜底
     scene = req.scene or "work"
+    if not req.cron and req.interval_minutes <= 0:
+        raise HTTPException(400, "Need cron or interval_minutes")
+    from ethan.core.config import get_config
+    from ethan.memory.session import get_session_store
+    from ethan.tools.builtin.schedule_sessions import ensure_schedule_session
+    store = await get_session_store()
+    requested = await store.load(req.session_id) if req.session_id else None
+    execution = await ensure_schedule_session(store, req.session_id, get_config().defaults.model, req.title)
+    allocated = not requested or execution.id != requested.id
     kwargs = dict(
-        session_id=req.session_id,
+        session_id=execution.id,
         prompt=req.prompt,
         title=req.title,
         channel=req.channel,
@@ -153,13 +170,17 @@ async def create_schedule(req: ScheduleCreateRequest, user_id: str = Depends(ver
         else:
             raise HTTPException(400, "Need cron or interval_minutes")
     except ValueError as e:
+        if allocated:
+            await store.delete(execution.id)
         # 无效 cron 表达式等参数错误
         raise HTTPException(400, f"Invalid schedule parameters: {e}")
     except Exception as e:
+        if allocated:
+            await store.delete(execution.id)
         # DB 写入失败（如 readonly / locked）等运行时错误
         logger.exception("Failed to create schedule job '%s'", req.job_id)
         raise HTTPException(503, f"Scheduler temporarily unavailable: {e}")
-    return {"ok": True}
+    return {"ok": True, "session_id": execution.id}
 
 
 @router.delete("/{job_id}", dependencies=[Depends(verify_token)])

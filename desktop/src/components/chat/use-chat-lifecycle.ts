@@ -1,6 +1,7 @@
 import { useRef, useEffect, useCallback } from "react";
 
 import { ChatMessage, type ModeEntry, type ModelEntry, fetchSession, fetchSessionPage, fetchSchedules, streamChat, streamResume } from "@/lib/api";
+import { isScheduledSession } from "@/lib/api-sessions";
 import { fetchModels } from "@/lib/api-base";
 import { fetchModes } from "@/lib/api-base";
 import { fetchAgentSettings, type AgentSettings } from "@/lib/api-settings";
@@ -25,7 +26,7 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
     bgTasks, setBgTasks, bgPolling, setBgPolling, stopping,
     setStopping, activeSession, setActiveSession, sessionTitle, setSessionTitle,
     kernelSessionId, setKernelSessionId, kernelKind, setKernelKind, sessionSource,
-    setSessionSource, sessionPinnedAt, setSessionPinnedAt, pinTogglingRef, sessionUsage,
+    setSessionSource, sessionIsScheduled, setSessionIsScheduled, sessionPinnedAt, setSessionPinnedAt, pinTogglingRef, sessionUsage,
     setSessionUsage, models, setModels, selectedModel, setSelectedModel,
     quote, setQuote, schedules, setSchedules, showOnboarding,
     setShowOnboarding, consentRequest, setConsentRequest, consentExpired, setConsentExpired,
@@ -85,6 +86,7 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
       setSessionUsage({ input: 0, output: 0, cache: 0 });
       setPendingInjected([]);
       setSessionSource("web");
+      setSessionIsScheduled(false);
       setSessionPinnedAt(0);
       setMode("");
       setLoadingSession(false);
@@ -122,6 +124,7 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
       setActiveSession(initialSessionId);
       setSessionTitle(cached.detail.title || "");
       setSessionSource(cached.detail.source || "web");
+      setSessionIsScheduled(isScheduledSession(cached.detail));
       setSessionPinnedAt(cached.detail.pinned_at || 0);
       setPendingInjected(cached.detail.pending_injected || []);
       setMessages(cachedMsgs);
@@ -169,6 +172,7 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
         setActiveSession(initialSessionId);
         setSessionTitle(detail.title || "");
         setSessionSource(detail.source || "web");
+        setSessionIsScheduled(isScheduledSession(detail));
         setSessionPinnedAt(detail.pinned_at || 0);
         // 刷新后恢复未消费的「补充信息」（DB 持久化镜像）；SSE 回放事件按 id 去重不会重复
         setPendingInjected(detail.pending_injected || []);
@@ -288,10 +292,10 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
   }, [settingsResource.data, activeSession]);
 
   useEffect(() => {
-    if (sessionTitle.startsWith("[定时]")) {
+    if (isScheduledSession({ title: sessionTitle, source: sessionSource, is_scheduled: sessionIsScheduled })) {
       fetchSchedules().then(setSchedules).catch(() => {});
     }
-  }, [sessionTitle]);
+  }, [sessionTitle, sessionSource, sessionIsScheduled]);
 
   // 从其他页面（如 Agenda「拆解该安排」）带过来的待发送 prompt：
   // sessionStorage 优先，hash 中的 ?q= 兜底。仅新会话视图消费；延迟到 timer 里真正发送时才清除，

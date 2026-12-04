@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { format } from "date-fns";
 import { zhCN } from "date-fns/locale";
-import { SessionInfo, fetchSessions, fetchSession, renameSession, deleteSession, deleteSessionsBatch, toggleDoneSessionsBatch, cleanupTrivialSessions, fetchModes, pinSession, unpinSession, type ModeEntry } from "@/lib/api";
+import { SessionInfo, fetchSessions, isScheduledSession, scheduledSessionTitle, fetchSession, renameSession, deleteSession, deleteSessionsBatch, toggleDoneSessionsBatch, cleanupTrivialSessions, fetchModes, pinSession, unpinSession, type ModeEntry } from "@/lib/api";
 import { hasUnread } from "@ethan/shared/lib/unread";
 import { UnreadDot } from "@ethan/shared/components/unread-dot";
 import { Loader2, Search, Calendar, MessageSquare, ChevronLeft, ChevronRight, Pencil, Trash2, Check, X, Eraser, Pin, PinOff, CircleCheck, ListChecks } from "lucide-react";
@@ -74,12 +74,12 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
     try {
       const offset = (pageNum - 1) * limit;
       const modeParam = md === "__all__" ? undefined : (md === "__default__" ? "" : md);
-      // 排他筛选：定时/心跳走 title_prefixes 只保留对应前缀；图片走 has_images
-      const prefixes = category === "scheduled" ? "[定时]" : category === "heartbeat" ? "[心跳]" : undefined;
-      const data = await fetchSessions(limit, offset, q || undefined, src || undefined, modeParam, category === "", category === "", prefixes, category === "images" || undefined, true);
+      // 排他筛选：定时走服务端 category，心跳走前缀；图片走 has_images
+      const prefixes = category === "heartbeat" ? "[心跳]" : undefined;
+      const data = await fetchSessions(limit, offset, q || undefined, src || undefined, modeParam, category === "", category === "", prefixes, category === "images" || undefined, true, category === "scheduled" ? "scheduled" : undefined);
       const t = (data as SessionInfo[] & { total?: number }).total;
       if (t != null) setTotal(t);
-      setSessions(data);
+      setSessions(category === "" ? data.filter(s => !isScheduledSession(s)) : data);
     } catch (e) {
       console.error(e);
     } finally {
@@ -109,10 +109,11 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
       if (search.trim() || filterSource || filterMode !== "__all__" || categoryFilter) return;
       try {
         const data = await fetchSessions(limit, 0, undefined, undefined, undefined, true, true, undefined, undefined, true);
+        const visible = data.filter(s => !isScheduledSession(s));
         setSessions(prev => {
-          const changed = data.length !== prev.length ||
-            data.some((s, i) => s.updated_at !== prev[i]?.updated_at || s.title !== prev[i]?.title);
-          return changed ? data : prev;
+          const changed = visible.length !== prev.length ||
+            visible.some((s, i) => s.updated_at !== prev[i]?.updated_at || s.title !== prev[i]?.title);
+          return changed ? visible : prev;
         });
       } catch {}
     }, 3000);
@@ -532,7 +533,7 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
                       <h3
                         className="font-semibold text-sm text-card-foreground line-clamp-2 leading-snug group-hover:text-primary transition-colors flex-1 min-w-0 pt-0.5"
                         dangerouslySetInnerHTML={{
-                          __html: highlight(session.title, search)
+                          __html: highlight(scheduledSessionTitle(session.title), search)
                         }}
                       />
                     )}

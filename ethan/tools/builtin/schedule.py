@@ -181,6 +181,8 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
     # job_id 由 cron.py 的 add_cron/add_interval/add_date 写入 kwargs，
     # 用于 session 轮转时回写新的 session_id 到 job
     job_id = _extra.get("job_id", "")
+    firing_kwargs = dict(_extra, prompt=prompt, user_id=user_id, channel=channel,
+                         channel_context=channel_context)
     _entry_logger.info("[Schedule] fire_schedule_job called: session=%s title=%r", session_id, title)
 
     async def _run_schedule_task(*, dedicated_store: bool = False):
@@ -210,6 +212,7 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
         consent = None
         progress_msg_id: int | None = None
         store = None
+        execution_ready = False
 
         async def _open_store():
             """获取 store：dedicated 模式创建独立连接（绑当前 loop），否则用单例。"""
@@ -245,21 +248,13 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
             set_user_id(user_id)
 
             store = await _open_store()
+            from .schedule_sessions import ensure_schedule_session
+            execution = await ensure_schedule_session(
+                store, session_id, _gc().defaults.model, title, job_id, firing_kwargs,
+            )
+            session_id = execution.id
+            execution_ready = True
             set_session_id(session_id)
-
-            # 确保 session 记录存在
-            existing = await store.load(session_id)
-            if not existing:
-                await store.create_with_id(session_id, _gc().defaults.model,
-                                           source="schedule", mode="")
-
-            # 防护：确保 session 标题保持 [定时] 前缀（防止被 regen-title 覆盖）
-            if existing and not (existing.title or "").startswith("[定时]"):
-                _expected_title = f"[定时] {title}" if title else "[定时] 未命名任务"
-                try:
-                    await store.update_title(session_id, _expected_title)
-                except Exception:
-                    pass
 
             # session 轮转：当天执行次数超阈值则新建对话，避免高频任务会话无限膨胀
             # count_today_runs 统计的是本次 user message 落库【之前】的当天条数
@@ -270,14 +265,18 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
             if _rotate_threshold > 0:
                 _today_runs = await store.count_today_runs(session_id) + 1
                 if _today_runs >= _rotate_threshold:
-                    _new_session = await store.create(_gc().defaults.model, source="schedule", mode="")
                     _new_title = f"[定时] {title}" if title else "[定时] 未命名任务"
-                    await store.update_title(_new_session.id, _new_title)
+                    _new_session = await store.create(
+                        _gc().defaults.model, source="schedule", mode="", title=_new_title,
+                    )
                     # 更新 job 关联的 session_id，后续触发走新 session
                     if job_id:
                         from ethan.scheduler.cron import get_scheduler as _get_sched
                         try:
-                            _get_sched().modify_kwargs(job_id, session_id=_new_session.id)
+                            from .schedule_sessions import matching_schedule_job
+                            scheduler = _get_sched()
+                            if matching_schedule_job(scheduler, job_id, firing_kwargs):
+                                scheduler.modify_kwargs(job_id, session_id=_new_session.id)
                         except Exception:
                             _logger.warning("[Schedule] failed to update job session_id: job=%s", job_id, exc_info=True)
                     session_id = _new_session.id
@@ -396,6 +395,8 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
             _logger.error("Schedule fire error: %s\n%s", e, traceback.format_exc())
             result_text = f"⚠️ 定时任务执行失败: {e}"
             try:
+                if not execution_ready:
+                    raise RuntimeError("Execution isolation failed; do not write into the creation chat")
                 # dedicated 模式复用已开连接（若已建立）；server 模式取单例
                 err_store = store if (store and dedicated_store) else await get_session_store()
                 err_content = ""
@@ -534,13 +535,8 @@ class ScheduleCreateTool(BaseTool):
 
         # Create a dedicated session for this task (per-user).
         #
-        # 注：把 create session 放在 /api/schedule 调用之后。之前在前面创建会
-        # 导致 API 调用失败（500/400/422 等）时，会话库里留下一个"建了会话但
-        # /api/schedule 实际没注册成功"的孤儿会话——标题是 [定时] xxx，里面
-        # 一条消息都没有。
-        # 标题随创建一起落库（单次事务）：`[定时]` 前缀是「定时」分组识别的唯一依据，
-        # 先 create 再 update_title 的两次写之间若进程被打断，会留下有 source
-        # 却没有前缀的孤儿会话（同 ETHA-13 心跳那条），永远落不进定时分组。
+        # source=schedule 是持久分类信号；标题与 source 随创建一起落库。
+        # API 注册失败时清理这个空执行会话，创建任务的普通聊天不受影响。
         store = await get_session_store()
         session = await store.create(
             get_config().defaults.model, source="schedule", title=f"[定时] {title}"
@@ -569,7 +565,8 @@ class ScheduleCreateTool(BaseTool):
                 msg = f"Scheduled '{job_id}' successfully."
                 if end_date:
                     msg += f" Auto-expires on {end_date}."
-                return msg + f" (Session: {session.id})"
+                execution_id = res.json().get("session_id") or session.id
+                return msg + f" (Session: {execution_id})"
         except Exception as e:
             # 失败时清理刚刚创建的孤儿会话（没写入任何消息），
             # 避免会话列表里出现空的 [定时] 项。

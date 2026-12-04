@@ -26,6 +26,8 @@ import { Separator } from "@ethan/shared/ui/separator";
 import {
   SessionInfo,
   fetchSessions,
+  isScheduledSession,
+  scheduledSessionTitle,
   fetchSchedules,
   fetchPoll,
   deleteSession,
@@ -88,7 +90,12 @@ export function Sidebar() {
     const handler = (e: Event) => {
       const { sessionId, title } = (e as CustomEvent).detail || {};
       if (!sessionId || !title) return;
-      setSessions(prev => prev.map(s => s.id === sessionId ? { ...s, title } : s));
+      const patch = (prev: SessionInfo[]) => prev.map(s => s.id === sessionId ? { ...s, title } : s);
+      setSessions(patch);
+      setPinnedSessions(patch);
+      setScheduleGroupSessions(patch);
+      setHeartbeatGroupSessions(patch);
+      setExtensionSessions(patch);
     };
     window.addEventListener("session:title-updated", handler);
     return () => window.removeEventListener("session:title-updated", handler);
@@ -177,9 +184,11 @@ export function Sidebar() {
   };
 
   // 主列表请求已 hide 心跳/定时（否则高频心跳会话会挤爆前 50，把普通会话顶出去）；
-  // 定时/心跳两个分组改用 title_prefixes 独立拉取，互不影响。
-  const pinnedIds = new Set(pinnedSessions.map((s) => s.id));
-  const normalSessions = sessions.filter((s) => !s.title.startsWith("✅") && !s.title.startsWith("[定时]") && !s.title.startsWith("[心跳]") && s.source !== "browser-extension" && !pinnedIds.has(s.id));
+  // 定时分组走 category，心跳走旧版前缀，独立拉取互不影响。
+  // 专属定时菜单的会话即使置顶，也不混入普通置顶区。
+  const normalPinnedSessions = pinnedSessions.filter((s) => !isScheduledSession(s));
+  const pinnedIds = new Set(normalPinnedSessions.map((s) => s.id));
+  const normalSessions = sessions.filter((s) => !s.title.startsWith("✅") && !isScheduledSession(s) && !s.title.startsWith("[心跳]") && s.source !== "browser-extension" && !pinnedIds.has(s.id));
   const scheduleSessions = scheduleGroupSessions;
   const heartbeatSessions = heartbeatGroupSessions;
   const scheduleUnreadCount = scheduleSessions.filter(
@@ -211,7 +220,7 @@ export function Sidebar() {
   // 标记完成时分组里该会话已被移除，undo 的本地 patch 匹配不到 id 加不回来，
   // 不 refetch 就要等 30s 轮询才回到视野（正是本 PR 要消灭的体验）。
   const fetchGroups = () => {
-    fetchSessions(5, 0, undefined, undefined, undefined, false, false, "[定时]")
+    fetchSessions(5, 0, undefined, undefined, undefined, false, false, undefined, undefined, undefined, "scheduled")
       .then((l) => { setScheduleGroupSessions(l); markActiveRead(l); })
       .catch(() => {});
     fetchSessions(5, 0, undefined, undefined, undefined, false, false, "[心跳]")
@@ -271,7 +280,7 @@ export function Sidebar() {
         const incoming = data.sessions as SessionInfo[];
         setSessions(prev => {
           const changed = incoming.length !== prev.length ||
-            incoming.some((s, i) => s.updated_at !== prev[i]?.updated_at || s.title !== prev[i]?.title);
+            incoming.some((s, i) => s.updated_at !== prev[i]?.updated_at || s.title !== prev[i]?.title || isScheduledSession(s) !== isScheduledSession(prev[i] ?? {}));
           return changed ? incoming : prev;
         });
         markActiveRead(incoming);
@@ -384,7 +393,7 @@ export function Sidebar() {
     setPinnedSessions(patch);
     // 定时/心跳/浏览器插件分组也走 renderSession，但状态各自独立：
     // 必须同步 patch，否则点「完成」后分组内毫无变化（要等 30s 轮询）。
-    // 标记完成后立即从分组移除（与服务端「[定时]/[心跳]」前缀过滤一致；
+    // 标记完成后立即从分组移除（与服务端定时分类/心跳前缀的完成过滤一致；
     // 插件分组按 source 拉取，前缀过滤不了，靠本地 filter 兜底）。
     const patchGroup = (list: SessionInfo[]) =>
       newTitle.startsWith("✅") ? list.filter((s) => s.id !== id) : patch(list);
@@ -455,12 +464,12 @@ export function Sidebar() {
               className="truncate flex-1 font-medium"
               dangerouslySetInnerHTML={{
                 __html: sessionSearch
-                  ? s.title.replace(
+                  ? scheduledSessionTitle(s.title).replace(
                       new RegExp(sessionSearch, "gi"),
                       (match) =>
                         `<span class="bg-yellow-500/30 text-yellow-500 rounded px-0.5">${match}</span>`
                     )
-                  : s.title,
+                  : scheduledSessionTitle(s.title),
               }}
             />
             {hasUnread(s) && s.id !== activeSessionId && <UnreadDot />}
@@ -641,14 +650,14 @@ export function Sidebar() {
           <div className="pl-6 pr-1 flex flex-col gap-1">
             {!sessionSearch && (
               <>
-                {pinnedSessions.length > 0 && (
+                {normalPinnedSessions.length > 0 && (
                   <>
                     <div className="flex items-center justify-between py-1 mt-1 text-muted-foreground">
                       <span className="text-sm font-semibold flex items-center gap-1">
                         <Pin className="h-3 w-3" />置顶
                       </span>
                     </div>
-                    {pinnedSessions.map(renderSession)}
+                    {normalPinnedSessions.map(renderSession)}
                   </>
                 )}
                 <div

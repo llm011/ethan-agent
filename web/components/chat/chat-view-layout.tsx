@@ -36,7 +36,7 @@ export function ChatViewLayout({ state, actions, send }: { state: ChatState; act
     bgPolling, setBgPolling, bgTasks, setBgTasks, stopping,
     setStopping, activeSession, setActiveSession, sessionTitle, setSessionTitle,
     kernelSessionId, setKernelSessionId, kernelKind, setKernelKind, sessionSource,
-    setSessionSource, sessionPinnedAt, setSessionPinnedAt, pinTogglingRef, sessionUsage,
+    setSessionSource, sessionIsScheduled, sessionPinnedAt, setSessionPinnedAt, pinTogglingRef, sessionUsage,
     setSessionUsage, models, setModels, selectedModel, setSelectedModel,
     quote, setQuote, schedules, setSchedules, showOnboarding,
     setShowOnboarding, consentRequest, setConsentRequest, consentExpired, setConsentExpired,
@@ -66,6 +66,7 @@ export function ChatViewLayout({ state, actions, send }: { state: ChatState; act
         sessionId={activeSession}
         title={sessionTitle}
         source={sessionSource}
+        isScheduled={sessionIsScheduled}
         usage={sessionUsage}
         schedules={schedules}
         pinnedAt={sessionPinnedAt}

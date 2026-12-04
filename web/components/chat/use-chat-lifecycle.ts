@@ -3,6 +3,7 @@
 import { useRef, useEffect, useCallback } from "react";
 
 import { ChatMessage, fetchModels, fetchModes, fetchSession, fetchSessionPage, fetchSchedules, streamChat, streamResume, fetchOnboardingStatus, fetchAgentSettings } from "@/lib/api";
+import { isScheduledSession } from "@/lib/api-sessions";
 import { mergeSessionPageIntoCache, readSessionDetail } from "@/lib/session-db";
 import { MESSAGE_PAGE_SIZE, replaceTailKeepOlder } from "@ethan/shared/chat/history";
 
@@ -22,7 +23,7 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
     bgPolling, setBgPolling, bgTasks, setBgTasks, stopping,
     setStopping, activeSession, setActiveSession, sessionTitle, setSessionTitle,
     kernelSessionId, setKernelSessionId, kernelKind, setKernelKind, sessionSource,
-    setSessionSource, sessionPinnedAt, setSessionPinnedAt, pinTogglingRef, sessionUsage,
+    setSessionSource, sessionIsScheduled, setSessionIsScheduled, sessionPinnedAt, setSessionPinnedAt, pinTogglingRef, sessionUsage,
     setSessionUsage, models, setModels, selectedModel, setSelectedModel,
     quote, setQuote, schedules, setSchedules, showOnboarding,
     setShowOnboarding, consentRequest, setConsentRequest, consentExpired, setConsentExpired,
@@ -81,6 +82,7 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
       setSessionUsage({ input: 0, output: 0, cache: 0 });
       setPendingInjected([]);
       setSessionSource("web");
+      setSessionIsScheduled(false);
       setSessionPinnedAt(0);
       // 切到新会话：清掉上一轮的外部内核 id，否则会显示别的对话的 session
       setKernelSessionId("");
@@ -135,6 +137,7 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
       setActiveSessionBoth(initialSessionId);
       setSessionTitle(cached.title || "");
       setSessionSource(cached.source || "web");
+      setSessionIsScheduled(isScheduledSession(cached));
       setSessionPinnedAt(cached.pinned_at || 0);
       // 恢复外部内核会话 id（刷新页面后仍要能看到）
       setKernelSessionId(cached.kernel_session_id || "");
@@ -164,6 +167,7 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
         setActiveSessionBoth(initialSessionId);
         setSessionTitle(detail.title || "");
         setSessionSource(detail.source || "web");
+        setSessionIsScheduled(isScheduledSession(detail));
         setSessionPinnedAt(detail.pinned_at || 0);
         // 刷新后恢复未消费的「补充信息」（DB 持久化镜像）；SSE 回放事件按 id 去重不会重复
         setPendingInjected(detail.pending_injected || []);
@@ -296,10 +300,10 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
   }, []);
 
   useEffect(() => {
-    if (sessionTitle.startsWith("[定时]")) {
+    if (isScheduledSession({ title: sessionTitle, source: sessionSource, is_scheduled: sessionIsScheduled })) {
       fetchSchedules().then(setSchedules).catch(() => {});
     }
-  }, [sessionTitle]);
+  }, [sessionTitle, sessionSource, sessionIsScheduled]);
 
   const prevSessionRef = useRef(initialSessionId);
   const queueDrainTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);

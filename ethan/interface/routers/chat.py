@@ -149,9 +149,11 @@ async def poll(hide_heartbeat: bool = False, hide_scheduled: bool = False,
     exclude_prefixes = []
     if hide_heartbeat:
         exclude_prefixes.append("[心跳]")
-    if hide_scheduled:
-        exclude_prefixes.append("[定时]")
-    sessions = await store.list_recent(50, exclude_title_prefixes=exclude_prefixes or None)
+    sessions = await store.list_recent(
+        50, exclude_title_prefixes=exclude_prefixes or None,
+        scheduled=False if hide_scheduled else None,
+    )
+    from ethan.memory.session_classification import is_scheduled_session
     rm = RunManager.instance()
     return {
         "sessions": [
@@ -161,6 +163,7 @@ async def poll(hide_heartbeat: bool = False, hide_scheduled: bool = False,
                 "model": s.model,
                 "updated_at": s.updated_at,
                 "source": getattr(s, "source", "web"),
+                "is_scheduled": is_scheduled_session(s),
                 "mode": getattr(s, "mode", "") or "",
                 "pinned_at": getattr(s, "pinned_at", 0) or 0,
                 "last_read_at": getattr(s, "last_read_at", 0) or 0,
@@ -297,7 +300,10 @@ async def chat(req: ChatRequest, request: Request, user_id: str = Depends(verify
                 from ethan.memory.session import _rule_title
                 early_title = _rule_title(user_text)
             from ethan.memory.session import _PROTECTED_PREFIXES
-            _protected = any(getattr(session_obj, "title", "").startswith(p) for p in _PROTECTED_PREFIXES)
+            from ethan.memory.session_classification import is_scheduled_session
+            _protected = is_scheduled_session(session_obj) or any(
+                getattr(session_obj, "title", "").startswith(p) for p in _PROTECTED_PREFIXES
+            )
             # 规则标题优先：命中即写（未受保护、且尚未是同一条规则标题）
             if early_title and not _protected and getattr(session_obj, "title", "") != early_title:
                 await store.update_title(req.session_id, early_title)
