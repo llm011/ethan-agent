@@ -2,6 +2,8 @@
 
 一个轻量、可扩展的个人 AI Agent，用 Python 构建。设计为在自有硬件上持久运行，具备随时间增长的记忆、定时任务和可插拔的工具/技能系统。
 
+Web/Desktop 定时任务页顶部支持按任务名称或内容实时前端过滤，搜索覆盖当前分类的暂停、远期任务，清空后恢复原日期视图。见 [定时任务搜索](docs/schedule-filter.md)。
+
 Web/Desktop：Ctrl+F / Cmd+F 查找当前对话完整历史的字面文本，显示匹配数、精确定位上一处/下一处，Escape 关闭后重开保留查询；保留原 Markdown、卡片与阅读标注，支持思考和 actions 参数/结果的渲染文字。见 [对话内查找](docs/conversation-find.md)。
 
 Web/Desktop 与 Android 的 actions 列表、单条工具详情展开后均可在底部收起；iOS 工具详情提供相同入口。收起只改变展示，不会取消运行中的工具。
