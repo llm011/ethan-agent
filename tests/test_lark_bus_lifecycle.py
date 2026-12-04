@@ -16,6 +16,43 @@ def test_stop_is_app_scoped_and_never_forced(monkeypatch):
     args = spawn.call_args.args
     assert "--force" not in args and "--all" not in args
     assert args[args.index("--app-id") + 1] == "app-1"
+    assert spawn.call_args.kwargs["stdout"] == asyncio.subprocess.DEVNULL
+    assert spawn.call_args.kwargs["stderr"] == asyncio.subprocess.DEVNULL
+
+
+def test_stop_timeout_cleanup_is_bounded(monkeypatch):
+    from unittest.mock import Mock
+    monkeypatch.delenv("ETHAN_NO_WATCHDOG", raising=False)
+    async def timeout():
+        raise asyncio.TimeoutError
+    proc = SimpleNamespace(returncode=None, communicate=AsyncMock(side_effect=timeout),
+                           kill=Mock(), wait=AsyncMock(return_value=0))
+    with patch.object(bus_lifecycle.shutil, "which", return_value="cli"), patch.object(
+        bus_lifecycle.asyncio, "create_subprocess_exec", AsyncMock(return_value=proc)
+    ):
+        asyncio.run(bus_lifecycle.stop_idle_bus("app-1"))
+    proc.kill.assert_called_once()
+    proc.wait.assert_awaited_once()
+    assert proc.communicate.await_count == 1
+
+
+def test_pipe_failure_retries_instead_of_stopping_siblings():
+    import errno
+
+    from ethan.core import config
+    from ethan.interface.channels.lark import deps
+    async def run():
+        with patch.object(events.shutil, "which", return_value="cli"), patch.object(
+            config, "get_config", return_value=SimpleNamespace(lark=SimpleNamespace(app_id="app", app_secret="secret"))
+        ), patch.object(deps, "_lark_cli_current_app", return_value="app"), patch(
+            "os.pipe", side_effect=OSError(errno.EMFILE, "too many files")
+        ), patch.object(events.asyncio, "sleep", AsyncMock(side_effect=asyncio.CancelledError)) as sleep:
+            try:
+                await events._event_loop("im.message.receive_v1")
+            except asyncio.CancelledError:
+                pass
+            sleep.assert_awaited_once_with(5)
+    asyncio.run(run())
 
 
 def test_development_does_not_touch_real_bus(monkeypatch):

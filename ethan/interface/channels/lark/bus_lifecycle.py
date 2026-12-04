@@ -20,7 +20,9 @@ async def stop_idle_bus(app_id: str) -> None:
         proc = await asyncio.create_subprocess_exec(
             cli, "event", "stop", "--app-id", app_id, "--json",
             stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            # Output is not consumed: DEVNULL prevents inherited pipe FDs from
+            # keeping communicate() alive after the direct child has exited.
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
         )
         await asyncio.wait_for(proc.communicate(), timeout=12)
         if proc.returncode:
@@ -37,4 +39,7 @@ async def stop_idle_bus(app_id: str) -> None:
                 proc.kill()  # Only our stop command, never the bus or other consumers.
             except ProcessLookupError:
                 pass
-            await proc.communicate()
+            try:
+                await asyncio.wait_for(proc.wait(), timeout=2)
+            except asyncio.TimeoutError:
+                logger.warning("[Lark] stop command did not exit after kill (app=%s)", app_id)

@@ -148,9 +148,10 @@ async def _event_loop(event_key: str) -> None:
     while True:
         # lark-cli 把 stdin EOF 当退出信号。DEVNULL=/dev/null 立即 EOF；PIPE 在父端关闭时 EOF。
         # 正确做法：用 os.pipe()，把读端给子进程，写端留在父进程不关，子进程永远拿不到 EOF。
-        r_fd, w_fd = os.pipe()
+        r_fd = w_fd = -1
         proc = None
         try:
+            r_fd, w_fd = os.pipe()
             proc = await asyncio.create_subprocess_exec(
                 lark_cli, "event", "consume", event_key,
                 "--as", "bot",
