@@ -238,7 +238,7 @@ TTS / ASR 后端可配置：
 - **Web** — 内置，浏览器直接访问
 - **Desktop** — Tauri 2 应用，支持自动更新
 - **Android** — APK，与 Web/Desktop 共享后端
-- **飞书** — 机器人，需 `lark-cli`
+- **飞书** — 机器人，需 `lark-cli`；服务启停联动清理当前应用的闲置事件总线，共享消费者存在时不强杀
 - **微信** — iLink 协议
 - **CLI** — REPL 交互
 - **ACP** — stdio JSON-RPC，供编辑器/IDE 拉起
