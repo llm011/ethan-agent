@@ -110,9 +110,11 @@ class KnowledgeIndex:
                     ref TEXT PRIMARY KEY,path TEXT REFERENCES docs(path) ON DELETE CASCADE,
                     ordinal INTEGER,paragraph INTEGER,section TEXT,text TEXT,
                     embedding_text TEXT,length INTEGER);
+                CREATE INDEX IF NOT EXISTS chunks_path ON chunks(path);
                 CREATE TABLE IF NOT EXISTS postings(
                     term TEXT,ref TEXT REFERENCES chunks(ref) ON DELETE CASCADE,tf INTEGER,
                     PRIMARY KEY(term,ref));
+                CREATE INDEX IF NOT EXISTS postings_ref ON postings(ref);
                 CREATE TABLE IF NOT EXISTS vectors(
                     ref TEXT PRIMARY KEY REFERENCES chunks(ref) ON DELETE CASCADE,
                     vector TEXT);
@@ -152,6 +154,11 @@ class KnowledgeIndex:
     def _signature(path: Path) -> tuple[int, int, int]:
         stat = path.stat()
         return stat.st_mtime_ns, stat.st_size, stat.st_ctime_ns
+
+    def invalidate(self) -> None:
+        """Bypass the next scan TTL without forcing a full-vault hash pass."""
+        with self._lock:
+            self._last_sync = float("-inf")
 
     def sync(self, force: bool = False) -> int:
         """Stat scan per TTL; hash only changed stats, or every file with force.

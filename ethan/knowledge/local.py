@@ -29,8 +29,13 @@ class LocalIndexMixin:
             return self._indexes[path]
 
     def _invalidate_index(self):
-        index = self._get_index()
-        index.sync(force=True)
+        # Writes must not cold-build an index or reread the entire vault. Existing
+        # indexes bypass their TTL on the next retrieval and sync changed stats.
+        lock = getattr(self, "_index_init_lock", None)
+        if lock is not None:
+            with lock:
+                for index in getattr(self, "_indexes", {}).values():
+                    index.invalidate()
 
     def search(self, query: str, limit: int = 5):
         index = self._get_index()
@@ -38,7 +43,8 @@ class LocalIndexMixin:
         return index.search(query, limit=limit, mode="keyword")
 
     async def hybrid_search(self, query: str, limit: int = 5, **filters):
-        index = self._get_index()
+        # Opening an old DB may build FK indexes; keep migration off the loop.
+        index = await asyncio.to_thread(self._get_index)
         await asyncio.to_thread(index.sync)
         results = await asyncio.to_thread(index.search, query, limit=limit, mode="hybrid", **filters)
         self._schedule_vectors(index)

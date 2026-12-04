@@ -653,6 +653,8 @@ ethan trust add|list|remove       信任目录白名单（写入免授权提示�
 
 ## HTTP API
 
+知识库 add/edit 在线程中执行；本地写入仅使扫描 TTL 失效，下次检索增量同步，不再强制扫描全库。SQLite 外键支持索引使级联清理只定位受影响记录；旧数据库打开时自动补齐索引（首次构建有一次性耗时）。详见[知识库文档](docs/knowledge.md)。
+
 ```bash
 GET  /health                    # 健康检查
 GET  /models                    # 可用模型列表
