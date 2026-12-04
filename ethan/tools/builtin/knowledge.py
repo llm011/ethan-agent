@@ -1,4 +1,6 @@
 """知识库工具 — 让 agent 能查询和添加知识库内容。"""
+import asyncio
+
 from ethan.knowledge.base import KnowledgeBase
 from ethan.tools.base import BaseTool
 
@@ -94,9 +96,12 @@ class KnowledgeAddTool(BaseTool):
 
     async def run(self, title: str, content: str, tags: list[str] | None = None,
                   scene: str = "", frontmatter: dict | None = None) -> str:
-        path = _kb_for(self._user_id, scene).add(
-            title, content, tags=tags, frontmatter=frontmatter
-        )
+        def save():
+            return _kb_for(self._user_id, scene).add(
+                title, content, tags=tags, frontmatter=frontmatter
+            )
+
+        path = await asyncio.to_thread(save)
         return f"Saved to knowledge base: {path}"
 
 
@@ -127,11 +132,14 @@ class KnowledgeReadTool(BaseTool):
 
     async def run(self, source: str, scene: str = "", query: str = "", max_chars: int = 6000,
                   full: bool = False, offset: int = 0) -> str:
-        import asyncio
+        def read():
+            return _kb_for(self._user_id, scene).read(
+                source, query=query, max_chars=max(100, min(max_chars, 20000)),
+                full=full, offset=max(0, offset)
+            )
+
         try:
-            item = await asyncio.to_thread(_kb_for(self._user_id, scene).read, source,
-                                           query=query, max_chars=max(100, min(max_chars, 20000)),
-                                           full=full, offset=max(0, offset))
+            item = await asyncio.to_thread(read)
         except ValueError as exc:
             return f"引用无效或有歧义，请重新搜索：{exc}"
         if item is None:
@@ -177,14 +185,17 @@ class KnowledgeEditTool(BaseTool):
     async def run(self, source: str, content: str, mode: str = "append",
                   title: str | None = None, tags: list[str] | None = None,
                   scene: str = "", frontmatter: dict | None = None) -> str:
-        kb = _kb_for(self._user_id, scene)
-        item = kb.get(source)
-        if item is None:
-            return f"知识库中找不到该条目：{source}"
-        if mode == "replace":
-            kb.update(item.source, title or item.title, content,
-                      tags=tags if tags is not None else item.tags,
-                      frontmatter=frontmatter)
-            return f"已替换知识库条目正文：{item.source}"
-        kb.append(item.source, content)
-        return f"已追加到知识库条目：{item.source}"
+        def edit():
+            kb = _kb_for(self._user_id, scene)
+            item = kb.get(source)
+            if item is None:
+                return f"知识库中找不到该条目：{source}"
+            if mode == "replace":
+                kb.update(item.source, title or item.title, content,
+                          tags=tags if tags is not None else item.tags,
+                          frontmatter=frontmatter)
+                return f"已替换知识库条目正文：{item.source}"
+            kb.append(item.source, content)
+            return f"已追加到知识库条目：{item.source}"
+
+        return await asyncio.to_thread(edit)

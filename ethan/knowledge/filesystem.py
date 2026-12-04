@@ -5,6 +5,7 @@ from pathlib import Path
 from ._helpers import _safe_subpath, _strip_redundant_title_line
 from .contracts import KnowledgeBase, KnowledgeItem
 from .local import LocalIndexMixin
+from .write_lock import create_note, local_write
 
 
 class FilesystemKnowledgeBase(LocalIndexMixin, KnowledgeBase):
@@ -21,6 +22,7 @@ class FilesystemKnowledgeBase(LocalIndexMixin, KnowledgeBase):
 
     # ── Write ──────────────────────────────────────────────────────────────
 
+    @local_write
     def add(self, title: str, content: str, tags: list[str] | None = None,
             frontmatter: dict | None = None) -> str:
         slug = re.sub(r"[^\w]+", "-", title.lower())[:50].strip("-")
@@ -32,18 +34,13 @@ class FilesystemKnowledgeBase(LocalIndexMixin, KnowledgeBase):
             if subpath:
                 target_dir = self._dir / subpath
                 target_dir.mkdir(parents=True, exist_ok=True)
-        path = target_dir / f"{slug}.md"
-        i = 1
-        while path.exists():
-            path = target_dir / f"{slug}-{i}.md"
-            i += 1
-
         tag_line = f"\ntags: {', '.join(tags)}" if tags else ""
         content = _strip_redundant_title_line(title, content)
-        path.write_text(f"# {title}{tag_line}\n\n{content}", encoding="utf-8")
+        path = create_note(target_dir, slug, f"# {title}{tag_line}\n\n{content}")
         self._invalidate_index()
         return str(path)
 
+    @local_write
     def update(self, source: str, title: str, content: str, tags: list[str] | None = None,
                frontmatter: dict | None = None) -> None:
         # filesystem 后端不支持 front matter，frontmatter 被忽略。
@@ -55,6 +52,7 @@ class FilesystemKnowledgeBase(LocalIndexMixin, KnowledgeBase):
         path.write_text(f"# {title}{tag_line}\n\n{content}", encoding="utf-8")
         self._invalidate_index()
 
+    @local_write
     def delete(self, source: str) -> None:
         path = self._resolve_item_path(source)
         if not path.exists():
