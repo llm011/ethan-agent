@@ -5,6 +5,7 @@ from pathlib import Path
 from ._helpers import _safe_subpath, _strip_redundant_title_line
 from .contracts import KnowledgeBase, KnowledgeItem
 from .local import LocalIndexMixin
+from .write_lock import create_note, local_write
 
 
 class ObsidianKnowledgeBase(LocalIndexMixin, KnowledgeBase):
@@ -164,6 +165,7 @@ class ObsidianKnowledgeBase(LocalIndexMixin, KnowledgeBase):
                 return None
         return subpath
 
+    @local_write
     def add(self, title: str, content: str, tags: list[str] | None = None,
             frontmatter: dict | None = None) -> str:
         tags = self._strip_scene_prefix(tags)
@@ -176,17 +178,12 @@ class ObsidianKnowledgeBase(LocalIndexMixin, KnowledgeBase):
         if subpath:
             target_dir = self._dir / subpath
             target_dir.mkdir(parents=True, exist_ok=True)
-        path = target_dir / f"{slug}.md"
-        i = 1
-        while path.exists():
-            path = target_dir / f"{slug}-{i}.md"
-            i += 1
-
         text = self._build_file_content(title, content, tags, frontmatter=frontmatter)
-        path.write_text(text, encoding="utf-8")
+        path = create_note(target_dir, slug, text)
         self._invalidate_index()
         return str(path)
 
+    @local_write
     def update(self, source: str, title: str, content: str, tags: list[str] | None = None,
                frontmatter: dict | None = None) -> None:
         tags = self._strip_scene_prefix(tags)
@@ -229,6 +226,7 @@ class ObsidianKnowledgeBase(LocalIndexMixin, KnowledgeBase):
         except OSError:
             return None
 
+    @local_write
     def delete(self, source: str) -> None:
         path = self._resolve_item_path(source)
         if not path.exists():

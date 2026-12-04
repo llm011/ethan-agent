@@ -5,10 +5,17 @@ import logging
 import threading
 from pathlib import Path
 
+from .write_lock import local_write
+
 logger = logging.getLogger(__name__)
 
 
 class LocalIndexMixin:
+    @local_write
+    def append(self, source: str, content: str) -> str:
+        # The root lock must include get(), not only the delegated update().
+        return super().append(source, content)
+
     def _get_index(self):
         from ethan.core.paths import user_data_dir
 

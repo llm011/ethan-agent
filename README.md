@@ -277,7 +277,7 @@ POST /tts/select                  # 切换语音后端
 
 交互式文档：服务启动后访问 `/docs`。
 
-Knowledge add/edit runs off the event loop; local writes invalidate the scan TTL for the next incremental retrieval rather than forcing a full-vault scan. SQLite foreign-key indexes keep cascaded cleanup bounded to affected rows; existing databases gain these indexes on open (a one-time build cost). See [knowledge docs](docs/knowledge.md).
+Knowledge add/edit runs off the event loop; local writes invalidate the scan TTL for the next incremental retrieval rather than forcing a full-vault scan. SQLite foreign-key indexes keep cascaded cleanup bounded to affected rows; existing databases gain these indexes on open (a one-time build cost). Local add/update/delete/append share a process-local canonical-root lock across backend instances; add uses exclusive creation to avoid filename overwrites. Other-process/external-editor edits are not serialized. See [knowledge docs](docs/knowledge.md).
 
 ---
 
