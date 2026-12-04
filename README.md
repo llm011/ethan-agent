@@ -2,6 +2,8 @@
 
 > 个人 AI Agent —— 多内核驱动、可插拔工具、跨端（Web / Desktop / Android）
 
+Web/Desktop schedules offer live frontend filtering by task name or content, including paused and future tasks in the selected scene. Clear the query to restore the original date view. See [schedule search](docs/schedule-filter.md).
+
 Web/Desktop: Ctrl+F / Cmd+F finds literal text across the full current conversation, with match counts, exact previous/next highlighting and Escape to close; reopening keeps the query. Original Markdown, cards and reading annotations stay intact; rendered thoughts and actions parameters/results are searchable. See [conversation find](docs/conversation-find.md).
 
 Expanded actions lists and individual tool details offer a bottom collapse control in Web/Desktop and Android; iOS tool details offer the same control. Collapsing only changes the view and never cancels a running tool.

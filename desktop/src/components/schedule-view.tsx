@@ -25,6 +25,7 @@ import { Input } from "@ethan/shared/ui/input";
 import { Textarea } from "@ethan/shared/ui/textarea";
 import { MdEditor } from "@ethan/shared/components/md-editor";
 import { ScheduleCostSummary } from "./schedule-cost-summary";
+import { filterScheduleJobs } from "@ethan/shared/lib/schedule-filter";
 import { HeaderFillet } from "@/components/header-fillet";
 
 // all 模式截断展示的时间窗：今天 + 未来 2 天；更远期的折叠进「还有 N 个…点击展开」
@@ -104,6 +105,9 @@ export function ScheduleView() {
   const navigate = useNavigate();
   const [jobs, setJobs] = useState<ScheduleJob[]>([]);
   const [loading, setLoading] = useState(true);
+  const [searchQuery, setSearchQuery] = useState("");
+  const searching = searchQuery.trim().length > 0;
+  const filteredJobs = useMemo(() => filterScheduleJobs(jobs, searchQuery), [jobs, searchQuery]);
   const [activeScene, setActiveScene] = useState<string>("work");
   const [viewMode, setViewMode] = useState<"today" | "all">("today");
   const [viewLayout, setViewLayout] = useState<"timeline" | "list">("timeline");
@@ -133,8 +137,8 @@ export function ScheduleView() {
 
   // 按 scene 过滤
   const sceneJobs = useMemo(
-    () => jobs.filter(j => (j.scene || "work") === activeScene),
-    [jobs, activeScene],
+    () => filteredJobs.filter(j => (j.scene || "work") === activeScene),
+    [filteredJobs, activeScene],
   );
 
   const loadData = useCallback(async () => {
@@ -249,17 +253,19 @@ export function ScheduleView() {
     // badge 口径跟随当前视图：today 模式只数今明两天的（和列表对得上），
     // all 模式数全部。固定数全部的话，today 视图 badge 26 列表只有 10，
     // 看起来像把已删除/重复的任务也算进去了。
-    for (const j of jobs) {
-      if (viewMode === "today" && !inTodayWindow(j)) continue;
+    for (const j of filteredJobs) {
+      if (!searching && viewMode === "today" && !inTodayWindow(j)) continue;
       const s = j.scene || "work";
       counts[s] = (counts[s] || 0) + 1;
       if (j.status === "paused") paused[s] = (paused[s] || 0) + 1;
     }
     return { counts, paused };
-  }, [scenes, jobs, viewMode]);
+  }, [scenes, filteredJobs, viewMode, searching]);
 
   // today 模式：只展示今天+明天的任务；all 模式：过去全部 + 今天到未来 futureDays 天，点「展开」看剩余
   const visibleJobs = useMemo(() => {
+    // 搜索时覆盖当前分类的所有日期，包括暂停与折叠的远期任务。
+    if (searching) return sceneJobs;
     const now = new Date();
     const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
     if (viewMode === "today") {
@@ -278,12 +284,12 @@ export function ScheduleView() {
       if (isNaN(d.getTime())) return true;
       return d.getTime() <= maxTime;
     });
-  }, [sceneJobs, viewMode, expandAll]);
+  }, [sceneJobs, viewMode, expandAll, searching]);
 
   // all 模式下被时间窗截掉的任务数（提示用户「还有 N 个」，对齐 tab badge 的预期）
-  const hiddenCount = viewMode === "all" && !expandAll ? sceneJobs.length - visibleJobs.length : 0;
+  const hiddenCount = !searching && viewMode === "all" && !expandAll ? sceneJobs.length - visibleJobs.length : 0;
   // today 模式下属于其他日期的任务数（badge 只数今明两天，这里提示差值去哪了）
-  const otherDayCount = viewMode === "today" ? sceneJobs.length - visibleJobs.length : 0;
+  const otherDayCount = !searching && viewMode === "today" ? sceneJobs.length - visibleJobs.length : 0;
 
   const dateGroups = useMemo(() => groupJobsByDate(visibleJobs), [visibleJobs]);
 
@@ -474,6 +480,23 @@ export function ScheduleView() {
         </div>
       </header>
 
+      <div className="border-b border-border px-4 py-2 flex items-center gap-2 shrink-0">
+        <Input
+          type="search"
+          aria-label="搜索定时任务"
+          placeholder="搜索任务名称或内容…"
+          value={searchQuery}
+          onChange={event => setSearchQuery(event.target.value)}
+          className="max-w-md"
+        />
+        {searching && (
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setSearchQuery("")}>清除</Button>
+            <span className="text-xs text-muted-foreground" role="status">当前分类 {sceneJobs.length} 个匹配 · 所有日期</span>
+          </>
+        )}
+      </div>
+
       {/* Scene 切换器：work / life / ... */}
       <div className="border-b border-border px-4 flex gap-1 shrink-0">
         {scenes.map(scene => {
@@ -536,7 +559,7 @@ export function ScheduleView() {
             </div>
           ) : visibleJobs.length === 0 ? (
             <div className="text-center text-muted-foreground pt-10">
-              {viewMode === "today" ? "今天和明天暂无定时任务" : hiddenCount > 0 ? "更远期的任务已折叠，点击上方展开" : "暂无定时任务"}
+              {searching ? "当前分类没有匹配的定时任务" : viewMode === "today" ? "今天和明天暂无定时任务" : hiddenCount > 0 ? "更远期的任务已折叠，点击上方展开" : "暂无定时任务"}
             </div>
           ) : viewLayout === "list" ? (
             /* ── Card Grid Layout ── */
