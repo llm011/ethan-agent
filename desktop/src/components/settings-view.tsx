@@ -18,6 +18,7 @@ import {
   fetchChannels, patchChannel, ChannelInfo,
   fetchAPIKeys, createAPIKey, deleteAPIKey, APIKeyInfo, APIKeyCreated,
   fetchModels, addModel, addModelsBatch, deleteModel, deleteModelsBatch, reorderModels, discoverModels, ModelEntry,
+  testModel, ModelTestResult,
 } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@ethan/shared/ui/card";
 import { Badge } from "@ethan/shared/ui/badge";
@@ -145,6 +146,9 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
   const [batchAddText, setBatchAddText] = useState("");
   const [batchAdding, setBatchAdding] = useState(false);
   const [batchDeleting, setBatchDeleting] = useState(false);
+  // 模型测试（发一句 hi）：记录正在测的 "provider/id" 和各自结果
+  const [modelTesting, setModelTesting] = useState<string | null>(null);
+  const [modelTestResult, setModelTestResult] = useState<Record<string, ModelTestResult | undefined>>({});
   const [channelExpanded, setChannelExpanded] = useState<string | null>("lark");
   const [channelForms, setChannelForms] = useState<Record<string, Record<string, string>>>({});
   const [channelSaving, setChannelSaving] = useState<string | null>(null);
@@ -545,6 +549,9 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
 
                     <div className="grid gap-2">
                       <label className="text-sm font-medium">默认模型</label>
+                      <p className="text-xs text-muted-foreground -mt-1">
+                        增删、排序、测试模型请到左侧「模型」页。
+                      </p>
                       <ModelSelect
                         models={modelList}
                         value={agentForm.default_model ?? ""}
@@ -566,252 +573,6 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                         placeholder="留空则按主模型推断"
                       />
                       <p className="text-xs text-muted-foreground">用于记忆压缩、智能标题、skill 自生成等后台任务，选个便宜快的。</p>
-                    </div>
-
-                    {/* 模型列表管理 */}
-                    <div className="grid gap-2">
-                      <div className="flex items-center justify-between">
-                        <label className="text-sm font-medium">模型列表</label>
-                        <div className="flex items-center gap-2">
-                          {selectedModelKeys.size > 0 && (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="text-red-500 hover:text-red-600"
-                              disabled={batchDeleting}
-                              onClick={handleDeleteModelSelected}
-                            >{batchDeleting ? "删除中..." : `删除所选（${selectedModelKeys.size}）`}</Button>
-                          )}
-                          <span className="text-xs text-muted-foreground">{modelList.length} 个</span>
-                        </div>
-                      </div>
-                      <div className="rounded-md border border-border/60 divide-y divide-border/40">
-                        {modelList.length > 0 && (
-                          <label className="flex items-center gap-2 px-3 py-1.5 text-xs text-muted-foreground cursor-pointer bg-muted/20">
-                            <input
-                              type="checkbox"
-                              className="accent-primary"
-                              checked={modelList.length > 0 && selectedModelKeys.size === modelList.length}
-                              onChange={(e) => {
-                                if (e.target.checked) {
-                                  setSelectedModelKeys(new Set(modelList.map((m) => `${m.provider}/${m.id}`)));
-                                } else {
-                                  setSelectedModelKeys(new Set());
-                                }
-                              }}
-                            />
-                            全选
-                          </label>
-                        )}
-                        {modelList.map((m, index) => {
-                          const key = `${m.provider}/${m.id}`;
-                          const isDragging = modelDragIndex === index;
-                          const isDragOver = modelDragOverIndex === index && modelDragIndex !== index;
-                          return (
-                            <div
-                              key={key}
-                              draggable
-                              onDragStart={(e) => {
-                                setModelDragIndex(index);
-                                e.dataTransfer.effectAllowed = "move";
-                              }}
-                              onDragOver={(e) => {
-                                e.preventDefault();
-                                e.dataTransfer.dropEffect = "move";
-                                setModelDragOverIndex(index);
-                              }}
-                              onDrop={(e) => handleModelDrop(e, index)}
-                              onDragEnd={() => {
-                                setModelDragIndex(null);
-                                setModelDragOverIndex(null);
-                              }}
-                              className={`flex items-center gap-2 px-3 py-2 text-sm transition-opacity ${
-                                isDragging ? "opacity-40" : ""
-                              } ${isDragOver ? "bg-primary/5 ring-1 ring-inset ring-primary/20" : ""}`}
-                            >
-                              <GripVertical className="h-3.5 w-3.5 text-muted-foreground/40 cursor-grab active:cursor-grabbing shrink-0" />
-                              <input
-                                type="checkbox"
-                                className="accent-primary shrink-0"
-                                checked={selectedModelKeys.has(key)}
-                                onChange={(e) => {
-                                  setSelectedModelKeys((prev) => {
-                                    const next = new Set(prev);
-                                    if (e.target.checked) next.add(key);
-                                    else next.delete(key);
-                                    return next;
-                                  });
-                                }}
-                              />
-                              <span className="font-mono text-xs text-muted-foreground shrink-0">{m.provider}</span>
-                              <span className="font-mono">{m.id}</span>
-                              {m.description && m.description !== m.id && (
-                                <span className="text-xs text-muted-foreground truncate">· {m.description}</span>
-                              )}
-                              <button
-                                className="ml-auto text-xs text-muted-foreground hover:text-red-400 shrink-0"
-                                onClick={async () => {
-                                  const r = await deleteModel(m.provider, m.id);
-                                  if (r.ok) {
-                                    setModelList(await fetchModels());
-                                    setSelectedModelKeys((prev) => { const n = new Set(prev); n.delete(key); return n; });
-                                  }
-                                  else setMessage({ type: "error", text: r.error || "删除失败" });
-                                }}
-                              >删除</button>
-                            </div>
-                          );
-                        })}
-                        {modelList.length === 0 && (
-                          <div className="px-3 py-3 text-sm text-muted-foreground">暂无模型</div>
-                        )}
-                      </div>
-
-                      {/* 手工添加 */}
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
-                        <Input
-                          className="flex-1 min-w-[120px]"
-                          placeholder="model id（如 gemini-3-flash）"
-                          value={newModel.id}
-                          onChange={(e) => setNewModel({ ...newModel, id: e.target.value })}
-                        />
-                        <Select
-                          value={newModel.provider}
-                          onValueChange={(v) => setNewModel({ ...newModel, provider: v || "" })}
-                        >
-                          <SelectTrigger className="w-[140px]"><SelectValue /></SelectTrigger>
-                          <SelectContent>
-                            {Object.keys(providerForm).map((p) => (
-                              <SelectItem key={p} value={p}>{p}</SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                        <Button
-                          variant="outline"
-                          disabled={!newModel.id.trim()}
-                          onClick={async () => {
-                            const r = await addModel({ ...newModel, id: newModel.id.trim() });
-                            if (r.ok) { setModelList(await fetchModels()); setNewModel({ ...newModel, id: "" }); }
-                            else setMessage({ type: "error", text: r.error || "添加失败" });
-                          }}
-                        >添加</Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="text-muted-foreground"
-                          onClick={() => {
-                            setNewProvider({ key: "", type: "openai_compat", base_url: "", api_key: "", disable_prompt_cache: false });
-                            setAddProviderOpen(true);
-                          }}
-                        ><Plus className="h-3.5 w-3.5" /> Provider</Button>
-                      </div>
-
-                      {/* provider 模型发现 */}
-                      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-border/40">
-                        <Select value={discoverProvider} onValueChange={(v) => setDiscoverProvider(v || "")}>
-                          <SelectTrigger className="w-[160px]"><SelectValue placeholder="选 provider" /></SelectTrigger>
-                          <SelectContent>
-                            {Object.keys(providerForm).map((p) => (
-                              <SelectItem key={p} value={p}>{p}</SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                        <Button
-                          variant="outline"
-                          disabled={!discoverProvider || discovering}
-                          onClick={async () => {
-                            if (!discoverProvider) return;
-                            setDiscovering(true);
-                            setDiscoverSearch("");
-                            setSelectedIds(new Set());
-                            try {
-                              const r = await discoverModels(discoverProvider);
-                              if (r.ok && r.models) {
-                                setDiscovered(r.models);
-                                setDiscoverOpen(true);
-                              } else {
-                                setMessage({ type: "error", text: r.error || "拉取失败" });
-                              }
-                            } finally { setDiscovering(false); }
-                          }}
-                        >{discovering ? "拉取中…" : "从 provider 拉取候选"}</Button>
-                        <Button
-                          variant="outline"
-                          onClick={() => {
-                            setBatchAddProvider(discoverProvider || Object.keys(providerForm)[0] || "");
-                            setBatchAddText("");
-                            setBatchAddOpen(true);
-                          }}
-                        >批量添加</Button>
-                      </div>
-
-                      {/* 拉取结果弹窗：搜索 + 勾选 + 批量加入 */}
-                      <Dialog open={discoverOpen} onOpenChange={setDiscoverOpen}>
-                        <DialogContent className="max-w-lg">
-                          <DialogHeader>
-                            <DialogTitle>从 {discoverProvider} 拉取的模型</DialogTitle>
-                            <DialogDescription>
-                              勾选要加入的模型，点「确认加入」。{discovered.length} 个候选。
-                            </DialogDescription>
-                          </DialogHeader>
-                          <Input
-                            placeholder="搜索 model id…"
-                            value={discoverSearch}
-                            onChange={(e) => setDiscoverSearch(e.target.value)}
-                            className="mb-2"
-                          />
-                          <div className="rounded-md border border-border/60 max-h-80 overflow-y-auto divide-y divide-border/30">
-                            {discovered
-                              .filter((m) => m.id.toLowerCase().includes(discoverSearch.toLowerCase()))
-                              .map((m) => {
-                                const checked = selectedIds.has(m.id);
-                                return (
-                                  <label key={m.id} className={`flex items-center gap-2 px-3 py-2 text-sm cursor-pointer ${m.exists ? "opacity-50" : "hover:bg-muted/40"}`}>
-                                    <input
-                                      type="checkbox"
-                                      className="accent-primary"
-                                      disabled={m.exists}
-                                      checked={checked}
-                                      onChange={(e) => {
-                                        setSelectedIds((prev) => {
-                                          const next = new Set(prev);
-                                          if (e.target.checked) next.add(m.id);
-                                          else next.delete(m.id);
-                                          return next;
-                                        });
-                                      }}
-                                    />
-                                    <span className="font-mono text-xs">{m.id}</span>
-                                    {m.exists && <span className="text-[10px] text-muted-foreground">已添加</span>}
-                                  </label>
-                                );
-                              })}
-                            {discovered.filter((m) => m.id.toLowerCase().includes(discoverSearch.toLowerCase())).length === 0 && (
-                              <div className="px-3 py-4 text-sm text-muted-foreground text-center">无匹配结果</div>
-                            )}
-                          </div>
-                          <DialogFooter>
-                            <Button variant="outline" onClick={() => setDiscoverOpen(false)}>取消</Button>
-                            <Button
-                              disabled={selectedIds.size === 0}
-                              onClick={async () => {
-                                const toAdd = discovered.filter((m) => selectedIds.has(m.id) && !m.exists);
-                                if (toAdd.length === 0) { setDiscoverOpen(false); return; }
-                                const r = await addModelsBatch(toAdd.map((m) => ({ id: m.id, provider: m.provider, description: m.description, alias: [], vision: null })));
-                                if (r.ok) {
-                                  setModelList(await fetchModels());
-                                  setSelectedIds(new Set());
-                                  setDiscoverOpen(false);
-                                  setMessage({ type: "success", text: `已加入 ${r.added} 个模型` });
-                                  setTimeout(() => setMessage(null), 3000);
-                                } else {
-                                  setMessage({ type: "error", text: r.error || "批量加入失败" });
-                                }
-                              }}
-                            >确认加入{selectedIds.size > 0 ? `（${selectedIds.size}）` : ""}</Button>
-                          </DialogFooter>
-                        </DialogContent>
-                      </Dialog>
                     </div>
 
                     <div className="grid gap-2">
@@ -1003,7 +764,288 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
               <div className="space-y-6">
                 <div>
                   <div className="flex items-center justify-between mb-4">
-                    <h3 className="text-lg font-medium">模型提供商配置</h3>
+                    <h3 className="text-lg font-medium">模型</h3>
+                    <span className="text-xs text-muted-foreground">{modelList.length} 个 · 拖动排序</span>
+                  </div>
+                {/* 模型列表管理 */}
+                <div className="grid gap-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-sm font-medium">模型列表</label>
+                    <div className="flex items-center gap-2">
+                      {selectedModelKeys.size > 0 && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="text-red-500 hover:text-red-600"
+                          disabled={batchDeleting}
+                          onClick={handleDeleteModelSelected}
+                        >{batchDeleting ? "删除中..." : `删除所选（${selectedModelKeys.size}）`}</Button>
+                      )}
+                      <span className="text-xs text-muted-foreground">已选 {selectedModelKeys.size} 个</span>
+                    </div>
+                  </div>
+                  <div className="rounded-md border border-border/60 divide-y divide-border/40">
+                    {modelList.length > 0 && (
+                      <label className="flex items-center gap-2 px-3 py-1.5 text-xs text-muted-foreground cursor-pointer bg-muted/20">
+                        <input
+                          type="checkbox"
+                          className="accent-primary"
+                          checked={modelList.length > 0 && selectedModelKeys.size === modelList.length}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedModelKeys(new Set(modelList.map((m) => `${m.provider}/${m.id}`)));
+                            } else {
+                              setSelectedModelKeys(new Set());
+                            }
+                          }}
+                        />
+                        全选
+                      </label>
+                    )}
+                    {modelList.map((m, index) => {
+                      const key = `${m.provider}/${m.id}`;
+                      const isDragging = modelDragIndex === index;
+                      const isDragOver = modelDragOverIndex === index && modelDragIndex !== index;
+                      return (
+                        <div
+                          key={key}
+                          draggable
+                          onDragStart={(e) => {
+                            setModelDragIndex(index);
+                            e.dataTransfer.effectAllowed = "move";
+                          }}
+                          onDragOver={(e) => {
+                            e.preventDefault();
+                            e.dataTransfer.dropEffect = "move";
+                            setModelDragOverIndex(index);
+                          }}
+                          onDrop={(e) => handleModelDrop(e, index)}
+                          onDragEnd={() => {
+                            setModelDragIndex(null);
+                            setModelDragOverIndex(null);
+                          }}
+                          className={`flex flex-wrap items-center gap-2 px-3 py-2 text-sm transition-opacity ${
+                            isDragging ? "opacity-40" : ""
+                          } ${isDragOver ? "bg-primary/5 ring-1 ring-inset ring-primary/20" : ""}`}
+                        >
+                          <GripVertical className="h-3.5 w-3.5 text-muted-foreground/40 cursor-grab active:cursor-grabbing shrink-0" />
+                          <input
+                            type="checkbox"
+                            className="accent-primary shrink-0"
+                            checked={selectedModelKeys.has(key)}
+                            onChange={(e) => {
+                              setSelectedModelKeys((prev) => {
+                                const next = new Set(prev);
+                                if (e.target.checked) next.add(key);
+                                else next.delete(key);
+                                return next;
+                              });
+                            }}
+                          />
+                          <span className="font-mono text-xs text-muted-foreground shrink-0">{m.provider}</span>
+                          <span className="font-mono">{m.id}</span>
+                          {m.description && m.description !== m.id && (
+                            <span className="text-xs text-muted-foreground truncate">· {m.description}</span>
+                          )}
+                          <button
+                            className="ml-auto text-xs text-muted-foreground hover:text-primary shrink-0 disabled:opacity-50"
+                            disabled={modelTesting === key}
+                            title="给这个模型发一句 hi，确认当前配置能通"
+                            onClick={async () => {
+                              setModelTesting(key);
+                              setModelTestResult((prev) => ({ ...prev, [key]: undefined }));
+                              try {
+                                const r = await testModel(m.provider, m.id);
+                                setModelTestResult((prev) => ({ ...prev, [key]: r }));
+                              } finally {
+                                setModelTesting(null);
+                              }
+                            }}
+                          >{modelTesting === key ? "测试中…" : "测试"}</button>
+                          <button
+                            className="text-xs text-muted-foreground hover:text-red-400 shrink-0"
+                            onClick={async () => {
+                              const r = await deleteModel(m.provider, m.id);
+                              if (r.ok) {
+                                setModelList(await fetchModels());
+                                setSelectedModelKeys((prev) => { const n = new Set(prev); n.delete(key); return n; });
+                              }
+                              else setMessage({ type: "error", text: r.error || "删除失败" });
+                            }}
+                          >删除</button>
+                          {modelTestResult[key] && (
+                            // 结果常驻在行内而不是 toast：测完要能对照着看回复，
+                            // toast 三秒就没了
+                            <div
+                              className={`w-full basis-full pl-6 text-xs ${modelTestResult[key]!.ok ? "text-green-600" : "text-red-500"}`}
+                            >
+                              {modelTestResult[key]!.ok
+                                // 带上实际用的 model：以后若走了兜底，一眼能看出
+                                // 回话的不是被点的那个模型
+                                ? `✓ ${modelTestResult[key]!.model || m.id} → ${modelTestResult[key]!.content || "(空回复)"}`
+                                : `✗ ${modelTestResult[key]!.error_kind === "config" ? "配置问题" : "上游失败"}：${modelTestResult[key]!.error || "未知错误"}`}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                    {modelList.length === 0 && (
+                      <div className="px-3 py-3 text-sm text-muted-foreground">暂无模型</div>
+                    )}
+                  </div>
+
+                  {/* 手工添加 */}
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <Input
+                      className="flex-1 min-w-[120px]"
+                      placeholder="model id（如 gemini-3-flash）"
+                      value={newModel.id}
+                      onChange={(e) => setNewModel({ ...newModel, id: e.target.value })}
+                    />
+                    <Select
+                      value={newModel.provider}
+                      onValueChange={(v) => setNewModel({ ...newModel, provider: v || "" })}
+                    >
+                      <SelectTrigger className="w-[140px]"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {Object.keys(providerForm).map((p) => (
+                          <SelectItem key={p} value={p}>{p}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      variant="outline"
+                      disabled={!newModel.id.trim()}
+                      onClick={async () => {
+                        const r = await addModel({ ...newModel, id: newModel.id.trim() });
+                        if (r.ok) { setModelList(await fetchModels()); setNewModel({ ...newModel, id: "" }); }
+                        else setMessage({ type: "error", text: r.error || "添加失败" });
+                      }}
+                    >添加</Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="text-muted-foreground"
+                      onClick={() => {
+                        setNewProvider({ key: "", type: "openai_compat", base_url: "", api_key: "", disable_prompt_cache: false });
+                        setAddProviderOpen(true);
+                      }}
+                    ><Plus className="h-3.5 w-3.5" /> Provider</Button>
+                  </div>
+
+                  {/* provider 模型发现 */}
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-border/40">
+                    <Select value={discoverProvider} onValueChange={(v) => setDiscoverProvider(v || "")}>
+                      <SelectTrigger className="w-[160px]"><SelectValue placeholder="选 provider" /></SelectTrigger>
+                      <SelectContent>
+                        {Object.keys(providerForm).map((p) => (
+                          <SelectItem key={p} value={p}>{p}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      variant="outline"
+                      disabled={!discoverProvider || discovering}
+                      onClick={async () => {
+                        if (!discoverProvider) return;
+                        setDiscovering(true);
+                        setDiscoverSearch("");
+                        setSelectedIds(new Set());
+                        try {
+                          const r = await discoverModels(discoverProvider);
+                          if (r.ok && r.models) {
+                            setDiscovered(r.models);
+                            setDiscoverOpen(true);
+                          } else {
+                            setMessage({ type: "error", text: r.error || "拉取失败" });
+                          }
+                        } finally { setDiscovering(false); }
+                      }}
+                    >{discovering ? "拉取中…" : "从 provider 拉取候选"}</Button>
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        setBatchAddProvider(discoverProvider || Object.keys(providerForm)[0] || "");
+                        setBatchAddText("");
+                        setBatchAddOpen(true);
+                      }}
+                    >批量添加</Button>
+                  </div>
+
+                  {/* 拉取结果弹窗：搜索 + 勾选 + 批量加入 */}
+                  <Dialog open={discoverOpen} onOpenChange={setDiscoverOpen}>
+                    <DialogContent className="max-w-lg">
+                      <DialogHeader>
+                        <DialogTitle>从 {discoverProvider} 拉取的模型</DialogTitle>
+                        <DialogDescription>
+                          勾选要加入的模型，点「确认加入」。{discovered.length} 个候选。
+                        </DialogDescription>
+                      </DialogHeader>
+                      <Input
+                        placeholder="搜索 model id…"
+                        value={discoverSearch}
+                        onChange={(e) => setDiscoverSearch(e.target.value)}
+                        className="mb-2"
+                      />
+                      <div className="rounded-md border border-border/60 max-h-80 overflow-y-auto divide-y divide-border/30">
+                        {discovered
+                          .filter((m) => m.id.toLowerCase().includes(discoverSearch.toLowerCase()))
+                          .map((m) => {
+                            const checked = selectedIds.has(m.id);
+                            return (
+                              <label key={m.id} className={`flex items-center gap-2 px-3 py-2 text-sm cursor-pointer ${m.exists ? "opacity-50" : "hover:bg-muted/40"}`}>
+                                <input
+                                  type="checkbox"
+                                  className="accent-primary"
+                                  disabled={m.exists}
+                                  checked={checked}
+                                  onChange={(e) => {
+                                    setSelectedIds((prev) => {
+                                      const next = new Set(prev);
+                                      if (e.target.checked) next.add(m.id);
+                                      else next.delete(m.id);
+                                      return next;
+                                    });
+                                  }}
+                                />
+                                <span className="font-mono text-xs">{m.id}</span>
+                                {m.exists && <span className="text-[10px] text-muted-foreground">已添加</span>}
+                              </label>
+                            );
+                          })}
+                        {discovered.filter((m) => m.id.toLowerCase().includes(discoverSearch.toLowerCase())).length === 0 && (
+                          <div className="px-3 py-4 text-sm text-muted-foreground text-center">无匹配结果</div>
+                        )}
+                      </div>
+                      <DialogFooter>
+                        <Button variant="outline" onClick={() => setDiscoverOpen(false)}>取消</Button>
+                        <Button
+                          disabled={selectedIds.size === 0}
+                          onClick={async () => {
+                            const toAdd = discovered.filter((m) => selectedIds.has(m.id) && !m.exists);
+                            if (toAdd.length === 0) { setDiscoverOpen(false); return; }
+                            const r = await addModelsBatch(toAdd.map((m) => ({ id: m.id, provider: m.provider, description: m.description, alias: [], vision: null })));
+                            if (r.ok) {
+                              setModelList(await fetchModels());
+                              setSelectedIds(new Set());
+                              setDiscoverOpen(false);
+                              setMessage({ type: "success", text: `已加入 ${r.added} 个模型` });
+                              setTimeout(() => setMessage(null), 3000);
+                            } else {
+                              setMessage({ type: "error", text: r.error || "批量加入失败" });
+                            }
+                          }}
+                        >确认加入{selectedIds.size > 0 ? `（${selectedIds.size}）` : ""}</Button>
+                      </DialogFooter>
+                    </DialogContent>
+                  </Dialog>
+                </div>
+                </div>
+
+                <div className="border-t border-border/40 pt-6">
+                <div>
+                  <div className="flex items-center justify-between mb-4">
+                    <h3 className="text-lg font-medium">Provider</h3>
                     <Button size="sm" variant="outline" onClick={() => { setNewProvider({ key: "", type: "openai_compat", base_url: "", api_key: "", disable_prompt_cache: false }); setAddProviderOpen(true); }}>
                       <Plus className="h-4 w-4 mr-1" /> 添加 Provider
                     </Button>
@@ -1103,6 +1145,7 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                       </div>
                     ))}
                   </div>
+                </div>
                 </div>
               </div>
             )}

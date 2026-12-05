@@ -36,7 +36,7 @@ def _parse_fallback_entry(entry: str) -> tuple[str, str | None]:
     return entry.strip(), None
 
 
-def create_provider(model: str | None = None) -> BaseProvider:
+def create_provider(model: str | None = None, *, with_fallback: bool = True) -> BaseProvider:
     """根据 model id 或 alias 从配置中查找对应 provider，创建并返回。
 
     如果模型配置了 fallback_providers，返回 FallbackProvider（依次尝试主 provider
@@ -45,6 +45,10 @@ def create_provider(model: str | None = None) -> BaseProvider:
     fallback_providers 支持两种写法：
       - "openai_compat"             — 用同一个 model id 打备选 provider
       - "openai_compat/gpt-4o-mini" — 用指定的 model id 打备选 provider
+
+    ``with_fallback=False`` 时只返回主 provider，不拼兜底链。设置页的「测试」
+    按钮要回答「这一个模型通不通」，走兜底的话主模型挂了也会因为兜底回了话而
+    显示成功（见 /models/test 的调用点）。
     """
     config = get_config()
     model_id = model or config.defaults.model
@@ -70,6 +74,9 @@ def create_provider(model: str | None = None) -> BaseProvider:
     # 图片能力以配置声明为准；未声明（None）时由 provider 按模型名回退判断。
     primary = _build_single_provider(provider_key, model_id, provider_cfg, effective_proxy,
                                      vision=getattr(entry, "vision", None) if entry else None)
+
+    if not with_fallback:
+        return primary
 
     # Build fallback chain if configured
     fallback_keys: list[str] = list(getattr(entry, "fallback_providers", []) or []) if entry else []
