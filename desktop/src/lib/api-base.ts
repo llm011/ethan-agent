@@ -204,6 +204,30 @@ export async function reorderModels(items: { provider: string; id: string }[]): 
   return data;
 }
 
+export interface ModelTestResult {
+  ok: boolean;
+  model?: string;
+  provider?: string;
+  content?: string;
+  usage?: { input?: number; output?: number; cache?: number } | null;
+  // config = provider/模型配置不对（改设置）；upstream = 上游拒绝或网络不通
+  error_kind?: "config" | "upstream";
+  error?: string;
+  detail?: string;
+}
+
+export async function testModel(provider: string, id: string): Promise<ModelTestResult> {
+  const res = await fetchWithTimeout(`${getApiUrl()}/models/test`, {
+    method: "POST",
+    headers: { ...headers(), "Content-Type": "application/json" },
+    body: JSON.stringify({ provider, id }),
+  });
+  if (!res.ok) {
+    return { ok: false, error_kind: "upstream", error: `HTTP ${res.status}` };
+  }
+  return res.json();
+}
+
 export async function discoverModels(provider: string): Promise<{ ok: boolean; models?: (ModelEntry & { exists?: boolean })[]; error?: string; url?: string }> {
   const res = await fetchWithTimeout(`${getApiUrl()}/models/discover`, {
     method: "POST", headers: { ...headers(), "Content-Type": "application/json" },

@@ -221,6 +221,61 @@ async def discover_models(req: DiscoverRequest):
     return {"ok": True, "models": discovered}
 
 
+class TestModelRequest(BaseModel):
+    provider: str
+    id: str
+
+
+@router.post("/models/test", dependencies=[Depends(verify_token)])
+async def test_model(req: TestModelRequest):
+    """给设置页「测试」按钮发一句 hi，确认这个 model 现在真的能通。
+
+    刻意不复用 agent 那一整套：建 agent 会读 skill/注册全套工具，几十秒起步，
+    而这里只需要「provider 配置对不对、模型名对不对」这一个信号。所以只
+    create_provider 再发一条单轮消息。
+
+    两种失败要分开回，否则用户不知道下一步该干嘛：
+    - 本地错误（provider 不存在 / 模型名打错）→ error_kind="config"，改配置
+    - 上游错误（4xx/5xx/超时）→ error_kind="upstream"，去查 key 和网络
+    """
+    import httpx
+
+    from ethan.providers.base import Message
+    from ethan.providers.manager import create_provider
+
+    provider = None
+    try:
+        # provider/id 形式：config 里没登记过的模型也能先测一下再添加
+        provider = create_provider(f"{req.provider}/{req.id}")
+        reply = await provider.chat([Message(role="user", content="hi")], max_tokens=64)
+        return {
+            "ok": True,
+            "model": req.id,
+            "provider": req.provider,
+            "content": (reply.content or "").strip()[:500],
+            "usage": reply.usage,
+        }
+    except ValueError as e:
+        # create_provider 找不到 provider 时抛 ValueError，属于配置问题
+        return {"ok": False, "error_kind": "config", "error": str(e)}
+    except httpx.HTTPStatusError as e:
+        return {
+            "ok": False,
+            "error_kind": "upstream",
+            "error": f"HTTP {e.response.status_code}",
+            # 截断上游 body：可能很长，也可能带上游回显的 prompt 片段
+            "detail": (e.response.text or "")[:500],
+        }
+    except Exception as e:  # noqa: BLE001 - 网络超时/认证异常种类太多，统一回给前端
+        return {"ok": False, "error_kind": "upstream", "error": f"{type(e).__name__}: {e}"[:500]}
+    finally:
+        if provider is not None:
+            try:
+                await provider.close()
+            except Exception:  # noqa: BLE001 - 关闭失败不影响测试结果
+                pass
+
+
 def _to_config_model(req: ModelEntry, existing=None):
     from ethan.core.config import ModelEntry as CfgModelEntry
     # fallback_providers 未显式传时保留被更新 entry 的现有值，避免走 API 改
