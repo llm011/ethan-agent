@@ -487,6 +487,9 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                           // 换服务器后旧 token 属于另一台机器，留着只会满屏 401。
                           // logout() 会清 token 并让 LayoutShell 回到登录页重新认证。
                           logout();
+                          // 输入框是受控 state，logout 只清了 storage：不清这里，
+                          // 下次进设置仍显示上一台的 token，用户会以为「填了还 401」。
+                          setServerToken("");
                         }}
                         onKeyDown={(e) => {
                           // Enter 立即生效，省得用户以为改动没落地

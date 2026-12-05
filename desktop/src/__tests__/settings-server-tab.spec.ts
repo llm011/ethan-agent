@@ -45,4 +45,10 @@ describe("设置页 Server 连接", () => {
     expect(block).toContain("if (m.getServerUrl() === serverUrl) return;");
     expect(block).toContain("logout();");
   });
+
+  it("切 server 时清空输入框里的旧 token", () => {
+    const block = slice('activeTab === "server"', 'activeTab === "general"');
+    // logout() 只清 localStorage；受控 state 不清的话，下次打开设置仍显示上一台的 token
+    expect(block).toContain('setServerToken("");');
+  });
 });
