@@ -14,7 +14,10 @@
     // strict 下会因 TS7016 全线报错（web 侧没设 types，所以一直没暴露）。
     "types": [
       "vite/client",
-      "react-syntax-highlighter"
+      "react-syntax-highlighter",
+      // web/lib/*.ts（desktop 会编译到它们）用 process.env 读构建期变量；
+      // types 一旦显式列出就只包含列出的包，缺 node 会直接 TS2591/TS2688。
+      "node"
     ],
     "skipLibCheck": true,
     "jsx": "react-jsx",

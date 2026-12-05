@@ -3,6 +3,9 @@ import { useAuth } from "@/lib/auth-context";
 import { Button } from "@ethan/shared/ui/button";
 import { Input } from "@ethan/shared/ui/input";
 import { getServerUrl, setApiUrl } from "@/lib/api-base";
+
+// 桌面端默认连接本机服务（与 server-url.ts 的兜底一致）。
+const DEFAULT_SERVER_URL = "http://127.0.0.1:8900";
 import { ChevronDown, ChevronUp, Server } from "lucide-react";
 
 export function LoginView() {
@@ -18,8 +21,11 @@ export function LoginView() {
     e.preventDefault();
     setError("");
     setLoading(true);
-    if (apiUrl !== getServerUrl()) {
-      setApiUrl(apiUrl);
+    // 空地址会让所有请求打到 "undefined/api"，直接按默认处理并回填输入框。
+    const target = apiUrl.trim() || DEFAULT_SERVER_URL;
+    if (target !== getServerUrl()) {
+      setApiUrl(target);
+      setApiUrlState(target);
     }
     try {
       const ok = await login(token);
@@ -47,6 +53,20 @@ export function LoginView() {
             autoFocus
           />
           {error && <p className="text-destructive text-sm">{error}</p>}
+
+          {/* 当前连接的服务地址：切换 server 前先确认目标，别对着错的那台排查 */}
+          <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+            <span className="truncate font-mono">{apiUrl || DEFAULT_SERVER_URL}</span>
+            {apiUrl !== DEFAULT_SERVER_URL && (
+              <button
+                type="button"
+                className="shrink-0 underline hover:text-foreground"
+                onClick={() => setApiUrlState(DEFAULT_SERVER_URL)}
+              >
+                用默认
+              </button>
+            )}
+          </div>
 
           {/* 桌面端专属：API 地址配置（默认折叠） */}
           <div className="space-y-2">
