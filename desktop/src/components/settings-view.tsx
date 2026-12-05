@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom"
+import { useAuth } from "@/lib/auth-context";
 import { Button } from "@ethan/shared/ui/button";
 import { Input } from "@ethan/shared/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ethan/shared/ui/select";
@@ -38,7 +39,7 @@ interface SettingsViewProps {
   initialTab?: TabId;
 }
 
-type TabId = "general" | "data" | "countdown" | "fast-rules" | "providers" | "channels" | "plugins" | "identity" | "soul" | "tools" | "heartbeat" | "naming" | "profile" | "prompt-preview" | "api-keys" | "tool-tiers" | "about" | "kernel" | "voice";
+type TabId = "general" | "server" | "data" | "countdown" | "fast-rules" | "providers" | "channels" | "plugins" | "identity" | "soul" | "tools" | "heartbeat" | "naming" | "profile" | "prompt-preview" | "api-keys" | "tool-tiers" | "about" | "kernel" | "voice";
 
 const isDesktop = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -85,6 +86,14 @@ const TAB_GROUPS = [
       { id: "prompt-preview" as TabId, label: "Prompt 预览" },
     ],
   },
+  // Server 连接单独成组：「换一台后端」是桌面端最常见的操作，
+  // 埋在「通用」里要滚到底才找得到（用户 2026-12-06 要求抽出来）。
+  ...(isDesktop ? [{
+    group: "连接",
+    items: [
+      { id: "server" as TabId, label: "Server" },
+    ],
+  }] : []),
   ...(isDesktop ? [{
     group: "桌面端",
     items: [
@@ -108,6 +117,7 @@ const CHANNEL_FIELDS: Record<string, { key: string; label: string; secret?: bool
 
 export function SettingsView({ models, initialTab = "general" }: SettingsViewProps) {
   const navigate = useNavigate();
+  const { logout } = useAuth();
   const [activeTab, setActiveTab] = useState<TabId>(initialTab);
   const handleTabChange = useCallback((tab: TabId) => {
     setActiveTab(tab);
@@ -456,23 +466,40 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
         <div className="flex-1 overflow-y-auto p-6">
           <div className="max-w-3xl flex flex-col gap-6 pb-6">
             
-            {activeTab === "general" && (
+            {activeTab === "server" && isDesktop && (
               <div className="space-y-6">
                 <div>
-                  <h3 className="text-lg font-medium mb-4">Server 连接</h3>
+                  <h3 className="text-lg font-medium mb-1">Server 连接</h3>
+                  <p className="text-xs text-muted-foreground mb-4">
+                    切换后端后需要在新服务上用对应 Token 重新登录。
+                  </p>
                   <div className="grid gap-4">
                     <div className="grid gap-2">
                       <label className="text-sm font-medium">Server 地址</label>
                       <Input
                         value={serverUrl}
                         onChange={(e) => setServerUrl(e.target.value)}
-                        onBlur={() => {
-                          import("@/lib/api-base").then(m => m.setApiUrl(serverUrl));
-                          import("@/lib/desktop-ws").then(m => m.reconnectDesktopWebSocket());
+                        onBlur={async () => {
+                          const m = await import("@/lib/api-base");
+                          // onBlur 在单纯切走焦点时也会触发；地址没变就不能踢人回登录页。
+                          if (m.getServerUrl() === serverUrl) return;
+                          m.setApiUrl(serverUrl);
+                          // 换服务器后旧 token 属于另一台机器，留着只会满屏 401。
+                          // logout() 会清 token 并让 LayoutShell 回到登录页重新认证。
+                          logout();
+                          // 输入框是受控 state，logout 只清了 storage：不清这里，
+                          // 下次进设置仍显示上一台的 token，用户会以为「填了还 401」。
+                          setServerToken("");
+                        }}
+                        onKeyDown={(e) => {
+                          // Enter 立即生效，省得用户以为改动没落地
+                          if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur();
                         }}
                         placeholder="http://<host>:<port>"
                       />
-                      <p className="text-xs text-muted-foreground">Server 后端地址（不含 /api），修改后自动重连</p>
+                      <p className="text-xs text-muted-foreground">
+                        Server 后端地址（不含 /api）。留空或写错会让所有请求失败。
+                      </p>
                     </div>
                     <div className="grid gap-2">
                       <label className="text-sm font-medium">Access Token</label>
@@ -490,7 +517,11 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                     </div>
                   </div>
                 </div>
+              </div>
+            )}
 
+            {activeTab === "general" && (
+              <div className="space-y-6">
                 <div>
                   <h3 className="text-lg font-medium mb-4">通用设置</h3>
                   <div className="grid gap-4">
