@@ -234,6 +234,9 @@ async def test_model(req: TestModelRequest):
     而这里只需要「provider 配置对不对、模型名对不对」这一个信号。所以只
     create_provider 再发一条单轮消息。
 
+    **不走兜底链**（with_fallback=False）：语义是「这一个模型通不通」。
+    走兜底的话主模型挂了也返回 ok=True，测试按钮就永远绿了。
+
     两种失败要分开回，否则用户不知道下一步该干嘛：
     - 本地错误（provider 不存在 / 模型名打错）→ error_kind="config"，改配置
     - 上游错误（4xx/5xx/超时）→ error_kind="upstream"，去查 key 和网络
@@ -245,12 +248,14 @@ async def test_model(req: TestModelRequest):
 
     provider = None
     try:
-        # provider/id 形式：config 里没登记过的模型也能先测一下再添加
-        provider = create_provider(f"{req.provider}/{req.id}")
+        # provider/id 形式：config 里没登记过的模型也能先测一下再添加。
+        # with_fallback=False 是关键：默认会拼兜底链，主模型挂了兜底回了话，
+        # 这里会返回 ok=True，用户就以为被点的模型是通的。
+        provider = create_provider(f"{req.provider}/{req.id}", with_fallback=False)
         reply = await provider.chat([Message(role="user", content="hi")], max_tokens=64)
         return {
             "ok": True,
-            "model": req.id,
+            "model": getattr(provider, "model", req.id),
             "provider": req.provider,
             "content": (reply.content or "").strip()[:500],
             "usage": reply.usage,

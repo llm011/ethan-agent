@@ -20,7 +20,8 @@ from ethan.providers.base import Message
 
 
 class _FakeProvider:
-    def __init__(self, reply="hello", exc=None):
+    def __init__(self, reply="hello", exc=None, model="m1"):
+        self.model = model
         self.reply = reply
         self.exc = exc
         self.closed = False
@@ -38,9 +39,15 @@ class _FakeProvider:
 
 @pytest.fixture()
 def make_client(monkeypatch):
-    """按需注入假 provider 的 TestClient 工厂。"""
-    def _make(provider):
-        def _create(model):
+    """按需注入假 provider 的 TestClient 工厂。
+
+    create_provider 的真实签名是 (model, *, with_fallback=True)；假实现连同
+    kwargs 一起收下，测试才能断言「调用时确实传了 with_fallback=False」。
+    """
+    def _make(provider, calls=None):
+        def _create(model, **kwargs):
+            if calls is not None:
+                calls.append((model, kwargs))
             if isinstance(provider, Exception):
                 raise provider
             return provider
@@ -101,3 +108,23 @@ def test_provider_closed_even_on_failure(make_client):
     c = make_client(prov)
     c.post("/models/test", json={"provider": "p1", "id": "m1"})
     assert prov.closed is True
+
+
+def test_does_not_use_fallback_chain(make_client):
+    """测试按钮的语义是「这一个模型通不通」。
+
+    create_provider 默认会拼 entry.fallback_providers + defaults.fallback_model
+    成 FallbackProvider；那样主模型挂了、兜底回话，这里仍会 ok=True，按钮就
+    永远绿。所以必须传 with_fallback=False。
+    """
+    calls = []
+    c = make_client(_FakeProvider("hi"), calls=calls)
+    c.post("/models/test", json={"provider": "p1", "id": "m1"})
+    assert calls == [("p1/m1", {"with_fallback": False})]
+
+
+def test_returns_actual_model_name(make_client):
+    """回包里给出真正被调用的模型名，前端才能显示「谁回的」。"""
+    c = make_client(_FakeProvider("hi", model="m1-actual"))
+    body = c.post("/models/test", json={"provider": "p1", "id": "m1"}).json()
+    assert body["model"] == "m1-actual"

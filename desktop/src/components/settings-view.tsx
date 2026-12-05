@@ -880,7 +880,9 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                               className={`w-full basis-full pl-6 text-xs ${modelTestResult[key]!.ok ? "text-green-600" : "text-red-500"}`}
                             >
                               {modelTestResult[key]!.ok
-                                ? `✓ ${modelTestResult[key]!.content || "(空回复)"}`
+                                // 带上实际用的 model：以后若走了兜底，一眼能看出
+                                // 回话的不是被点的那个模型
+                                ? `✓ ${modelTestResult[key]!.model || m.id} → ${modelTestResult[key]!.content || "(空回复)"}`
                                 : `✗ ${modelTestResult[key]!.error_kind === "config" ? "配置问题" : "上游失败"}：${modelTestResult[key]!.error || "未知错误"}`}
                             </div>
                           )}
