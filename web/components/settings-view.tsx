@@ -45,19 +45,13 @@ const TAB_GROUPS = [
     group: "基础配置",
     items: [
       { id: "general" as TabId, label: "通用" },
-      { id: "data" as TabId, label: "数据管理" },
-      { id: "fast-rules" as TabId, label: "快捷路由" },
-      { id: "providers" as TabId, label: "模型 provider" },
+      { id: "providers" as TabId, label: "模型" },
+      { id: "plugins" as TabId, label: "插件" },
+      { id: "channels" as TabId, label: "渠道" },
       { id: "kernel" as TabId, label: "AI 内核" },
       { id: "voice" as TabId, label: "语音" },
-      { id: "channels" as TabId, label: "渠道" },
-      { id: "plugins" as TabId, label: "插件" },
-    ],
-  },
-  {
-    group: "个人画像",
-    items: [
-      { id: "profile" as TabId, label: "我的画像" },
+      { id: "fast-rules" as TabId, label: "快捷路由" },
+      { id: "data" as TabId, label: "数据管理" },
     ],
   },
   {
@@ -68,17 +62,13 @@ const TAB_GROUPS = [
       { id: "tools" as TabId, label: "工具说明" },
       { id: "heartbeat" as TabId, label: "心跳任务" },
       { id: "naming" as TabId, label: "命名规则" },
+      { id: "profile" as TabId, label: "我的画像" },
     ],
   },
   {
-    group: "开放接口",
+    group: "开放接口和调试",
     items: [
       { id: "api-keys" as TabId, label: "API Keys" },
-    ],
-  },
-  {
-    group: "调试",
-    items: [
       { id: "tool-tiers" as TabId, label: "模式工具集" },
       { id: "prompt-preview" as TabId, label: "Prompt 预览" },
     ],
@@ -405,9 +395,12 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
           <h2 className="font-semibold">设置</h2>
         </div>
         <div className="flex-1 py-2 overflow-y-auto">
-          {TAB_GROUPS.map(group => (
-            <div key={group.group} className="mb-1">
-              <div className="px-4 py-1.5 text-[10px] font-semibold text-muted-foreground/60 uppercase tracking-wider">
+          {TAB_GROUPS.map((group, idx) => (
+            <div
+              key={group.group}
+              className={idx > 0 ? "mt-2 pt-2 border-t border-border/50" : ""}
+            >
+              <div className="px-4 py-1.5 text-xs font-semibold text-foreground/80 tracking-wide">
                 {group.group}
               </div>
               {group.items.map(item => (

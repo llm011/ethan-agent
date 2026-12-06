@@ -9,7 +9,7 @@
  * - API_URL 在 fetch 时实时读取，响应 Settings 中修改 API URL
  */
 import { useEffect, useState } from "react";
-import { API_URL } from "./api-base";
+import { getApiUrl } from "./api-base";
 
 export type ServerStatus = "ok" | "down" | "checking";
 
@@ -42,7 +42,7 @@ async function checkOnce(): Promise<void> {
   try {
     const ctrl = new AbortController();
     const to = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
-    const res = await fetch(`${API_URL}/health`, {
+    const res = await fetch(`${getApiUrl()}/health`, {
       signal: ctrl.signal,
       headers: { "Cache-Control": "no-cache" },
     });
