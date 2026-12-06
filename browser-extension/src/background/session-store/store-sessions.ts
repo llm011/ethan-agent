@@ -182,10 +182,21 @@ export class BrowserSessionStoreSessions extends BrowserSessionStoreCore {
       await updateGroupFull(groupId, { color: params.color as chrome.tabGroups.ColorEnum });
     }
     this.sessions.set(session.sessionId, session);
-    // 同 createSession：刚打完组，查不到 tab 先按索引延迟重查一次。
-    const info = await this.reconcileSessionOrThrow(session, {
-      retryOnEmpty: true,
-    });
+    let info: BrowserSessionInfo;
+    try {
+      // 同 createSession：刚打完组，查不到 tab 先按索引延迟重查一次。
+      info = await this.reconcileSessionOrThrow(session, { retryOnEmpty: true });
+    } catch (error) {
+      // 与 createSession 同理：这里已经把用户的 tab 打进了新组，失败时必须回滚，
+      // 否则留下一个「Ethan · xx」孤儿组且 session 没登记——下次 attach 还会再建一个。
+      // 注意这是**用户的 tab**，不能像 createSession 那样直接 close：
+      // 只取消分组，把 tab 还给用户。
+      this.sessions.delete(session.sessionId);
+      await new Promise<void>(resolve => {
+        chrome.tabs.ungroup(tabId, () => resolve());
+      });
+      throw error;
+    }
     await this.persist();
 
     return {

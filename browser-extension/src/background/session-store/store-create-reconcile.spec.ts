@@ -18,6 +18,7 @@ let TABS: Map<number, Record<string, unknown>> = new Map();
 let NEXT_ID = 100;
 const created: Array<Record<string, unknown>> = [];
 const removed: number[] = [];
+const ungrouped: number[] = [];
 /** 让 tabs.query 在打完组后「延迟落库」：前 N 次按 groupId 查都返回空。 */
 let queryMisses = 0;
 
@@ -70,6 +71,13 @@ function setChrome(): void {
       remove: (id: number, cb: () => void) => {
         removed.push(id);
         TABS.delete(id);
+        (globalThis as unknown as { chrome: { runtime: { lastError: unknown } } }).chrome.runtime.lastError = undefined;
+        cb();
+      },
+      ungroup: (id: number, cb: () => void) => {
+        ungrouped.push(id);
+        const t = TABS.get(id);
+        if (t) t.groupId = -1;
         (globalThis as unknown as { chrome: { runtime: { lastError: unknown } } }).chrome.runtime.lastError = undefined;
         cb();
       },
@@ -127,6 +135,7 @@ beforeEach(() => {
   NEXT_ID = 100;
   created.length = 0;
   removed.length = 0;
+  ungrouped.length = 0;
   queryMisses = 0;
   setChrome();
 });
@@ -147,6 +156,30 @@ describe('createSession 自检', () => {
     expect(out.session.sessionId).toMatch(/^s_/);
     expect(created).toHaveLength(1);
     expect(removed).toHaveLength(0);
+  });
+
+  it('attachCurrentSession 自检失败时只取消分组，不关用户的 tab', async () => {
+    const store = await freshStore();
+    // 用户本来就开着的那个 tab
+    const userId = NEXT_ID++;
+    TABS.set(userId, {
+      id: userId, windowId: 1, groupId: -1, active: true,
+      url: 'https://user.example/page', title: '用户的页面',
+    });
+    // 让它成为当前活动 tab（attach_current 读的就是这个）
+    //
+    // 两次按 groupId 查都落空 → 自检失败
+    queryMisses = 2;
+
+    await expect(
+      store.attachCurrentSession({ title: '我的会话' }),
+    ).rejects.toThrow(/not found/i);
+
+    // 关键：这是用户的 tab，只能 ungroup 还回去，绝不能 remove
+    expect(removed).toHaveLength(0);
+    expect(ungrouped).toHaveLength(1);
+    expect(ungrouped[0]).toBe(userId);
+    expect(TABS.get(userId)?.groupId).toBe(-1);
   });
 
   it('重查仍为空时抛错，并把刚建的 tab 关掉（不留孤儿）', async () => {
