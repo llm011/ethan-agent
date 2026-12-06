@@ -614,6 +614,10 @@ class AcpClientKernel(KernelRuntime):
                 },
             },
             {"id": "agent-default-model", "config": {"provider": "ethan", "model": model_id or "default"}},
+            # DSH 的 ACP 会话单独持有初始路由，不能只改 agent-default-model。
+            # 否则 session 仍选 deepseek-official，没配 DEEPSEEK_API_KEY 就报
+            # missing credential，注入的 ethan route 完全不会被用到。
+            {"id": "acp", "config": {"provider": "ethan", "model": model_id or "default"}},
         ]
         try:
             import tempfile

@@ -236,6 +236,7 @@ def test_dsh_build_provider_patch_uses_session_model_without_mutating_global(mon
         data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
         assert data[0]["config"]["providers"]["ethan"]["models"] == [{"id": "gpt-5.4"}]
         assert data[1]["config"]["model"] == "gpt-5.4"
+        assert data[2] == {"id": "acp", "config": {"provider": "ethan", "model": "gpt-5.4"}}
         assert cfg.defaults.model == "deepseek/deepseek-chat"
     finally:
         if path:
