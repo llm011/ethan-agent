@@ -9,6 +9,9 @@
 import { describe, it, expect } from 'vitest';
 import {
   DEFAULT_POPUP_COMMAND_LIMIT,
+  DEFAULT_COMMAND_PREFS,
+  DEFAULT_HIDDEN_COMMAND_IDS,
+  hasExistingCommandPrefs,
   POPUP_COMMAND_LIMIT_KEY,
   HIDDEN_COMMAND_IDS_KEY,
   resolveCommandPrefs,
@@ -78,8 +81,24 @@ describe('normalizeHiddenIds', () => {
 });
 
 describe('resolveCommandPrefs', () => {
-  it('storage 为空 → 默认偏好', () => {
-    expect(resolveCommandPrefs(undefined)).toEqual({ hiddenIds: [], limit: 0 });
+  it('storage 为空 → 默认偏好（弹窗只留问本页）', () => {
+    // 全新安装的默认排布：除「问本页」外的内置指令都移出弹窗，
+    // 它们仍能在右键菜单/选中工具条里用（详见 command-prefs 的说明）。
+    const prefs = resolveCommandPrefs(undefined);
+    expect(prefs.limit).toBe(0);
+    expect(prefs.hiddenIds).toEqual(DEFAULT_HIDDEN_COMMAND_IDS);
+    expect(prefs.hiddenIds).not.toContain('ask-page');
+    expect(DEFAULT_COMMAND_PREFS.hiddenIds).toEqual(DEFAULT_HIDDEN_COMMAND_IDS);
+  });
+
+  it('hasExistingCommandPrefs：没有键 = 全新安装，有任一键 = 老用户', () => {
+    // 全新安装：storage 里查不出这两个键
+    expect(hasExistingCommandPrefs({})).toBe(false);
+    expect(hasExistingCommandPrefs(undefined)).toBe(false);
+    expect(hasExistingCommandPrefs(null)).toBe(false);
+    // 老用户：只要写过任一键，就必须按他自己的来，不能被新默认值覆盖
+    expect(hasExistingCommandPrefs({ [HIDDEN_COMMAND_IDS_KEY]: [] })).toBe(true);
+    expect(hasExistingCommandPrefs({ [POPUP_COMMAND_LIMIT_KEY]: 0 })).toBe(true);
   });
 
   it('读出真实存的值', () => {

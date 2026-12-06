@@ -125,7 +125,20 @@ export class BrowserSessionStoreSessions extends BrowserSessionStoreCore {
       await updateGroupFull(groupId, { color: params.color as chrome.tabGroups.ColorEnum });
     }
     this.sessions.set(session.sessionId, session);
-    const info = await this.reconcileSessionOrThrow(session);
+    let info: BrowserSessionInfo;
+    try {
+      // 刚打完组，存疑时按「索引延迟」多查一次，别把建好的 tab 误判成不存在。
+      info = await this.reconcileSessionOrThrow(session, { retryOnEmpty: true });
+    } catch (error) {
+      // 走到这里 tab 已经建出来了。过去直接 throw，tab/group 全留着而 RPC 报
+      // not found，模型以为没建成功就换参数重试——每次重试再留一个孤儿 tab。
+      // 建不成就把刚建的东西收回去，让「失败」是真的失败，不是半成品。
+      this.sessions.delete(session.sessionId);
+      await new Promise<void>(resolve => {
+        chrome.tabs.remove(tabId, () => resolve());
+      });
+      throw error;
+    }
     await this.persist();
 
     return {
@@ -169,7 +182,10 @@ export class BrowserSessionStoreSessions extends BrowserSessionStoreCore {
       await updateGroupFull(groupId, { color: params.color as chrome.tabGroups.ColorEnum });
     }
     this.sessions.set(session.sessionId, session);
-    const info = await this.reconcileSessionOrThrow(session);
+    // 同 createSession：刚打完组，查不到 tab 先按索引延迟重查一次。
+    const info = await this.reconcileSessionOrThrow(session, {
+      retryOnEmpty: true,
+    });
     await this.persist();
 
     return {
