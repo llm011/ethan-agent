@@ -20,18 +20,15 @@ import sys
 # 阈值不是「刚好卡住当前值」，而是留了合理余量的护栏——调高前先想清楚是不是
 # 该把内容挪出 prompt（tools.md → 知识库，技能描述 → skill_list 按需取）。
 #
-# 实测量级（2026-11-14，full 档，中性 query，见 `python -m tests.bench_prompt_size`）：
-#   TOTAL 约 52K 字符 ≈ 17K tokens；tools_reference 约 34K，占六成以上。
+# 实测量级（2026-11-28，full 档，中性 query，见 `python -m tests.bench_prompt_size`）：
+#   TOTAL 约 43K 字符 ≈ 14K tokens；tools_reference 约 25K，占六成。
 # 具体字符数会随时间戳等动态内容小幅浮动，精确值以实时输出为准，不在此写死。
 # 注意：这些阈值是「防止继续增长」的护栏，**不代表 prompt 已经够小**。
-# tools.md 的结构性拆分属于 P1 待办（见 ETHAN_V2_RESTRUCTURE_PLAN.md），
-# 由另一条分支负责，不在本护栏的范围内。
 BUDGETS: dict[str, int] = {
-    # tools.md 是「工具怎么用」的操作手册，全文注入每轮 prompt。它天然分两类内容：
-    #   通用工具知识（gws/lark-cli/shell/HA/生图…）~13K —— 每轮都该有
-    #   任务专属 playbook（EigenFlux 批次、book-audio-digest、SSDExt）~21K —— 只在做那个任务时需要
-    # 当前仍是未拆分的 34.3K 全量，上限按实测值留少量余量设定。
-    "tools_reference": 36_000,
+    # tools.md 拆分后（2026-11-21，PR #477）tools_reference 为 14,282 字符；
+    # 但 11-28 实测已回涨到 25,085。上限 18,000 用于把回涨挡在护栏外，
+    # 超出说明又有「某次任务的经过」类内容混进了操作手册。
+    "tools_reference": 18_000,
     "available_skills": 6_000,
     "agent_protocols": 6_000,
     "soul": 4_000,

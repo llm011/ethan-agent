@@ -268,17 +268,19 @@ def test_stream_only_ssl_continuation(monkeypatch, mode):
 
 
 @pytest.mark.parametrize("mode", ["chat", "stream"])
-def test_chat_does_not_apply_stream_channel_policy(monkeypatch, mode):
+def test_chat_applies_channel_policy(monkeypatch, mode):
     import ethan.core.consent as consent
     policy = SimpleNamespace(policy_check=lambda *args: "denied by channel policy")
     monkeypatch.setattr(consent, "get_consent_provider", lambda: policy)
     p = ScriptProvider([tool(1), terminal()])
     a = wire(monkeypatch, p)
     out = run(a, mode)
-    assert len(a._executor.calls) == (1 if mode == "chat" else 0)
+    assert len(a._executor.calls) == 0
     if mode == "stream":
         assert not any(isinstance(e, ToolEvent) for e in out)
         assert p.requests[1][1][-1].content == "denied by channel policy"
+    else:
+        assert "denied by channel policy" in p.requests[1][1][-1].content
 
 
 def test_chat_empty_finalize_drains_supplement_before_minimal_retry(monkeypatch):

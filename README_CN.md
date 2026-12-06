@@ -736,6 +736,7 @@ defaults:
 │   ├── soul.md          # 行为原则（主动写记忆的指令在这里）
 │   ├── naming.md        # 对话命名规则（注入标题生成 prompt）
 │   └── heartbeat.md     # 心跳任务（自然语言定义）
+├── experience/          # 工具踩坑记录（按需检索，不全文注入 prompt）
 ├── memory/
 │   ├── memory.db        # 结构化记忆 + 证据链 + 洞察 + 向量索引
 │   ├── playbook.json  # 行为准则

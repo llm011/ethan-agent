@@ -9,8 +9,10 @@ from ethan.providers.base import Message, ToolEvent
 
 
 class StreamToolPhase:
-    async def prepare(self, agent, calls, working, gen_ms):
-        # --- 授权检查：执行前对工具做（1）渠道硬策略 + （2）consent 确认 ---
+    async def prepare(self, agent, calls, working, gen_ms, streaming=True):
+        # streaming=False（非流式 chat）时同样执行授权/渠道硬策略，只是不产出
+        # UI 事件；WebConsentProvider 这类需要向 SSE 注入事件的 provider 无法在
+        # 非流式路径获得用户响应，直接按拒绝处理，绝不静默放行。
         import asyncio as _aio
 
         from ethan.core.consent import get_consent_provider
@@ -185,12 +187,18 @@ class StreamToolPhase:
                 consent_msg = ""  # 预初始化，避免 consent_provider is None 分支未赋值
                 consent_timed_out = False
                 consent_cancelled = False
+                consent_nonstream = False
                 if consent_provider is None:
                     ok = True
                 elif getattr(consent_provider, "auto_approve", False) and not always:
                     # 超级权限（web SuperConsentProvider）：非高危授权自动放行，不弹窗；
                     # 高危（always=True）仍走下方弹窗分支交还用户确认。
                     ok = True
+                elif consent_provider.streamed and not streaming:
+                    # Web 流式 Provider 在非流式请求里没有 SSE 通道可注入 ConsentEvent，
+                    # 用户永远无法响应——与其挂 300s 超时，不如立即按拒绝处理并告知原因。
+                    ok = False
+                    consent_nonstream = True
                 elif consent_provider.streamed:
                     # Web：向流注入 ConsentEvent，await 前端响应（加超时兜底，
                     # 避免用户一直不点导致 producer 永久挂起、run 不结束）
@@ -230,6 +238,12 @@ class StreamToolPhase:
                     if consent_cancelled:
                         reject_text = "[授权请求已取消（本次生成已停止），操作未执行]"
                         reject_preview = "已取消"
+                    elif consent_nonstream:
+                        reject_text = (
+                            "[本次为非流式请求，无法弹出交互授权，操作未执行。"
+                            "请告知用户改用流式（stream）模式重新发起，或在授权后重试。]"
+                        )
+                        reject_preview = "非流式·需授权"
                     elif consent_timed_out:
                         reject_text = "[授权确认等待超时（5 分钟无响应），本次操作已按拒绝处理]"
                         reject_preview = "授权超时"

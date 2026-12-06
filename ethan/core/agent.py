@@ -119,6 +119,7 @@ class Agent:
         self._provider = create_provider(model)
         self._lite_provider = None  # 懒加载：fast 路由用的 lite 模型 provider
         self._registry = tool_registry or ToolRegistry()
+        self._broadcast_cache = {}  # 工具 schema 广播缓存：同名工具集+激活集下避免每轮重建 schema
         self._executor = ToolExecutor(self._registry)
         self._skills = skill_registry
         self._procedures = ProcedureStore(path=user_procedures_path())
@@ -413,8 +414,21 @@ class Agent:
         base_names = {t.name for t in tools_list}
         active = get_active_tools()
         extra = [t for t in self._registry.all() if t.name in active and t.name not in base_names]
+        cache_key = (
+            tuple(t.name for t in tools_list),
+            tuple(t.name for t in extra),
+            frozenset(active),
+            len(self._registry.all()),
+        )
+        cached = self._broadcast_cache.get(cache_key)
+        if cached is not None:
+            return cached or None
         defs = [t.to_definition() for t in (tools_list + extra)]
-        return [_with_intent_param(d) for d in defs] or None
+        broadcast = [_with_intent_param(d) for d in defs] or None
+        if len(self._broadcast_cache) >= 32:
+            self._broadcast_cache.clear()
+        self._broadcast_cache[cache_key] = broadcast or []
+        return broadcast
 
     def _build_all_skills_brief(self) -> str:
         """构建全量 skill 简表（含 frontmatter：name/description/trigger/category）。
