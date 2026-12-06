@@ -1,6 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { useNavigate } from "react-router-dom"
-import { useAuth } from "@/lib/auth-context";
+import { useNavigate } from "react-router-dom";
 import { Button } from "@ethan/shared/ui/button";
 import { Input } from "@ethan/shared/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ethan/shared/ui/select";
@@ -33,14 +32,13 @@ import { VoiceTab } from "./settings/voice-tab";
 import { PluginsTab } from "./settings/plugins-tab";
 import { ToolTiersView } from "./tool-tiers-view";
 import { AboutTab } from "./settings/about-tab";
-import { getServerUrl } from "@/lib/api-base";
 
 interface SettingsViewProps {
   models: { id: string; description: string }[];
   initialTab?: TabId;
 }
 
-type TabId = "general" | "server" | "data" | "countdown" | "fast-rules" | "providers" | "channels" | "plugins" | "identity" | "soul" | "tools" | "heartbeat" | "naming" | "profile" | "prompt-preview" | "api-keys" | "tool-tiers" | "about" | "kernel" | "voice";
+type TabId = "general" | "data" | "countdown" | "fast-rules" | "providers" | "channels" | "plugins" | "identity" | "soul" | "tools" | "heartbeat" | "naming" | "profile" | "prompt-preview" | "api-keys" | "tool-tiers" | "about" | "kernel" | "voice";
 
 const isDesktop = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -49,19 +47,13 @@ const TAB_GROUPS = [
     group: "基础配置",
     items: [
       { id: "general" as TabId, label: "通用" },
-      { id: "data" as TabId, label: "数据管理" },
-      { id: "fast-rules" as TabId, label: "快捷路由" },
       { id: "providers" as TabId, label: "模型" },
+      { id: "plugins" as TabId, label: "插件" },
+      { id: "channels" as TabId, label: "渠道" },
       { id: "kernel" as TabId, label: "AI 内核" },
       { id: "voice" as TabId, label: "语音" },
-      { id: "channels" as TabId, label: "渠道" },
-      { id: "plugins" as TabId, label: "插件" },
-    ],
-  },
-  {
-    group: "个人画像",
-    items: [
-      { id: "profile" as TabId, label: "我的画像" },
+      { id: "fast-rules" as TabId, label: "快捷路由" },
+      { id: "data" as TabId, label: "数据管理" },
     ],
   },
   {
@@ -72,29 +64,17 @@ const TAB_GROUPS = [
       { id: "tools" as TabId, label: "工具说明" },
       { id: "heartbeat" as TabId, label: "心跳任务" },
       { id: "naming" as TabId, label: "命名规则" },
+      { id: "profile" as TabId, label: "我的画像" },
     ],
   },
   {
-    group: "开放接口",
+    group: "开放接口和调试",
     items: [
       { id: "api-keys" as TabId, label: "API Keys" },
-    ],
-  },
-  {
-    group: "调试",
-    items: [
       { id: "tool-tiers" as TabId, label: "模式工具集" },
       { id: "prompt-preview" as TabId, label: "Prompt 预览" },
     ],
   },
-  // Server 连接单独成组：「换一台后端」是桌面端最常见的操作，
-  // 埋在「通用」里要滚到底才找得到（用户 2026-12-06 要求抽出来）。
-  ...(isDesktop ? [{
-    group: "连接",
-    items: [
-      { id: "server" as TabId, label: "Server" },
-    ],
-  }] : []),
   ...(isDesktop ? [{
     group: "桌面端",
     items: [
@@ -118,7 +98,6 @@ const CHANNEL_FIELDS: Record<string, { key: string; label: string; secret?: bool
 
 export function SettingsView({ models, initialTab = "general" }: SettingsViewProps) {
   const navigate = useNavigate();
-  const { logout } = useAuth();
   const [activeTab, setActiveTab] = useState<TabId>(initialTab);
   const handleTabChange = useCallback((tab: TabId) => {
     setActiveTab(tab);
@@ -158,9 +137,6 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
   const [apiKeyNewName, setApiKeyNewName] = useState("");
   const [apiKeyCreating, setApiKeyCreating] = useState(false);
   const [apiKeyJustCreated, setApiKeyJustCreated] = useState<APIKeyCreated | null>(null);
-
-  const [serverUrl, setServerUrl] = useState(() => getServerUrl());
-  const [serverToken, setServerToken] = useState(() => localStorage.getItem("ethan_token") || "");
 
   const [countdownMinutes, setCountdownMinutes] = useState(() => localStorage.getItem("countdown_minutes") || "25");
   const [countdownPin, setCountdownPin] = useState(() => localStorage.getItem("countdown_pin") !== "0");
@@ -442,9 +418,12 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
           <h2 className="font-semibold">设置</h2>
         </div>
         <div className="flex-1 py-2 overflow-y-auto">
-          {TAB_GROUPS.map(group => (
-            <div key={group.group} className="mb-1">
-              <div className="px-4 py-1.5 text-[10px] font-semibold text-muted-foreground/60 uppercase tracking-wider">
+          {TAB_GROUPS.map((group, idx) => (
+            <div
+              key={group.group}
+              className={idx > 0 ? "mt-2 pt-2 border-t border-border/50" : ""}
+            >
+              <div className="px-4 py-1.5 text-xs font-semibold text-foreground/80 tracking-wide">
                 {group.group}
               </div>
               {group.items.map(item => (
@@ -469,60 +448,6 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
       <div className="flex-1 flex flex-col min-h-0">
         <div className="flex-1 overflow-y-auto p-6">
           <div className="max-w-3xl flex flex-col gap-6 pb-6">
-            
-            {activeTab === "server" && isDesktop && (
-              <div className="space-y-6">
-                <div>
-                  <h3 className="text-lg font-medium mb-1">Server 连接</h3>
-                  <p className="text-xs text-muted-foreground mb-4">
-                    切换后端后需要在新服务上用对应 Token 重新登录。
-                  </p>
-                  <div className="grid gap-4">
-                    <div className="grid gap-2">
-                      <label className="text-sm font-medium">Server 地址</label>
-                      <Input
-                        value={serverUrl}
-                        onChange={(e) => setServerUrl(e.target.value)}
-                        onBlur={async () => {
-                          const m = await import("@/lib/api-base");
-                          // onBlur 在单纯切走焦点时也会触发；地址没变就不能踢人回登录页。
-                          if (m.getServerUrl() === serverUrl) return;
-                          m.setApiUrl(serverUrl);
-                          // 换服务器后旧 token 属于另一台机器，留着只会满屏 401。
-                          // logout() 会清 token 并让 LayoutShell 回到登录页重新认证。
-                          logout();
-                          // 输入框是受控 state，logout 只清了 storage：不清这里，
-                          // 下次进设置仍显示上一台的 token，用户会以为「填了还 401」。
-                          setServerToken("");
-                        }}
-                        onKeyDown={(e) => {
-                          // Enter 立即生效，省得用户以为改动没落地
-                          if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur();
-                        }}
-                        placeholder="http://<host>:<port>"
-                      />
-                      <p className="text-xs text-muted-foreground">
-                        Server 后端地址（不含 /api）。留空或写错会让所有请求失败。
-                      </p>
-                    </div>
-                    <div className="grid gap-2">
-                      <label className="text-sm font-medium">Access Token</label>
-                      <Input
-                        type="password"
-                        value={serverToken}
-                        onChange={(e) => setServerToken(e.target.value)}
-                        onBlur={() => {
-                          import("@/lib/api-base").then(m => m.setAuthToken(serverToken));
-                          import("@/lib/desktop-ws").then(m => m.reconnectDesktopWebSocket());
-                        }}
-                        placeholder="填写认证 Token"
-                      />
-                      <p className="text-xs text-muted-foreground">用于 API 和 WebSocket 连接认证</p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
 
             {activeTab === "general" && (
               <div className="space-y-6">

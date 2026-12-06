@@ -4,6 +4,7 @@ import { Plus, Trash2, Search, Settings, Book, BookOpen, Pencil, Check, X, List,
 import { Clock, Database, CalendarDays } from "lucide-react";
 import { Ellipsis, CircleCheck } from "lucide-react";
 import { ConfirmDialog } from "@ethan/shared/components/confirm-dialog";
+import { ServerSwitcher } from "@ethan/shared/components/server-switcher";
 import { activeSessionIdFromPathname } from "@ethan/shared/lib/routes";
 import {
   DropdownMenu,
@@ -25,6 +26,8 @@ import { Input } from "@ethan/shared/ui/input";
 import { Separator } from "@ethan/shared/ui/separator";
 import {
   SessionInfo,
+  getServerUrl,
+  getAuthToken,
   fetchSessions,
   isScheduledSession,
   scheduledSessionTitle,
@@ -829,18 +832,34 @@ export function Sidebar() {
         </Button>
       </div>
 
-      {/* Bottom: Settings */}
-      <div className="p-2 border-t border-border">
+      {/* Bottom: Server Switcher + Settings */}
+      <div className="p-2 border-t border-border flex items-center justify-between gap-1">
+        <ServerSwitcher
+          fallbackUrl={getServerUrl()}
+          fallbackToken={getAuthToken()}
+          status={useServerHealth().status}
+          onSwitched={async () => {
+            try {
+              const { relaunch } = await import("@tauri-apps/plugin-process");
+              await relaunch();
+            } catch {
+              window.location.reload();
+            }
+          }}
+        />
         <Button
           variant="ghost"
-          className={`w-full justify-start h-9 px-3 ${
-            pathname === "/settings"
+          size="icon"
+          className={`h-8 w-8 ${
+            pathname.startsWith("/settings")
               ? "bg-sidebar-accent text-sidebar-accent-foreground"
-              : "text-muted-foreground"
+              : "text-muted-foreground hover:text-foreground"
           }`}
+          title="设置 (Settings)"
+          aria-label="设置 (Settings)"
           onClick={() => goTo("/settings")}
         >
-          <Settings className="h-4 w-4 mr-2" /> 设置 (Settings)
+          <Settings className="h-4 w-4" />
         </Button>
       </div>
     </aside>

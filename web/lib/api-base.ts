@@ -1,12 +1,30 @@
 /** 基础设施：API URL、认证、headers、通用接口（Models/Modes/Version）。 */
+import { getActiveServerProfile, normalizeServerUrl } from "@ethan/shared/lib/server-profiles";
 
-export const API_URL = typeof window !== "undefined"
-  ? (process.env.NEXT_PUBLIC_API_URL
-    ? process.env.NEXT_PUBLIC_API_URL
-    : window.location.port === "3000"
-      ? `${window.location.protocol}//127.0.0.1:8900/api`
-      : `${window.location.origin}/api`)
-  : (process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8900/api");
+function getDefaultServerUrl(): string {
+  if (typeof window !== "undefined") {
+    if (process.env.NEXT_PUBLIC_API_URL) {
+      return normalizeServerUrl(process.env.NEXT_PUBLIC_API_URL);
+    }
+    return window.location.port === "3000"
+      ? `${window.location.protocol}//127.0.0.1:8900`
+      : window.location.origin;
+  }
+  return normalizeServerUrl(process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8900");
+}
+
+export function getServerUrl(): string {
+  const fallback = getDefaultServerUrl();
+  if (typeof window === "undefined") return fallback;
+  const active = getActiveServerProfile(fallback);
+  return active?.url || fallback;
+}
+
+export function getApiUrl(): string {
+  return `${getServerUrl()}/api`;
+}
+
+export const API_URL = getApiUrl();
 
 let authToken = "";
 
