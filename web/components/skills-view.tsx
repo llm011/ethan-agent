@@ -233,7 +233,7 @@ export function SkillsView() {
       <ConfirmDialog
         open={!!deleteTarget}
         title="删除 Skill"
-        description={`确定删除 skill "${deleteTarget?.name}" 吗？此操作不可撤销。`}
+        description={`确定删除 skill "${deleteTarget?.name}" 吗？内置 skill 删除后不会再随重启恢复，可在插件管理页重新启用。`}
         confirmLabel="删除"
         destructive
         onConfirm={async () => {

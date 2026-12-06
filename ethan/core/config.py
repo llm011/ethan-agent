@@ -545,6 +545,9 @@ def _init_default_skills() -> None:
 
     注意：dst 可能是用户主动建的符号链接（如指向 .agents/skills/<name> 开发挂载），
     此时跳过——既不 copytree 也不 sync，完全保留用户自定义的链接。
+
+    用户主动删除的内置 skill（`.disabled/<name>` tombstone）也跳过：否则用户在
+    管理页删掉的内置 skill 会在下次启动被重新播种，表现为「删除失败」。
     """
     defaults_dir = Path(__file__).parent.parent / "defaults" / "skills"
     if not defaults_dir.exists():
@@ -552,9 +555,13 @@ def _init_default_skills() -> None:
 
     skills_dir = CONFIG_DIR / "skills"
     skills_dir.mkdir(parents=True, exist_ok=True)
+    tombstones = _load_skill_tombstones(skills_dir)
 
     for src in defaults_dir.iterdir():
         if not src.is_dir():
+            continue
+        if src.name in tombstones:
+            # 用户明确删除了这个内置 skill：不播种、不同步
             continue
         dst = skills_dir / src.name
         # 用户主动符号链接的 skill：完全跳过（即使是断链也不动它）
@@ -577,6 +584,15 @@ def _init_default_skills() -> None:
         else:
             # 目标已存在：整树增量同步。
             _sync_skill_tree(src, dst)
+
+
+def _load_skill_tombstones(skills_dir: Path) -> set[str]:
+    """读取用户删除内置 skill 的 tombstone 集合（`.disabled/<name>`）。"""
+    try:
+        from ethan.core.skill_state import tombstoned_names
+    except Exception:
+        return set()
+    return tombstoned_names(skills_dir)
 
 
 def _sync_skill_tree(src: Path, dst: Path) -> None:

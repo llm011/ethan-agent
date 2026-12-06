@@ -625,8 +625,46 @@ def _do_install(plugin: dict) -> None:
         _post_install_router_pull()
 
 
+def probe_external_dep(plugin: dict) -> tuple[bool, str]:
+    """检查 optional_dep 插件依赖的外部命令是否可用。
+
+    返回 (ok, 说明)。ok=False 时说明是「还差什么」，可直接显示给用户。
+    规则由插件的 `external_dep` 字段声明：
+      {"which": "cua-driver", "hint": "curl -fsSL ... | bash"}
+
+    computer-use 特例：macOS 宿主机要 cua-driver，Docker 里要 cua-bridge 可连通。
+    """
+    import shutil
+
+    name = plugin.get("name", "")
+    if name == "computer-use":
+        if _is_in_docker():
+            return (_is_bridge_reachable(), "" if _is_bridge_reachable() else
+                    "cua-bridge 不可连通（CUA_BRIDGE_HOST:CUA_BRIDGE_PORT）")
+        if shutil.which("cua-driver") is None:
+            return False, (
+                "还需要安装 cua-driver 后台服务，否则桌面自动化无法真正工作：\n"
+                "  curl -fsSL https://raw.githubusercontent.com/trycua/cua/main/libs/cua-driver/scripts/install.sh | bash\n"
+                "  cua-driver install && cua-driver serve"
+            )
+        return True, ""
+
+    dep = plugin.get("external_dep")
+    if not dep:
+        return True, ""
+    binary = dep.get("which", "")
+    if binary and shutil.which(binary) is None:
+        hint = dep.get("hint", f"请先安装 {binary}")
+        return False, hint
+    return True, ""
+
+
 def _check_plugin_installed(plugin: dict) -> bool:
-    """统一检测插件是否已安装。"""
+    """统一检测插件是否已安装。
+
+    optional_dep 不能只看 pip 包：装了 Python 库但缺外部守护进程仍是「不可用」，
+    状态页会给出「差什么」的提示，而不是假装已安装。
+    """
     name = plugin["name"]
     if plugin["install_type"] == "optional_dep":
         # Docker 容器内的 computer-use：检查 bridge 连通性而非 pip 包
@@ -634,6 +672,12 @@ def _check_plugin_installed(plugin: dict) -> bool:
         if name == "computer-use" and _is_in_docker():
             return _is_bridge_reachable()
         deps_ok = _is_optional_dep_installed(plugin)
+        if not deps_ok:
+            return False
+        # 外部守护进程/CLI 未就位 → 视为未安装（避免「启用成功但用不了」）
+        external_ok, _reason = probe_external_dep(plugin)
+        if not external_ok:
+            return False
         # 嵌入路由类：依赖 + 模型文件都就位才算"已安装"
         if plugin.get("post_install") == "router_pull":
             try:
@@ -817,6 +861,10 @@ def _install_builtin_skill(plugin: dict) -> None:
 
     shutil.copytree(src, dest)
 
+    # 用户重新启用：清掉删除意图，否则下次启动播种会跳过它
+    from ethan.core.skill_state import clear_skill_tombstone
+    clear_skill_tombstone(name)
+
     # 安装特有依赖（如果有）
     pip_packages = plugin.get("pip_packages", [])
     if pip_packages:
@@ -863,6 +911,15 @@ def _install_optional_dep(plugin: dict) -> None:
     success = _pip_install(packages)
     if not success:
         return
+
+    # 外部守护进程/CLI 探测：只装了 Python 包不算可用
+    external_ok, reason = probe_external_dep(plugin)
+    if not external_ok:
+        console.print()
+        console.print("[bold yellow]⚠ 外部依赖未就位，插件暂不可用：[/bold yellow]")
+        for line in reason.split("\n"):
+            console.print(f"  {line}")
+        console.print()
 
     # 后续操作提示（支持静态 hint 和动态 hint 函数）
     hint = _get_install_hint(plugin)
@@ -1060,18 +1117,20 @@ def _setup_wechat() -> None:
 # ── 辅助函数 ──────────────────────────────────────────────────────────────────
 
 def _get_installed_skill_names() -> set[str]:
-    """获取已安装的用户 skill 名称集合。"""
+    """获取已安装的用户 skill 名称集合（排除被 tombstone 的内置 skill）。"""
     from ethan.core.paths import user_skills_dir
+    from ethan.core.skill_state import tombstoned_names
     skills_dir = user_skills_dir()
     if not skills_dir.exists():
         return set()
+    tombstones = tombstoned_names(skills_dir)
     names = set()
     for p in skills_dir.iterdir():
         if p.is_dir() and (p / "SKILL.md").exists():
             names.add(p.name)
         elif p.suffix == ".md" and p.stem != "README":
             names.add(p.stem)
-    return names
+    return names - tombstones
 
 
 def _get_enabled_plugin_names() -> set[str]:
