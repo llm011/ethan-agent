@@ -213,7 +213,7 @@ result_compressor.maybe_compress(tool_name, result)
 | `core/agent_loop.py` | 唯一七步编排：注入、生成、响应判定、工具、监控、补偿、预算 |
 | `core/agent_loop_state.py` | 单次请求状态、决策与动态注入 |
 | `core/agent_generation.py` | Chat/StreamTransport：生成、重试、首字和流事件政策 |
-| `core/agent_tool_phase.py` | StreamToolPhase：授权、特殊交互、工具事件与执行 |
+| `core/agent_tool_phase.py` | StreamToolPhase：授权、特殊交互、工具事件与执行（chat/stream 均执行授权；非流式不产出 UI 事件，流式 consent provider 在非流式下立即拒绝） |
 | `core/reply_quality.py` | 错误归类（图片 400 / 可重试连接错误）、空回复兜底文案、退化回复判定、合成 user 消息前缀识别、图片剥离重试 |
 | `core/loop_control.py` | `LoopMonitor`（卡住检测）、反思/决策/失败提醒文案、收尾指令 |
 | `core/stream_collector.py` | 统一流消费器：tool_steps 计时、正文/reasoning 累积、已输出去重 |

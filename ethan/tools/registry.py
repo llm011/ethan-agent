@@ -106,6 +106,7 @@ class ToolExecutor:
         run = self._current_run
         # 逐个创建 asyncio.Task 并注册到 run.tool_tasks，使外部可按 tool_call_id 取消。
         tasks: dict[str, asyncio.Task] = {}
+        tasks_list: list[asyncio.Task] = []
         async def _checkpointed(tc):
             hook = self.checkpoint_hook
             if hook is not None:
@@ -116,12 +117,18 @@ class ToolExecutor:
             return result
 
         for tc in tool_calls:
+            existing = tasks.get(tc.id)
+            if existing is not None:
+                # 重复 tool_call id：复用首个任务的结果，避免 dict 覆盖导致 results 与调用列表错位。
+                tasks_list.append(existing)
+                continue
             t = asyncio.create_task(_checkpointed(tc))
             tasks[tc.id] = t
+            tasks_list.append(t)
             if run is not None:
                 run.tool_tasks[tc.id] = t
         try:
-            results = await asyncio.gather(*tasks.values())
+            results = await asyncio.gather(*tasks_list)
         except BaseException:
             # A persistence failure is fatal: do not let sibling tools outlive
             # this run after their cancellation handles have been removed.

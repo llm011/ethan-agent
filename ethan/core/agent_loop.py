@@ -210,6 +210,12 @@ async def dispatch_tools(agent, state, transport):
         async for event in phase.prepare(agent, calls, state.working, state.gen_ms):
             yield event
         allowed = phase.allowed_calls
+    else:
+        # 非流式同样执行授权与渠道硬策略，只是不产出 ToolEvent（chat() 只消费 Message）。
+        phase = StreamToolPhase()
+        async for _event in phase.prepare(agent, calls, state.working, state.gen_ms, streaming=False):
+            pass
+        allowed = phase.allowed_calls
     # Persist synthetic interaction results as well as executor results.
     known = {m.tool_call_id for m in agent._wire_transcript if m.role == "tool"}
     for message in state.working:

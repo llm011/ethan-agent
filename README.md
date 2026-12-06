@@ -311,6 +311,7 @@ config.yaml          配置文件
 db/sessions.db       会话与消息
 db/memory.db         长期记忆
 system/              tools.md / soul.md / agent.md 等提示词文件
+experience/          工具踩坑记录（按需检索，不全文注入 prompt）
 memory/              user_profile.md / playbook.json
 skills/              自定义技能
 knowledge/           知识库

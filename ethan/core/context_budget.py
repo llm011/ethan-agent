@@ -258,18 +258,16 @@ _FETCH_OFFLOADED_MARKER = "[fetch结果已存文件"
 _WEB_FETCH_OFFLOADED_MARKER = "[网页内容过长"
 
 
-def _find_tool_name(working: list[Message], tool_idx: int) -> str:
-    """根据 tool_call_id 反查对应的工具名。"""
-    target_id = working[tool_idx].tool_call_id
-    if not target_id:
-        return ""
-    for j in range(tool_idx - 1, -1, -1):
-        msg = working[j]
+def _build_tool_name_index(working: list[Message]) -> dict[str, str]:
+    """一次性构建 tool_call_id → 工具名 索引，避免对每条 tool 消息做 O(n) 回扫。"""
+    index: dict[str, str] = {}
+    for msg in working:
         if msg.is_tool_call and msg.tool_calls:
             for tc in msg.tool_calls:
-                if tc.id == target_id:
-                    return tc.name
-    return ""
+                if tc.id:
+                    index.setdefault(tc.id, tc.name)
+    return index
+
 
 
 def _compress_search_content(content: str) -> str:
@@ -365,6 +363,7 @@ def compress_previous_round_tools(working: list[Message], session_id: str = "") 
     if last_asst_idx <= 0:
         return
 
+    tool_name_index = _build_tool_name_index(working)
     for i in range(last_asst_idx):
         msg = working[i]
         if msg.role != "tool":
@@ -383,7 +382,7 @@ def compress_previous_round_tools(working: list[Message], session_id: str = "") 
         ):
             continue
 
-        tool_name = _find_tool_name(working, i)
+        tool_name = tool_name_index.get(msg.tool_call_id or "", "")
         if tool_name == "web_search":
             working[i] = _replace_content(msg, _compress_search_content(content))
         elif tool_name == "web_fetch" and len(content) > 500:

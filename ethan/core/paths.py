@@ -228,6 +228,15 @@ def user_knowledge_dir() -> Path:
     return user_data_dir() / "knowledge"
 
 
+def experience_dir() -> Path:
+    """全局共享的工具经验沉淀目录（gws/lark-cli 等踩坑记录）。
+
+    与 system/*.md 一样不随 profile 变：这些经验绑定的是本机环境和工具版本。
+    按需检索注入（见 ethan.core.experience），不全文进 system prompt。
+    """
+    return CONFIG_DIR / "experience"
+
+
 def user_intermediate_dir() -> Path:
     return user_data_dir() / "intermediate"
 

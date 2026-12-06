@@ -532,6 +532,20 @@ def build_system_prompt(
     )
     parts.append(f"Your workspace directory is {workspace}. System configurations and memories reside here.")
 
+    # 工具经验按需注入：query 命中经验条目关键词才带对应踩坑记录（见 ethan.core.experience）。
+    # 放动态层不破坏 prompt cache 稳定层；纯聊天不命中，零注入。
+    if last_user_text_for_recall:
+        from ethan.core.experience import recall_experience
+
+        exp_block = recall_experience(last_user_text_for_recall)
+        if exp_block:
+            parts.append(
+                "<experience_recall>\n"
+                "[历史踩坑经验，与当前任务可能相关。其中记录的坑/正确用法优先于你的默认假设]\n\n"
+                f"{exp_block}\n"
+                "</experience_recall>"
+            )
+
     last_user = last_user_text_for_recall
     if skills and last_user:
         from ethan.core.modes import resolve_mode

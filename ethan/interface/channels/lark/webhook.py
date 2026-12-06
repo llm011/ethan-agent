@@ -175,7 +175,21 @@ async def lark_webhook(request: Request):
         try:
             agent = _create_agent(user_id=lark_user_id)
             agent.session_id = session_id
-            response = await agent.chat([user_msg])
+            # agent.chat 的工具授权阶段读取 ContextVar provider。webhook 是遗留 MVP
+            # 路径，无 owner 认领机制，按 admin 主人处理以保持既有行为；ChannelGuard
+            # 使 consent_check（密钥等）在此路径同样生效，而不是被完全绕过。
+            from ethan.core.consent import (
+                ChannelGuardProvider,
+                get_consent_provider,
+                set_consent_provider,
+            )
+
+            previous_consent = get_consent_provider()
+            set_consent_provider(ChannelGuardProvider(is_owner=True))
+            try:
+                response = await agent.chat([user_msg])
+            finally:
+                set_consent_provider(previous_consent)
         finally:
             lark_chat_id_var.reset(token)
 

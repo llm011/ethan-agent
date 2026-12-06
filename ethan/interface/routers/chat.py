@@ -481,6 +481,23 @@ async def chat(req: ChatRequest, request: Request, user_id: str = Depends(verify
         checkpoint = RunCheckpointRecorder(store, req.session_id, checkpoint_row, messages)
         await checkpoint({"kind": "created"})
         agent._checkpoint_callback = checkpoint
+    # 非流式路径也必须安装 consent provider：agent.chat 的工具授权阶段会读取它。
+    # auto_consent 沿用与流式分支一致的来源限制（仅本地/私有网段生效）；
+    # WebConsentProvider 在非流式下没有 SSE 弹窗通道，需授权的操作会被快速拒绝。
+    from ethan.core.consent import (
+        SuperConsentProvider,
+        WebConsentProvider,
+        get_consent_provider,
+        set_consent_provider,
+    )
+
+    consent = (
+        SuperConsentProvider(session_id=req.session_id or "")
+        if req.auto_consent and _is_local(request)
+        else WebConsentProvider(session_id=req.session_id or "")
+    )
+    previous_consent = get_consent_provider()
+    set_consent_provider(consent)
     try:
         response = await agent.chat(messages)
     except BaseException:
@@ -490,6 +507,7 @@ async def chat(req: ChatRequest, request: Request, user_id: str = Depends(verify
         raise
     finally:
         agent._checkpoint_callback = previous_checkpoint
+        set_consent_provider(previous_consent)
 
     if req.session_id:
         response.model = agent._provider.model

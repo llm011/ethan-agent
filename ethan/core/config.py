@@ -532,6 +532,17 @@ def _init_system_files(agent_name: str) -> None:
             dst.write_text(content, encoding="utf-8")
 
 
+def _init_experience_dir() -> None:
+    """创建 ~/.ethan/experience/，供 agent 写入工具踩坑记录。
+
+    只建目录，不放默认文件：经验条目由 agent 在真实踩坑后自写（见 agent.md
+    「学到东西往哪写」），空目录就是正确的初始状态。
+    """
+    from ethan.core.paths import experience_dir
+
+    experience_dir().mkdir(parents=True, exist_ok=True)
+
+
 def _init_default_skills() -> None:
     """释放内置默认技能到 ~/.ethan/skills/。
 
@@ -718,6 +729,7 @@ def load_config() -> Config:
     set_user_store(store)
 
     _init_system_files(config.defaults.agent_name)
+    _init_experience_dir()
     _init_default_skills()
     _init_scene_dirs()
 
