@@ -595,6 +595,13 @@ class AcpClientKernel(KernelRuntime):
 
         resolved = _resolve_openai_compat(model) or _resolve_openai_compat(cfg.defaults.model or "")
         if resolved is None:
+            logger.warning(
+                "DSH provider patch 未命中：request.model=%r，defaults.model=%r 均无可用 "
+                "OpenAI 兼容 provider（缺 key/base_url 或 anthropic 类型）。将回退到 "
+                "DSH 自身默认路由（deepseek-official），需 DEEPSEEK_API_KEY。",
+                model,
+                cfg.defaults.model,
+            )
             return "", {}
         _provider_name, model_id, prov = resolved
 
