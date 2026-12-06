@@ -27,6 +27,15 @@ class StreamToolPhase:
             #   飞书/微信渠道没有渲染卡片 + POST 回传的消费端，Agent 会 await 20s 后超时走 default，
             #   用户在三方渠道端完全无感知。需要在非 Web 渠道用飞书交互卡片/微信公众号菜单替换。
             if tc.name == "ask_user":
+                if not streaming:
+                    # 非流式没有 SSE 通道渲染交互卡片，等下去只会挂满超时；
+                    # 直接回一条说明让模型改走文字追问。
+                    working.append(Message(
+                        role="tool",
+                        content="[本次为非流式请求，无法弹出交互选择。请改用文字直接向用户提问。]",
+                        tool_call_id=tc.id,
+                    ))
+                    continue
                 from ethan.core.ask_user import AskUserProvider
 
                 args = tc.arguments or {}
@@ -72,6 +81,14 @@ class StreamToolPhase:
 
             # [wait_for_user 拦截] 等待用户完成外部操作（OAuth/浏览器操作等），不进 executor，长超时阻塞
             if tc.name == "wait_for_user":
+                if not streaming:
+                    # 同 ask_user：非流式没有前端等待通道，300s 挂起毫无意义。
+                    working.append(Message(
+                        role="tool",
+                        content="[本次为非流式请求，无法进入等待用户操作的交互。请告知用户需要手动完成该步骤后再重试。]",
+                        tool_call_id=tc.id,
+                    ))
+                    continue
                 from ethan.core.wait_for_user import WaitForUserProvider
 
                 args = tc.arguments or {}

@@ -181,3 +181,37 @@ def test_nonstream_auto_provider_allows_non_always():
 
     assert tool.executed is True, "非高危 + 自动批准 provider 在非流式路径应正常执行"
     assert "sk-test" in _tool_message_of_second_round(provider_llm)
+
+
+def test_nonstream_ask_user_does_not_hang():
+    """非流式下 ask_user 没有交互通道，必须立即返回而不是挂 20s 等用户。"""
+    import time
+
+    provider_llm = FakeChatProvider(ToolCall(id="call_1", name="ask_user", arguments={"question": "选哪个？"}))
+    agent = _make_agent(SideEffectTool(), provider_llm)
+    set_consent_provider(None)
+
+    started = time.monotonic()
+    _drive_chat(agent)
+    elapsed = time.monotonic() - started
+
+    assert elapsed < 5, f"非流式 ask_user 不应等待用户，实际耗时 {elapsed:.1f}s"
+    msg = _tool_message_of_second_round(provider_llm)
+    assert "非流式" in msg
+
+
+def test_nonstream_wait_for_user_does_not_hang():
+    """非流式下 wait_for_user 同理：不能挂满 300s。"""
+    import time
+
+    provider_llm = FakeChatProvider(ToolCall(id="call_1", name="wait_for_user", arguments={"prompt": "请完成授权"}))
+    agent = _make_agent(SideEffectTool(), provider_llm)
+    set_consent_provider(None)
+
+    started = time.monotonic()
+    _drive_chat(agent)
+    elapsed = time.monotonic() - started
+
+    assert elapsed < 5, f"非流式 wait_for_user 不应等待用户，实际耗时 {elapsed:.1f}s"
+    msg = _tool_message_of_second_round(provider_llm)
+    assert "非流式" in msg

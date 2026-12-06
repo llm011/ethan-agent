@@ -72,6 +72,22 @@ def test_mtime_cache_invalidates(exp_dir):
     assert "正文 D" in out
 
 
+def test_cache_invalidates_on_file_deletion(exp_dir):
+    """删掉非最新文件时 max(mtime) 不变，缓存也必须失效，否则已删经验仍被召回。"""
+    experience.clear_cache()
+    (exp_dir / "old.md").write_text("## lark-cli 旧坑\n\n旧内容\n", encoding="utf-8")
+    import time
+    time.sleep(0.01)
+    (exp_dir / "newer.md").write_text("## gws 凭证\n\n新内容\n", encoding="utf-8")
+    experience.clear_cache()
+
+    assert "旧内容" in experience.recall_experience("lark-cli 又出问题")
+    # 删除较早的文件（max mtime 不变）
+    (exp_dir / "old.md").unlink()
+    # 不调用 clear_cache，依赖自动失效
+    assert "旧内容" not in experience.recall_experience("lark-cli 又出问题")
+
+
 def _make_agent(monkeypatch, d):
     from ethan.core.agent_factory import create_agent
 

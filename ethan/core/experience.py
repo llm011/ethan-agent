@@ -29,7 +29,9 @@ _MAX_ENTRIES = 3
 _MAX_CHARS = 2000
 
 # 目录快照缓存：经验文件变更频率极低（几天一次），按 mtime 失效即可。
-_cache: dict = {"mtime_ns": None, "sections": []}
+# 注意：只比 max(mtime) 不够——删掉不是最新的那个文件时 max 不变，缓存不会失效，
+# 已删除的经验会继续被召回。所以缓存键要带上文件名列表。
+_cache: dict = {"signature": None, "sections": []}
 
 
 @dataclass
@@ -69,8 +71,9 @@ def _load_sections() -> list[_Section]:
         return []
     if not files:
         return []
-    mtime_ns = max(f.stat().st_mtime_ns for f in files)
-    if _cache["mtime_ns"] == mtime_ns and len(_cache["sections"]):
+    # 文件名 + mtime 一起做缓存键：增删文件或改内容都能正确失效
+    signature = tuple((f.name, f.stat().st_mtime_ns) for f in files)
+    if _cache["signature"] == signature and len(_cache["sections"]):
         return _cache["sections"]
 
     sections: list[_Section] = []
@@ -91,7 +94,7 @@ def _load_sections() -> list[_Section]:
                 body=chunk.strip(),
                 keywords=_heading_keywords(heading),
             ))
-    _cache["mtime_ns"] = mtime_ns
+    _cache["signature"] = signature
     _cache["sections"] = sections
     return sections
 
@@ -132,5 +135,5 @@ def recall_experience(query: str, max_entries: int = _MAX_ENTRIES) -> str:
 
 def clear_cache() -> None:
     """测试/外部更新经验文件后调用。"""
-    _cache["mtime_ns"] = None
+    _cache["signature"] = None
     _cache["sections"] = []
