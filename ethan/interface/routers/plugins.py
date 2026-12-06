@@ -45,6 +45,8 @@ class PluginActionResponse(BaseModel):
     ok: bool
     message: str
     restart_required: bool = False
+    # 装了但还差外部依赖时非空：前端应显著提示，而不是显示「已启用」
+    warning: str = ""
 
 
 class RestartResponse(BaseModel):
@@ -163,7 +165,18 @@ async def add_plugin(name: str, req: AddPluginRequest) -> PluginActionResponse:
             _do_install(preset)
         except Exception as e:  # noqa: BLE001
             return PluginActionResponse(ok=False, message=f"安装失败: {e}", restart_required=False)
-        return PluginActionResponse(ok=True, message=f"插件 {name} 已安装", restart_required=True)
+        warning = ""
+        if preset.get("install_type") == "optional_dep":
+            from ethan.interface.commands.setup import probe_external_dep
+            ext_ok, reason = probe_external_dep(preset)
+            if not ext_ok:
+                warning = f"Python 包已装，但外部依赖未就位，暂不可用：\n{reason}"
+        return PluginActionResponse(
+            ok=True,
+            message=f"插件 {name} 已安装",
+            restart_required=True,
+            warning=warning,
+        )
 
     return PluginActionResponse(ok=False, message=f"未知插件: {name}", restart_required=False)
 

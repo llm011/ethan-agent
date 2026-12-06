@@ -209,6 +209,17 @@ def user_skills_dir() -> Path:
     return user_data_dir() / "skills"
 
 
+def disabled_skills_dir() -> Path:
+    """用户主动删除的内置 skill 的 tombstone 目录。
+
+    `_init_default_skills()` 每次启动都会把内置 skill 整树同步进 skills/，
+    "只增不删"——用户删了会在下次启动又回来，看起来像删除失败。
+    删除时在这里留一个同名空文件，启动播种时看到 tombstone 就跳过；
+    用户重新启用时清掉 tombstone。
+    """
+    return user_skills_dir() / ".disabled"
+
+
 def user_skill_stats_path() -> Path:
     return user_skills_dir() / ".stats.json"
 

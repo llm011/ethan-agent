@@ -113,7 +113,11 @@ async def save_skill(req: SkillSaveRequest, user_id: str = Depends(verify_token)
 
 @router.delete("/{name}")
 async def delete_skill(name: str, user_id: str = Depends(verify_token)):
-    """删除 skill：支持目录格式（<name>/SKILL.md）和旧版单文件（<name>.md）。"""
+    """删除 skill：支持目录格式（<name>/SKILL.md）和旧版单文件（<name>.md）。
+
+    内置 skill 删除后写 tombstone（`skills/.disabled/<name>`），否则下次启动
+    `_init_default_skills()` 会整树同步把它重新播种回来，用户看到的是「删除失败」。
+    """
     import shutil
     skills_dir = _skills_dir(user_id)
     safe_name = _sanitize_skill_name(name)
@@ -133,4 +137,8 @@ async def delete_skill(name: str, user_id: str = Depends(verify_token)):
     if skill_file.exists():
         skill_file.unlink()
         removed.append(f"{safe_name}.md")
+
+    # 内置 skill：留下删除意图，阻止启动时重新播种
+    from ethan.core.skill_state import tombstone_skill
+    tombstone_skill(safe_name, skills_dir)
     return {"ok": True, "removed": removed}
