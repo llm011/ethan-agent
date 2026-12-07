@@ -6,12 +6,12 @@ from typing import Callable
 from uuid import uuid4
 
 from apscheduler.jobstores.sqlalchemy import SQLAlchemyJobStore
-from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
 from ethan.core.config import CONFIG_DIR
+from ethan.scheduler.wakeup import WakefulBackgroundScheduler
 
 _DB_DIR = CONFIG_DIR / "db"
 _DB_DIR.mkdir(parents=True, exist_ok=True)
@@ -41,7 +41,7 @@ class Scheduler:
         jobstores = {
             "default": SQLAlchemyJobStore(url=f"sqlite:///{DB_PATH}"),
         }
-        self._scheduler = BackgroundScheduler(
+        self._scheduler = WakefulBackgroundScheduler(
             jobstores=jobstores,
             timezone=get_local_timezone(),
             job_defaults={"misfire_grace_time": 300, "coalesce": True},

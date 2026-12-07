@@ -1,5 +1,7 @@
 # Ethan Agent v2
 
+Scheduler idle waits are capped at 30 seconds to recheck wall-clock deadlines after sleep. This checks only the job store, not models; sleeping computers cannot execute tasks, and existing pause/misfire policies remain unchanged. See [scheduler](docs/scheduler.md).
+
 > 个人 AI Agent —— 多内核驱动、可插拔工具、跨端（Web / Desktop / Android）
 
 Web/Desktop schedules offer live frontend filtering by task name or content, including paused and future tasks in the selected scene. Clear the query to restore the original date view. See [schedule search](docs/schedule-filter.md).
