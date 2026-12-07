@@ -101,8 +101,8 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
   }, [selected, includeMeta, includeStats, includeCards, cardsOnly, cardWidth, editedContent, messages]);
 
   useEffect(() => {
-    if (editingKey && !selectedMessages.some((m) => m.shareKey === editingKey)) setEditingKey(null);
-  }, [editingKey, selectedMessages]);
+    if (editingKey && (cardsOnly || !selectedMessages.some((m) => m.shareKey === editingKey))) setEditingKey(null);
+  }, [editingKey, selectedMessages, cardsOnly]);
 
   useEffect(() => {
     if (!open) return;

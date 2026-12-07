@@ -32,6 +32,18 @@ for (const [name, Component] of [["Web", WebShare], ["Desktop", DesktopShare]] a
       expect(card.querySelector(".share-time")).toBeNull();
       expect(card.querySelector(".share-foot")).toBeNull();
     });
+    it("finishes editing when switching to cards only and keeps the edited draft", async () => {
+      const withCard = { ...props, messages: [{ ...props.messages[1], a2ui: [{ surfaceId: "test" }] }], defaultSelectedKey: "idx:0" } as React.ComponentProps<typeof Component>;
+      render(<Component {...withCard} />);
+      fireEvent.click(screen.getByTitle("编辑文字"));
+      fireEvent.change(screen.getByLabelText("可视化编辑"), { target: { value: "保留修改" } });
+      expect(screen.getByText("生成图片")).toBeDisabled();
+      fireEvent.click(screen.getByText("只分享卡片"));
+      await waitFor(() => expect(screen.getByText("生成图片")).not.toBeDisabled());
+      fireEvent.click(screen.getByText("只分享卡片"));
+      expect(screen.getByText("保留修改")).toBeTruthy();
+      expect(screen.queryByLabelText("可视化编辑")).toBeNull();
+    });
     it("cannot enter editing while image generation is waiting for fonts", async () => {
       let ready!: () => void;
       const original = Object.getOwnPropertyDescriptor(document, "fonts");
