@@ -72,7 +72,7 @@ def test_upsert_and_list_roundtrip(tmp_path):
 
 
 def test_startup_marks_running_as_interrupted(tmp_path):
-    """模拟进程重启：重新 init 同一 DB，running 任务应被标 interrupted。"""
+    """模拟进程重启：显式启动恢复将 running 任务标 interrupted。"""
     async def _run():
         store = await _mk_store(tmp_path)
         s = await store.create("m")
@@ -80,9 +80,11 @@ def test_startup_marks_running_as_interrupted(tmp_path):
             s.id, title="跑到一半", status="running", channel="web",
             prompt="p", started_at=time.time(),
         )
-        # 模拟重启：新 store 对同一 db 重新 init
+        # 模拟真正重启：关闭旧连接，再显式调用 startup 恢复。
+        await store.close()
         store2 = SessionStore(db_path=tmp_path / "s.db")
         await store2.init()
+        await store2.recover_interrupted_runs()
         rec = await store2.get_background_task(s.id)
         assert rec["status"] == "interrupted", "重启后 running 任务应标 interrupted"
         assert rec["ended_at"] is not None

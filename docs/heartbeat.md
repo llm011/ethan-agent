@@ -20,7 +20,9 @@
 
 ## 架构
 
-文件：`ethan/core/heartbeat.py`
+文件：`ethan/core/services/heartbeat.py`
+
+会话库轮转检查 `_rotate_session_dbs()` 按用户打开独立 `SessionStore`；`init()` 仅初始化连接/schema，不能把正在运行的消息或后台任务标为中断。崩溃恢复在 API lifespan 启动心跳前显式执行，见 [启动恢复](session-startup-recovery.md)。
 
 ![心跳机制架构](./images/heartbeat-arch.jpg)
 <!-- diagram-source

@@ -23,6 +23,7 @@ from .session_maintenance import SessionMaintenanceMixin
 from .session_messages import SessionMessagesMixin
 from .session_metadata import SessionMetadataMixin
 from .session_queries import SessionQueriesMixin
+from .session_recovery import SessionRecoveryMixin
 from .session_schema import SessionSchemaMixin
 
 logger = logging.getLogger(__name__)
@@ -48,7 +49,7 @@ for _mixin in (SessionSchemaMixin, SessionAssetsMixin, SessionMessagesMixin, Ses
         if isinstance(_value, _types.FunctionType):
             setattr(_mixin, _name, _bind_function(_value))
 
-class SessionStore(SessionCheckpointsMixin, SessionSchemaMixin, SessionAssetsMixin, SessionMessagesMixin, SessionMetadataMixin, SessionQueriesMixin, SessionMaintenanceMixin):
+class SessionStore(SessionRecoveryMixin, SessionCheckpointsMixin, SessionSchemaMixin, SessionAssetsMixin, SessionMessagesMixin, SessionMetadataMixin, SessionQueriesMixin, SessionMaintenanceMixin):
     """SQLite-backed session storage; responsibility-specific mixins keep this API stable."""
 
 # ── 进程级单例 SessionStore ──────────────────────────────────────────────────
