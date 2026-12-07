@@ -216,7 +216,7 @@ result_compressor.maybe_compress(tool_name, result)
 | `core/agent_tool_phase.py` | StreamToolPhase：授权、特殊交互、工具事件与执行（chat/stream 均执行授权；非流式不产出 UI 事件，流式 consent provider 在非流式下立即拒绝） |
 | `core/reply_quality.py` | 错误归类（图片 400 / 可重试连接错误）、空回复兜底文案、退化回复判定、合成 user 消息前缀识别、图片剥离重试 |
 | `core/loop_control.py` | `LoopMonitor`（卡住检测）、反思/决策/失败提醒文案、收尾指令 |
-| `core/stream_collector.py` | 统一流消费器：tool_steps 计时、正文/reasoning 累积、已输出去重 |
+| `core/stream_collector.py` | 统一流消费器：tool_steps 计时、正文逐片保真/reasoning 独立累积；不按文本内容去重 |
 
 循环控制流已从 Agent 提取为 request-owned `LoopState`，公共方法仍分别选择传输政策，
 不是 `chat → stream_chat + join`。Chat 返回最后的原始 Message、保留其 usage/reasoning/images，

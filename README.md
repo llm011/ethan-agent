@@ -1,5 +1,7 @@
 # Ethan Agent v2
 
+Streaming replies preserve every text delta verbatim, including repeated Markdown delimiters and punctuation; replay deduplication uses event IDs, not text content. This shared backend fix covers Web/Desktop and other channels. See [stream integrity](docs/chat-stream-replay.md).
+
 Scheduler idle waits are capped at 30 seconds to recheck wall-clock deadlines after sleep. This checks only the job store, not models; sleeping computers cannot execute tasks, and existing pause/misfire policies remain unchanged. See [scheduler](docs/scheduler.md).
 
 > 个人 AI Agent —— 多内核驱动、可插拔工具、跨端（Web / Desktop / Android）

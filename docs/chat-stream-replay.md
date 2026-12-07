@@ -1,5 +1,13 @@
 # 回复流恢复与消息身份
 
+## 流式正文保真
+
+`StreamCollector.feed()` 收到的是增量片段，不是重放消息。相同的 `**`、反引号、标点、词语或整句均可能是合法重复，必须逐片原样拼接；不得用最近文本窗口去重。原来的短片段去重会损坏加粗、行内代码和普通词语，导致实时正文与落库正文不一致。本修复移除该内容去重，保留工具事件、卡片处理及 reasoning 分流。Web/Desktop 及所有复用收集器的渠道共享修复；无需变更 Markdown 组件。
+
+回放重复仍按下述事件 ID / run ID 处理，不能用文字是否相同代替身份。`tests/test_stream_text_integrity.py` 覆盖 1/2/7/17/200 字符切片、Markdown、代码、表格、重复词语和 reasoning。
+
+## 事件回放
+
 每条 SSE 事件带独立 `id:`（JSON 字段 `event_id`，工具事件的 `id` 仍是 tool_call_id）
 和 `run_id`。Web / Desktop 记录最后收到的事件游标，断线重连带 `Last-Event-ID` 与
 `run_id`：只补收之后的事件，不把完整缓冲再次追加到正文。服务端误回放旧事件时
