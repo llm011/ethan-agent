@@ -1,5 +1,7 @@
 # Ethan Agent
 
+Web/Desktop Markdown 表格禁用横向边缘回弹，保留正常横滑与纵向滚动链，并使用主题背景兜底。验证方式及原生 WebView 边界见 [表格横滑](docs/table-overscroll.md)。
+
 Web/Desktop 分享对话默认宽度自适应、窗口两侧留白，支持可视化 Markdown 编辑；关闭角色与时间也隐藏底部署名。桌面图片复制走原生剪贴板，Web 需 HTTPS/localhost 与剪贴板权限。见 [对话分享](docs/interface.md#对话分享)。
 
 流式回复逐片原样累积，保留重复 Markdown 标记、标点及文字；回放去重只按事件 ID，不按正文内容。共享后端同时修复 Web/Desktop 及其他渠道。见 [流式正文保真](docs/chat-stream-replay.md)。

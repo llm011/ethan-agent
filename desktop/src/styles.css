@@ -373,7 +373,11 @@
   border-radius: 0.75rem;
   overflow-x: auto;
   overflow-y: hidden;
+  /* 只禁横向边缘回弹，保留纵向滚动链。 */
+  overscroll-behavior-x: none;
   border: 1px solid color-mix(in oklch, var(--border) 72%, var(--primary));
+  /* 不支持混色时仍有主题底色；保留表头、斑马纹与 hover 背景。 */
+  background-color: var(--background);
   background: color-mix(in oklch, var(--background) 94%, var(--primary));
   -webkit-overflow-scrolling: touch;
   /* 横向滚动条是浮层式，会盖住表格最后一行。留一条底部空隙 + 细滚动条，
