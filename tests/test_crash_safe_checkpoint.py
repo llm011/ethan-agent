@@ -60,6 +60,7 @@ asyncio.run(main())
     async def verify():
         store = SessionStore(tmp_path / "s.db")
         await store.init()
+        await store.recover_interrupted_runs()
         try:
             checkpoint = await store.load_run_checkpoint(row)
             assert checkpoint["goal"] == "test goal"

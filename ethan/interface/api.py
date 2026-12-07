@@ -126,6 +126,11 @@ async def lifespan(app: FastAPI):
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
 
+    # Recover stale running rows before channels/heartbeat/scheduler can create new ones.
+    from ethan.memory.session_recovery import recover_sessions_on_startup
+
+    await recover_sessions_on_startup()
+
     if _lark_ready():
         # import lark_events 只顺带加载 lark_send/lark_stream——这俩的 lark_oapi 全是
         # 函数内 lazy import，所以这里 ~1.7s 而非 40s，不会让 restart 的端口探测超时。

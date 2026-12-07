@@ -122,10 +122,11 @@ def test_atomic_finalization_rollback_and_restart(tmp_path, progress):
                 db.execute("CREATE TRIGGER fail_cost BEFORE INSERT ON schedule_message_attribution BEGIN SELECT RAISE(ABORT, 'fixture crash window'); END")
             with pytest.raises(sqlite3.IntegrityError):
                 await save_attributed_message(store, sid, message, mid, 'job', '')
-            # Simulate service restart: read through a new store/connection.
+            # Simulate service restart: explicitly recover before reading.
             await store.close()
             store = SessionStore(db_path=tmp_path / 'real.db')
             await store.init()
+            await store.recover_interrupted_runs()
             with sqlite3.connect(store._db_path) as db:
                 assert db.execute("SELECT count(*) FROM messages WHERE role='assistant' AND status='completed'").fetchone()[0] == 0
                 if mid:
@@ -191,11 +192,16 @@ asyncio.run(run())
     with sqlite3.connect(path) as db:
         assert db.execute("SELECT count(*) FROM messages WHERE role='assistant' AND status='completed'").fetchone()[0] == 0
         if mid:
-            assert db.execute('SELECT status FROM messages WHERE id=?', (mid,)).fetchone()[0] == 'interrupted'
+            # A child opening a connection must not impersonate service startup.
+            assert db.execute('SELECT status FROM messages WHERE id=?', (mid,)).fetchone()[0] == 'running'
     async def recover():
         store = SessionStore(db_path=path)
         await store.init()
         try:
+            await store.recover_interrupted_runs()
+            if mid:
+                with sqlite3.connect(path) as db:
+                    assert db.execute('SELECT status FROM messages WHERE id=?', (mid,)).fetchone()[0] == 'interrupted'
             await save_attributed_message(store, sid, Message(role='assistant', content='fixture', usage={'input': 100, 'cache': 30}), mid or None, 'job', '')
         finally:
             await store.close()

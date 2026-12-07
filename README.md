@@ -49,6 +49,8 @@ Web / Desktop 恢复登录时，仅在已保存的非空 token 验证成功后�
 
 Web / Desktop 回复恢复按本流占位 ID 与服务器消息 ID 归并，保留合法旁路与不同轮相同正文；fresh-page 收尾后不接受迟到刷新。SSE 重连带 `Last-Event-ID` 与 `run_id`，只补收新事件，不重复正文，也不会把旧流接到新一轮。看门狗只诊断静默并兜底异常退出，不再因长工具无输出而自动杀任务；用户停止与系统中断分别落库。见 [回复流恢复](docs/chat-stream-replay.md)。源码回归不代表具体用户会话已确诊或已部署。
 
+Session crash recovery runs once per configured user (including the default profile) during real API startup, before channels, heartbeat or scheduling start. It marks stale running messages/background tasks interrupted; maintenance connections, repeated init and singleton reconnects leave live runs untouched. Partial results remain available for manual continuation; no automatic replay. See [startup recovery](docs/session-startup-recovery.md).
+
 ### Docker 部署（服务器 / NAS）
 
 ```bash

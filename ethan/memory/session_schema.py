@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import logging
-import time
 from pathlib import Path
 
 import aiosqlite
@@ -23,6 +22,9 @@ class SessionSchemaMixin:
 
 
     async def init(self) -> None:
+        """Open/migrate the database; never infer a process restart from a connection."""
+        if self._db is not None and self._db._running:
+            return
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
         # 清理历史 WAL 残留（已切换到 DELETE 模式，-wal/-shm 不再产生）
         for suffix in ("-wal", "-shm"):
@@ -213,29 +215,6 @@ class SessionSchemaMixin:
                 await self._db.commit()
             except Exception:
                 pass  # 已存在
-        # 启动扫描：把上次进程崩溃/重启时仍处于 running 的消息标记为 interrupted。
-        # running 状态只存在于进程内存（ChatRun），进程重启后这些消息永远不会被更新，
-        # 必须在此兜底标记，前端才能据此显示「继续」按钮。
-        try:
-            cursor = await self._db.execute("UPDATE messages SET status='interrupted' WHERE status='running'")
-            if cursor.rowcount > 0:
-                await self._db.commit()
-                logger.info("[SessionStore] Marked %d interrupted messages on startup", cursor.rowcount)
-        except Exception:
-            pass
-        # 后台任务：进程重启时 daemon 线程已死，仍处于 running 的任务无法继续执行，
-        # 标为 interrupted（保留 session 里已生成的部分结果，用户可手动「继续」）。
-        try:
-            cursor = await self._db.execute(
-                "UPDATE background_tasks SET status='interrupted', ended_at=? WHERE status='running'",
-                (time.time(),),
-            )
-            if cursor.rowcount > 0:
-                await self._db.commit()
-                logger.info("[SessionStore] Marked %d interrupted background tasks on startup", cursor.rowcount)
-        except Exception:
-            pass
-
         # 存量数据迁移：把历史消息里内联的图片 base64 卡片落盘为资产文件。
         # 一次性把几十 MB 的 data URI 从 DB 里挪走，否则每次点开会话都要传/解析数 MB。
         await self._migrate_inline_image_cards_once()
@@ -246,3 +225,4 @@ class SessionSchemaMixin:
             return  # 单例连接由进程生命周期管理，不关闭
         if self._db:
             await self._db.close()
+            self._db = None
