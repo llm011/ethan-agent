@@ -38,5 +38,14 @@
     "@a2ui/react": "^0.10.1",
     "@types/react": ">=18",
     "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "@tiptap/react": "3.34.0",
+    "@tiptap/pm": "3.34.0",
+    "@tiptap/starter-kit": "3.34.0",
+    "@tiptap/markdown": "3.34.0",
+    "@tiptap/extension-table": "3.34.0",
+    "@tiptap/extension-task-list": "3.34.0",
+    "@tiptap/extension-task-item": "3.34.0"
   }
 }

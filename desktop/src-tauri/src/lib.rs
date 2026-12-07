@@ -1,3 +1,6 @@
+mod share_clipboard;
+use share_clipboard::{copy_share_image, ShareClipboard};
+
 use base64::{engine::general_purpose, Engine as _};
 use serde::Deserialize;
 use std::fs;
@@ -236,7 +239,8 @@ pub fn run() {
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
-        .invoke_handler(tauri::generate_handler![get_ethan_server_url, save_share_image, reveal_item_in_dir, set_countdown_always_on_top, close_countdown_window, open_countdown_window_cmd])
+        .manage(ShareClipboard::default())
+        .invoke_handler(tauri::generate_handler![get_ethan_server_url, save_share_image, copy_share_image, reveal_item_in_dir, set_countdown_always_on_top, close_countdown_window, open_countdown_window_cmd])
         .setup(|app| {
             let _ = app.get_webview_window("main").map(|w| w.set_title(""));
 

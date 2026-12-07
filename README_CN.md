@@ -1,5 +1,7 @@
 # Ethan Agent
 
+Web/Desktop 分享对话默认宽度自适应、窗口两侧留白，支持可视化 Markdown 编辑；关闭角色与时间也隐藏底部署名。桌面图片复制走原生剪贴板，Web 需 HTTPS/localhost 与剪贴板权限。见 [对话分享](docs/interface.md#对话分享)。
+
 流式回复逐片原样累积，保留重复 Markdown 标记、标点及文字；回放去重只按事件 ID，不按正文内容。共享后端同时修复 Web/Desktop 及其他渠道。见 [流式正文保真](docs/chat-stream-replay.md)。
 
 调度器单次空闲等待最多 30 秒，休眠恢复后重新核对任务时间；只检查任务库，不调用模型。电脑休眠期间不能执行任务，暂停及错过触发策略保持不变。见 [调度器](docs/scheduler.md)。

@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toPng } from "html-to-image";
-import { invoke } from "@tauri-apps/api/core";
+import { ShareMarkdownEditor } from "@ethan/shared/components/share-markdown-editor";
+import "@ethan/shared/components/share-markdown-editor.css";
+import { copyPngToBrowserClipboard } from "@ethan/shared/lib/image-clipboard";
+import { isTauri, invoke } from "@tauri-apps/api/core";
 import { Share2, Check, Copy, Loader2, X, FolderOpen, AlertCircle, Pencil, Eye } from "lucide-react";
 import { MarkdownContent } from "./markdown";
 import { A2uiCard } from "./a2ui-card";
@@ -30,10 +33,11 @@ function keyOf(m: Message, i: number): string {
   return m.id != null ? `id:${m.id}` : `idx:${i}`;
 }
 
-// 分享卡片宽度档位：表格/宽代码块可调到更宽档位避免格内换行
+// 默认自适应；宽度档位受预览可用宽度约束，不横向裁切。
 const SHARE_WIDTHS = [
+  { label: "自适应", value: 0, desc: "随预览区域宽度自动换行" },
   { label: "紧凑", value: 560, desc: "560px · 纯文字、短回答" },
-  { label: "标准", value: 720, desc: "720px · 常规对话（默认）" },
+  { label: "标准", value: 720, desc: "720px · 常规对话" },
   { label: "宽", value: 960, desc: "960px · 代码块、中等表格" },
   { label: "超宽", value: 1200, desc: "1200px · 宽表格、复杂代码" },
 ] as const;
@@ -61,8 +65,9 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
   const [saveInfo, setSaveInfo] = useState<{ path: string | null; filename: string } | null>(null);
   const [editedContent, setEditedContent] = useState<Record<string, string>>({});
   const [editingKey, setEditingKey] = useState<string | null>(null);
-  const [cardWidth, setCardWidth] = useState<number>(720);
+  const [cardWidth, setCardWidth] = useState<number>(0);
   const previewRef = useRef<HTMLDivElement>(null);
+  const imageRevision = useRef(0);
 
   // Esc 关闭
   useEffect(() => {
@@ -75,7 +80,7 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
   }, [open, onClose]);
 
   const selectedMessages = useMemo(
-    () => messages.filter((m, i) => selected.has(keyOf(m, i))),
+    () => messages.map((m, i) => ({ ...m, shareKey: keyOf(m, i) })).filter((m) => selected.has(m.shareKey)),
     [messages, selected],
   );
   // 选中消息中是否有 A2UI 卡片
@@ -85,6 +90,26 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
   useEffect(() => {
     if (!hasCards && cardsOnly) setCardsOnly(false);
   }, [hasCards, cardsOnly]);
+
+  // Any content/layout change invalidates the previously generated image.
+  useEffect(() => {
+    imageRevision.current += 1;
+    setResultImage(null);
+    setSaveInfo(null);
+    setCopied(false);
+    setCopyFailed(false);
+  }, [selected, includeMeta, includeStats, includeCards, cardsOnly, cardWidth, editedContent, messages]);
+
+  useEffect(() => {
+    if (editingKey && !selectedMessages.some((m) => m.shareKey === editingKey)) setEditingKey(null);
+  }, [editingKey, selectedMessages]);
+
+  useEffect(() => {
+    if (!open) return;
+    const resize = () => { imageRevision.current += 1; setResultImage(null); };
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, [open]);
 
   if (!open) return null;
 
@@ -101,6 +126,7 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
 
   const generate = async () => {
     if (!previewRef.current || generating) return;
+    const revision = imageRevision.current;
     setGenerating(true);
     setCopied(false);
     setSaveInfo(null);
@@ -110,8 +136,9 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
         pixelRatio: 2,
         cacheBust: true,
         backgroundColor: "#ffffff",
+        filter: (node) => !(node instanceof HTMLElement && node.dataset.shareControl === "true"),
       });
-      setResultImage(dataUrl);
+      if (imageRevision.current === revision) setResultImage(dataUrl);
     } catch (err) {
       console.error("生成分享图片失败", err);
       alert("生成图片失败，请重试");
@@ -150,17 +177,18 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
     if (!resultImage) return;
     setCopyFailed(false);
     try {
-      const blob = await (await fetch(resultImage)).blob();
-      if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
-        await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
-        return;
+      if (isTauri()) {
+        await invoke("copy_share_image", { dataUrl: resultImage });
+      } else {
+        await copyPngToBrowserClipboard(resultImage);
       }
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+      return;
     } catch {
       // 落到下方 fallback
     }
-    // 剪贴板不可用或写入失败：提示用户图片已保存到磁盘
+    // 剪贴板不可用或写入失败：明确提示，绝不声称已保存。
     setCopyFailed(true);
     setTimeout(() => setCopyFailed(false), 2500);
   };
@@ -171,7 +199,7 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
       onClick={onClose}
     >
       <div
-        className="flex h-[88vh] w-[92vw] max-w-4xl flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl"
+        className="flex h-[90dvh] w-full min-w-0 max-w-[1600px] flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 头部 */}
@@ -194,9 +222,9 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
         </div>
 
         {/* 主体：左选右预览 */}
-        <div className="flex min-h-0 flex-1">
+        <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
           {/* 左侧：消息勾选列表 */}
-          <div className="w-1/3 shrink-0 overflow-y-auto border-r border-border p-3">
+          <div className="max-h-32 w-full shrink-0 overflow-y-auto border-b border-border p-3 sm:max-h-none sm:w-56 sm:border-b-0 sm:border-r lg:w-64">
             <div className="mb-2 text-xs font-medium text-muted-foreground">
               本会话 {messages.length} 条消息
             </div>
@@ -232,8 +260,8 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
           </div>
 
           {/* 右侧：预览卡片（即导出内容） */}
-          <div className="flex min-w-0 flex-1 flex-col bg-muted/40">
-            <div className="flex items-center justify-between border-b border-border bg-background/60 px-4 py-2">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-muted/40">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-background/60 px-4 py-2">
               <div className="flex flex-wrap items-center gap-4">
                 <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
                   <input
@@ -276,7 +304,7 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
                   </>
                 )}
               </div>
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <span className="text-xs text-muted-foreground">已选 {selectedMessages.length} 条</span>
                 <div className="inline-flex overflow-hidden rounded-md border border-border">
                   {SHARE_WIDTHS.map((w, i) => (
@@ -299,7 +327,7 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
                 </div>
               </div>
             </div>
-            <div className="flex-1 overflow-auto p-5">
+            <div className="min-h-0 min-w-0 flex-1 overflow-auto p-3 sm:p-5">
               {selectedMessages.length === 0 ? (
                 <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
                   请勾选至少一条消息
@@ -309,11 +337,11 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
                 <div
                   className="share-card mx-auto"
                   ref={previewRef}
-                  style={{ width: cardWidth, maxWidth: "none" }}
+                  style={{ width: cardWidth || "100%", maxWidth: "100%" }}
                 >
                   <div className="share-card-inner share-cards-only">
                     {selectedMessages.map((m, idx) => {
-                      const k = keyOf(m, idx);
+                      const k = m.shareKey;
                       if (!m.a2ui || m.a2ui.length === 0) return null;
                       return (
                         <div key={k} className="share-msg-share-cards-only">
@@ -327,11 +355,11 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
                 <div
                   className="share-card mx-auto"
                   ref={previewRef}
-                  style={{ width: cardWidth, maxWidth: "none" }}
+                  style={{ width: cardWidth || "100%", maxWidth: "100%" }}
                 >
                   <div className="share-card-inner">
                     {selectedMessages.map((m, idx) => {
-                      const k = keyOf(m, idx);
+                      const k = m.shareKey;
                       const raw = editedContent[k] ?? m.content;
                       const display = m.role === "user"
                         ? raw.replace(/^(\[Uploaded file: [^\]]+\]\n)+\n?/, "")
@@ -340,28 +368,30 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
                       return (
                       <div key={k} className="share-msg">
                         <div className="share-msg-head">
-                          <span className={`share-role ${m.role}`}>
-                            {m.role === "user" ? "我" : "Ethan"}
-                          </span>
+                          {includeMeta && (
+                            <span className={`share-role ${m.role}`}>
+                              {m.role === "user" ? "我" : "Ethan"}
+                            </span>
+                          )}
                           {includeMeta && m.created_at && (
                             <span className="share-time">{formatTime(m.created_at)}</span>
                           )}
                           <button
                             type="button"
                             className="share-edit-btn"
+                            data-share-control="true"
                             title={isEditing ? "完成编辑" : "编辑文字"}
+                            disabled={generating}
                             onClick={() => setEditingKey(isEditing ? null : k)}
                           >
                             {isEditing ? <Eye className="h-3 w-3" /> : <Pencil className="h-3 w-3" />}
                           </button>
                         </div>
                         {isEditing ? (
-                          <textarea
-                            className="share-edit-textarea"
+                          <ShareMarkdownEditor
                             value={raw}
-                            autoFocus
-                            onChange={(e) =>
-                              setEditedContent((prev) => ({ ...prev, [k]: e.target.value }))
+                            onChange={(value: string) =>
+                              setEditedContent((prev) => ({ ...prev, [k]: value }))
                             }
                           />
                         ) : m.role === "user" ? (
@@ -410,12 +440,12 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
                       </div>
                       );
                     })}
-                    <div className="share-foot">
+                    {includeMeta && <div className="share-foot">
                       <span className="share-logo">Ethan</span>
                       <span className="share-sub">
                         {selectedMessages.length} 条对话 · 由 Ethan 整理
                       </span>
-                    </div>
+                    </div>}
                   </div>
                 </div>
               )}
@@ -424,12 +454,12 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
         </div>
 
         {/* 底部操作条 */}
-        <div className="flex items-center justify-between gap-3 border-t border-border px-5 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-5 py-3">
           <div className="min-w-0 flex-1 text-xs">
             {saveInfo ? (
               <div className="flex items-center gap-2">
                 <Check className="h-3.5 w-3.5 shrink-0 text-green-600" />
-                <span className="truncate text-muted-foreground">
+                <span className="break-all text-muted-foreground" title={saveInfo.path ?? saveInfo.filename}>
                   {saveInfo.path
                     ? `已保存到 ${saveInfo.path}`
                     : `已下载到浏览器默认下载目录（${saveInfo.filename}）`}
@@ -441,22 +471,22 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
                     title="在文件夹中显示"
                   >
                     <FolderOpen className="h-3 w-3" />
-                    打开文件夹
+                    在文件夹中显示
                   </button>
                 )}
               </div>
             ) : copyFailed ? (
               <div className="flex items-center gap-1.5 text-red-600">
                 <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                <span>复制到剪贴板失败。点击「下载图片」会保存到本地，可直接在文件夹中找到。</span>
+                <span>{isTauri() ? "系统剪贴板写入失败，请重试或点击「保存图片」。" : "复制失败：浏览器需使用 HTTPS/localhost 并允许剪贴板；也可保存图片。"}</span>
               </div>
             ) : resultImage ? (
               <span className="text-muted-foreground">
-                图片已生成，可下载或复制到剪贴板。
+                图片已生成，尚未保存。可复制或点击「保存图片」。
               </span>
             ) : (
               <span className="text-muted-foreground">
-                生成后图片会保存到「图片/Ethan」目录，并可直接打开文件夹定位。
+                生成只预览，不会自动保存。点击「保存图片」后会显示完整保存路径。
               </span>
             )}
           </div>
@@ -479,12 +509,12 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
                 onClick={downloadImage}
                 className="inline-flex items-center gap-1.5 rounded-md bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-90"
               >
-                下载图片
+                保存图片
               </button>
             ) : (
               <button
                 onClick={generate}
-                disabled={generating || selectedMessages.length === 0}
+                disabled={generating || editingKey !== null || selectedMessages.length === 0}
                 className="inline-flex items-center gap-1.5 rounded-md bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
               >
                 {generating && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
