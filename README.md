@@ -1,5 +1,7 @@
 # Ethan Agent v2
 
+Web/Desktop conversation sharing defaults to a window-fitting preview with margins and visual Markdown editing. Turning off role/time also hides attribution; desktop image copying uses the native clipboard, while Web requires HTTPS/localhost and clipboard permission. See [sharing](docs/interface.md#对话分享).
+
 Streaming replies preserve every text delta verbatim, including repeated Markdown delimiters and punctuation; replay deduplication uses event IDs, not text content. This shared backend fix covers Web/Desktop and other channels. See [stream integrity](docs/chat-stream-replay.md).
 
 Scheduler idle waits are capped at 30 seconds to recheck wall-clock deadlines after sleep. This checks only the job store, not models; sleeping computers cannot execute tasks, and existing pause/misfire policies remain unchanged. See [scheduler](docs/scheduler.md).
