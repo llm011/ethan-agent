@@ -237,7 +237,7 @@ async def dispatch_tools(agent, state, transport):
             message = tool_message(agent, call, result)
             finished[call.id] = message
             agent._wire_transcript.append(message)
-            extra.update(result=message, had_error=result.is_error)
+            extra.update(result=message, had_error=result.is_error, receipt=getattr(result, "receipt", None))
         await state.checkpoint(agent, kind, **extra)
 
     if callback:
@@ -256,7 +256,7 @@ async def dispatch_tools(agent, state, transport):
         if call.id not in finished:
             agent._wire_transcript.append(message)
             await state.checkpoint(agent, "finished", result=message, tool_call=asdict(call),
-                                   call_id=call.id, had_error=result.is_error)
+                                   call_id=call.id, had_error=result.is_error, receipt=getattr(result, "receipt", None))
     compat.enforce_context_budget(state.working, agent.session_id)
     compat.compress_previous_round_tools(state.working, agent.session_id)
     had_error = any(getattr(r, "is_error", False) for r in results)

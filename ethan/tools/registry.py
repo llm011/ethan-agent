@@ -205,6 +205,8 @@ class ToolExecutor:
             if tc.name != "get_secret" and result.content:
                 from ethan.core.services.secrets_store import mask_text
                 result.content = mask_text(result.content)
+                if result.receipt is not None:
+                    result.receipt = json.loads(mask_text(json.dumps(result.receipt, ensure_ascii=False)))
 
             if tool.cacheable:
                 self._cache[cache_key] = result.content

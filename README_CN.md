@@ -1,5 +1,7 @@
 # Ethan Agent
 
+文件写入/编辑通过代码生成校验回执，支持不落盘预览、可选版本检查和写后精确字节回读；Web/Desktop 共用后端，原有授权不变。范围与边界见 [执行控制层](docs/execution-harness.md)。
+
 Web/Desktop Markdown 表格禁用横向边缘回弹，保留正常横滑与纵向滚动链，并使用主题背景兜底。验证方式及原生 WebView 边界见 [表格横滑](docs/table-overscroll.md)。
 
 Web/Desktop 分享对话默认宽度自适应、窗口两侧留白，支持可视化 Markdown 编辑；关闭角色与时间也隐藏底部署名。桌面图片复制走原生剪贴板，Web 需 HTTPS/localhost 与剪贴板权限。见 [对话分享](docs/interface.md#对话分享)。

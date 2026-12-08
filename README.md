@@ -1,5 +1,7 @@
 # Ethan Agent v2
 
+File writes/edits now return code-generated verification receipts, support nonmutating previews and optional version checks, and reread exact bytes after writing. Shared backend behavior covers Web/Desktop; existing consent remains unchanged. See [execution harness and limits](docs/execution-harness.md).
+
 Web/Desktop Markdown tables disable horizontal edge overscroll while keeping normal horizontal scrolling and vertical scroll chaining, with theme-aware background fallback. See [table scrolling](docs/table-overscroll.md) for verification and native WebView limits.
 
 Web/Desktop conversation sharing defaults to a window-fitting preview with margins and visual Markdown editing. Turning off role/time also hides attribution; desktop image copying uses the native clipboard, while Web requires HTTPS/localhost and clipboard permission. See [sharing](docs/interface.md#对话分享).

@@ -1,9 +1,11 @@
 """File Tool — 读取和写入本地文件。"""
 import base64
+import json
 import logging
 from pathlib import Path
 
 from ethan.tools.base import BaseTool, ToolResult
+from ethan.tools.file_execution import digest, execute_file_change
 
 logger = logging.getLogger(__name__)
 
@@ -305,14 +307,42 @@ class FileReadTool(BaseTool):
         return text or "(empty file)"
 
 
+def _file_tool_result(content: str) -> ToolResult:
+    try:
+        evidence = json.loads(content)
+    except (ValueError, TypeError):
+        evidence = None
+    structured = isinstance(evidence, dict)
+    if not structured:
+        evidence = {"status": "rejected" if content.startswith(("Error", "Write error")) else "no_op",
+                    "executed": False, "verified": False}
+    status = evidence.get("status")
+    evidence["limitations"] = [
+        "Readback proves bytes at the verification instant, not business correctness or durability.",
+        "Process-local locking does not isolate external writers; no automatic side-effect retry.",
+    ]
+    if structured:
+        content = json.dumps(evidence, ensure_ascii=False)
+    return ToolResult(tool_call_id="", content=content,
+                      is_error=status in {"failed", "rejected", "unverified"}, receipt=evidence)
+
+
 class FileWriteTool(BaseTool):
     fast_path = True  # fast 档也需要写文件（沉淀经验/改技能等），否则模型只能用 terminal python 硬写，绕路又危险
     side_effect = True
+    cacheable = False
     name = "file_write"
-    description = "Write content to a local file. Creates parent directories if needed."
+    no_compress = True  # Receipt hashes must be reusable verbatim.
+    description = (
+        "Write a local file and verify exact bytes by rereading. Use preview=true first "
+        "and pass its expected_sha256 to bind execution to that version. "
+        "Only status=verified proves successful readback; preview does not write."
+    )
     parameters = {
         "type": "object",
         "properties": {
+            "preview": {"type": "boolean", "description": "Return a nonmutating plan; default false."},
+            "expected_sha256": {"type": "string", "description": "Preview version hash, or missing for a new file. Reject if changed."},
             "path": {
                 "type": "string",
                 "description": "Absolute or relative file path.",
@@ -343,20 +373,44 @@ class FileWriteTool(BaseTool):
         # 目录级授权：授权某目录后，该目录及子目录内的写入都免问
         return _dir_scope(str(path))
 
-    async def run(self, path: str, content: str, append: bool = False) -> str:
+    def _run(self, path: str, content: str, append: bool = False,
+                  preview: bool = False, expected_sha256: str | None = None, cancel_event=None) -> str:
         p = _resolve_path(path)
         if _is_inside_secrets(str(p)):
             return (
                 "Error: 禁止写入 .secrets 目录下的文件。"
                 "密钥只能通过 set_secret 工具 / ethan secret 命令管理。"
             )
+        return execute_file_change(p, content, append=append, preview=preview,
+                                   expected_sha256=expected_sha256, cancel_event=cancel_event)
+
+
+    async def run(self, *args, **kwargs) -> ToolResult:
+        import asyncio
+        import threading
+
+        cancel_event = threading.Event()
+        worker = asyncio.create_task(asyncio.to_thread(self._run, *args, **kwargs, cancel_event=cancel_event))
         try:
-            p.parent.mkdir(parents=True, exist_ok=True)
-            mode = "a" if append else "w"
-            p.write_text(content, encoding="utf-8") if not append else p.open(mode).write(content)
-            return f"Written to {p} ({len(content)} chars)"
-        except Exception as e:
-            return f"Write error: {e}"
+            content = await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            cancel_event.set()
+            # Drain the worker: no hidden writes after the caller reports cancellation.
+            while not worker.done():
+                try:
+                    await asyncio.shield(worker)
+                except asyncio.CancelledError:
+                    cancel_event.set()
+                except Exception:
+                    break  # Preserve the caller's cancellation, not worker failure.
+            try:
+                worker.result()
+            except Exception:
+                pass
+            raise
+        except Exception as exc:
+            content = f"Error: {exc}"
+        return _file_tool_result(content)
 
 
 class FileEditTool(BaseTool):
@@ -370,6 +424,8 @@ class FileEditTool(BaseTool):
     """
     fast_path = True
     side_effect = True
+    no_compress = True
+    cacheable = False
     name = "file_edit"
     description = (
         "Edit a local file in-place by search-and-replace (replace) or anchor-based insert "
@@ -379,6 +435,8 @@ class FileEditTool(BaseTool):
     parameters = {
         "type": "object",
         "properties": {
+            "preview": {"type": "boolean", "description": "Return a nonmutating plan; default false."},
+            "expected_sha256": {"type": "string", "description": "Preview version hash, or missing for a new file. Reject if changed."},
             "path": {
                 "type": "string",
                 "description": "Absolute or relative file path.",
@@ -426,7 +484,7 @@ class FileEditTool(BaseTool):
     def consent_scope(self, path: str = "", **kwargs) -> str:
         return _dir_scope(str(path))
 
-    async def run(
+    def _run(
         self,
         path: str,
         mode: str = "replace",
@@ -435,7 +493,12 @@ class FileEditTool(BaseTool):
         anchor: str | None = None,
         text: str | None = None,
         position: str = "after",
+        preview: bool = False,
+        expected_sha256: str | None = None,
+        cancel_event=None,
     ) -> str:
+        if not isinstance(preview, bool) or position not in {"before", "after"}:
+            return "Error: preview 必须为布尔值，position 只能是 before/after。"
         p = _resolve_path(path)
         if _is_inside_secrets(str(p)):
             return "Error: 禁止编辑 .secrets 目录下的文件。密钥只能通过 set_secret 工具管理。"
@@ -444,7 +507,8 @@ class FileEditTool(BaseTool):
         if not p.is_file():
             return f"Error: not a file: {p}"
         try:
-            original = p.read_text(encoding="utf-8")
+            original_bytes = p.read_bytes()
+            original = original_bytes.decode("utf-8")
         except UnicodeDecodeError as e:
             return f"Error: 二进制文件无法编辑：{e}"
         except Exception as e:
@@ -472,9 +536,8 @@ class FileEditTool(BaseTool):
             if old_string == new_string:
                 return f"No-op: old_string 与 new_string 完全相同，未修改 {p}。"
             modified = original.replace(old_string, new_string, 1)
-            p.write_text(modified, encoding="utf-8")
-            lines_changed = _diff_changed_lines(original, modified)
-            return f"Edited {p}（replace，1 处）：{lines_changed}"
+            return execute_file_change(p, modified, preview=preview, expected_sha256=expected_sha256,
+                                       original_sha256=digest(original_bytes), cancel_event=cancel_event)
 
         if mode == "insert":
             if not anchor:
@@ -496,10 +559,38 @@ class FileEditTool(BaseTool):
                 modified = original[:idx] + text + original[idx:]
             else:  # after
                 modified = original[: idx + len(anchor)] + text + original[idx + len(anchor) :]
-            p.write_text(modified, encoding="utf-8")
-            return f"Edited {p}（insert {position} anchor，插入 {len(text)} chars）。"
+            return execute_file_change(p, modified, preview=preview, expected_sha256=expected_sha256,
+                                       original_sha256=digest(original_bytes), cancel_event=cancel_event)
 
         return f"Error: 不支持的 mode={mode}。可选 replace / insert。"
+
+
+    async def run(self, *args, **kwargs) -> ToolResult:
+        import asyncio
+        import threading
+
+        cancel_event = threading.Event()
+        worker = asyncio.create_task(asyncio.to_thread(self._run, *args, **kwargs, cancel_event=cancel_event))
+        try:
+            content = await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            cancel_event.set()
+            # Drain the worker: no hidden writes after the caller reports cancellation.
+            while not worker.done():
+                try:
+                    await asyncio.shield(worker)
+                except asyncio.CancelledError:
+                    cancel_event.set()
+                except Exception:
+                    break  # Preserve the caller's cancellation, not worker failure.
+            try:
+                worker.result()
+            except Exception:
+                pass
+            raise
+        except Exception as exc:
+            content = f"Error: {exc}"
+        return _file_tool_result(content)
 
 
 def _first_line_of(lines: list[str], needle: str) -> int:
