@@ -17,6 +17,7 @@ class ToolResult:
     mcp_app: dict | None = None  # 工具 UI 资源：{uri, data}，前端按 uri 拉 HTML 模板后在 iframe 渲染
     cards: list[dict] | None = None  # 结构化卡片数据，前端按 type 渲染横向滚动卡片。每条: {"type": "search_result"|"image", ...}
     cards_meta: dict | None = None  # 卡片元数据，如 {"total_results": 12300, "showing": 7}
+    receipt: dict | None = None  # 代码生成的执行/校验证据；缺省不表示校验通过
 
 
 class BaseTool(ABC):

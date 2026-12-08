@@ -74,10 +74,17 @@ class RunCheckpointRecorder:
                     content = getattr(result, "content", "") if result is not None else ""
                     error = bool(payload.get("had_error", getattr(result, "is_error", False)))
                     self.state["completed_steps"] = [s for s in self.state["completed_steps"] if s["id"] != cid]
+                    evidence = payload.get("receipt")
+                    evidence = evidence if isinstance(evidence, dict) else None
+                    if evidence:
+                        from ethan.core.services.secrets_store import mask_text
+
+                        evidence = json.loads(mask_text(json.dumps(evidence, ensure_ascii=False)))
                     self.state["completed_steps"].append({
                         "id": cid, "tool": call["name"],
                         "args_summary": json.dumps(call.get("arguments", {}), ensure_ascii=False)[:1000],
-                        "result_summary": content[:2000], "state": "error" if error else "done",
+                        "result_summary": content[:2000], "state": evidence.get("status", "unknown") if evidence else "error" if error else "done",
+                        "receipt": evidence,
                     })
                     args = call.get("arguments", {})
                     if call["name"] in ("todo_write", "update_plan") and not error:
@@ -89,7 +96,7 @@ class RunCheckpointRecorder:
                         for step in self.state["todos"]:
                             if isinstance(step, dict) and step.get("idx") == args.get("idx"):
                                 step.update(status=args.get("status", "pending"), note=str(args.get("note", ""))[:500])
-                    if call["name"] in ("deliver_file", "file_write", "write") and not error:
+                    if call["name"] in ("deliver_file", "file_write", "write") and not error and (not evidence or evidence.get("verified") is True):
                         path = args.get("path", args.get("file_path"))
                         if path and path not in self.state["artifacts"]:
                             self.state["artifacts"].append(path)

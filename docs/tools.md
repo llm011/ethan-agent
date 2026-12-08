@@ -31,6 +31,7 @@ file_list(path="~/projects")
 ```
 - 图片自动渲染卡片（VLM 模型可直接查看）
 - 写文件需要授权（临时目录豁免）
+- `file_write` / `file_edit` 支持 `preview=true` 与可选 `expected_sha256`；实际写后回读字节，返回 JSON 校验回执，不缓存副作用。只有 `status=verified` 表示回读一致，不能推导业务正确。见 [执行控制层](execution-harness.md)。
 
 #### 搜索工具
 ```bash
