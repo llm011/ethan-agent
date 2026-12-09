@@ -1,0 +1,278 @@
+"""Deterministic, session-local Lark progress cards (never displays reasoning)."""
+from __future__ import annotations
+
+import asyncio
+import html
+import logging
+import re
+import time
+from collections import Counter
+from dataclasses import dataclass
+
+from ethan.interface.channels.lark.send import _edit_interactive_card, _send_interactive_card
+from ethan.interface.channels.lark.tool_trace import sanitize_args_summary, sanitize_result_preview
+from ethan.providers.base import ToolEvent
+from ethan.tools.builtin.plan import _load_plan, _session_plan_path
+
+logger = logging.getLogger(__name__)
+_HEARTBEAT_SECONDS = 10
+_TEXT_LIMIT = 360
+_PLAN_LIMIT = 30
+_PLAN_TOOLS = {"plan_write", "plan_read", "plan_update"}
+_LABELS = {
+    "running": "进行中", "done": "已完成", "error": "失败",
+    "cancelled": "已取消", "interrupted": "已中断",
+}
+
+
+def _safe(value: str, *, result: bool = False, limit: int = _TEXT_LIMIT) -> str:
+    """Sanitize BEFORE truncating; otherwise truncation can break secret matching."""
+    cleaner = sanitize_result_preview if result else sanitize_args_summary
+    value = cleaner(str(value or ""))
+    value = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", value)
+    return value if len(value) <= limit else value[:limit - 1] + "…"
+
+
+def _markdown(value: str) -> str:
+    """Only safe text in markdown: no tags, links, mentions or code fences."""
+    # Budget the encoded text, not only source characters: HTML entities and
+    # markdown escapes can expand hostile input severalfold. Encode whole
+    # characters so clipping cannot leave a half entity or dangling escape.
+    encoded = []
+    size = 0
+    for character in value:
+        piece = html.escape(character, quote=True)
+        piece = re.sub(r"([\\`*_{}\[\]()#!|~])", r"\\\1", piece)
+        if size + len(piece) > 900:
+            encoded.append("…")
+            break
+        encoded.append(piece)
+        size += len(piece)
+    return "".join(encoded)
+
+
+def _text(value: str) -> dict:
+    return {"tag": "markdown", "content": _markdown(value)}
+
+
+def _panel(title: str, elements: list[dict]) -> dict:
+    return {
+        "tag": "collapsible_panel", "expanded": False,
+        "header": {"title": {"tag": "markdown", "content": _markdown(title)}},
+        "elements": elements,
+    }
+
+
+@dataclass
+class _Call:
+    name: str
+    args: str
+    intent: str
+    started: float
+    state: str = "running"
+    result: str = ""
+    ended: float | None = None
+
+
+class ProgressCard:
+    """One card per turn; ID-based pairing, serialized updates and owned heartbeat."""
+
+    def __init__(self, chat_id: str, reply_to_msg_id: str = "", session_id: str = ""):
+        self.chat_id = chat_id
+        self.reply_to_msg_id = reply_to_msg_id
+        self.session_id = session_id
+        self._lock = asyncio.Lock()
+        self._message_id: str | None = None
+        self._started: float | None = None
+        self._ended: float | None = None
+        self._state = "running"
+        self._finished = False
+        self._heartbeat_task: asyncio.Task | None = None
+        self._calls: dict[str, _Call] = {}
+        self._anonymous = 0
+        self._plan: list[dict] = []
+
+    async def start(self):
+        async with self._lock:
+            if self._started is not None or self._finished:
+                return
+            self._started = time.monotonic()
+            # Send immediately, before any tools or plan disk IO.
+            await self._publish(allow_send=True)
+            if self._message_id:
+                self._heartbeat_task = asyncio.create_task(self._heartbeat())
+
+    async def tool_event(self, event: ToolEvent):
+        if not isinstance(event, ToolEvent) or event.state not in {"start", "done", "error"}:
+            return
+        async with self._lock:
+            if self._finished:
+                return
+            now = time.monotonic()
+            key = event.tool_call_id
+            if not key:
+                # Missing IDs cannot be safely paired, even when names happen to match.
+                self._anonymous += 1
+                key = f"anonymous:{self._anonymous}"
+            call = self._calls.get(key)
+            if event.state == "start":
+                if call is None:
+                    self._calls[key] = _Call(
+                        _safe(event.tool_name, limit=80), _safe(event.args_summary),
+                        _safe(event.intent), now,
+                    )
+            else:
+                if call is None:
+                    call = _Call(_safe(event.tool_name, limit=80), _safe(event.args_summary),
+                                 _safe(event.intent), now)
+                    self._calls[key] = call
+                # Late duplicate start/done cannot resurrect or change a terminal call.
+                if call.state == "running":
+                    call.state = event.state
+                    call.ended = now
+                    call.result = _safe(event.result_preview, result=True)
+                if (
+                    event.state == "done" and event.tool_name in _PLAN_TOOLS and self.session_id
+                    and not re.match(
+                        r"\s*(?:plan_(?:write|read|update)\s*)?(?:失败|failed\b|error\b)",
+                        event.result_preview or "", re.I,
+                    )
+                ):
+                    await self._refresh_plan()
+            # Heartbeats never create/retry messages. A failed initial send remains disabled.
+            await self._publish()
+
+    async def finish(self, state: str = "done"):
+        # Freeze state under lock before cancelling the task. Never await it under lock:
+        # the task could itself be waiting to acquire that same lock.
+        async with self._lock:
+            if not self._finished:
+                self._finished = True
+                self._state = state if state in {"done", "error", "cancelled", "interrupted"} else "error"
+                self._ended = time.monotonic()
+                terminal = "interrupted" if self._state == "done" else self._state
+                for call in self._calls.values():
+                    if call.state == "running":
+                        call.state, call.ended = terminal, self._ended
+            task = self._heartbeat_task
+            if task:
+                task.cancel()
+        if task:
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logger.warning("Could not join Lark progress heartbeat", exc_info=True)
+        async with self._lock:
+            self._heartbeat_task = None
+            await self._publish()
+
+    async def _heartbeat(self):
+        try:
+            while True:
+                await asyncio.sleep(_HEARTBEAT_SECONDS)
+                async with self._lock:
+                    if self._finished or not self._message_id:
+                        return
+                    await self._publish()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Lark progress heartbeat failed")
+
+    async def _refresh_plan(self):
+        # No default plan, no loading an earlier turn at start, no model calls.
+        try:
+            plan = await asyncio.to_thread(_load_plan, _session_plan_path(self.session_id))
+            steps = plan.get("steps", []) if isinstance(plan, dict) else []
+            self._plan = [
+                {"desc": _safe(s.get("desc", "")), "status": _safe(s.get("status", "pending"), limit=40)}
+                for s in steps if isinstance(s, dict)
+            ]
+        except Exception:
+            logger.warning("Could not load session-local progress plan", exc_info=True)
+
+    async def _publish(self, *, allow_send: bool = False):
+        try:
+            card = self._card()
+            if self._message_id:
+                await _edit_interactive_card(self._message_id, card)
+            elif allow_send:
+                self._message_id = await _send_interactive_card(
+                    self.chat_id, card, self.reply_to_msg_id,
+                )
+        except Exception:
+            # Progress is best-effort and must never abort the answer stream.
+            logger.warning("Could not publish Lark progress card", exc_info=True)
+
+    def _call_text(self, call: _Call, now: float) -> str:
+        elapsed = max(0, int((call.ended if call.ended is not None else now) - call.started))
+        parts = [f"{_LABELS[call.state]} · {call.name} · {elapsed}s"]
+        if call.intent:
+            parts.append(f"目的：{call.intent}")
+        if call.args:
+            parts.append(f"参数：{call.args}")
+        if call.result:
+            parts.append(f"结果：{call.result}")
+        return "\n".join(parts)
+
+    def _card(self) -> dict:
+        now = self._ended if self._ended is not None else time.monotonic()
+        elapsed = max(0, int(now - (self._started if self._started is not None else now)))
+        calls = list(self._calls.values())
+        running = [c for c in calls if c.state == "running"]
+        success = sorted((c for c in calls if c.state == "done"), key=lambda c: c.ended or 0)
+        failed = sorted((c for c in calls if c.state not in {"running", "done"}), key=lambda c: c.ended or 0)
+        elements = [_text(f"{_LABELS[self._state]} · 总耗时 {elapsed}s")]
+        if not calls:
+            elements.append(_text("正在处理请求" if not self._finished else "没有工具调用"))
+        if self._plan:
+            counts = Counter(s["status"] for s in self._plan)
+            summary = f"计划完成 {counts['done']}/{len(self._plan)} · " + " / ".join(
+                f"{status} {count}" for status, count in counts.items() if status != "done"
+            )
+            plan_elements = []
+            # Only actual in_progress can be called the current step. Pending is not current.
+            current = [s for s in self._plan if s["status"] == "in_progress"]
+            for step in current[:8]:
+                plan_elements.append(_text(f"当前步骤：{step['desc']}"))
+            if len(current) > 8:
+                plan_elements.append(_text(f"另有 {len(current) - 8} 个 in_progress 步骤省略"))
+            for step in self._plan[:_PLAN_LIMIT]:
+                plan_elements.append(_text(f"{step['status']} · {step['desc']}"))
+            if len(self._plan) > _PLAN_LIMIT:
+                plan_elements.append(_text(f"省略 {len(self._plan) - _PLAN_LIMIT} 个计划步骤"))
+            elements.append(_panel(summary, plan_elements))
+        if running:
+            first = running[0]
+            summary = first.intent or first.name
+            running_elapsed = max(0, int(now - first.started))
+            title = f"进行中 {len(running)} · {summary} · {running_elapsed}s"
+            if len(running) > 1:
+                title += f" · 另外 {len(running) - 1} 并行"
+            children = [_text(self._call_text(c, now)) for c in running[:8]]
+            if len(running) > 8:
+                children.append(_text(f"省略 {len(running) - 8} 个运行项"))
+            elements.append(_panel(title, children))
+        if failed:
+            # Failures are separate and immediately visible, not hidden in success panels.
+            elements.append(_text(f"❌ 失败 / 中断 / 取消：{len(failed)}"))
+            elements.extend(_text(self._call_text(c, now)) for c in failed[-8:])
+            if len(failed) > 8:
+                elements.append(_text(f"省略 {len(failed) - 8} 个失败 / 中断 / 取消项"))
+        if success:
+            children = [_text(self._call_text(c, now)) for c in success[-30:]]
+            if len(success) > 30:
+                children.append(_text(f"省略 {len(success) - 30} 个成功项"))
+            elements.append(_panel(f"成功完成 {len(success)}", children))
+        # Fixed display budgets yield <100 elements including nested panel headers,
+        # and <100KB serialized JSON even with escaped command text.
+        return {
+            "schema": "2.0", "config": {"wide_screen_mode": True},
+            "header": {
+                "title": {"tag": "plain_text", "content": "执行进度"},
+                "template": "red" if failed or self._state == "error" else "blue",
+            },
+            "body": {"elements": elements},
+        }

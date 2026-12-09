@@ -40,6 +40,10 @@ def _session_plan_path(session_id: str) -> Path:
 
     session_id 由调用方传入；若为空则用一个 fallback 路径（兼容无 session 上下文的场景）。
     """
+    # 请求渠道已绑定当前会话；模型无需反复手填 ID，也不落到共享 default。
+    from ethan.core.context import get_session_id
+
+    session_id = session_id or get_session_id()
     safe_id = "".join(c if c.isalnum() or c in "-_" else "_" for c in (session_id or "default"))
     return _plans_dir() / f"{safe_id}.json"
 

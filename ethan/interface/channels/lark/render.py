@@ -305,7 +305,7 @@ def _card_action_buttons(actions: list[dict] | None) -> list[dict]:
             "tag": "button",
             "text": {"tag": "plain_text", "content": label},
             "type": (a or {}).get("type", "default"),
-            "value": {"cmd": cmd},
+            "behaviors": [{"type": "callback", "value": {"cmd": cmd}}],
         })
     return buttons
 
@@ -340,7 +340,10 @@ def _render_card_content(text: str, actions: list[dict] | None = None) -> str:
     elements: list[dict] = [{"tag": "markdown", "content": processed}]
     buttons = _card_action_buttons(actions)
     if buttons:
-        elements.append({"tag": "action", "actions": buttons})
+        elements.append({"tag": "column_set", "columns": [
+            {"tag": "column", "width": "weighted", "weight": 1, "elements": [button]}
+            for button in buttons
+        ]})
     return _json.dumps({
         "schema": "2.0",
         "body": {"elements": elements},
@@ -441,7 +444,10 @@ def _render_card_content_rich(text: str, actions: list[dict] | None = None) -> s
         buttons = _card_action_buttons(actions)
         if buttons:
             try:
-                result["body"]["elements"].append({"tag": "action", "actions": buttons})
+                result["body"]["elements"].append({"tag": "column_set", "columns": [
+                    {"tag": "column", "width": "weighted", "weight": 1, "elements": [button]}
+                    for button in buttons
+                ]})
             except Exception:
                 pass
         return _json.dumps(result, ensure_ascii=False)
