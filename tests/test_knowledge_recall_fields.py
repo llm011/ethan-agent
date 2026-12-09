@@ -45,6 +45,25 @@ def test_question_words_remain_searchable(tmp_path):
     index.close()
 
 
+def test_real_sqlite_rows_deduplicate_before_reranking(tmp_path):
+    from ethan.knowledge.ranking import document_ranking
+
+    root = tmp_path / 'vault'
+    root.mkdir()
+    for i in range(101):
+        (root / f'a{i:03}.md').write_text('# topic\n\nidentical content')
+    (root / 'z.md').write_text('# topic\n\nrare evidence')
+    index = KnowledgeIndex(root, tmp_path / 'index.db')
+    index.sync()
+    docs = {row['path']: row for row in index._db.execute('SELECT path,hash FROM docs')}
+    rows = index._db.execute('SELECT ref,path FROM chunks').fetchall()
+    lexical = {row['ref']: 0.9 if row['path'].endswith('z.md') else 1.0 for row in rows}
+    results = document_ranking(index, 'rare', lexical, {}, docs)
+    assert len(results) == 2
+    assert index._db.execute('SELECT path FROM chunks WHERE ref=?', (results[0][0],)).fetchone()[0].endswith('z.md')
+    index.close()
+
+
 def test_duplicate_hashes_cannot_exhaust_candidates(tmp_path):
     root = tmp_path / 'vault'
     root.mkdir()

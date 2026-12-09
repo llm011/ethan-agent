@@ -85,7 +85,7 @@ def document_ranking(index, query, lexical, semantic, docs):
     candidates = []
     seen_hashes = set()
     for path, score in sorted(ranked.items(), key=lambda x: (-x[1], x[0])):
-        digest = docs[path]['hash'] if 'hash' in docs[path] else path
+        digest = docs[path]['hash'] if 'hash' in docs[path].keys() else path
         if digest in seen_hashes:
             continue
         seen_hashes.add(digest)
