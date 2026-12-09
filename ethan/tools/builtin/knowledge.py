@@ -55,8 +55,18 @@ class KnowledgeSearchTool(BaseTool):
                   after: str = "", source_type: str = "") -> str:
         kb = _kb_for(self._user_id, scene)
         try:
-            results = await kb.hybrid_search(query, limit=max(1, min(limit, 10)),
-                                             before=before, after=after, source_type=source_type)
+            from ethan.knowledge.local import LocalIndexMixin
+
+            if isinstance(kb, LocalIndexMixin):
+                def search_local():
+                    return kb._get_index().search(query, limit=max(1, min(limit, 10)),
+                                                  mode="keyword", before=before, after=after,
+                                                  source_type=source_type)
+
+                results = await asyncio.to_thread(search_local)
+            else:
+                results = await kb.hybrid_search(query, limit=max(1, min(limit, 10)),
+                                                 before=before, after=after, source_type=source_type)
         except ValueError as exc:
             return f"知识库检索参数错误：{exc}"
         if not results:

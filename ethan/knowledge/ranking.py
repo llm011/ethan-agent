@@ -19,7 +19,11 @@ def chunk_metadata(index):
 
 
 def keyword_scores(index, query, allowed):
-    terms = list(keywords(query))[:256]
+    from .candidate_rerank import clean_query
+
+    original_terms = keywords(query)
+    focused_terms = keywords(clean_query(query))
+    terms = list(original_terms)[:256]
     if not terms or not allowed:
         return {}
     metadata, average = chunk_metadata(index)
@@ -28,6 +32,8 @@ def keyword_scores(index, query, allowed):
     for term in terms:
         rows = index._db.execute("SELECT ref,tf FROM postings WHERE term=?", (term,)).fetchall()
         idf = math.log(1 + (total - len(rows) + 0.5) / (len(rows) + 0.5))
+        if focused_terms and term not in focused_terms:
+            idf *= 0.15  # Downweight scaffolding, never delete original recall terms.
         for row in rows:
             path, length = metadata[row["ref"]]
             if path in allowed:
@@ -37,11 +43,10 @@ def keyword_scores(index, query, allowed):
 
 
 def document_ranking(index, query, lexical, semantic, docs):
-    """Collapse each retriever BEFORE fusion: long docs must not consume ranks.
+    """Collapse per-document evidence and preserve lexical score separation.
 
-    Lexical leads personal-library navigation. Semantic remains a secondary
-    recall path rather than giving partial-vector documents an equal advantage.
-    Each document uses its best evidence chunk, never a sum over chunk counts.
+    Experimental title/coverage reranking is bounded; semantic adds a weak boost
+    without penalizing documents whose vectors have not yet been built.
     """
     if not lexical and not semantic:
         return []
@@ -63,10 +68,30 @@ def document_ranking(index, query, lexical, semantic, docs):
                 best[path] = (ref, score)
         return best
     lex, sem = collapse(lexical), collapse(semantic)
-    ranked = {}
-    weights = (1.0, 0.25) if lex else (0.0, 1.0)
-    for best, weight in zip((lex, sem), weights):
-        for rank, (path, _) in enumerate(sorted(best.items(), key=lambda x: (-x[1][1], x[0])), 1):
-            ranked[path] = ranked.get(path, 0) + weight / (60 + rank)
-    return [(lex.get(path, sem.get(path))[0], score)
-            for path, score in sorted(ranked.items(), key=lambda x: (-x[1], x[0]))]
+    from .lexical_fields import field_scores
+
+    fields = field_scores(index, query, set(lex) | set(sem))
+    # Normalize scores instead of flattening large lexical relevance gaps to
+    # near-identical reciprocal ranks. Missing vectors never penalize a document.
+    maximum = max((v[1] for v in lex.values()), default=1) or 1
+    ranked = {path: value[1] / maximum + 0.7 * fields.get(path, 0) for path, value in lex.items()}
+    if not lex:
+        ranked = {path: value[1] for path, value in sem.items()}
+    else:
+        for path, (_, score) in sem.items():
+            ranked[path] = ranked.get(path, 0) + 0.08 * max(0, score)
+    from .candidate_rerank import rerank
+
+    candidates = []
+    seen_hashes = set()
+    for path, score in sorted(ranked.items(), key=lambda x: (-x[1], x[0])):
+        digest = docs[path]['hash'] if 'hash' in docs[path].keys() else path
+        if digest in seen_hashes:
+            continue
+        seen_hashes.add(digest)
+        candidates.append((path, lex.get(path, sem.get(path))[0], score))
+    if lex:
+        # Bound expensive reranking only; do not discard tail recall candidates.
+        head = rerank(index, query, candidates[:100], len(metadata))
+        candidates = sorted(head, key=lambda x: (-x[2], x[0])) + candidates[100:]
+    return [(ref, score) for path, ref, score in candidates]

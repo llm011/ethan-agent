@@ -34,6 +34,7 @@ def test_partial_vectors_do_not_overrule_clear_lexical_leader(tmp_path):
     ranking = document_ranking(index, 'answer', {refs[0]: 9, refs[1]: 5, refs[2]: 1}, {refs[2]: 1}, docs)
     # Semantic remains able to promote candidates, but gets no chunk-count votes.
     assert len(ranking) == 3
+    assert ranking[0][0] == refs[0]
     index.close()
 
 

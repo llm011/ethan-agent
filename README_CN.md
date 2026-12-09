@@ -2,6 +2,8 @@
 
 用于在自有硬件上持久运行的个人 AI Agent：原生或外部执行内核、可插拔工具与技能、本地记忆和知识库、定时任务，以及 Web、桌面、移动端和聊天渠道。
 
+本地 knowledge_search 默认走关键词；标题字段和邻接证据重排改进词法检索。评测结果和边界见 [召回优化](docs/knowledge-recall.md)。
+
 [![PyPI](https://img.shields.io/pypi/v/ethan-agent)](https://pypi.org/project/ethan-agent/)
 [![Python](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
