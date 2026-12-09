@@ -7,7 +7,7 @@ The DB is bound to one canonical root, never the shared memory database.
 """
 import hashlib
 import json
-import math
+import logging
 import re
 import sqlite3
 import threading
@@ -176,7 +176,8 @@ class KnowledgeIndex:
                 # Serialize the snapshot and its writes across processes, not
                 # only within the process-local RLock.
                 self._db.execute("BEGIN IMMEDIATE")
-                old = {row["path"]: row for row in self._db.execute("SELECT * FROM docs")}
+                old = {row["path"]: row for row in self._db.execute(
+                    "SELECT path,doc_id,copy_id,hash,mtime,size,ctime,identity FROM docs")}
                 paths: set[str] = set()
                 changed = []
                 for candidate in sorted(self.root.rglob("*")):
@@ -258,24 +259,9 @@ class KnowledgeIndex:
         return build_vectors(self, limit)
 
     def _keyword_scores(self, query: str, allowed: set[str]) -> dict[str, float]:
-        terms = list(keywords(query))
-        if not terms or not allowed:
-            return {}
-        total, average = self._db.execute("SELECT COUNT(*),AVG(length) FROM chunks").fetchone()
-        if not total:
-            return {}
-        scores: dict[str, float] = {}
-        # Bounded query avoids SQLite variable limits and pathological inputs.
-        for term in terms[:256]:
-            rows = self._db.execute(
-                "SELECT p.ref,p.tf,c.length,c.path FROM postings p JOIN chunks c ON c.ref=p.ref "
-                "WHERE p.term=?", (term,)).fetchall()
-            idf = math.log(1 + (total - len(rows) + 0.5) / (len(rows) + 0.5))
-            for row in rows:
-                if row["path"] in allowed:
-                    norm = 1.2 * (0.25 + 0.75 * row["length"] / max(1, average))
-                    scores[row["ref"]] = scores.get(row["ref"], 0) + idf * row["tf"] * 2.2 / (row["tf"] + norm)
-        return scores
+        from .ranking import keyword_scores
+
+        return keyword_scores(self, query, allowed)
 
     @staticmethod
     def _decorate(row, content: str, refs: list[str], score=None, truncated=False) -> KnowledgeItem:
@@ -308,8 +294,11 @@ class KnowledgeIndex:
             raise ValueError("mode must be hybrid, keyword, or semantic")
         if not query.strip() or limit <= 0:
             return []
+        started = time.perf_counter()
         self.sync()
+        synced = time.perf_counter()
         with self._lock, self._db:
+            locked = time.perf_counter()
             # Keep document metadata, scores, chunks and payloads in one WAL
             # snapshot even if another process synchronizes during retrieval.
             self._db.execute("BEGIN")
@@ -319,7 +308,9 @@ class KnowledgeIndex:
                     and (not after or row["date"] and row["date"][:10] >= after)
                     and (not source_type or row["source_type"] == source_type)}
             allowed = set(docs)
+            lexical_started = time.perf_counter()
             lexical = self._keyword_scores(query, allowed) if mode != "semantic" else {}
+            lexical_done = time.perf_counter()
             semantic = {}
             if mode != "keyword":
                 try:
@@ -329,14 +320,14 @@ class KnowledgeIndex:
                         raise
             if mode == "semantic" and not semantic and not self._meta("vector_model"):
                 raise EmbeddingUnavailable("vectors not built; schedule build_vectors first")
-            scores: dict[str, float] = {}
-            for ranking in (lexical, semantic):
-                for rank, (ref, _) in enumerate(sorted(ranking.items(), key=lambda p: (-p[1], p[0])), 1):
-                    scores[ref] = scores.get(ref, 0) + 1 / (60 + rank)
+            semantic_done = time.perf_counter()
+            from .ranking import document_ranking
+
+            ranking = document_ranking(self, query, lexical, semantic, docs)
             results = []
             seen: set[str] = set()
             seen_hashes: set[str] = set()
-            for ref, score in sorted(scores.items(), key=lambda p: (-p[1], p[0])):
+            for ref, score in ranking:
                 chunk = self._db.execute("SELECT * FROM chunks WHERE ref=?", (ref,)).fetchone()
                 path = chunk["path"]
                 row = docs[path]
@@ -362,6 +353,11 @@ class KnowledgeIndex:
                 results.append(item)
                 if len(results) >= min(10, limit):
                     break
+            logging.getLogger(__name__).info(
+                "Knowledge search mode=%s query_chars=%d docs=%d hits=%d sync=%.3fs lock=%.3fs lexical=%.3fs semantic=%.3fs total=%.3fs",
+                mode, len(query), len(docs), len(results), synced - started, locked - synced,
+                lexical_done - lexical_started, semantic_done - lexical_done, time.perf_counter() - started,
+            )
             return results
 
     def _resolve(self, source: str):
@@ -394,7 +390,8 @@ class KnowledgeIndex:
             raise ValueError("max_chars must be positive and offset nonnegative")
         max_chars = min(max_chars, 100000)
         self.sync()
-        with self._lock:
+        with self._lock, self._db:
+            self._db.execute("BEGIN")
             row, selected = self._resolve(source)
             if row is None:
                 return None
@@ -406,7 +403,9 @@ class KnowledgeIndex:
                     raise StaleChunkError("chunk document disappeared")
                 return None
             if digest != row["hash"]:
+                self._db.rollback()
                 self.sync(force=True)
+                self._db.execute("BEGIN")
                 if selected:
                     raise StaleChunkError("chunk document changed; search again")
                 row, selected = self._resolve(source)

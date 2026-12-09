@@ -1,5 +1,7 @@
 # Ethan Agent
 
+本地知识检索先按文档聚合最佳词法/向量段落，再以关键词优先权重融合；缓存轻量段落元信息，避免重复随机 JOIN，同步不再读取全库正文 JSON。Web/Desktop 共用后端，见 [排序优化与评测边界](docs/knowledge-ranking.md)。
+
 文件写入/编辑通过代码生成校验回执，支持不落盘预览、可选版本检查和写后精确字节回读；Web/Desktop 共用后端，原有授权不变。范围与边界见 [执行控制层](docs/execution-harness.md)。
 
 Web/Desktop Markdown 表格禁用横向边缘回弹，保留正常横滑与纵向滚动链，并使用主题背景兜底。验证方式及原生 WebView 边界见 [表格横滑](docs/table-overscroll.md)。
