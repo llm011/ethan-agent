@@ -33,7 +33,7 @@ def _safe(value: str, *, result: bool = False, limit: int = _TEXT_LIMIT) -> str:
     return value if len(value) <= limit else value[:limit - 1] + "…"
 
 
-def _markdown(value: str) -> str:
+def _markdown(value: str, limit: int = 900) -> str:
     """Only safe text in markdown: no tags, links, mentions or code fences."""
     # Budget the encoded text, not only source characters: HTML entities and
     # markdown escapes can expand hostile input severalfold. Encode whole
@@ -43,7 +43,7 @@ def _markdown(value: str) -> str:
     for character in value:
         piece = html.escape(character, quote=True)
         piece = re.sub(r"([\\`*_{}\[\]()#!|~])", r"\\\1", piece)
-        if size + len(piece) > 900:
+        if size + len(piece) > limit:
             encoded.append("…")
             break
         encoded.append(piece)
@@ -236,16 +236,33 @@ class ProgressCard:
             # Progress is best-effort and must never abort the answer stream.
             logger.warning("Could not publish Lark progress card", exc_info=True)
 
-    def _call_text(self, call: _Call, now: float) -> str:
-        elapsed = max(0, int((call.ended if call.ended is not None else now) - call.started))
-        parts = [f"{_LABELS[call.state]} · {call.name} · {elapsed}s"]
+    def _call_element(self, call: _Call, now: float) -> dict:
+        # Keep the original compact tool trace inside the new outer layout.
+        display = {
+            "shell": "💻 terminal", "web_fetch": "🌐 web_fetch",
+            "web_search": "🔍 web_search", "knowledge_search": "🧠 knowledge_search",
+            "rg_search": "🔍 search", "fd_find": "🔍 find",
+            "file_read": "📖 read_file", "file_write": "✏️ write_file",
+            "file_list": "📁 list_files", "skill_read": "📖 skill_read",
+            "skill_list": "📋 skill_list", "memory_write": "🧠 memory_write",
+        }.get(call.name, f"🔧 {call.name}")
+        title = f"**{_markdown(display, limit=100)}**"
         if call.intent:
-            parts.append(f"目的：{call.intent}")
+            title += " · " + _markdown(call.intent.replace("\n", " "), limit=250)
         if call.args:
-            parts.append(f"参数：{call.args}")
+            brief = call.args.replace("\n", " ")
+            brief = brief if len(brief) <= 60 else brief[:60] + "…"
+            title += " (" + _markdown(brief) + ")" if call.intent else " · " + _markdown(brief)
+        elapsed = max(0, (call.ended if call.ended is not None else now) - call.started)
+        duration = f"{int(elapsed * 1000)}ms" if elapsed < 1 else f"{elapsed:.1f}s"
+        mark = {"running": "◉", "done": "✓", "error": "✗", "cancelled": "■", "interrupted": "⚠"}[call.state]
+        status = "" if call.state in {"done", "error"} else f" {_LABELS[call.state]}"
+        result = f"{mark}{status} {duration}"
         if call.result:
-            parts.append(f"结果：{call.result}")
-        return "\n".join(parts)
+            preview = call.result.replace("\n", " ⏎ ")
+            limit = 80 if call.state == "done" else 200
+            result += " · " + _markdown(preview[:limit], limit=250)
+        return {"tag": "markdown", "content": title + "  \n" + result}
 
     def _card(self) -> dict:
         now = self._ended if self._ended is not None else time.monotonic()
@@ -300,18 +317,18 @@ class ProgressCard:
             title = f"进行中 {len(running)} · {summary} · {running_elapsed}s"
             if len(running) > 1:
                 title += f" · 另外 {len(running) - 1} 并行"
-            children = [_text(self._call_text(c, now)) for c in running[:8]]
+            children = [self._call_element(c, now) for c in running[:8]]
             if len(running) > 8:
                 children.append(_text(f"省略 {len(running) - 8} 个运行项"))
             elements.append(_panel(title, children))
         if failed:
             # Failures are separate and immediately visible, not hidden in success panels.
             elements.append(_text(f"❌ 失败 / 中断 / 取消：{len(failed)}"))
-            elements.extend(_text(self._call_text(c, now)) for c in failed[-8:])
+            elements.extend(self._call_element(c, now) for c in failed[-8:])
             if len(failed) > 8:
                 elements.append(_text(f"省略 {len(failed) - 8} 个失败 / 中断 / 取消项"))
         if success:
-            children = [_text(self._call_text(c, now)) for c in success[-30:]]
+            children = [self._call_element(c, now) for c in success[-30:]]
             if len(success) > 30:
                 children.append(_text(f"省略 {len(success) - 30} 个成功项"))
             title = f"执行过程 · 共 {len(calls)} 项操作" if self._finished else f"已完成操作 · {len(success)} 项"
