@@ -777,7 +777,7 @@
         "tests/test_kernel_briefing.py",
         "tests/test_kernel_tool_bridge.py"
       ],
-      "summary": "修正OpenCode/Antigravity继承consent声明、原生续接、动态工具数量、上下文缓存与失败退化；明确dispatch配置默认优先task_rules的实际调用语义、可用性不等于运行中切换及外部权限/超时边界。",
+      "summary": "修正OpenCode/Antigravity继承consent声明、原生续接、动态工具数量、上下文缓存与失败退化；明确dispatch配置默认优先task_rules的实际调用语义、可用性不等于运行中切换及外部权限/超时边界。；review修正memory_write按category映射EXPLICIT/CORRECTED。",
       "report": "docs-audit-core.json"
     },
     {
@@ -866,7 +866,7 @@
         "tests/test_memory_enhancements.py",
         "tests/test_memory_decay.py"
       ],
-      "summary": "按HEAD重构架构：首轮不可变user快照与后续recall工具替代每轮system memory_context；明确profile/db路径、scope非项目硬隔离、短会话5/15 token门槛、模型配置/推断来源、候选四态与记忆七态、custom可晋升与accrual配对例外、分域召回预算和衰减默认值；更正insight无独立job且不接入当前召回、做梦SQL未按域/敏感度过滤，forget不是所有派生/历史副本擦除；历史指标不冒充当前基线。",
+      "summary": "按HEAD重构架构：首轮不可变user快照与后续recall工具替代每轮system memory_context；明确profile/db路径、scope非项目硬隔离、短会话5/15 token门槛、模型配置/推断来源、候选四态与记忆七态、custom可晋升与accrual配对例外、分域召回预算和衰减默认值；更正insight无独立job且不接入当前召回、做梦SQL未按域/敏感度过滤，forget不是所有派生/历史副本擦除；历史指标不冒充当前基线。；review修正touch_recalled仅更新时间，无recall_count字段。",
       "report": "docs-audit-memory.json"
     },
     {

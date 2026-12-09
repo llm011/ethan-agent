@@ -93,7 +93,7 @@ observed 的一致 session 计数读取同身份 pending 候选，并计入既�
 - `recall_memory` 异步候选预算每域 20；无重排时逐域截为 `ETHAN_MEMORY_INJECT_MAX=6`。陪伴模式可返回两域合计最多 12，并非总上限 6。
 - 异步 intent 规则未命中可启用 `ETHAN_MEMORY_CLASSIFY_LLM=1`（默认 0）；判官 `ETHAN_MEMORY_RERANK=1`（默认 0）对两域并集一次重排/maxgap 切点，失败退回逐域浅截断。
 - `ETHAN_MEMORY_RECALL_REL_GAP=inf` 默认关闭向量独占命中的相对距离断层截断。
-- 最终输出后 `touch_recalled` 更新 recall_count/last_recalled_at；工具标为业务只读并不等于 SQLite 完全不写。未输出的重排候选不 touch。
+- 最终输出后 `touch_recalled` 仅更新 `last_recalled_at`（当前 schema 没有 `recall_count`）；工具标为业务只读并不等于 SQLite 完全不写。未输出的重排候选不 touch。
 
 模型 embedding 的本地 BGE 路径、hash fallback 与向量行为见 `embeddings.py`；不能把部署始终具备 BGE 当保证。知识索引另有模型身份校验，拒绝 hash fallback 混入 BGE 空间，见 [知识库](knowledge.md)。
 

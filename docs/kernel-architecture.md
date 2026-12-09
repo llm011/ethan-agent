@@ -94,8 +94,9 @@ Web / Desktop / Android 三端。
 
 `memory_write` **不在**拦截名单里（2026-11 调整）：记忆是「对话产生的事实」，
 不是「Ethan 的自我定义」。用户在外部内核里说「以后都叫我阿凌」，记不住才是 bug。
-写入怎么落库（证据等级固定 EXPLICIT、supersede 判定）全由 `memory_write` 内部
-的准入管道决定，调用方无从指定。
+写入怎么落库由 `memory_write` 内部映射与准入管道决定：`category=correction`
+生成 CORRECTED，`category=preference` 生成 EXPLICIT；调用方不能直接指定
+confidence/evidence_level，但 category 会影响证据语义，supersede 仍由准入规则判断。
 
 ### 简报表（`briefing.py`）—— 有工具 ≠ 会用
 
