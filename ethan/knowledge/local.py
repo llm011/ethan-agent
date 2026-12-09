@@ -52,7 +52,6 @@ class LocalIndexMixin:
     async def hybrid_search(self, query: str, limit: int = 5, **filters):
         # Opening an old DB may build FK indexes; keep migration off the loop.
         index = await asyncio.to_thread(self._get_index)
-        await asyncio.to_thread(index.sync)
         results = await asyncio.to_thread(index.search, query, limit=limit, mode="hybrid", **filters)
         self._schedule_vectors(index)
         return results
