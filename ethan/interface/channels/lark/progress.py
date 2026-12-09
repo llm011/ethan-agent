@@ -9,8 +9,9 @@ import time
 from collections import Counter
 from dataclasses import dataclass
 
+from ethan.interface.channels.lark.render import _build_tool_elements, _tool_post_rows_to_card_elements
 from ethan.interface.channels.lark.send import _edit_interactive_card, _send_interactive_card
-from ethan.interface.channels.lark.tool_trace import sanitize_args_summary, sanitize_result_preview
+from ethan.interface.channels.lark.tool_trace import format_tool_trace, sanitize_args_summary, sanitize_result_preview
 from ethan.providers.base import ToolEvent
 from ethan.tools.builtin.plan import _load_plan, _session_plan_path
 
@@ -237,32 +238,13 @@ class ProgressCard:
             logger.warning("Could not publish Lark progress card", exc_info=True)
 
     def _call_element(self, call: _Call, now: float) -> dict:
-        # Keep the original compact tool trace inside the new outer layout.
-        display = {
-            "shell": "💻 terminal", "web_fetch": "🌐 web_fetch",
-            "web_search": "🔍 web_search", "knowledge_search": "🧠 knowledge_search",
-            "rg_search": "🔍 search", "fd_find": "🔍 find",
-            "file_read": "📖 read_file", "file_write": "✏️ write_file",
-            "file_list": "📁 list_files", "skill_read": "📖 skill_read",
-            "skill_list": "📋 skill_list", "memory_write": "🧠 memory_write",
-        }.get(call.name, f"🔧 {call.name}")
-        title = f"**{_markdown(display, limit=100)}**"
-        if call.intent:
-            title += " · " + _markdown(call.intent.replace("\n", " "), limit=250)
-        if call.args:
-            brief = call.args.replace("\n", " ")
-            brief = brief if len(brief) <= 60 else brief[:60] + "…"
-            title += " (" + _markdown(brief) + ")" if call.intent else " · " + _markdown(brief)
         elapsed = max(0, (call.ended if call.ended is not None else now) - call.started)
-        duration = f"{int(elapsed * 1000)}ms" if elapsed < 1 else f"{elapsed:.1f}s"
-        mark = {"running": "◉", "done": "✓", "error": "✗", "cancelled": "■", "interrupted": "⚠"}[call.state]
-        status = "" if call.state in {"done", "error"} else f" {_LABELS[call.state]}"
-        result = f"{mark}{status} {duration}"
-        if call.result:
-            preview = call.result.replace("\n", " ⏎ ")
-            limit = 80 if call.state == "done" else 200
-            result += " · " + _markdown(preview[:limit], limit=250)
-        return {"tag": "markdown", "content": title + "  \n" + result}
+        tool_text = format_tool_trace(
+            call.name, call.args, call.intent, state=call.state,
+            result_preview=call.result, duration_ms=int(elapsed * 1000),
+        )
+        rows = _build_tool_elements(tool_text)
+        return _tool_post_rows_to_card_elements(rows, decode_literals=True)[0]
 
     def _card(self) -> dict:
         now = self._ended if self._ended is not None else time.monotonic()

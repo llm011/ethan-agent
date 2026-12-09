@@ -158,6 +158,75 @@ def _build_tool_elements(tool_text: str) -> list:
     return rows
 
 
+def _tool_post_rows_to_card_elements(rows: list, *, decode_literals: bool = False) -> list[dict]:
+    """窄格式 adapter：只翻译旧 post rows 的 text/style/code_block/hr。
+
+    不识别工具名、结果前缀或状态；这些决策全部来自 _build_tool_elements。
+    每行编码预算 440，合并的 markdown 预算 900（围栏/样式不被截断）。
+    """
+    import html
+    import re
+
+    def literal(text: str) -> str:
+        return html.unescape(text) if decode_literals else text
+
+    def escaped(text: str, budget: int) -> str:
+        parts, size = [], 0
+        for char in text:
+            piece = html.escape(char, quote=True)
+            piece = re.sub(r"([\\`*_{}\[\]()#!|~])", r"\\\1", piece)
+            if size + len(piece) > budget:
+                parts.append("…")
+                break
+            parts.append(piece)
+            size += len(piece)
+        return "".join(parts)
+
+    elements, lines = [], []
+
+    def flush():
+        if lines:
+            elements.append({"tag": "markdown", "content": "  \n".join(lines)})
+            lines.clear()
+
+    for row in rows:
+        if any(item["tag"] == "hr" for item in row):
+            flush()
+            elements.append({"tag": "hr"})
+            continue
+        pieces = []
+        budget = 440
+        for item in row:
+            text = literal(item.get("text", ""))
+            if item["tag"] == "code_block":
+                # 围栏长于内容中的任意 backtick 串，错误换行原样保留。
+                fence = "`" * max(3, 1 + max((len(m[0]) for m in re.finditer(r"`+", text)), default=0))
+                body = html.escape(text, quote=True)
+                overhead = 2 * len(fence) + 8
+                if len(body) > budget - overhead:
+                    # 用逐字符编码预算，不截断 HTML 实体；code 内无需 markdown escapes。
+                    body = ""
+                    for char in text:
+                        piece = html.escape(char, quote=True)
+                        if len(body) + len(piece) > budget - overhead - 1:
+                            body += "…"
+                            break
+                        body += piece
+                piece = fence + "plain\n" + body + "\n" + fence
+            else:
+                styles = item.get("style", [])
+                wrapper = "**" if "bold" in styles else "*" if "italic" in styles else ""
+                piece = wrapper + escaped(text, max(0, budget - 2 * len(wrapper) - 1)) + wrapper
+            pieces.append(piece)
+            budget -= len(piece)
+        line = "".join(pieces)
+        if lines and len("  \n".join([*lines, line])) > 900:
+            flush()
+        lines.append(line)
+    flush()
+    return elements
+
+
 def _render_tool_msg_content(tool_text: str) -> str:
     """把工具进度文本转成飞书 post content JSON（有样式）。"""
     import json as _json
