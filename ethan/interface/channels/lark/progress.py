@@ -59,13 +59,12 @@ def _panel(title: str, elements: list[dict]) -> dict:
     return {
         "tag": "collapsible_panel", "expanded": False,
         "header": {
-            "title": {"tag": "markdown", "content": _markdown(title + " · 点击展开/收起")},
+            "title": {"tag": "markdown", "content": _markdown(title)},
             "icon": {"tag": "standard_icon", "token": "right_outlined", "color": "blue"},
             "icon_position": "right", "icon_expanded_angle": 90,
             "width": "fill",
         },
-        "border": {"color": "grey", "corner_radius": "8px"},
-        "padding": "8px 8px 8px 8px",
+        "padding": "4px 0px 4px 0px",
         "elements": elements,
     }
 
@@ -282,7 +281,7 @@ class ProgressCard:
             children = [_text(self._call_text(c, now)) for c in success[-30:]]
             if len(success) > 30:
                 children.append(_text(f"省略 {len(success) - 30} 个成功项"))
-            elements.append(_panel(f"成功完成 {len(success)}", children))
+            elements.append(_panel(f"已完成操作 · {len(success)} 项", children))
         elements.append(_text(f"{_LABELS[self._state]} · 总耗时 {elapsed}s"))
         # Fixed display budgets yield <100 elements including nested panel headers,
         # and <100KB serialized JSON even with escaped command text.

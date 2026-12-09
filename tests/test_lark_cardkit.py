@@ -21,6 +21,42 @@ def run_async(fn):
     return run
 
 
+@run_async
+async def test_real_legacy_patch_cancel_order(monkeypatch):
+    from ethan.interface.channels.lark import send
+
+    entered, release = threading.Event(), threading.Event()
+    writes = []
+
+    def invoke(req):
+        body = json.loads(req.request_body.content)["body"]["elements"][0]["content"]
+        if body == "old partial":
+            entered.set()
+            release.wait(5)
+        writes.append(body)
+        return response()
+
+    client = SimpleNamespace(im=SimpleNamespace(v1=SimpleNamespace(message=SimpleNamespace(patch=invoke))))
+    monkeypatch.setattr(send, "_lark_client", lambda: client)
+    monkeypatch.setattr(cardkit, "_edit_message", send._edit_message)
+    c = cardkit.StreamingCard()
+    c._message_id, c._legacy = "legacy1", True
+    task = asyncio.create_task(c.update("old partial"))
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        task.cancel()
+        terminal = asyncio.create_task(c.finish("final stopped"))
+        await asyncio.sleep(.01)
+        assert not task.done() and not terminal.done() and not writes
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert await terminal
+    assert writes == ["old partial", "final stopped"]
+    assert c._finished
+
+
 def response(code=0, **data):
     return SimpleNamespace(success=lambda: code == 0, code=code, msg="test", data=SimpleNamespace(**data))
 

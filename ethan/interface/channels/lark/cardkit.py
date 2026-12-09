@@ -241,9 +241,9 @@ class StreamingCard:
 
     async def _fallback_edit(self, text: str, actions: list[dict] | None = None) -> bool:
         try:
-            ok = await _edit_message(
+            ok = await self._settle(_edit_message(
                 self._message_id, text, use_card=self._legacy_use_card, actions=actions
-            )
+            ))
             if ok:
                 self._legacy = True
             return ok

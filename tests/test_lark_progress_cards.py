@@ -60,7 +60,8 @@ def test_start_immediate_and_parallel_id_pairing(transport):
             assert panel["header"]["icon"]["token"] == "right_outlined"
             assert panel["header"]["icon_position"] == "right"
             assert panel["header"]["icon_expanded_angle"] == 90
-            assert "点击展开/收起" in panel["header"]["title"]["content"]
+            assert "点击展开/收起" not in panel["header"]["title"]["content"]
+            assert "border" not in panel
         assert "总耗时" in card["body"]["elements"][-1]["content"]
         await p.tool_event(event(id="two"))
         assert p._calls["two"].state == "done"
