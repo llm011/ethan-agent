@@ -435,7 +435,7 @@ async def _handle_agent_message(
         # 流结束：flush 剩余回答
         await _flush_answer(force=True)
 
-        await progress.finish("done")
+        answer_ready = False
 
         # 末尾加 token 统计到回答卡片
         usage = agent.usage
@@ -458,7 +458,7 @@ async def _handle_agent_message(
                 # 超长答案分段：首段写回原卡片（带操作按钮），其余段落追加新卡片，避免 patch 超限静默失败
                 from ethan.interface.channels.lark.render import _split_long_text
                 chunks = _split_long_text(final_answer)
-                await answer_card.finish(chunks[0], actions=_ANSWER_ACTIONS)
+                answer_ready = await answer_card.finish(chunks[0], actions=_ANSWER_ACTIONS)
                 extra_msg_ids = []
                 if len(chunks) > 1:
                     logger.info("[Lark] long answer split into %d cards chat=%s", len(chunks), chat_id)
@@ -485,6 +485,9 @@ async def _handle_agent_message(
         else:
             await _send_message(chat_id, f"（本轮没有生成总结）\n{stats_line}", use_card=False)
             await ts.clear()
+
+        # 确认答案定稿成功之后再提示用户查看回复卡片。
+        await progress.finish("done", answer_ready=bool(answer_ready))
 
         # 表情已在前面对应分支定稿时清理（ts.clear）；这里无需再手动清。
 
