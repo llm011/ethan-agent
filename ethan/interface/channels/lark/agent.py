@@ -7,18 +7,16 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from ethan.interface.channels.lark.render import _render_tool_msg_content
+from ethan.interface.channels.lark.cardkit import StreamingCard
+from ethan.interface.channels.lark.progress import ProgressCard
 from ethan.interface.channels.lark.send import (
     TypingState,
-    _delete_message,
-    _edit_message,
-    _lark_client,
     _resolve_quoted_text,
     _send_interactive_card,
     _send_message,
     _send_reply,
 )
-from ethan.interface.channels.lark.tool_trace import sanitize_args_summary, sanitize_result_preview
+from ethan.interface.channels.lark.tool_trace import sanitize_result_preview
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +57,8 @@ async def _handle_agent_message(
     from ethan.skills.registry import SkillRegistry
     from ethan.tools.registry import ToolRegistry
     store = await get_session_store()
+    progress = None
+    answer_card = None
 
     try:
         from ethan.core.config import get_config
@@ -294,116 +294,47 @@ async def _handle_agent_message(
             from ethan.core.consent import ChannelGuardProvider, set_consent_provider
             set_consent_provider(ChannelGuardProvider(is_owner=is_owner))
 
-        # --- 两条消息策略 ---
-        # - 工具进度（post 富文本，编辑更新）：首个工具触发时发出
-        # - 最终回答（卡片，流式编辑）：首段缓冲到 ≥阈值再发，避免孤立 "I" 短卡片
-        #
-        # 关键防泄漏：工具调用前的 narration（如 "I will read..."）不能残留为最终答案。
-        # 渠道无法预判一段文字后面是否还跟工具调用，所以采用「先发、必要时撤回」：
-        # 一旦又出现工具调用（说明刚那段是工具前说明而非最终答案），撤回已发的答案卡片。
+        # 结构化执行卡片与答案卡片分离；过程永不写入答案正文。
         import time as _lark_time
 
-        tool_msg_id: str | None = None
-        tool_text = ""          # 工具进度消息的内容
+        progress = ProgressCard(chat_id, reply_to_msg_id=message_id, session_id=session_id)
+        answer_card = StreamingCard()
         answer_msg_id: str | None = None
-        answer_text = ""        # 已提交到答案卡片的最终答案文字
-        pending = ""            # 自上次工具事件以来缓冲的文字
+        answer_text = ""
+        pending = ""
         collected_tool_steps: list[dict] = []
         lark_tool_start_times: dict[str, float] = {}
-        last_flush = _lark_time.time()
-        answer_created = False  # 答案卡片是否已创建
-        thinking_shown = False  # 是否已在工具消息里显示了 "🤔 thinking..."
-        tools_used = False      # 本条消息是否已调用过工具（决定正文是否还能乐观发卡片）
-        progress_msg_id: int | None = None  # 实时进度落库的 DB 行 id（与 Web 对齐）
-        stream_start_time = _lark_time.time()  # 计时起点
-        ttfb_time: float | None = None  # 首个有效输出的时间戳（TTFB）
-        # THINKING 表情由外层 TypingState(ts) 统一管理，不再用 reply_reaction_id/msg 手工记账
-        FLUSH_INTERVAL = 2.0
-        ANSWER_BUFFER_THRESHOLD = 50  # 纯对话首段缓冲字数，避免孤立短卡片
-
-        async def _update_tool_msg() -> None:
-            nonlocal tool_msg_id
-            if not tool_text:
-                return
-            content = _render_tool_msg_content(tool_text)
-            if tool_msg_id is None:
-                from lark_oapi.api.im.v1 import ReplyMessageRequest, ReplyMessageRequestBody
-                client = _lark_client()
-                if client is None:
-                    return
-                # 工具进度是首条可见消息时，用 reply 锚定到用户那条消息（引用回复），
-                # 让用户清楚机器人在响应哪条提问。message_id 缺失时退化为普通 create。
-                if message_id:
-                    req = (
-                        ReplyMessageRequest.builder()
-                        .message_id(message_id)
-                        .request_body(
-                            ReplyMessageRequestBody.builder()
-                            .msg_type("post").content(content).build()
-                        ).build()
-                    )
-                    resp = await asyncio.to_thread(client.im.v1.message.reply, req)
-                else:
-                    from lark_oapi.api.im.v1 import CreateMessageRequest, CreateMessageRequestBody
-                    req = (
-                        CreateMessageRequest.builder()
-                        .receive_id_type("chat_id")
-                        .request_body(
-                            CreateMessageRequestBody.builder()
-                            .receive_id(chat_id).msg_type("post").content(content).build()
-                        ).build()
-                    )
-                    resp = await asyncio.to_thread(client.im.v1.message.create, req)
-                if resp.success() and resp.data:
-                    tool_msg_id = resp.data.message_id
-                    # 回复消息发出后：把 THINKING 表情从用户消息迁移到工具进度消息
-                    await ts.move_to(tool_msg_id)
-                else:
-                    # 发送失败：直接清掉用户消息上的表情
-                    await ts.clear()
-            else:
-                from lark_oapi.api.im.v1 import UpdateMessageRequest, UpdateMessageRequestBody
-                client = _lark_client()
-                if client:
-                    req = (
-                        UpdateMessageRequest.builder()
-                        .message_id(tool_msg_id)
-                        .request_body(
-                            UpdateMessageRequestBody.builder()
-                            .msg_type("post")
-                            .content(content)
-                            .build()
-                        )
-                        .build()
-                    )
-                    await asyncio.to_thread(client.im.v1.message.update, req)
+        last_flush = _lark_time.monotonic()
+        answer_created = False
+        progress_msg_id: int | None = None
+        stream_start_time = _lark_time.time()
+        ttfb_time: float | None = None
+        FLUSH_INTERVAL = 0.8
+        ANSWER_BUFFER_THRESHOLD = 20
+        await progress.start()
 
         async def _flush_answer(force: bool = False) -> None:
             nonlocal answer_msg_id, answer_text, pending, last_flush, answer_created
             if not pending:
                 return
-            # 工具流程中不乐观发卡片：工具间的零碎 narration 一旦发卡、下个工具 start 又撤回，
-            # 会刷出满屏「撤回了一条消息」。工具用过后只在流结束的 force flush 落最终答案卡片，
-            # 期间 pending 攒着、由工具 start 清掉（最终答案是「最后一次工具之后」那一轮的正文）。
-            if tools_used and not force:
-                return
             # 首段缓冲到阈值再创建卡片，避免 "I" 这种孤立短卡片（force 时跳过该限制）
             if not answer_created and not force and len(pending) < ANSWER_BUFFER_THRESHOLD:
                 return
             # 已创建卡片且非 force：按 FLUSH_INTERVAL 节流流式编辑
-            if answer_created and not force and (_lark_time.time() - last_flush) < FLUSH_INTERVAL:
+            if answer_created and not force and (_lark_time.monotonic() - last_flush) < FLUSH_INTERVAL:
                 return
             answer_text += pending
             pending = ""
-            last_flush = _lark_time.time()
+            last_flush = _lark_time.monotonic()
             if answer_msg_id is None:
                 answer_created = True
                 # 引用回复：把答案卡片锚定到用户那条消息，飞书显示成"引用回复"，让用户清楚在答哪条
-                answer_msg_id, _ = await _send_message(chat_id, answer_text, use_card=True, reply_to_msg_id=message_id)
+                answer_msg_id = await answer_card.create(chat_id, answer_text, reply_to_msg_id=message_id)
+                answer_created = answer_msg_id is not None
                 # 把 THINKING 表情迁移到答案卡片（无论之前在用户消息还是工具进度消息上）
                 await ts.move_to(answer_msg_id)
             else:
-                await _edit_message(answer_msg_id, answer_text, use_card=True)
+                await answer_card.update(answer_text)
 
         async def _emit_lark_cards(ui: list | None) -> None:
             """消费 ui_card 工具产出的 ui 列表，把其中的 lark_card 作为独立 interactive 卡片发出。
@@ -430,12 +361,7 @@ async def _handle_agent_message(
                 logger.debug("[Lark] matched skills: %s", [s.get("name") for s in chunk.skills])
                 continue
             if isinstance(chunk, ThinkingEvent):
-                # 模型思考：不打印 delta 原文（避免泄漏 reasoning），只在工具消息里挂一个占位。
-                # 已有 reaction/工具进度时无需重复展示。
-                if tool_msg_id is None and answer_msg_id is None and not thinking_shown:
-                    tool_text = "🤔 thinking...\n"
-                    await _update_tool_msg()
-                    thinking_shown = True
+                # 不展示思考正文；执行卡片的总耗时持续更新。
                 continue
             if isinstance(chunk, ToolEvent):
                 if chunk.state == "start":
@@ -452,54 +378,12 @@ async def _handle_agent_message(
                         "gen_ms": chunk.gen_ms,
                         "result_preview": "",
                     })
-                    # 工具开始：标记本条消息已用工具，并丢弃此前累积的 pending 文字。
-                    # 这段文字是「工具前的 narration/思考」（如 "I will read...", 或流式残片 "}"），
-                    # 不是最终答案——最终答案在「最后一次工具调用之后」的那一轮，由流结束时的
-                    # force flush 提交。一旦用过工具，_flush_answer 在 force 之前不再发卡片，
-                    # 因此工具流程中不会产生「发卡→撤回」的刷屏。
-                    tools_used = True
+                    # 新工具阶段前的正文是 narration，不留作最终回答。
+                    # 复用已发送答案卡片，不撤回刷屏。
                     pending = ""
-                    thinking_shown = False
-                    # 一次性撤回：若在「第一个工具之前」纯对话起头已乐观发出过卡片，
-                    # 现在出现工具调用，说明那段是工具前 narration 而非最终答案——删掉并重置，
-                    # 否则它会和最终答案拼在同一张卡里。tools_used 已置位，之后 _flush_answer
-                    # 在 force 前不再发卡，所以此撤回每条消息最多触发一次，不会刷屏。
-                    if answer_created and answer_msg_id:
-                        await _delete_message(answer_msg_id)
-                        answer_msg_id = None
+                    if answer_msg_id:
                         answer_text = ""
-                        answer_created = False
-                    # icon + 人性化显示名映射
-                    _TOOL_DISPLAY = {
-                        "shell": "💻 terminal", "rg_search": "🔍 search", "fd_find": "🔍 find",
-                        "file_read": "📖 read_file", "file_write": "✏️ write_file", "file_list": "📁 list_files",
-                        "web_search": "🔍 web_search", "web_fetch": "🌐 web_fetch",
-                        "knowledge_search": "🧠 knowledge_search", "knowledge_add": "💾 knowledge_add",
-                        "memory_write": "🧠 memory_write", "procedure_write": "📝 procedure_write",
-                        "profile_update": "👤 profile_update", "skill_create": "✨ skill_create",
-                        "skill_read": "📖 skill_read", "skill_list": "📋 skill_list",
-                        "schedule_create": "⏰ schedule_create", "schedule_list": "⏰ schedule_list",
-                        "schedule_remove": "⏰ schedule_remove",
-                    }
-                    display_name = _TOOL_DISPLAY.get(chunk.tool_name, f"🔧 {chunk.tool_name}")
-                    tool_name_line = f"**{display_name}**"
-                    intent = (chunk.intent or "").strip()
-                    # args_summary 可能含命令行里的 token/--secret=xxx，刷进飞书卡片会泄漏。
-                    # 先过 sanitize_args_summary 脱敏再展示（行内敏感赋值 → [redacted]）。
-                    safe_args = sanitize_args_summary(chunk.args_summary or "")
-                    if intent:
-                        tool_name_line += f" · _{intent}_"
-                        if safe_args:
-                            brief = safe_args if len(safe_args) <= 60 else safe_args[:60] + "…"
-                            tool_name_line += f" ({brief})"
-                    elif safe_args:
-                        # 模型没给 intent 时兜底显示参数摘要
-                        brief = safe_args if len(safe_args) <= 60 else safe_args[:60] + "…"
-                        tool_name_line += f" · {brief}"
-                    # 两个工具之间用 --- 分隔（_build_tool_elements 渲染成 hr 横线），
-                    # 比空行更明确地切分工具组；首工具前不加。
-                    tool_text = (tool_text.rstrip() + "\n---\n" + tool_name_line + "\n") if tool_text else tool_name_line + "\n"
-                    await _update_tool_msg()
+                        await answer_card.update("正在执行操作，结果将持续更新…")
                 else:  # done / error
                     _lark_key = chunk.tool_call_id or chunk.tool_name
                     duration_ms = int(
@@ -522,32 +406,6 @@ async def _handle_agent_message(
                         _matched["duration_ms"] = duration_ms
                         # result_preview 可能回显含 token 的命令/URL，脱敏后再存/展示
                         _matched["result_preview"] = sanitize_result_preview(chunk.result_preview or "")
-                    mark = "✓" if chunk.state == "done" else "✗"
-                    # 耗时格式：<1s 用 ms，否则保留 1 位小数秒（始终带在结果行，不再只在没有 preview 时显示）
-                    dur_str = f"{duration_ms}ms" if duration_ms < 1000 else f"{duration_ms/1000:.1f}s"
-                    if chunk.state == "done":
-                        # 成功是多数、轻量不抢眼：preview 截短到 80 字、换行替成空格（单行扫过）
-                        preview = sanitize_result_preview(chunk.result_preview or "").replace("\n", " ").replace("`", "'")[:80]
-                    else:
-                        # 失败是少数、醒目有价值：preview 保留 200 字、换行用字面量 \n 占位（_build_tool_elements
-                        # 把字面量 \n 还原成真换行，让多行错误堆栈作为一个 code_block 整体渲染）。
-                        # 末尾的 \n 占位会被 tool_text 拼接逻辑误判成行分隔，这里剥掉（用切片避免
-                        # str.rstrip 字符集语义误伤 preview 末尾的 n/反斜杠等正常字符）。
-                        raw_preview = sanitize_result_preview(chunk.result_preview or "").replace("`", "'")[:200].replace("\n", "\\n")
-                        if raw_preview.endswith("\\n"):
-                            raw_preview = raw_preview[:-2]
-                        preview = raw_preview
-                    result_line = f"{mark} {dur_str} · {preview}" if preview else f"{mark} {dur_str}"
-                    tool_text = tool_text.rstrip() + "\n" + result_line
-                    # 有其它工具仍在运行，追加 thinking 占位
-                    running = [s for s in collected_tool_steps if s["state"] == "running"]
-                    if running and not thinking_shown:
-                        tool_text = tool_text.rstrip() + "\n🤔 thinking...\n"
-                        thinking_shown = True
-                    else:
-                        tool_text += "\n"
-                        thinking_shown = False
-                    await _update_tool_msg()
                     # ui_card 工具产出的自定义卡片：在工具完成时补发（增量，不影响上面的进度/答案流）
                     await _emit_lark_cards(getattr(chunk, "ui", None))
                     # 实时进度落库：每个工具完成时把 tool_steps 快照写入 DB，中途崩溃也不丢过程
@@ -562,21 +420,22 @@ async def _handle_agent_message(
                             await store.update_message(progress_msg_id, session_id, _progress_msg)
                     except Exception:
                         logger.debug("[Lark] 实时保存工具进度失败 session=%s", session_id, exc_info=True)
+                await progress.tool_event(chunk)
                 continue
             # 正文 chunk：进入最终回答阶段
             # 记录 TTFB（首个有效文本输出的时间）
             if ttfb_time is None:
                 ttfb_time = _lark_time.time()
-            # 首个正文到来时若工具消息里有 "thinking..."，在工具消息末尾补一个空行分隔
-            if pending == "" and tool_msg_id is not None and thinking_shown:
-                tool_text = tool_text.rstrip() + "\n"
-                await _update_tool_msg()
-                thinking_shown = False
+            if not isinstance(chunk, str):
+                # 注入/授权等结构化事件不是正文，避免误拼接或泄漏。
+                continue
             pending += chunk
             await _flush_answer()
 
         # 流结束：flush 剩余回答
         await _flush_answer(force=True)
+
+        await progress.finish("done")
 
         # 末尾加 token 统计到回答卡片
         usage = agent.usage
@@ -592,14 +451,14 @@ async def _handle_agent_message(
                 {"cmd": "copy", "text": "📋 复制原文"},
             ]
             if _looks_like_tool_trace(answer_text):
-                await _edit_message(answer_msg_id, "⚠️ 本轮未生成有效总结（输出像工具过程而非结论），工具过程已记录在上方。可重试或补充说明。", use_card=True)
+                await answer_card.finish("⚠️ 本轮未生成有效总结，工具过程已记录在执行卡片中。可重试或补充说明。")
                 extra_msg_ids: list[str] = []
             else:
                 final_answer = (answer_text or "（没有找到相关内容）").rstrip() + f"\n\n---\n_{stats_line}_"
                 # 超长答案分段：首段写回原卡片（带操作按钮），其余段落追加新卡片，避免 patch 超限静默失败
                 from ethan.interface.channels.lark.render import _split_long_text
                 chunks = _split_long_text(final_answer)
-                await _edit_message(answer_msg_id, chunks[0], use_card=True, actions=_ANSWER_ACTIONS)
+                await answer_card.finish(chunks[0], actions=_ANSWER_ACTIONS)
                 extra_msg_ids = []
                 if len(chunks) > 1:
                     logger.info("[Lark] long answer split into %d cards chat=%s", len(chunks), chat_id)
@@ -623,29 +482,9 @@ async def _handle_agent_message(
                 _update_answer_entry(mid, answer_text=answer_text, assistant_row_id=progress_msg_id)
             # 结果卡片已定稿，立刻移除打字中表情（不必等到 finally）
             await ts.clear()
-        elif tool_msg_id:
-            # 只有工具调用没有正文（极少数情况），在工具消息末尾加 stats（保持 post 富文本样式）
-            final_tool = tool_text.rstrip() + f"\n\n{stats_line}"
-            from lark_oapi.api.im.v1 import UpdateMessageRequest, UpdateMessageRequestBody
-            _tclient = _lark_client()
-            if _tclient:
-                _treq = (
-                    UpdateMessageRequest.builder()
-                    .message_id(tool_msg_id)
-                    .request_body(
-                        UpdateMessageRequestBody.builder()
-                        .msg_type("post")
-                        .content(_render_tool_msg_content(final_tool))
-                        .build()
-                    )
-                    .build()
-                )
-                await asyncio.to_thread(_tclient.im.v1.message.update, _treq)
-            # 工具进度消息已定稿，立刻移除打字中表情
-            await ts.clear()
         else:
-            # 没有任何输出（工具和正文都没有）
-            await _send_message(chat_id, f"（没有找到相关内容）\n{stats_line}", use_card=False)
+            await _send_message(chat_id, f"（本轮没有生成总结）\n{stats_line}", use_card=False)
+            await ts.clear()
 
         # 表情已在前面对应分支定稿时清理（ts.clear）；这里无需再手动清。
 
@@ -689,6 +528,10 @@ async def _handle_agent_message(
     except asyncio.CancelledError:
         # 用户 /stop 主动取消：把已生成的部分内容落库并标记「已停止」，清理表情。
         logger.info("[Lark] generation stopped by user for chat %s", chat_id)
+        if progress is not None:
+            await progress.finish("cancelled")
+        if answer_card is not None and answer_card.message_id:
+            await answer_card.finish((answer_text + pending).strip() + "\n\n（已停止）")
         try:
             # TypingState.clear 兜底清理可能残留的 THINKING 表情（异常路径下可能还没清）
             await ts.clear()
@@ -696,8 +539,6 @@ async def _handle_agent_message(
             partial = "" if _looks_like_tool_trace(answer_text) else answer_text.strip()
             if partial:
                 stopped_content = partial + "\n\n（已停止）"
-                if answer_msg_id:
-                    await _edit_message(answer_msg_id, stopped_content, use_card=True)
                 stopped_usage = {
                     "input": agent.usage.input_tokens,
                     "output": agent.usage.output_tokens,
@@ -716,6 +557,10 @@ async def _handle_agent_message(
 
     except Exception:
         logger.exception("Agent error handling Lark message")
+        if progress is not None:
+            await progress.finish("error")
+        if answer_card is not None and answer_card.message_id:
+            await answer_card.finish((answer_text + pending).strip() + "\n\n（执行失败，请重试）")
         # 兜底清理 THINKING 表情（TypingState 封装了异常吞咽，不会再次抛出）
         try:
             await ts.clear()

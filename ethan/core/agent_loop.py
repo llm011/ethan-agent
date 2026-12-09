@@ -1,4 +1,5 @@
 """Shared seven-step agent orchestration, with explicit transport policies."""
+import asyncio
 import logging
 import time
 from dataclasses import asdict, replace
@@ -229,27 +230,63 @@ async def dispatch_tools(agent, state, transport):
     executor = agent._executor
     old_hook = getattr(executor, "checkpoint_hook", None)
 
+    progress = asyncio.Queue()
+    emitted = set()
+
     async def hook(kind, call, result):
         if old_hook:
             await old_hook(kind, call, result)
-        extra = {"tool_call": asdict(call), "call_id": call.id}
-        if result is not None:
-            message = tool_message(agent, call, result)
-            finished[call.id] = message
-            agent._wire_transcript.append(message)
-            extra.update(result=message, had_error=result.is_error, receipt=getattr(result, "receipt", None))
-        await state.checkpoint(agent, kind, **extra)
+        if callback:
+            extra = {"tool_call": asdict(call), "call_id": call.id}
+            if result is not None:
+                message = tool_message(agent, call, result)
+                finished[call.id] = message
+                agent._wire_transcript.append(message)
+                extra.update(result=message, had_error=result.is_error, receipt=getattr(result, "receipt", None))
+            await state.checkpoint(agent, kind, **extra)
+        # Registry also calls this hook for started (with no result), and for
+        # individually cancelled tools. Only terminal results reach the UI.
+        if transport.streaming and result is not None and kind in {"finished", "cancelled"}:
+            progress.put_nowait((result, call))
 
-    if callback:
+    async def execute_streaming():
+        try:
+            return await executor.execute(allowed) if allowed else []
+        finally:
+            progress.put_nowait(None)
+
+    task = None
+    if callback or transport.streaming:
         executor.checkpoint_hook = hook
     try:
-        results = await executor.execute(allowed) if allowed or not transport.streaming else []
+        if transport.streaming:
+            task = asyncio.create_task(execute_streaming())
+            while True:
+                item = await progress.get()
+                if item is None:
+                    break
+                result, call = item
+                if call.id not in emitted:
+                    emitted.add(call.id)
+                    yield result_event(result, call)
+            results = await task
+        else:
+            results = await executor.execute(allowed)
     finally:
-        if callback:
-            executor.checkpoint_hook = old_hook
+        # Closing the generator or cancelling its consumer must also stop and
+        # join the executor, which in turn cancels/joins its parallel children.
+        try:
+            if task is not None:
+                if not task.done():
+                    task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        finally:
+            if callback or transport.streaming:
+                executor.checkpoint_hook = old_hook
     state.results = results
     for result, call in zip(results, allowed):
-        if transport.streaming:
+        if transport.streaming and call.id not in emitted:
+            emitted.add(call.id)
             yield result_event(result, call)
         message = finished.get(call.id) or tool_message(agent, call, result)
         state.working.append(message)

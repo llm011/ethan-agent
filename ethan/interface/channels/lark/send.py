@@ -338,3 +338,43 @@ async def _delete_message(message_id: str) -> bool:
         return False
 
 
+async def _edit_interactive_card(message_id: str, card: dict) -> bool:
+    """Patch an existing interactive message with a prebuilt card; failure is False."""
+    import json as _json
+
+    if not message_id:
+        return False
+    try:
+        from lark_oapi.api.im.v1 import PatchMessageRequest, PatchMessageRequestBody
+
+        client = _lark_client()
+        if client is None:
+            return False
+        req = (
+            PatchMessageRequest.builder()
+            .message_id(message_id)
+            .request_body(
+                PatchMessageRequestBody.builder()
+                .content(_json.dumps(card, ensure_ascii=False)).build()
+            )
+            .build()
+        )
+        task = asyncio.create_task(asyncio.to_thread(client.im.v1.message.patch, req))
+        try:
+            resp = await asyncio.shield(task)
+        except asyncio.CancelledError:
+            # SDK threads continue after cancellation. Join before releasing the
+            # caller's card lock so stale running state cannot overtake finish.
+            try:
+                await task
+            except Exception:
+                logger.debug("Cancelled progress patch failed", exc_info=True)
+            raise
+        if not resp.success():
+            logger.debug("Lark progress card patch failed: code=%s msg=%s", resp.code, resp.msg)
+        return resp.success()
+    except Exception:
+        logger.exception("Lark interactive card patch failed")
+        return False
+
+

@@ -37,9 +37,10 @@ def test_card_action_buttons_format():
     ])
     assert len(buttons) == 2
     assert buttons[0]["tag"] == "button"
-    assert buttons[0]["value"] == {"cmd": "regenerate"}
+    assert buttons[0]["behaviors"] == [{"type": "callback", "value": {"cmd": "regenerate"}}]
+    assert "value" not in buttons[0]
     assert buttons[0]["text"]["content"] == "🔄 重新生成"
-    assert buttons[1]["value"] == {"cmd": "copy"}
+    assert buttons[1]["behaviors"][0]["value"] == {"cmd": "copy"}
 
 
 def test_render_card_content_with_actions():
@@ -49,8 +50,10 @@ def test_render_card_content_with_actions():
     ))
     elements = content["body"]["elements"]
     assert elements[0]["tag"] == "markdown"
-    assert elements[-1]["tag"] == "action"
-    assert elements[-1]["actions"][0]["value"] == {"cmd": "regenerate"}
+    assert elements[-1]["tag"] == "column_set"
+    button = elements[-1]["columns"][0]["elements"][0]
+    assert button["behaviors"][0]["value"] == {"cmd": "regenerate"}
+    assert all(element["tag"] != "action" for element in elements)
 
 
 def test_render_card_content_without_actions_has_no_action_element():
