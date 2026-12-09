@@ -204,6 +204,65 @@ def sanitize_result_preview(preview: str) -> str:
     return _truncate_text(redact_inline_secrets(preview), RESULT_STRING_LIMIT)
 
 
+# 原 agent.py 的显示名和文本格式规则；只负责文本，不决定 post/Card 样式。
+TOOL_DISPLAY = {
+    "shell": "💻 terminal", "rg_search": "🔍 search", "fd_find": "🔍 find",
+    "file_read": "📖 read_file", "file_write": "✏️ write_file", "file_list": "📁 list_files",
+    "web_search": "🔍 web_search", "web_fetch": "🌐 web_fetch",
+    "knowledge_search": "🧠 knowledge_search", "knowledge_add": "💾 knowledge_add",
+    "memory_write": "🧠 memory_write", "procedure_write": "📝 procedure_write",
+    "profile_update": "👤 profile_update", "skill_create": "✨ skill_create",
+    "skill_read": "📖 skill_read", "skill_list": "📋 skill_list",
+    "schedule_create": "⏰ schedule_create", "schedule_list": "⏰ schedule_list",
+    "schedule_remove": "⏰ schedule_remove",
+}
+
+
+def _trace_literal(value: str) -> str:
+    """保护旧解析器的分隔符；adapter 在转义 markdown 前还原这些字符。
+
+    不是 markdown 转义（旧 regex 不识别反斜杠转义）；实体使括号、下划线、
+    用户换行/thinking 等不可能改变解析器的结构。先编码 &，可无损还原原有实体。
+    """
+    return "".join(
+        f"&#{ord(c)};" if c in "&<>*_()`\\.\n\r" else c for c in value
+    )
+
+
+def format_tool_trace(tool_name: str, args_summary: str = "", intent: str = "", *,
+                      state: str = "running", result_preview: str = "",
+                      duration_ms: int = 0) -> str:
+    """迁移旧 agent 工具名/结果行格式，供原 _build_tool_elements 解析。
+
+    返回 parser-safe 文本，消费方需在 post rows->Card adapter 中 decode_literals。
+    成功 80 字单行，失败 200 字保留换行，<1s 用 ms，其余一位小数秒。
+    """
+    display = TOOL_DISPLAY.get(tool_name, f"🔧 {tool_name}")
+    title = f"**{_trace_literal(display)}**"
+    intent = sanitize_args_summary(intent or "").strip().replace("\n", " ").replace("\r", " ")
+    safe_args = sanitize_args_summary(args_summary or "").replace("\n", " ").replace("\r", " ")
+    brief = safe_args if len(safe_args) <= 60 else safe_args[:60] + "…"
+    if intent:
+        title += f" · _{_trace_literal(intent)}_"
+        if brief:
+            title += f" ({_trace_literal(brief)})"
+    elif brief:
+        title += f" · {_trace_literal(brief)}"
+    duration_ms = max(0, int(duration_ms))
+    duration = f"{duration_ms}ms" if duration_ms < 1000 else f"{duration_ms/1000:.1f}s"
+    mark = {"running": "◉ 进行中", "done": "✓", "error": "✗",
+            "cancelled": "■ 已取消", "interrupted": "⚠ 已中断"}[state]
+    preview = sanitize_result_preview(result_preview or "").replace("`", "'")
+    if state == "done":
+        preview = _trace_literal(preview.replace("\n", " ")[:80])
+    else:
+        preview = _trace_literal(preview[:200]).replace("&#10;", "\\n")
+        if preview.endswith("\\n"):
+            preview = preview[:-2]
+    result = f"{mark} {duration} · {preview}" if preview else f"{mark} {duration}"
+    return title + "\n" + result
+
+
 # ---------------------------------------------------------------------------
 # Trace store（按 session key 存结构化步骤，供重放/审计；当前 lark_stream 未强依赖）
 # ---------------------------------------------------------------------------

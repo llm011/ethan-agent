@@ -13,8 +13,8 @@ def test_compact_tool_details(name, display):
     element = ProgressCard("chat")._call_element(call, 100)
     content = element["content"]
     assert element["tag"] == "markdown"
-    assert content.startswith(f"**{display}** · 探文章可访问性 (command=curl example)")
-    assert content.endswith("  \n✓ 27.9s · 302")
+    assert content.startswith(f"**{display}** · *探文章可访问性* \\(command=curl example\\)")
+    assert content.endswith("  \n*✓ 27.9s · 302*")
     assert content.count("\n") == 1
     assert all(label not in content for label in ["目的：", "参数：", "结果："])
 
@@ -32,6 +32,6 @@ def test_dynamic_content_sanitized_and_escaped():
     content = ProgressCard("chat")._call_element(call, 3)["content"]
     assert "SECRET" not in content and "OTHER" not in content
     assert "<at" not in content and "**fake**" not in content
-    assert "⏎" in content
+    assert "OTHER" not in content and " line2" in content
     assert "…" in content
     assert content.count("\n") == 1

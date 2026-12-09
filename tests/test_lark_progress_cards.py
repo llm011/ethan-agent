@@ -134,7 +134,19 @@ def test_redaction_and_no_markdown_injection(transport):
         raw = serialized(p._card())
         for secret in ["ARGSECRET", "INTENTSECRET", "RESULTSECRET"]:
             assert secret not in raw
-        assert "[redacted]" not in raw  # brackets escaped in markdown
+        # 原失败 code_block 迁成安全围栏后，块内 [redacted] 是纯文本，无需转义。
+        # 注入检查只针对非 code 段；仍验证块存在、且原始秘密在整卡中消失。
+        import re
+        markdown = "\n".join(
+            e["content"] for e in p._card()["body"]["elements"] if e["tag"] == "markdown"
+        )
+        fences = list(re.finditer(r"(?m)^(`{3,})plain\n[\s\S]*?\n\1(?=$|\n)", markdown))
+        assert len(fences) == 1
+        assert "Authorization: Bearer [redacted]" in fences[0][0]
+        outside_code = re.sub(r"(?m)^(`{3,})plain\n[\s\S]*?\n\1(?=$|\n)", "", markdown)
+        assert "[redacted]" not in outside_code
+        assert "[click](https://evil)" not in outside_code
+        assert "<at" not in outside_code
         assert "redacted" in raw
         assert "<at" not in raw
         assert "[click](https://evil)" not in raw
