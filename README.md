@@ -1,5 +1,7 @@
 # Ethan Agent v2
 
+Experimental recall improvements protect lexical relevance gaps and add title-field evidence plus bounded candidate coverage reranking. These changes are under evaluation, not a claim of 90% recall; see [recall experiments](docs/knowledge-recall.md).
+
 Local knowledge search fuses best-per-document lexical/vector candidates with lexical-first weights and caches lightweight chunk metadata to avoid repeated random joins. Sync reads identity/stat metadata, not every document body. Shared Web/Desktop backend; see [ranking and evaluation limits](docs/knowledge-ranking.md).
 
 File writes/edits now return code-generated verification receipts, support nonmutating previews and optional version checks, and reread exact bytes after writing. Shared backend behavior covers Web/Desktop; existing consent remains unchanged. See [execution harness and limits](docs/execution-harness.md).

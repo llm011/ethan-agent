@@ -1,5 +1,7 @@
 # Ethan Agent
 
+召回改进实验保留词法相关性分差，并加入标题字段、候选证据覆盖重排；仍在评测，不代表已达到90%召回。见 [召回实验](docs/knowledge-recall.md)。
+
 本地知识检索先按文档聚合最佳词法/向量段落，再以关键词优先权重融合；缓存轻量段落元信息，避免重复随机 JOIN，同步不再读取全库正文 JSON。Web/Desktop 共用后端，见 [排序优化与评测边界](docs/knowledge-ranking.md)。
 
 文件写入/编辑通过代码生成校验回执，支持不落盘预览、可选版本检查和写后精确字节回读；Web/Desktop 共用后端，原有授权不变。范围与边界见 [执行控制层](docs/execution-harness.md)。

@@ -19,7 +19,9 @@ def chunk_metadata(index):
 
 
 def keyword_scores(index, query, allowed):
-    terms = list(keywords(query))[:256]
+    from .candidate_rerank import clean_query
+
+    terms = list(keywords(clean_query(query)))[:256]
     if not terms or not allowed:
         return {}
     metadata, average = chunk_metadata(index)
@@ -37,11 +39,10 @@ def keyword_scores(index, query, allowed):
 
 
 def document_ranking(index, query, lexical, semantic, docs):
-    """Collapse each retriever BEFORE fusion: long docs must not consume ranks.
+    """Collapse per-document evidence and preserve lexical score separation.
 
-    Lexical leads personal-library navigation. Semantic remains a secondary
-    recall path rather than giving partial-vector documents an equal advantage.
-    Each document uses its best evidence chunk, never a sum over chunk counts.
+    Experimental title/coverage reranking is bounded; semantic adds a weak boost
+    without penalizing documents whose vectors have not yet been built.
     """
     if not lexical and not semantic:
         return []
@@ -63,10 +64,22 @@ def document_ranking(index, query, lexical, semantic, docs):
                 best[path] = (ref, score)
         return best
     lex, sem = collapse(lexical), collapse(semantic)
-    ranked = {}
-    weights = (1.0, 0.25) if lex else (0.0, 1.0)
-    for best, weight in zip((lex, sem), weights):
-        for rank, (path, _) in enumerate(sorted(best.items(), key=lambda x: (-x[1][1], x[0])), 1):
-            ranked[path] = ranked.get(path, 0) + weight / (60 + rank)
-    return [(lex.get(path, sem.get(path))[0], score)
-            for path, score in sorted(ranked.items(), key=lambda x: (-x[1], x[0]))]
+    from .lexical_fields import field_scores
+
+    fields = field_scores(index, query, set(lex) | set(sem))
+    # Normalize scores instead of flattening large lexical relevance gaps to
+    # near-identical reciprocal ranks. Missing vectors never penalize a document.
+    maximum = max((v[1] for v in lex.values()), default=1) or 1
+    ranked = {path: value[1] / maximum + 0.7 * fields.get(path, 0) for path, value in lex.items()}
+    if not lex:
+        ranked = {path: value[1] for path, value in sem.items()}
+    else:
+        for path, (_, score) in sem.items():
+            ranked[path] = ranked.get(path, 0) + 0.08 * max(0, score)
+    from .candidate_rerank import rerank
+
+    candidates = [(path, lex.get(path, sem.get(path))[0], score)
+                  for path, score in sorted(ranked.items(), key=lambda x: (-x[1], x[0]))[:100]]
+    if lex:
+        candidates = rerank(index, query, candidates, len(metadata))
+    return [(ref, score) for path, ref, score in sorted(candidates, key=lambda x: (-x[2], x[0]))]
