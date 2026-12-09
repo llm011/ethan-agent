@@ -1,79 +1,61 @@
 # Privacy Policy — Ethan Browser Extension
 
-**Last updated: 2026-07-01**
+**Policy scope: browser-extension source at audited HEAD (extension version 0.8.2; Ethan Agent 1.0.0b93).**
 
 ## Overview
 
-Ethan Browser is a Chrome extension that connects your browser to a locally-running Ethan Agent service over WebSocket. This policy describes exactly what data the extension touches, where it stays, and what it never does.
+Ethan Browser connects Chrome to an Ethan Agent server. The default server is local (`ws://localhost:8900/ws/browser`), but the server address is configurable. **Local connection does not mean all data stays on your device:** a remote server receives data remotely, and the Agent may send page text, screenshots, or conversation content to the AI providers and services you configure.
 
-**Short version: all data stays on your device. Nothing is sent to any external server.**
-
----
+This policy describes the extension's code paths, not a guarantee about third-party providers, websites, or a separately configured server.
 
 ## What the extension does
 
-Ethan Browser acts as a bridge between the Chrome browser and a personal AI agent (`ethan serve`) running on the same machine. When the agent issues a browser command — navigate to a URL, click an element, take a screenshot, read page content — the extension carries out that command on the active tab and returns the result back to the local server.
+The extension supports browser automation, page extraction, reading mode, highlighting, translation, knowledge saving, and tab management. It can act on a selected or agent-targeted tab, not only the currently active tab. Results travel to the configured Agent through WebSocket and authenticated HTTP requests.
 
----
+## Permissions and purposes
 
-## Permissions and why they are needed
-
-| Permission | Why it's needed |
+| Permission | Purpose |
 |---|---|
-| `debugger` | Attaches Chrome DevTools Protocol (CDP) to tabs so the agent can take screenshots, click elements, type text, read DOM content, and evaluate JavaScript. Required for browser automation. |
-| `tabs` | Identifies open tabs so the agent can target the correct one. |
-| `tabGroups` | Allows the agent to read and manage tab groups. |
-| `storage` | Saves the local server URL (`ws://localhost:8900/ws/browser`) and auth token entered in the popup. Stored in `chrome.storage.local` — never synced to the cloud. |
-| `alarms` | Fires a periodic keepalive alarm (~every 30s) to ensure the offscreen document stays alive as a fallback. |
-| `offscreen` | Creates an offscreen document to maintain a persistent WebSocket connection. In Manifest V3, the service worker is terminated after ~30 seconds of inactivity, making it impossible to keep long-lived connections directly. The offscreen document hosts the WebSocket client for real-time communication with the local agent server. |
+| `debugger` | Uses Chrome DevTools Protocol to inspect pages, capture screenshots, interact with elements, evaluate JavaScript, and monitor network activity when requested. |
+| `tabs`, `tabGroups` | Reads tab URLs/titles and manages tabs and groups. |
+| `storage` | Saves server settings, preferences, tab/session state, and caches locally. |
+| `alarms`, `offscreen` | Keeps the connection alive and reconnects through an offscreen document. |
+| `scripting` | Injects reading, selection, and tab-management interfaces into pages. |
+| `contextMenus` | Provides page and selection actions from browser menus. |
+| `notifications` | Displays extension notifications. |
+| `clipboardWrite` | Copies content when requested. |
+| `sessions` | Retrieves recently closed browser tabs/windows for tab search and restoration. |
 
-Host permissions are restricted to `localhost` and `127.0.0.1` only. The extension **cannot** make requests to any external domain.
+Host permissions include **all HTTP and HTTPS sites**, as well as local HTTP/WebSocket addresses. Content scripts match HTTP/HTTPS pages. The extension is **not restricted to localhost** and can interact with external websites. It does not request the separate Chrome `history` permission; nevertheless tab metadata and recently closed sessions are processed for tab management.
 
----
+## Local storage
 
-## Data collection and storage
+`chrome.storage.local` stores more than a server URL and Token:
 
-The extension stores only two pieces of data locally in `chrome.storage.local`:
+- Server URL, authentication Token, and client name.
+- Preferences such as cookie-overlay handling, tab resting, and shortcuts.
+- Saved browser-session/tab state and tab-open timestamps, potentially including URLs and titles.
+- Cached Feishu document content used by reading features.
 
-- **Server URL** — the WebSocket address of your local Ethan server (default: `ws://localhost:8900/ws/browser`).
-- **Auth token** — a token you enter manually to authenticate with the local server.
+This storage is local to the Chrome profile, not `chrome.storage.sync`. It is not an encrypted vault. Remove extension data through Chrome's extension/profile controls when no longer needed; previously saved Agent-side content must be deleted separately.
 
-Both values are stored on your device only, never transmitted to any server other than the local one you configured.
+## Data processed and transferred
 
----
+Depending on the command or feature used, the extension processes page text, DOM/accessibility structure, screenshots, selections, highlights, tab URLs/titles/IDs, recently closed tab information, and network information captured through CDP.
 
-## Data the extension processes during operation
+- Browser-command results are sent to the configured Agent server.
+- Reading annotations and content saved to knowledge are sent through HTTP APIs and may be persisted by the Agent.
+- Translation, chat, or other AI features may cause the Agent to forward content to configured external model providers.
+- Navigating or interacting with websites causes ordinary website requests; those sites apply their own privacy policies.
 
-While handling agent commands, the extension may temporarily process:
+A plain `ws://` / `http://` connection is not encrypted in transit. Use a trusted local server, or secure `wss://` / `https://` transport for remote deployment. Only configure a server you trust: it receives your Token and may issue browser commands.
 
-- **Page content** (text, DOM structure, screenshots) — captured from the active tab and sent only to the local Ethan server on your machine. This data is never stored by the extension itself and never sent to any third party.
-- **Tab metadata** (URL, title, tab ID) — used to route commands to the correct tab. Not stored.
+## Analytics and third parties
 
----
+The audited extension code does not implement a dedicated analytics or advertising telemetry service. This is not a claim that no data ever leaves the device: configured Agent servers, AI providers, and websites may receive data as described above. Review their policies before processing sensitive pages or enabling broad automation.
 
-## What we never do
+## Policy changes and contact
 
-- We do not collect analytics, usage statistics, or telemetry.
-- We do not transmit any data to external servers, cloud services, or third parties.
-- We do not track browsing history.
-- We do not sell, share, or disclose any user data.
-- All WebSocket communication is limited to `localhost` / `127.0.0.1`.
+This policy should be reviewed when permissions, storage, or data-transfer behavior changes. Current setup instructions: [Installation](installation.md). Questions: **https://github.com/llm011/ethan-agent/issues**.
 
----
-
-## Third-party services
-
-None. The extension communicates exclusively with a server running locally on your own machine.
-
----
-
-## Changes to this policy
-
-If this policy is updated, the date at the top of this page will change. Because this extension processes no data externally, material changes are unlikely.
-
----
-
-## Contact
-
-For questions about this privacy policy, open an issue at:  
-**https://github.com/llm011/ethan-agent/issues**
+Source references: `browser-extension/src/manifest.json`, `src/offscreen/offscreen.ts`, `src/popup/popup.js`, `src/background/chat-proxy.ts`, `src/background/reading-injector.ts`, and `src/background/session-store/`.

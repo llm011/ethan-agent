@@ -1,5 +1,20 @@
 # Ethan Android 任务拆分总览
 
+## 当前源码核验：历史任务档案
+
+本目录保留当时的任务分工、待认领状态和验收设计，**不再是当前待办或文件独占约定**。下文的 Hilt/Retrofit、`src/main` 网络模型、应用内 `data/EthanRepository.kt` 和 `ui/*/*ViewModel.kt` 均属迁移前路径；旧 `file:///Users/...` 链接也仅作历史线索。
+
+当前 Android 是 Compose + Koin；网络为 Ktor（Android OkHttp engine），模型、网络、DataStore 在 `core/*/src/commonMain/`，Repository/缓存/ViewModel/DI 在 `shared/src/commonMain/kotlin/com/ethan/agent/shared/`，UI 仍在 `app/src/main/kotlin/com/ethan/agent/ui/`。各 Track 顶部有实施状态，不能把原勾选框视为现行缺口或通过记录。
+
+- Track 0：构建、签名、日志和 CI 配置存在；版本构建时读取根 `pyproject.toml`。
+- Track 1～5：主要网络、聊天、记忆、调度创建/触发、设置能力已接入；具体可选项见各篇。
+- Track 6～8：会话增强、标签 chips、技能分组、Mermaid/灯箱、后台任务/PPT/标注已存在；知识编辑预览、代码语法高亮等不能算完成。
+- Track 9：当前 `EthanApp.kt` 用侧栏抽屉和 Koin 注册路由，不是原四底部 Tab 设计。
+- Track 10：生物识别、JSON 文件缓存、应用内更新、系统分享已接入；未见 FCM、Room 或聊天 SSE 前台服务实现。
+- iOS 当前运行工程是 `app/ios` 的 Flutter/Dart 客户端；KMP 有 iOS target/桥接源码，但 Flutter 未接共享库，不能据此声称两端共享运行时或 SwiftUI 已交付。
+
+构建操作以 [Android README](../README.md) 为准。本次仅对照源码/构建声明，没有运行 Gradle、设备安装、真机验收或 CI；历史“已完成/编译通过”不代表本次验证。
+
 本目录是一组**可并行执行**的 Android 端补齐任务，每个 Track 由独立的 AI 助手认领。
 
 ## 协作铁律（务必遵守）
@@ -34,16 +49,16 @@ Track 1 (网络层) ──┼──→ Track 2~8 并行 ──→ Track 9 (整�
 ### 4. 代码规范
 
 - Kotlin 2.1 + Jetpack Compose + Material 3 + Hilt
-- ViewModel 风格参考 [DocsViewModel.kt](file:///Users/jsongo/code/life/ethan-ai/app/android/app/src/main/kotlin/com/ethan/agent/ui/docs/DocsViewModel.kt)：`MutableStateFlow` + `viewModelScope.launch` + `friendlyError`
-- Screen 风格参考 [DocsScreen.kt](file:///Users/jsongo/code/life/ethan-ai/app/android/app/src/main/kotlin/com/ethan/agent/ui/docs/DocsScreen.kt)：`Scaffold` + `TopAppBar` + `ErrorSnackbar`
-- API 调用全部走 [EthanRepository.kt](file:///Users/jsongo/code/life/ethan-ai/app/android/app/src/main/kotlin/com/ethan/agent/data/EthanRepository.kt)，不要直接 `Retrofit` 调用
+- ViewModel 风格参考 [DocsViewModel.kt](../shared/src/commonMain/kotlin/com/ethan/agent/shared/viewmodel/DocsViewModel.kt)：`MutableStateFlow` + `viewModelScope.launch` + `friendlyError`
+- Screen 风格参考 [DocsScreen.kt](../app/src/main/kotlin/com/ethan/agent/ui/docs/DocsScreen.kt)：`Scaffold` + `TopAppBar` + `ErrorSnackbar`
+- API 调用全部走 [EthanRepository.kt](../shared/src/commonMain/kotlin/com/ethan/agent/shared/EthanRepository.kt)，不要直接 `Retrofit` 调用
 - Model 类放在 `core/model`，序列化用 `@Serializable`
 
 ### 5. 后端 API 参考
 
 - OpenAPI 文档：`http://<server>:8900/api/swagger`
-- 路由源码：[ethan/interface/api.py](file:///Users/jsongo/code/life/ethan-ai/ethan/interface/api.py) + `ethan/interface/routers/`
-- Web 客户端参考：[desktop/src/lib/](file:///Users/jsongo/code/life/ethan-ai/desktop/src/lib/) 下 7 个 `api-*.ts`
+- 路由源码：[ethan/interface/api.py](../../../ethan/interface/api.py) + `ethan/interface/routers/`
+- Web 客户端参考：[desktop/src/lib/](../../../desktop/src/lib) 下 7 个 `api-*.ts`
 
 ### 6. 验证
 

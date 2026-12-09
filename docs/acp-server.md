@@ -23,7 +23,7 @@ multica runtime profile create \
   --display-name Ethan
 ```
 
-daemon 启动顺序：`ethan acp <Multica 协议参数> <agent custom_args>`。daemon 无头模式会**自动应答** request_permission（优先 allow_session → allow_once → reject_once，绝不自动 allow_always），并注入 `MULTICA_TOKEN` / `MULTICA_TASK_ID` / `MULTICA_AGENT_ID` / `MULTICA_WORKSPACE_ID` / `MULTICA_SERVER_URL` 环境变量（ethan 侧目前不消费，仅排障时可看）。
+Multica profile 命令是外部客户端接入示例，参数与环境注入需以安装的 Multica 版本为准；当前 `ethan acp` 没有声明任意协议参数透传。Ethan 不消费 `MULTICA_*` 环境变量，也不保证客户端自动应答权限。权限 option 的实际 kind 见下：本会话选项用 `allow_always`，不是 `allow_session`。
 
 手动验证（不用 Multica，直接 stdio 对话）：
 
@@ -33,7 +33,7 @@ echo '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":
 # → {"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}
 ```
 
-（注意：shell 重定向 `| file` 会因 asyncio pipe transport 拒绝普通文件而报错，真实 client 都是 subprocess.PIPE，不受影响。）
+（stdio SDK 对普通文件重定向存在限制，使用 subprocess.PIPE；上例仅 initialize，不创建会话或启动模型。）
 
 ---
 
@@ -84,7 +84,7 @@ sessions.db 里的历史消息按序重放为 `UserMessageChunk` / `AgentMessage
 复用 ethan 的 ConsentProvider 体系（`streamed=True`，与 Web 渠道同构）：agent loop yield `ConsentEvent` 后 await Future，`ACPConsentProvider` 在后台调 `conn.request_permission()`，daemon 的应答（`AllowedOutcome/DeniedOutcome`）解析回 Future。
 
 - options：本会话内允许（allow_always）→ 允许一次（allow_once）→ 拒绝（reject_once）
-- **高危操作（`consent_always=True`，如 rm -rf）不提供「本会话内允许」**，逼 client 只能逐次放行或拒绝
+- **传入 `always=True` 的操作不提供「本会话内允许」**，client 只能逐次放行或拒绝；本会话选项 id 为 `approve_session`，kind 为 `allow_always`（SDK 没有 `allow_session` kind）。
 - request_permission 本身异常（client 不支持该方法）→ 按拒绝处理，不挂起 agent loop
 - session 维度授权记忆（`is_granted`/`record_grant`）与 Web 渠道共用：同会话同 scope 已授权过不再弹
 
@@ -103,14 +103,21 @@ sessions.db 里的历史消息按序重放为 `UserMessageChunk` / `AgentMessage
 5. `AllowedOutcome` 的字面量是 `outcome="selected"`（不是 "chosen"），选项 id 字段是 `option_id`（alias `optionId`）。
 6. SDK 的 stdio 用 asyncio pipe transport：**stdout/stdin 必须是 pipe/char device**，shell 里重定向到普通文件会 `ValueError`；真实 client（subprocess.PIPE）不受影响。
 
+## 生命周期边界
+
+- `cwd` 经绝对路径归一化，写入工作目录 ContextVar 与 runtime context，不执行进程级 `chdir`；`mcp_servers` 参数当前未消费。
+- 未先 new/load 的未知 prompt id 会尝试隐式建会话；load 未知 id 则拒绝。不要假定两者均返回 Invalid params。
+- 正常且有正文时保存 assistant；当前取消/异常传播退出，不在 finally 中保存部分 assistant，不提供 HTTP ChatRun 断线重连、checkpoint 或浏览器清理确认生命周期。
+- ACP stdio 本身不是 Web token 认证入口，运行权限取决于拉起进程的客户端/本机环境；`is_owner=False` 不等于所有工具只读。
+
 ## 测试
 
-`tests/test_acp_server.py`（36 用例）：
+`tests/test_acp_server.py`：
 - mapping 纯函数：内容块转换 / 判别字段 / ToolKind
 - 协议层：FakeTransport 进程内直发 JSON-RPC（initialize/new/prompt 流式事件/cancel 取消真实 task/异常兜底/落库断言）
 - spawn 真子进程：stdout 纯净（每行合法 JSON-RPC）+ initialize roundtrip
 - ACPConsentProvider：outcome 映射 / 高危不给 allow_always / 请求异常按拒绝
 
 ```bash
-.venv/bin/pytest tests/test_acp_server.py -q
+ETHAN_NO_WATCHDOG=1 .venv/bin/pytest tests/test_acp_server.py -q
 ```

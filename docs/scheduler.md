@@ -21,7 +21,7 @@
 │   ├── SQLAlchemyJobStore (SQLite 持久化) │
 │   └── CronTrigger / IntervalTrigger      │
 ├──────────────────────────────────────────┤
-│ ~/.ethan/scheduler.db                    │  持久化存储
+│ ~/.ethan/db/scheduler.db                 │  持久化存储
 └──────────────────────────────────────────┘
 ```
 -->
@@ -36,19 +36,21 @@
 
 保持原有 `coalesce=True`、任务默认 `misfire_grace_time=300` 和各任务自身的覆盖值：过期任务按既有策略跳过或合并，不强制补跑；暂停任务不会恢复。此后端修复同时适用于 Web/Desktop 以及其他渠道，无需前端改动。
 
-## 两种调度模式
+## 调度模式
+
+Cron/Interval 是 `schedule_create` 工具与 `POST /api/schedule` 的入口。底层 Scheduler 另有 `add_date(run_date)` 一次性触发，供日程/时间线等调用；工具 schema 未提供 `run_date`，不可把它当成 `schedule_create` 参数。时区使用 `defaults.timezone`，留空探测系统时区；旧 cron trigger 启动时按当前时区迁移。
 
 ### Cron（定时）
 
-标准 5 段 cron 表达式：`分 时 日 月 周`
+5 段 cron 表达式：`分 时 日 月 周`。当前直接调用 APScheduler `CronTrigger.from_crontab`，星期建议使用 mon-fri / sat / sun 名称；源码注释的标准数字星期转换并未在此实现，不能按注释保证 0/7=周日。
 
 ```
 # 常用示例
 0 9 * * *       每天 9:00
-0 9 * * 1-5     工作日 9:00
+0 9 * * mon-fri 工作日 9:00
 30 8,20 * * *   每天 8:30 和 20:30
 0 */4 * * *     每 4 小时整点
-0 10 * * 1      每周一 10:00
+0 10 * * mon    每周一 10:00
 0 0 1 * *       每月 1 日 0:00
 ```
 
@@ -96,13 +98,15 @@ schedule_create(
 
 内部工具即使使用默认账号 token，API 也按任务实际 `user_id` 创建执行会话，并在结束或异常时恢复鉴权上下文；工具展示 API 返回的实际 `session_id`。每次新注册/替换任务生成 `schedule_generation`，编辑参数和会话轮转保留它：排队中的旧执行不会跟随同 ID 的替换任务，也不会回写替换任务的绑定。旧持久化任务无 generation 时按 `user_id/prompt/channel/channel_context` 匹配（不比较可轮转的 session ID 和展示标题）；参数完全相同的旧任务替换无法仅凭指纹区分，重新注册后即有 generation。已移除的一次性任务继续使用本次触发携带的 session ID。
 
-如果配置了飞书渠道且设置了主会话（`config.lark.main_chat_id`），可以在 prompt 里要求 Agent 把结果通知到飞书。Agent 通过 `shell` 工具调用 Python 脚本，或未来直接调用通知工具实现。
+创建工具从当前飞书 chat / 微信用户上下文绑定来源；执行完成（含失败）后，回调自动向来源推送结果，无需 Agent 再用 shell 发一遍。Web/Desktop 结果留在执行会话。仅设置主 chat 并不等于每个 Web 任务自动推送到飞书。
+
+回调创建原生 Agent（`channel="schedule"`），默认不走外部 coding kernel。无人值守使用 `AutoConsentProvider`：普通授权自动批准，`consent_always=True` 的高危调用拒绝；创建任务不等于获得高危执行许可。
 
 **从代码直接推送飞书通知（适合定时任务回调）：**
 
 ```python
 import asyncio
-from ethan.interface.channels.lark.events import send_lark_notification
+from ethan.interface.channels.lark.send import send_lark_notification
 from ethan.core.config import get_config
 
 chat_id = getattr(getattr(get_config(), "lark", None), "main_chat_id", "") or ""
@@ -125,7 +129,7 @@ if chat_id:
 | `cron` | string | 二选一 | 5 段 cron 表达式 |
 | `interval_minutes` | int | 二选一 | 每 N 分钟执行一次 |
 
-`cron` 和 `interval_minutes` 必须且只能填一个。
+应选 `cron` 或正数 `interval_minutes`；当前工具/API 只拒绝两者都缺失，两者同时提供时 cron 优先，并未严格校验“只能一个”。另支持可选 `title`、`end_date`（日期或日期时间）、`category`（one_off/recurring/timeline）、`scene`（默认 work）；API 还接收会话与渠道绑定字段。`category=one_off` 只是分类，不把 cron/interval 自动变成一次性触发。
 
 ---
 
@@ -150,7 +154,7 @@ provider / agent 层的连接重试都在 ~25 秒内打完，挡不住分钟级�
 
 ## 持久化
 
-使用 SQLAlchemy + SQLite（`~/.ethan/scheduler.db`）。APScheduler 的 `SQLAlchemyJobStore` 序列化 Job 到数据库，`ethan serve` 启动时自动恢复所有 pending jobs，无需用户手动重建。
+使用 SQLAlchemy + SQLite（`~/.ethan/db/scheduler.db`）。APScheduler 的 `SQLAlchemyJobStore` 序列化 Job 到数据库，`ethan serve` 启动时自动恢复所有 pending jobs，无需用户手动重建。
 
 ---
 
@@ -171,8 +175,8 @@ Web UI 的 `/schedule` 页面提供相同操作，额外显示上次执行时间
 
 | 维度 | Scheduler（本文档） | Heartbeat（[heartbeat.md](./heartbeat.md)） |
 |------|--------------------|--------------------------------------------|
-| 创建方式 | 用户通过对话或 CLI 主动创建 | 系统自动运行，不暴露给用户管理 |
-| 任务内容 | 任意用户业务任务（提醒、报告等） | facts 去重 + heartbeat.md 周期任务 |
-| 持久化 | `~/.ethan/scheduler.db` | 不持久化，随服务重启 |
+| 创建方式 | 用户通过对话/API 创建，CLI 管理 | 系统自动运行；指令可经 heartbeat_* 工具管理 |
+| 任务内容 | 任意用户业务任务（提醒、报告等） | 画像压缩、heartbeat.md、技能更新及 DB 维护 |
+| 持久化 | `~/.ethan/db/scheduler.db` | 不持久化，随服务重启 |
 | 可见性 | Web UI `/schedule` 页面可见 | 不在调度器页面显示 |
-| 渠道记录 | 保存执行来源 `source="scheduler"` | 保存到 `[心跳] System` Session |
+| 渠道记录 | 保存执行来源 `source="schedule"` | `source="heartbeat"`，按天聚合维护 Session |

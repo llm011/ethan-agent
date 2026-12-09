@@ -61,35 +61,65 @@ nav:
   - 入门:
     - 安装指南: installation.md
     - 快速上手: quickstart.md
-  - 系统设计:
+  - 系统与执行:
     - 系统架构: architecture.md
-    - 模型 Provider: providers.md
-    - 双轨路由: routing.md
-    - Palantir 启发改进: palantir-inspired-improvements.md
-  - 核心引擎:
+    - 内核架构: kernel-architecture.md
     - Agent Loop: agent-loop.md
-    - 记忆系统: memory.md
-    - 心跳机制: heartbeat.md
-    - Prompt Caching: caching.md
-    - 后台任务: background-tasks.md
-    - 语义路由器: semantic-router.md
-  - 功能模块:
-    - 技能系统: skills.md
+    - Provider: providers.md
     - 工具系统: tools.md
-    - 调度器: scheduler.md
-    - 知识库: knowledge.md
-    - 模式: modes.md
-    - 语音合成 (TTS): tts.md
-  - 浏览器控制:
-    - 总览与架构: browser/overview.md
-    - 传输层与协议: browser/transport-protocol.md
-    - 扩展内核 (CDP/AX): browser/extension-internals.md
-    - 会话/并发/安全: browser/session-security.md
-    - 设计决策记录: browser-control-plan.md
-  - 接口层:
-    - API & Web UI: interface.md
-    - ACP 集成: acp.md
-  - 其他:
+    - 执行控制层: execution-harness.md
+    - 缓存: caching.md
+    - 路由: routing.md
+    - 语义路由: semantic-router.md
+    - 技能系统: skills.md
+    - 技能组合: smart-bundles.md
+    - 对话模式: modes.md
     - 法律模式: legal-mode.md
-    - 隐私政策: privacy-policy.md
+  - 记忆与知识:
+    - 会话首轮记忆: session-memory.md
+    - 结构化记忆: memory.md
+    - 提取调优: memory/extraction-tuning.md
+    - 记忆统一: memory/unification.md
+    - 工具经验: experience.md
+    - 知识库: knowledge.md
+    - 知识排序: knowledge-ranking.md
+  - 持久运行:
+    - 协议历史: wire-transcripts.md
+    - 运行检查点: run-checkpoints.md
+    - 启动恢复: session-startup-recovery.md
+    - 回复流恢复: chat-stream-replay.md
+    - 调度器: scheduler.md
+    - 任务成本: schedule-cost.md
+    - 任务筛选: schedule-filter.md
+    - 心跳机制: heartbeat.md
+    - 后台任务: background-tasks.md
+    - 外部事件: event-triggers.md
+  - 界面与渠道:
+    - 接口层: interface.md
+    - ACP 委派: acp.md
+    - ACP Server: acp-server.md
+    - 飞书执行卡片: lark-progress-cards.md
+    - 文档库: documents.md
+    - 对话内查找: conversation-find.md
+    - 图片认证恢复: image-auth-recovery.md
+    - 表格横滑: table-overscroll.md
+  - 浏览器与其他能力:
+    - 浏览器总览: browser/overview.md
+    - 浏览器传输协议: browser/transport-protocol.md
+    - 扩展内核: browser/extension-internals.md
+    - 会话与安全: browser/session-security.md
+    - 桌面控制桥: computer-use-bridge.md
+    - 网页搜索: web-search.md
+    - 语音: tts.md
+  - 安全与发布:
     - Secrets 管理: secrets.md
+    - 隐私政策: privacy-policy.md
+    - 发布流程: release.md
+  - 历史与审计:
+    - 文档审计: documentation-audit.md
+    - 架构 v2 设计: architecture-v2.md
+    - Agent Loop 优化记录: agent-loop-optimization-plan.md
+    - 执行控制层计划: plans/execution-harness.md
+    - 浏览器设计决策: browser-control-plan.md
+    - 早期优化计划: optimization-plan.md
+    - Palantir 启发提案: palantir-inspired-improvements.md

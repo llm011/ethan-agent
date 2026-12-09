@@ -1,5 +1,8 @@
 # Ethan Agent 深度优化计划
 
+> **历史优化方案（2026-11-14），非现行实施 / 验收报告。** 保留正文目标、伪代码、勾选状态与当时的测量；所有百分比、技能数、体积、周期和“尚未完成”都是历史语境，不代表当前 HEAD。最新入口：[系统架构](architecture.md)、[内核](kernel-architecture.md)、[技能](skills.md)、[安装指南](installation.md)，历史后续见 [v2 重构复盘](../ETHAN_V2_RESTRUCTURE_PLAN.md)。
+> 现状对照（审计 HEAD `1.0.0b93`）：已有事件流多内核运行时 `ethan/kernel/runtime.py`，以及 `ethan/core/run_checkpoint.py` 等恢复实现；不等同于下方 Redis / Object Storage 设想已全部落地。prompt 预算源为 `tests/bench_prompt_size.py` 和 `tests/test_prompt_budget.py`，用户 `tools.md` 的历史体积不是默认模板事实。仅在独立 `ETHAN_DATA_DIR`、`ETHAN_NO_WATCHDOG=1` 下跑离线测试，勿照搬下方命令访问真实配置 / 服务。
+
 > ⚠️ **历史规划文档，非验收报告**（2026-11-14 标注）
 >
 > 本文写于一次重构之前，文中的「预期效果」「-92%」「-80%」等数字是**当时的目标推测**，

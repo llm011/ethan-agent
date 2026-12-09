@@ -1,7 +1,35 @@
 # 结构化记忆提取质量优化历程
 
-记录提取链路从最初基线到当前的优化全过程。所有数字均来自 golden 评测集
-（6 域 × 200 条）的真 LLM 评测（claude-sonnet-4.6），非离线估算。
+> **历史实验记录，不是当前 HEAD 的质量报告。** 下文保留原优化轨迹与作者记录的数字；
+> 本次源码审计未重跑外部 golden/live 评测，仓库中也没有这些轮次的完整原始报告，
+> 因此不把 F1、零泄漏、模型名或“终版”当作当前生产事实。
+
+当时记录使用 golden 集（6 域 × 200 条）及 claude-sonnet-4.6 真 LLM 评测。
+提取器与全链路的样本子集不同，阶段三还包含四域复测，表内近似值不能直接当作
+同一完整数据集上的严格总分对比。
+
+## 与当前代码的对照
+
+- `dimensions.py` 仍为七种提取类型 / 64 维，prompt 与白名单同源；未注册维度拒绝，
+  只有显式 `custom.*` 维度降为 observed。methodology 要求 scenario/trigger 非空，
+  steps 等列表可为空，不是强制完整步骤。
+- `extractors.py` 保留非 companion 空候选复核、非法 JSON 修复与陪伴模式全类型诊断词护栏。
+  初次调用失败返回 None 使 job failed；空输出/最终非法返回 [] 可完成 job，不能把
+  “零产出”都归因于随机故障。修复/复核失败也不必然成为 failed job。
+- 实时 `tasks._run_structured_extraction` 使用调用方当前模型，触发条件是 3 轮倍数、
+  1–2 轮累计 user token≥5，或最新 user 修正关键词；夜间 backfill 仅最多2轮且≥15 tokens，
+  模型来自 defaults.model。直接创建未指定模型的 extractor 则使用配置的 lite_model。
+  不固定为本文评测模型，不保证一次调用（输出上限16384 tokens，可能修复/复核）。
+- observed 默认 gate：至少2个一致独立session，accrual 单session≤0.5仅适用于
+  非语义配对路径；语义配对分支仍过 gate。custom 也可随复评晋升，不是永不 active。
+- 当前召回是首轮不可变 user 快照 + 后续 recall_memory 工具，不是全库每轮 system 注入。
+  提取质量与准入、召回、最终回答质量必须分别测，不能以此表证明后三者。
+
+源码：[extractors](../../ethan/memory/extractors.py)、[dimensions](../../ethan/memory/dimensions.py)、
+[tasks](../../ethan/interface/routers/tasks.py)、[admission](../../ethan/memory/admission.py)。
+离线接线回归见 `tests/test_structured_memory.py`、`tests/test_memory_enhancements.py`；
+评测脚本见 `tests/memory_eval/`，外部数据通过 `ETHAN_MEMORY_TRAIN_DATA` 定位。
+当前架构见 [memory.md](../memory.md)。
 
 两条评测线：
 - **提取器 live**（120 条）：只测 `StructuredMemoryExtractor.extract` 本身

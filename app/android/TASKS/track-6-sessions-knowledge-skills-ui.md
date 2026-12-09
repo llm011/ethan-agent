@@ -1,5 +1,11 @@
 # Track 6: Sessions + Knowledge + Skills UI 补齐
 
+## 当前源码核验（历史任务保留）
+
+三组 UI 仍在 `app/src/main/kotlin/com/ethan/agent/ui/{sessions,knowledge,skills}/`；对应 ViewModel 已统一迁至 `shared/src/commonMain/kotlin/com/ethan/agent/shared/viewmodel/`。当前 Sessions 有重生成标题、结构化总结、来源/类别筛选、置顶和已读同步；Knowledge 有关键词/语义搜索、CRUD、标签 chips；Skills 有搜索、分组与 CRUD。这些不再是下文“待认领”缺口。
+
+仍需区分计划与落地：`KnowledgeScreen.kt` 是标题/Markdown 文本编辑，没有原计划编辑/预览双面板，也没有实际搜索结果高亮（卡片的 query 参数未用于渲染）；`SkillsViewModel.kt` 未见 evolve 调用。单条消息删除有网络 API，不等于本 Track 已加聊天菜单。原 `ui/*/*ViewModel.kt`、`data/EthanRepository.kt` 和 Retrofit 路径已过期；源码依据还包括 `core/network/src/commonMain/.../EthanApiService.kt`。本次仅源码核验，未运行原验收流程。
+
 > 状态：⬜ 待认领 · 优先级：P2 · 前置依赖：Track 1 已合并
 
 ## 目标
@@ -114,16 +120,16 @@
 ## 参考代码
 
 - 后端：
-  - [ethan/interface/routers/sessions.py](file:///Users/jsongo/code/life/ethan-ai/ethan/interface/routers/sessions.py)
-  - [ethan/interface/routers/knowledge.py](file:///Users/jsongo/code/life/ethan-ai/ethan/interface/routers/knowledge.py)
-  - [ethan/interface/routers/skills.py](file:///Users/jsongo/code/life/ethan-ai/ethan/interface/routers/skills.py)
+  - [ethan/interface/routers/sessions.py](../../../ethan/interface/routers/sessions.py)
+  - [ethan/interface/routers/knowledge.py](../../../ethan/interface/routers/knowledge.py)
+  - [ethan/interface/routers/skills.py](../../../ethan/interface/routers/skills.py)
 - Web 客户端：
-  - [desktop/src/lib/api-sessions.ts](file:///Users/jsongo/code/life/ethan-ai/desktop/src/lib/api-sessions.ts)
-  - [desktop/src/lib/api-misc.ts](file:///Users/jsongo/code/life/ethan-ai/desktop/src/lib/api-misc.ts) 中 knowledge/skills 部分
+  - [desktop/src/lib/api-sessions.ts](../../../desktop/src/lib/api-sessions.ts)
+  - [desktop/src/lib/api-misc.ts](../../../desktop/src/lib/api-misc.ts) 中 knowledge/skills 部分
 - Web 视图：
-  - [desktop/src/components/AllSessionsView.tsx](file:///Users/jsongo/code/life/ethan-ai/desktop/src/components/AllSessionsView.tsx)
-  - [desktop/src/components/KnowledgeView.tsx](file:///Users/jsongo/code/life/ethan-ai/desktop/src/components/KnowledgeView.tsx)
-  - [desktop/src/components/SkillsView.tsx](file:///Users/jsongo/code/life/ethan-ai/desktop/src/components/SkillsView.tsx)
+  - [desktop/src/components/AllSessionsView.tsx](../../../desktop/src/components/all-sessions-view.tsx)
+  - [desktop/src/components/KnowledgeView.tsx](../../../desktop/src/components/knowledge-view.tsx)
+  - [desktop/src/components/SkillsView.tsx](../../../desktop/src/components/skills-view.tsx)
 
 ## 验收标准
 

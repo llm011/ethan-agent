@@ -1,5 +1,8 @@
 # Palantir AIP 启发的 Agent 改进项清单
 
+> **历史设计 / 优先级快照，非当前功能清单。** 保留当时 PR、已实施 / 待实施判断与工时估计，不能据此认定当前系统仍缺这些能力。最新入口：[架构](architecture.md)、[记忆](memory.md)、[工具](tools.md)、[接口与授权](interface.md)。
+> 现状对照（审计 HEAD `1.0.0b93`）：长期记忆已以 `ethan/memory/store.py` 等结构化管道为主；工具授权与执行分布在 `ethan/core/consent.py`、`ethan/tools/registry.py` 和各工具；MCP client（`ethan/tools/mcp_client.py`）与 server（`ethan/interface/routers/mcp_server.py`）已有实现，多内核运行时也已存在。下方 FactStore / “单 Agent” / “MCP 待做”不应作为现行事实；设想的本体、全局业务校验与不可篡改审计并未因这些接口存在而自动完成。
+
 > 本文档整合了 Palantir AIP Agent 的核心设计理念、第三方建议，以及与 Ethan Agent 现状对比后提炼的可落地改进项。按优先级排序，每项包含：价值、成本、具体做法、风险。
 
 ## 已实施（本 PR：feat/memory-recall-enhancement）
@@ -30,7 +33,7 @@
   2. consent 流程从"问要不要执行"升级为"展示完整操作计划（参数预览 + 影响范围）"
   3. 对 `file_write`/`shell`/`lark_message_send` 等 side_effect 工具特别有价值
 - **借鉴 Palantir**：Action Types 的原子性事务 + 前置规则校验
-- **Ethan 现状**：[consent.py](file:///ethan/core/consent.py) 只做"问不问用户"，不做"操作是否合法"的校验
+- **Ethan 现状**：[consent.py](../ethan/core/consent.py) 只做"问不问用户"，不做"操作是否合法"的校验
 
 #### 4. 知识模型三层：事实层 → 事理层 → 行动层
 - **价值**：规则从 prompt 文本变成可编程的结构化数据，推理链路有了确定性约束

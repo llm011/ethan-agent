@@ -1,6 +1,6 @@
 # Router Dataset（监督分类头训练集）
 
-BGE embedding → LR 分类头的训练/验证/测试集。用于替换/对比现行的 multi-prototype 向量快筛。
+BGE embedding → LR 分类头的训练/验证/测试资料。当前运行时 `ethan/skills/router.py` 已使用 LR 头，multi-prototype 是历史对照方案，不是现行主路径。本文样本配额与类别规划属于训练设计，不证明私有数据仓当前实际规模；运行时 floor 从模型元数据读取，不固定等同于某次实验值。
 
 ## ⚠️ 训练数据位置（核心资产，不在本仓库）
 

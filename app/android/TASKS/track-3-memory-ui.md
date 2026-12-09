@@ -1,5 +1,11 @@
 # Track 3: Memory UI 增强
 
+## 当前源码核验（历史任务保留）
+
+当前不是下文三 Tab/待认领状态：`app/src/main/kotlin/com/ethan/agent/ui/memory/MemoryScreen.kt` 已接入 Facts / Insights / Procedures / Records 四 Tab、日期/Records 筛选、编辑删除、候选确认、两种沉淀和日摘要入口。状态和 `MemoryTab` 已迁到 `shared/src/commonMain/kotlin/com/ethan/agent/shared/viewmodel/MemoryViewModel.kt`，并有 `MemoryPaging.kt` 与 `src/commonTest/.../MemoryPagingTest.kt`；事实、永久记忆、Records 和摘要具备分页实现，不再依赖应用内 `MemoryModels.kt`/`MemoryViewModel.kt` 旧路径。
+
+API/模型在 `core/network/src/commonMain/.../EthanApiService.kt` 和 `core/model/src/commonMain/.../Memory.kt`，后端在 `ethan/interface/routers/memory.py`。Episodes UI 已不使用，网络兼容方法保留。原验收勾选和交互方案是历史设计，不代表本次编译、后端联调或触控验收；本次仅源码核验。
+
 > 状态：⬜ 待认领 · 优先级：P1 · 前置依赖：Track 1 已合并
 
 ## 目标
@@ -131,9 +137,9 @@ data class RecordsFilter(
 
 ## 参考代码
 
-- 后端：[ethan/interface/routers/memory.py](file:///Users/jsongo/code/life/ethan-ai/ethan/interface/routers/memory.py)
-- Web 客户端：[desktop/src/lib/api-memory.ts](file:///Users/jsongo/code/life/ethan-ai/desktop/src/lib/api-memory.ts)
-- Web 视图：[desktop/src/components/MemoryView.tsx](file:///Users/jsongo/code/life/ethan-ai/desktop/src/components/MemoryView.tsx)
+- 后端：[ethan/interface/routers/memory.py](../../../ethan/interface/routers/memory.py)
+- Web 客户端：[desktop/src/lib/api-memory.ts](../../../desktop/src/lib/api-memory.ts)
+- Web 视图：[desktop/src/components/MemoryView.tsx](../../../desktop/src/components/memory-view.tsx)
 
 ## 验收标准
 

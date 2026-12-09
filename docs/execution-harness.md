@@ -2,6 +2,10 @@
 
 设计来源是 Parallel 视频创作文章的工程分工：模型负责语境判断；输入校验、版本检测和回读等明确标准由代码完成。并非照搬视频角色或另建三个 Agent。
 
+## 实现接线与审计边界
+
+共享执行函数是 `ethan/tools/file_execution.py::execute_file_change()`；`ethan/tools/builtin/file.py` 的 FileWriteTool/FileEditTool 负责参数、编辑与取消包装，`tools/registry.py` 负责执行和 no_compress，`core/run_checkpoint.py` 保存 receipt。本文「本轮」指原实现阶段，不表示本次审计新增代码或已部署。隔离验证入口为 `tests/test_file_execution_harness.py`、`tests/test_file_receipt_checkpoint.py`。
+
 ## 本轮范围
 
 `file_write` 与 `file_edit` 共用确定性 Harness，Web/Desktop、流式与非流式均使用同一后端工具。原有目录级授权、信任目录和渠道策略不变，没有新增前端开关。

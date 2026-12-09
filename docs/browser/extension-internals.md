@@ -2,40 +2,21 @@
 
 本文聚焦 Chrome 扩展侧的内核实现:Service Worker 如何保活、CDP 连接如何按标签页缓存、可访问性树快照如何生成、ref 句柄的生命周期、以及 page-controller 各动作背后的 Chrome DevTools Protocol 调用。
 
-相关代码:`browser-extension/src/background/` 下的 `ws-client.ts`、`cdp-client.ts`、`ax-snapshot.ts`、`ref-store.ts`、`page-controller.ts`、`session-store.ts`。
+相关代码：`browser-extension/src/offscreen/offscreen.ts`，以及 `src/background/{index,cdp-client,ax-snapshot,ref-store,page-controller,session-store}.ts`。RPC、AX、page-controller、session-store 已按职责拆到同名子目录，顶层文件保留兼容导出。
 
-> 这些 CDP/AX/ref 内核逻辑整体复用自一套成熟实现,本方案只把传输层从 Native Messaging 换成 WebSocket。因此本文描述的是**被复用的既有内核**的工作原理,理解它有助于排障与扩展,但修改时应优先考虑是否会偏离上游实现。
+> 内核源于早期移植，但当前已加入 offscreen、selector/输入兼容、网络捕获、overlay、搜索和阅读能力。旧计划仅作 [历史记录](../browser-control-plan.md)，不能将其“只改传输层”当成当前模块边界。
 
 ---
 
-## 1. MV3 Service Worker 保活(最高风险点)
+## 1. MV3 与 offscreen 连接生命周期
 
-Manifest V3 扩展的 background 是 **Service Worker**,Chrome 会在空闲时主动回收它。一旦 SW 被回收,持有的 WebSocket 连接随之失效。原桌面方案使用 `chrome.runtime.connectNative` 的 Native Messaging port,具有"port 存活即 SW 存活"的语义,**从未踩过 WS + MV3 这一坑**——所以这是本方案净新增的风险点。
+当前 WS 在 **offscreen document** 中，不由 SW 持有。`background/index.ts` 创建 `offscreen.html`（reason 为 WEB_RTC），推送 serverUrl/token/clientName/instanceId 配置，处理 offscreen 转来的 RPC。offscreen 无 storage API，向 SW 请求配置。
 
-`ws-client.ts` 采用三重保活:
+`offscreen/offscreen.ts` 在 auth_ok 后每 15 秒 ping；10 秒未收到 pong 则主动关闭重连；重连基准 1 秒、上限 30 秒，鉴权后稳定 5 秒才重置退避。SW 每 0.5 分钟 alarm 确保 offscreen 存在。此机制不保证浏览器/扩展退出后不断线，也不保证 SW 运行态永不丢失。
 
-```mermaid
-flowchart TD
-    Start["wsClient.start()"] --> Connect["connect(): 建 WS + 发 auth"]
-    Start --> Alarm["chrome.alarms.create<br/>每 ~0.4min 唤醒 SW"]
-    Connect --> AuthOK{"收到 auth_ok?"}
-    AuthOK -->|是| Ping["startPing(): 每 20s 发 ping"]
-    AuthOK -->|是| ResetBackoff["退避重置为 1s"]
-    Alarm -->|SW 被唤醒| Ensure["onAlarm → ensureConnected()"]
-    Ensure --> Closed{"ws 为空或 CLOSED?"}
-    Closed -->|是| Connect
-    Closed -->|否| Idle["保持现状"]
-    Connect -->|onclose| Reconnect["scheduleReconnect()<br/>指数退避 1s→30s"]
-    Reconnect --> Connect
-```
+popup 状态查询/手动重连经 SW 转发。serverUrl/token 变化触发 offscreen 重连；仅修改名称不在 offscreen 的变化比较内，必要时手动 reconnect。协议与诊断字段见 [传输层](transport-protocol.md)。
 
-三层防线各司其职:
-
-1. **应用层心跳(20s)** —— 维持连接活跃,让对端能及时感知半开连接。
-2. **`chrome.alarms`(~25s)** —— 即便 SW 已被回收,alarm 触发会重新拉起 SW 并执行 `onAlarm` 监听器,从而 `ensureConnected()` 补连。这是对抗 SW 回收的关键。
-3. **指数退避重连(1s→30s)** —— `onclose` 后自动重连,`auth_ok` 成功后退避重置。
-
-**验证建议**:实现/部署首日应把扩展挂一整晚,在 `chrome://extensions` 的 Service Worker 控制台观察是否出现长时间断连、或重连后 CDP attach 状态丢失。若 SW 频繁被回收且重连后页面操作失效,需评估退路(例如改用 `--remote-debugging-port` 直连,但那样会牺牲"用户无感"的体验)。
+本次文档核对不启动真实浏览器；长期断连、调试 attach 与原生页面兼容仍需在独立测试浏览器验证。
 
 ---
 
@@ -101,9 +82,9 @@ flowchart TD
 | `urls` | 在链接节点上附带 `href` |
 | `format` | `text`(适合模型阅读)或 `json`(适合程序解析) |
 
-内部常量:节点名最长截断到 `MAX_NAME_LENGTH = 160` 字符;空页面返回 `(empty page)`,交互模式空结果返回 `(no interactive elements)`。
+内部常量（`ax-snapshot/constants.ts`）：节点名最长截断到 `MAX_NAME_LENGTH = 100` 字符;空页面返回 `(empty page)`,交互模式空结果返回 `(no interactive elements)`。
 
-> **服务端兜底**:即便模型选了宽松参数导致输出过大,工具层仍有一道硬截断(超过 30k 字符截断并提示缩小范围),且 snapshot 类工具标记 `no_compress=True`——因为对结构化 ref 数据做摘要压缩会破坏 ref 与元素的对应关系。详见[会话/并发/安全](session-security.md)。
+> **服务端输出**：完整 snapshot 落 `/tmp/ethan-snapshots`，首段目标 10,000 字符，后续 `browser_page(action="snapshot_read", path=..., offset=...)` 按字符偏移续读（`browser_output.py`），不是 30k 截断丢弃。工具 `no_compress=True` 保留 ID/ref。详见 [会话/并发/安全](session-security.md)。
 
 ---
 
@@ -151,7 +132,7 @@ flowchart LR
 | `scroll` | 按 `direction` + `pixels` 派发滚轮/滚动 |
 | `mouse` | 坐标级:`move` / `down` / `up` / `wheel` → `Input.dispatchMouseEvent`(viewport CSS 像素,非屏幕绝对坐标) |
 | `get` | `title`/`url` 取页面信息;`text`/`value`/`html`/`box` 经 `resolveRef` + `Runtime.callFunctionOn` 读取 |
-| `screenshot` | `Page.captureScreenshot`,`fromSurface:true`;默认 PNG,`jpeg` 时可带 `quality`;返回 `{data(base64), format, mimeType}` |
+| `screenshot` | `Page.captureScreenshot`,`fromSurface:true`;默认 webp（`page-controller/constants.ts`），支持 format/quality；数据位于返回的 screenshot 对象，Python 解码落盘 |
 | `wait` | 按 `ms` 定时,或 `waitForLoadState` 等待 `domcontentloaded` 等加载状态 |
 | `eval` | `Runtime.evaluate` 执行任意页面 JS,`returnByValue` 取结果(高权限,见安全文档) |
 
@@ -170,7 +151,7 @@ flowchart LR
 - `handleTabRemoved(tabId)`(由 `chrome.tabs.onRemoved` 触发)清理 session 内被关闭的 tab。
 - `openTab` **按规范化 URL 幂等去重**:`tabs.open` 本身不幂等,上游(agent/MCP)在超时/断连等「假失败」后会重试同一个 open,而第一个 tab 往往已经建好——不去重就每重试一次多开一个(用户遇到的「同一地址打开两三次」)。所以开之前先在本 session 的 tab 里按规范化 URL(去末尾斜杠、丢 hash、小写 scheme+host,见 `utils.normalizeUrlForDedup`)找有没有同一页,有就复用并激活它、返回 `reused:true`,不再新建。
 
-> 因为状态真源在扩展,ethan 服务端不做镜像;服务端只维护"ethan 会话 ↔ browser session"的归属映射(见[会话/并发/安全](session-security.md))。这一职责切分让服务端无状态、可随时重启,而浏览器状态始终以 Chrome 实际的 TabGroup 为准。
+> 扩展以实际 Chrome 状态维护 session；服务端不镜像 tab/page，但持有运行态绑定、授权和锁。服务重启会丢失这些状态，探针可重新绑定，却不是持久安全隔离；SW 的 ref/CDP 缓存也不能保证跨重启保留。见 [会话/并发/安全](session-security.md)。
 
 ### 6.1 `tabs.organize`:与 session 解耦的 tab 整理
 
@@ -265,9 +246,9 @@ popup 里用 `keydown` 直接录按键(不是让用户手打组合串),并强制
 
 `e2e-shortcut.mjs` 里为此有三个「多 iframe」场景(焦点分别在外层/第一个/第二个 iframe),并且断言的是**面板总数恰好为 1** 而不是「至少有一个」——只查「有没有」是查不出这个回归的,顶层那个总会命中。
 
-**注入方式是按需注入**,不是声明式 `content_scripts`:页面加载不为它付出任何成本,只在用户真按快捷键时 `chrome.scripting.executeScript` 注入一次(记在 `injectedTabs`,导航后失效重注)。`chrome://`、扩展页、应用商店等特权页无法注入 —— 这种情况**发系统通知说明原因**,而不是静默无反应。过去 popup 也会「转圈没反馈」,这类「不知道在等什么」的问题比慢本身更糟。
+**搜索面板本体按需注入**（`tab-palette-host.ts::ensurePaletteInjected`），导航后清除 injectedTabs 标记；manifest 的声明式 content_scripts 另有 selection-bar，不是搜索面板。页面内快捷键依赖页面脚本实际已加载，不能因 popup 显示了配置就保证特权页可用。`chrome://`、扩展页、应用商店等特权页无法注入 —— 这种情况**发系统通知说明原因**,而不是静默无反应。过去 popup 也会「转圈没反馈」,这类「不知道在等什么」的问题比慢本身更糟。
 
-**适用/不适用页面**:常规 `http(s)://` 页面(含带输入框/可编辑区、含 iframe 的页面)都可用;`chrome://`、扩展页(`chrome-extension://`)、应用商店、以及扩展没有 host 权限的页面无法注入 —— 这些页面按扩展层快捷键(`Cmd/Ctrl+Shift+K`)仍能用(它由浏览器派发,不经 content script),按页面内的配置键则会收到系统通知说明原因。
+**适用边界**：常规 http(s) 页面可注入，iframe 覆盖仍受权限限制。chrome://、扩展页、应用商店等特权页无法注入搜索面板；扩展层快捷键虽然可由 Chrome 派发，仍不能突破页面注入限制，失败可发系统通知。页面内按键监听器未注入时不能保证收到按键或发出通知。
 
 **匹配语义**(`session-store/tab-search.ts`,纯函数、有单测):空格切词、**任一命中即匹配(OR)**、大小写不敏感、`title` 权重高于 `url`、词边界区分「完全/前缀/子串」匹配(`hub.docker.com` 搜 `hub` 优于 `github.com`),按「命中词数 → 分数 → 活动优先」排序。
 
@@ -309,7 +290,7 @@ popup 里用 `keydown` 直接录按键(不是让用户手打组合串),并强制
 
 **弹窗顶部的「打开搜索 Tab」入口**放在「快捷操作」区,和页面指令并列:点击后请 background(`tabPaletteHost` 的 `open`)在当前页面打开标签页搜索面板,再把 popup 收起来(popup 一旦失焦就会关闭,所以必须先派发再 `window.close()`)。按钮右侧会显示当前配置的快捷键,没配置则隐藏,不留空壳。
 
-**e2e 覆盖**:`browser-extension/scripts/` 下有两个真实浏览器脚本(`npm run e2e`),因为「快捷键失效」和「拖动排序」这类问题**只看代码判断不了**,必须在真实 Chromium 里跑:
+**历史 e2e 覆盖**：`browser-extension/scripts/` 下有三个真实浏览器脚本（`npm run e2e`）；下述数量/结果是此前验证记录，不代表本次审计执行，因为「快捷键失效」和「拖动排序」这类问题**只看代码判断不了**,必须在真实 Chromium 里跑:
 
 - `e2e-shortcut.mjs`:11 个场景(普通页 / input / textarea / select / contenteditable / shadow DOM / iframe / 滚动后 / 三个多 iframe 焦点位置)验证快捷键都开得出面板,**且面板总数恰好为 1**。修复前是 3/8,现在是 11/11。
 - `e2e-commands.mjs`:16 项断言覆盖排序(含真实 HTML5 拖拽事件序列)、展示数量、移出并找回,以及「点击入口真的出现面板」。

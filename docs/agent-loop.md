@@ -15,7 +15,7 @@
 
 ## Loop 流程
 
-每次对话开始前，先由 `_get_route()` 决定走哪条轨道（见 [routing.md](routing.md)）：
+原生请求由 `Agent._select_route()` 调用 `routing.evaluate_route()` 选择 fast/full（另有 minimal 模式）；strong/medium/weak 是信号强度，不是三条执行轨道（见 [routing.md](routing.md)）。下面是简化流程，instant 仅 `StreamTransport` 支持，ChatTransport 不走该短路；实际七步编排在 `core/agent_loop.py::run_loop()`，不再有 `_get_route()`。
 
 ![Agent Loop 流程](./images/agent-loop-flow.jpg)
 <!-- diagram-source
@@ -74,7 +74,7 @@ for i in range(max_iters):
 
 发布模板 `ethan/defaults/system/agent.md` 正文从 7,051 精简至 5,948 字符（低于 6,000 字符预算），合并重复路由与工具说明，完整保留危险操作分级、密钥访问限制和知识写入分流（含判断口诀与 lark-cli 示例）。此变更不覆盖 `~/.ethan/system/agent.md` 的用户定制；实际 `<agent_protocols>` 体积取决于运行时文件，以本地测量为准，不代表全量 prompt 降至 6,000 字符。
 
-Full / Medium Path 按以下顺序拼接，`Current time:` 是稳定层与动态层的分界点（用于 Prompt Caching）。以 `ethan/core/system_prompt.py` 的 `build_system_prompt()` 为准：
+Full Path 按以下顺序拼接，`Current time:` 是稳定层与动态层的分界点（用于 Prompt Caching）。以 `ethan/core/system_prompt.py` 的 `build_system_prompt()` 为准：
 
 ```
 ─── 稳定层（可缓存，cache_control: ephemeral）───
@@ -88,12 +88,12 @@ Full / Medium Path 按以下顺序拼接，`Current time:` 是稳定层与动态
 <image_protocol>          ← 仅当 OCR 工具已注册时注入
 <available_skills>        ← 技能简表：default 类分级索引 + discoverable 触发词表，
                              合并为**一个**块（稳定层 + 动态层曾各拼一个同名块，已修复）
+<memory_recall_hint>      ← 仅 owner，准静态
+<user_profile>            ← 用户画像，准静态
+<behavioral_guidelines>   ← ProcedureStore（纠正准则），准静态
 ─── Current time: ───     ← 缓存分割线
 ─── 动态层（每轮变化，不缓存）───
 workspace 路径 / Current model
-<memory_recall_hint>      ← 仅 owner
-<user_profile>            ← 用户画像
-<behavioral_guidelines>   ← ProcedureStore（纠正准则 + 成功路径）
 <relevant_skills>         ← 命中触发词的技能正文（按 query 变化，故在动态层）
 <mode_setup>              ← mode 依赖技能未安装时才注入
 <memory_signal>           ← 信号检测命中时注入 hint + 激活 memory_write
@@ -101,14 +101,14 @@ workspace 路径 / Current model
 <previous_run_summary>    ← 上一轮工具步骤摘要
 ```
 
-> 体积实测：`python -m tests.bench_prompt_size`。当前 full 档 system prompt 约 51,954 字符
+> 历史体积样本（不代表当前 HEAD 固定值，当前用 `python -m tests.bench_prompt_size` 重测）：full 档 system prompt 当时约 51,954 字符
 > （≈17.3K tokens），不含历史消息，也不含 API `tools` 参数里的工具 schema（广播 41 个
 > 工具时约 12.4K tokens）。**工具循环每一次迭代都会把这两部分重新发送一遍**；
-> Anthropic 的 prompt cache 只降低费用，不减少实际传输量或首 token 延迟。
+> Anthropic 缓存不减少本地实际传输量；首 token 延迟收益取决于上游实现，需要实测。
 
 Fast Path 保留：`soul + identity + persona/mode 覆盖 + agent_protocols + 时间/workspace/model +
 文档协议 + 工具提示 + memory_recall_hint + user_profile + behavioral_guidelines +
-匹配到的 Skill 简表/摘要`，约 13K 字符（≈4.4K tokens），不带 `tools_reference`、不带结构化记忆召回。
+匹配到的 Skill 简表/摘要`，历史样本约 13K 字符（≈4.4K tokens），不带 `tools_reference`。首轮会话记忆快照由 `core/session_memory.py::prepare_session_memory()` 作为独立数据加入 working messages，不属于上述 system prompt；owner/profile/mode 与快照限制见 [session-memory.md](session-memory.md)。
 
 > `system/naming.md` **不进主 system prompt**：它只在生成会话标题时注入廉价模型的标题 prompt
 > （见 `ethan/memory/session.py` 的 `_build_title_system_prompt`），零常驻 token 成本。
@@ -124,11 +124,12 @@ Fast Path 保留：`soul + identity + persona/mode 覆盖 + agent_protocols + �
 
 ### 轮次内去重缓存
 
-同一轮 chat 内，相同工具 + 相同参数的调用结果会被缓存，避免重复执行。
+同一次 chat 请求内，仅 `cacheable=True` 的工具按同名、同实参缓存 content；`intent` 不影响执行语义，排除出键。副作用工具应显式关闭缓存；`file_write` / `file_edit` / `file_read` 已关闭。缓存不保存完整 ToolResult 元数据，也不是跨请求持久缓存。
 
 ```python
 # 缓存键：tool_name + args_hash（MD5）
-cache_key = f"{tc.name}:{hashlib.md5(json.dumps(tc.arguments, sort_keys=True)).hexdigest()}"
+cache_args = {k: v for k, v in tc.arguments.items() if k != "intent"}
+cache_key = f"{tc.name}:{hashlib.md5(json.dumps(cache_args, sort_keys=True).encode()).hexdigest()}"
 ```
 
 每次新的 `chat()` / `stream_chat()` 开始时调用 `executor.reset_cache()` 清空缓存，确保不同轮次之间互不干扰。
@@ -139,7 +140,7 @@ LLM 有时在一次回复中请求多个 tool，`asyncio.gather()` 并发执行�
 
 ### 超长结果压缩（ResultCompressor）
 
-工具结果超过 **4000 字符**时，`ToolExecutor` 自动调用 `maybe_compress()`，用廉价模型将原始输出提炼为不超过 **1200 字**的摘要，再喂给主模型。
+仅 `no_compress=False` 的工具结果超过 **10000 字符**时，`ToolExecutor` 调用 `maybe_compress()`，请求廉价模型输出不超过 **2500 字**的摘要；这是提示目标，不是强制裁剪上限。当前会把完整 result 放入压缩请求，失败返回原文。`no_compress=True` 只跳过摘要器，不豁免后续 context_budget 的落盘/预算处理。下图及图片保留旧版 4000/1200/8000 示意，不作为现行阈值。
 
 ![ResultCompressor](./images/agent-loop-compressor.jpg)
 <!-- diagram-source
@@ -155,7 +156,7 @@ result_compressor.maybe_compress(tool_name, result)
 ```
 -->
 
-压缩失败时退化为截断（保留前 4000 字符）。
+现行压缩失败保留原文、不截断（`ethan/tools/result_compressor.py`）；工具结果体积另由 `core/context_budget.py` 管理。
 
 ---
 
@@ -178,11 +179,11 @@ result_compressor.maybe_compress(tool_name, result)
 
 **并发 tool calls**：LLM 有时在一次回复中请求多个 tool，`asyncio.gather()` 并发执行可以显著减少延迟。
 
-**轮次内工具缓存**：相同工具+参数在同一轮不重复执行，防止 LLM 循环调用相同工具浪费资源。
+**请求内工具缓存**：可缓存工具相同语义参数可复用 content；副作用和会变化的文件工具关闭缓存。并发同参数不同 call-id 并非锁式去重，不能保证只执行一次。
 
 **超长输出压缩**：shell 或 web 工具有时返回数万字符，不经处理直接塞回主模型既昂贵又低效，廉价模型先摘要再注入。
 
-**max_iterations 上限**：防止 LLM 陷入 tool call 死循环（工具持续报错时）。Fast 固定为 2，Medium 默认 4，Full 默认 10，可通过 config 调整。跑满上限不再吐死字符串，而是留最后一轮禁用工具、让模型收尾总结（见上文「卡死检测 + 优雅收尾」）。
+**max_iterations 上限**：fast/full/minimal 统一由 `defaults.max_tool_iterations` 控制，运行中补充最多增加 `MAX_INJECT_EXTRA_ROUNDS` 的有界空间。正常最后一轮禁工具收尾，ChatTransport 与 StreamTransport 仍保留历史政策差异；非流式在极端耗尽路径仍有 `[max tool iterations reached]` 防御性返回，不能承诺源码已完全删除该字符串。
 
 **卡死检测优于纯靠迭代上限**：迭代上限只是兜底——它要等跑满所有轮次才止损，期间用户干等、token 照烧。`LoopMonitor` 在连续 3 轮（或 2 轮同错误）原地打转时就主动介入注入反思，让模型显式诊断换路，比被动等上限更省也更可控。签名按「工具名 + 全量参数」比对——递增分页（offset 变化）会产生不同签名，天然不被误判为卡住。
 
@@ -223,7 +224,7 @@ result_compressor.maybe_compress(tool_name, result)
 无新增 instant 分支；Stream 保留工具授权、等待交互、主 provider 辅助收尾和有界网络重试。
 历史差异不在结构 PR 中偷改。兼容门面保留 module monkeypatch seam、`Agent.__new__` 和旧引用路径。
 
-六个核心/测试文件分别为 530/230/112/180/293/319 行，均 ≤700。
+以下行数与通过数量是纯重构 PR 当时的历史验收记录，不是当前 HEAD 行数或本轮重跑结果：六个核心/测试文件当时分别为 530/230/112/180/293/319 行，均 ≤700。
 先在旧实现跑 17 项 characterization，再将同一公开行为套件扩到 24 项，旧、新两边均通过；
 纯重构相关 168 项回归通过。此 PR 不包含持久检查点、wire 历史恢复、首轮记忆或分级路由功能。
 

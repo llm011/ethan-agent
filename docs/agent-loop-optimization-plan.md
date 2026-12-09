@@ -11,6 +11,14 @@
 
 ---
 
+## HEAD 审计说明（历史台账保留）
+
+第 2–8 节是建立计划时的基线与执行安排，第 9 节为各阶段留下的证据；旧路径、行号、复选框、部署版本与通过数量不代表当前 HEAD 或本轮重新验收。当前入口是 `ethan/core/agent.py` 公共门面 → `agent_loop.py::run_loop()`，生成/工具政策拆在 `agent_generation.py` 与 `agent_tool_phase.py`，不再存在旧 `_pump` 闭包；检查点在 `run_checkpoint.py` / `checkpoint_lifecycle.py`，最终 wire 在 `ethan/memory/session_wire.py`，producer 实现在 `ethan/interface/routers/producer_native.py`。
+
+条目 5 的**短文本去重已撤销**：`core/stream_collector.py` 必须逐片保真，合法 Markdown/重复词不能按文本去重；回放按事件 ID/run ID 处理，见 [chat-stream-replay.md](chat-stream-replay.md)。单工具失败提示仍保留。条目 6 是结构化恢复上下文，不是自动重放/跨进程任务 reattach；条目 4 的本地 HTTP 契约不证明当前网关或官方线上原文透传。条目 8/9/10 的实现分别可定位到 `core/session_memory.py`、`core/routing.py`、`core/event_triggers.py` / `event_producer.py`，历史失败与待线上验收继续保留，本轮不补造收益数据。
+
+第 7 节的机器路径/8989/服务重启是历史环境，不能直接用于当前开发；「小改直接 main」与现行 `CLAUDE.md` 冲突，**以现行 worktree 规范为准**。审计或测试不连接真实 DB/模型、不启动或重启常驻服务；需要服务测试时必须 `ETHAN_NO_WATCHDOG=1` 并使用独占临时数据与端口。本轮仅源码与隔离测试核对，不重做文末历史生产验收。
+
 ## 1. 来源
 
 对照了三份外部材料，逐条回到代码和数据库里核实：

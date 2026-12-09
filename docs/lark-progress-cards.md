@@ -31,6 +31,12 @@ CardKit 接口不可用时降级现有普通卡片发送/编辑，日志记录�
 
 底层流式工具执行按实际完成顺序发出终态事件，不再等最慢操作完成后整批刷新。非流式结果顺序、工具消息协议及 checkpoint 仍兼容；取消会回收执行任务并恢复 hook。此后端事件修正同时供 Web/Desktop 等消费端使用，无需两端独立新增 UI。
 
+## 源码与双端边界
+
+当前发送/消费在 `ethan/interface/channels/lark/{agent,progress,cardkit,tool_trace,render,event_handlers}.py`；事件消费者与总线分别在 `client.py` / `bus_lifecycle.py`，`events.py` 为兼容入口。取消/异常由 handler 调用 finish 收尾，卡片失败不应被当成模型任务失败。
+
+Web/Desktop 继续消费共用后端 ToolEvent，时间轴在 `packages/shared/src/components/tool-timeline.tsx`；飞书原生卡片与 CardKit 专属于飞书，不宣称双端使用飞书卡片 UI。浏览器清理确认等 HTTP 生命周期也不是这条消息渠道的隐含功能。
+
 ## 验证与限制
 
 离线测试通过 mock SDK 和真实 handler 事件消费验证配对、脱敏、计划隔离、刷新任务清理、CardKit sequence/降级、并行完成顺序及取消。真实飞书客户端的交互、平台权限和动画效果仍需线上消息验证，不能把 mock 测试当客户端实测。

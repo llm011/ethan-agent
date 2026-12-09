@@ -5,7 +5,7 @@
 Provider 层是 Ethan 与 LLM API 之间的适配层，负责：
 1. 屏蔽不同厂商的协议差异（Anthropic vs OpenAI）
 2. 统一消息格式转换（内部 `Message` ↔ 各厂商格式）
-3. 支持同步调用和流式输出两种模式
+3. 支持异步非流式 `chat()` 和异步流式 `stream_chat()` 两种模式（不是同步 Python API）
 4. 根据 model 名称自动路由到正确的 Provider
 
 ---
@@ -119,7 +119,7 @@ blocks = [
 
 ### 支持的模型/服务
 
-通过配置 `base_url` 可接入任何 OpenAI 兼容 API：
+通过配置 `base_url` 可接入实现对应 OpenAI Chat Completions 契约的服务；不同网关的工具、图片、reasoning、usage 与重试行为仍需逐项验证，不能承诺任意兼容 API 都完整可用。下表是配置示例，不是本轮线上验收：
 
 | 服务 | base_url | 说明 |
 |------|----------|------|
@@ -131,7 +131,7 @@ blocks = [
 
 ## 配置教程
 
-所有的配置都在 `~/.ethan/config.yaml` 文件中进行修改。
+默认配置文件为 `~/.ethan/config.yaml`，也有环境变量覆盖；真实路径随 `ETHAN_DATA_DIR` 解析（`ethan/core/paths.py`）。文中的型号和服务地址是示例/历史经验，不保证厂商当前仍开放，本轮不发送真实模型请求。
 
 ### 1. 接入 Anthropic 官方
 
@@ -208,9 +208,9 @@ models:
 
 ### 4. 接入火山引擎 (Volcengine ARK) 避坑指南
 
-火山引擎虽然支持提供 Claude 和 Doubao 等模型，但它的网关**只兼容 OpenAI 协议格式**。如果错误地用 `anthropic` 协议去请求火山，会报 `502 unknown provider` 错误。
+下面针对 `/api/v3` 的 OpenAI 兼容接入点示例使用 `openai_compat`，不推断火山所有产品或账号只提供一种协议。历史错误案例为误用 Anthropic 后收到 `502 unknown provider`，不保证当前网关必然返回同一错误。
 
-另外，火山引擎**绝对不能使用模型的原名**（如 `claude-sonnet` 或 `doubao-pro`），必须使用**推理接入点 ID**。
+示例使用控制台分配的推理接入点 ID（`ep-...`）。实际可用模型 ID/协议以所选端点与账号服务契约为准，Ethan 不验证厂商是否允许直接模型名，不应把历史接入点限制写成全局「绝对不能」。
 
 **(1) 获取推理接入点 ID**
 登录火山引擎控制台，进入【大模型服务平台】->【在线推理】->【创建推理接入点】，绑定你需要使用的模型后，复制生成的以 `ep-` 开头的 ID。
@@ -239,7 +239,7 @@ models:
 
 许多国内中转服务号称“支持原生的 Anthropic 接口”，但它们往往使用了反向代理或者 Node.js 路由（如 `claude-code-router`）来转发请求。
 
-如果你配置了 `type: anthropic`，但一请求就遇到 **`PermissionDeniedError: Your request was blocked`** 或 **`Error code 500: fetch failed`**，极大概率是该中转商不支持 Anthropic SDK 默认发送的打点请求头，或者不支持 `cache_control`（Prompt Caching）。
+配置 `type: anthropic` 后遇到 **`PermissionDeniedError: Your request was blocked`** 或 **`Error code 500: fetch failed`**，只能据此确认请求失败，不能确定是 SDK 特征头或缓存参数造成；还需核对权限、协议、网关日志与上游状态。下方配置用于不支持缓存参数的网关，不是所有 403/500 的通用修复。
 
 Ethan Agent 内置了修复机制，请这样配置：
 
@@ -252,7 +252,7 @@ providers:
     disable_prompt_cache: true        # 关闭 Prompt Cache 防止中转网关解析数组崩溃
 ```
 
-> **注意**：Ethan Agent (自 v0.1.25 起) 会在底层自动拦截并清理 `x-stainless-*` 特征头，这能绕过 90% 以上中转站的 403 拦截。
+> **注意**：`anthropic.py` 的请求 hook 清理 `x-stainless*` 特征头；代码不能证明「绕过 90% 以上 403」，不提供这种成功率保证。
 
 ### 协议特点
 
@@ -261,10 +261,10 @@ providers:
 - tool result 的 role 就是 `"tool"`，不需要包在 user 消息里
 - reasoning 模型（如 deepseek-reasoner）把思考放在 `delta.reasoning_content`（部分中转放在 `model_extra` 里），Provider 会读出并收进 `StreamChunk.reasoning`，与正文 `content` 分流
 - 流式中途断连（`peer closed connection` / `incomplete chunked read` 等，多见于中转不稳）：已产出内容时以 `truncated` 收尾、由 Agent 层自动续接；未产出内容时退避重试最多 2 次，仍失败抛 `MidstreamBreakError`（用户提示为"重试失败、重新发送"，而非"发「继续」"）。断连关键词（`MIDSTREAM_BREAK_KEYWORDS`）由 provider 层与 interface 层共用，定义在 `ethan/providers/base.py`
-- 建连阶段（`create()` 调用，SDK 内部重试已禁用 `max_retries=0`）对瞬态连接类错误（`APIConnectionError` / `server disconnected` 等）**以及所有 5xx（含裸 500）**有界重试最多 2 次（线性退避 0.8s/1.6s），4xx（鉴权/参数/上下文超限，429 除外）立即抛出；流式与非流式 `chat()`（schedule/标题压缩等后台任务路径）共用。Agent 层在未产出内容时还会把连接类错误交付备选模型兜底（与超时同路径）。
+- 建连阶段（`create()` 调用，SDK 内部重试已禁用 `max_retries=0`）对瞬态连接类错误（`APIConnectionError` / `server disconnected` 等）**以及所有 5xx（含裸 500）**有界重试最多 6 次（退避 2/10/30/60/180/300 秒，总退避582秒；不含各请求耗时），4xx（鉴权/参数/上下文超限，429 除外）立即抛出；流式与非流式 `chat()`（schedule/标题压缩等后台任务路径）共用。Agent 层在未产出内容时还会把连接类错误交付备选模型兜底（与超时同路径）。
   > **5xx 一律重试**（`_is_transient_connect_error` / `fallback._is_retriable` 同为 `status_code == 429 or >= 500`）：中转网关常把上游故障统一压成 500，早先只白名单 502/503/504，导致首次 500 直接冒泡中断整个会话（表现为「模型调用失败即中断」）。5xx 语义上都是服务端瞬态故障，换 provider / 退避重试都值得一试。
   > **文本兜底只认带状态码前缀的形态**（`"500 internal server error"` / `"502 bad gateway"` …），且带 `"error code: 4xx"` 前缀的文案直接判不可重试：关键词是子串匹配、不看状态码，裸 `"internal server error"` 会命中 400 正文里转述上游 5xx 的情况——误判会让 `FallbackProvider` 对健康 provider `record_failure`（3 次即熔断 OPEN），还挡掉 400 该走的裁剪/剥图兜底路径。
-- 首请求超时（`APITimeoutError`，建连成功但上游 120s 未吐首字节）单独重试最多 1 次（最坏 2×120s≈4 分钟，不与连接类错误的 2 次叠加）。上游偶发抖动时同配置相邻请求时好时坏，重发一次往往就能救回整轮（线上手机端「发送后转圈 2 分钟最终失败」即此形态）。Agent 层兜底链：有备选模型（`fallback_model` / FallbackProvider 链）→ 切换备选；无备选 → 同模型重发 1 次；仍失败才判中断。错误文案归入「上游模型响应超时，已自动重试仍未成功」，不再透传英文原文（`Request timed out.`）。
+- 首请求超时（`APITimeoutError`，建连成功但上游 120s 未吐首字节）单独重试最多 1 次（连续纯超时为2×120s加1秒退避；与连接错误使用独立计数器，交替错误时不能将此视为整个调用的总时限）。上游偶发抖动时同配置相邻请求时好时坏，重发一次往往就能救回整轮（线上手机端「发送后转圈 2 分钟最终失败」即此形态）。原生流式 main 生成、尚无正文时的 Agent 层兜底链：有备选模型（`fallback_model` / FallbackProvider 链）→ 切换备选；无备选 → 同模型重发 1 次；仍失败才判中断。错误文案归入「上游模型响应超时，已自动重试仍未成功」，不再透传英文原文（`Request timed out.`）。
 - **备选模型（fallback）的判定同源**：`fallback_providers` / `defaults.fallback_model` 组成的 `FallbackProvider` 在首个 chunk 产出前遇到可重试错误（连接类、429、5xx）会依次切下一个 provider，并配合 `circuit_breaker.py` 做 5min→10min→20min→40min→60min 的指数退避熔断；一旦已产出内容则不再切换（避免重复内容），交由上游的 `truncated` 续接路径处理。
 
 ### 文本型工具调用（网关把 tool call 序列化成了正文）
@@ -295,7 +295,7 @@ providers:
 
 ### 路由规则
 
-`create_provider(model_id)` 根据 model 名前缀自动选择 Provider：
+`create_provider(model_id)` 先按 `config.get_model()` 查配置（含 alias / 复合键）；未命中且有 `/` 时按第一个斜杠拆 provider/id，未命中且无斜杠时仅 `claude` 前缀猜 anthropic，其余猜 openai_compat。随后按 provider 配置的 `type` 构造协议实现，未配置该 provider 会报错：
 
 ```
 claude-*               → AnthropicProvider
@@ -361,7 +361,7 @@ defaults:
 
 - `fallback_model` 填**模型 id**（需在 `models` 列表注册），也支持 `provider/model` 格式（如 `anthropic/claude-sonnet-4-6`）。
 - 若同时配置了模型级 `fallback_providers`（在 `models` 条目的旧写法），`fallback_model` 会追加在它之后作为最终兜底。
-- 留空 = 不做兜底。**此时模型超时/连接失败仍会同模型自动重试 1 次**（provider 层 + agent 层各一次），不会直接判中断；但配置 `fallback_model` 能在重试仍失败时换一个上游再试，抗抖动能力更强。
+- 留空 = 不拼备选模型链，不等于不重试。OpenAI provider 建连瞬态故障最多6次退避重试、首请求超时单列最多1次；原生 StreamTransport 在 main 生成且尚无正文时还可同模型重试一次（或回退主 provider）。这些是分层、按错误/阶段触发的策略，不是整个请求统一只重试1次，也不保证所有非流式调用走同一 Agent 兜底。
 - 也可通过环境变量 `AGENT_FALLBACK_MODEL` 设置。
 
 注意：`fallback_model` 与 `lite_model` 是两个独立维度——`lite_model` 是后台便宜任务（记忆压缩/标题生成等）专用模型，`fallback_model` 是主对话模型的故障兜底。
@@ -409,7 +409,7 @@ class MyProvider(BaseProvider):
         ...
 ```
 
-然后在 `manager.py` 的路由逻辑里加一个 `elif model.startswith("my-")` 分支即可。
+还需在 `manager.py::_build_single_provider()` 按配置 type/明确协议选择新实现，并同步配置 schema/校验与测试；只新增模型前缀分支不会使自定义 provider key 自动实例化新类。示例类也须实现 BaseProvider 的抽象 `model` 属性、支持完整 chat 参数并按需要关闭 client；上方是伪代码，不可直接当作完成的插件。
 
 ---
 
@@ -417,9 +417,11 @@ class MyProvider(BaseProvider):
 
 支持三级代理（优先级从高到低）：
 
-1. **Provider 级**：`config.providers.anthropic.proxy` — 只影响该 Provider
-2. **全局**：`config.network.proxy` — 影响所有 Provider
-3. **环境变量**：`ETHAN_PROXY` — 覆盖 config 中的全局代理
+1. **Provider 级**：`config.providers.anthropic.proxy` — 优先于全局，只影响该 Provider
+2. **全局有效值**：环境变量 `ETHAN_PROXY` 覆盖 `config.network.proxy`
+3. **配置全局值**：未设置上述环境覆盖时使用 `config.network.proxy`
+
+即 provider.proxy >（ETHAN_PROXY 覆盖后的 network.proxy）；不是 network.proxy 优先于环境变量。
 
 ```yaml
 network:

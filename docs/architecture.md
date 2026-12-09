@@ -1,8 +1,14 @@
 # 架构总览
 
+## 当前执行主链与兼容边界
+
+HTTP 对话由 `ethan/interface/routers/chat.py` 建立 `ChatRun`，经 `producers.py` 兼容门面进入 `producer_native.py`；`ethan/kernel/dispatch.py::build_runner()` 选择执行内核。原生内核复用已构造的 Agent，`Agent.chat/stream_chat` 经独立传输政策调用 `ethan/core/agent_loop.py::run_loop()`；外部内核走各自 ACP/CLI，不运行这套原生循环。
+
+原生持久会话由 `core/checkpoint_lifecycle.py` / `core/run_checkpoint.py` 记录检查点；最终 UI 消息与逐轮 wire 由 `memory/session_messages.py` / `session_wire.py` 同事务提交。`RunManager` 的 SSE 缓冲是进程内回放，不是跨重启执行队列，也不自动重放未知副作用。下方图片与 diagram-source 保留早期原生 ReAct 示意，不代表所有渠道、内核都经过相同链路。
+
 ## 设计目标
 
-Ethan 是一个运行在 Mac mini 上的个人 AI Agent，全程异步（`asyncio` + `uvloop`），长期常驻。核心目标：
+Ethan 是个人 AI Agent，可单轮运行或长期常驻。核心使用 `asyncio`；文件 I/O、部分 SQLite 写入等通过后台线程执行，不是所有操作都纯异步。核心目标：
 
 - **多模型**：同时支持 Claude（Anthropic 原生协议）和 GPT/本地模型（OpenAI 兼容协议）
 - **记忆**：跨会话的持久记忆 + 自动压缩 + 结构化记忆管道
@@ -59,8 +65,8 @@ Ethan 是一个运行在 Mac mini 上的个人 AI Agent，全程异步（`asynci
 负责与 LLM API 通信，屏蔽不同厂商协议的差异。对上层只暴露统一的 `BaseProvider` 接口。
 → 详见 [providers.md](./providers.md)
 
-### Core Agent Loop (`ethan/core/agent.py`)
-系统的心脏。接收消息列表，驱动 ReAct 循环，协调 Provider、Tools、Memory、Skills。
+### Core Agent Loop (`ethan/core/agent.py` / `ethan/core/agent_loop.py`)
+`agent.py` 保留公共接口与兼容 re-export；`agent_loop.py` 是 chat/stream 共用的七步编排，生成与工具政策分别在 `agent_generation.py`、`agent_tool_phase.py`。协调 Provider、Tools、Memory、Skills，仅描述原生内核。
 → 详见 [agent-loop.md](./agent-loop.md)
 
 ### 工具系统 (`ethan/tools/`)
@@ -90,23 +96,25 @@ Next.js 16 App Router 构建的浏览器界面，通过 FastAPI SSE 与后端通
 → 详见 [interface.md](./interface.md)
 
 ### Fast-path Router
-每轮对话开始时对用户输入做意图分类，决定走快轨（极简 prompt + 仅 fast_path 工具，最多 2 次迭代）还是慢轨（完整 prompt + 全量工具）。`fast_path: true` 的 Skill 的 trigger 关键词自动注入路由，无需手动配置。
+原生路由由 `core/routing.py::evaluate_route()` 返回 fast/full 及 strong/medium/weak 信号强度；medium 不是旧的字数中轨。fast/full 共用 `defaults.max_tool_iterations`，分别采用配置白名单与按需工具激活，不默认广播全量工具。精简模式单独使用 minimal 白名单；流式还有 instant 短路，非流式没有新增该分支。
 → 详见 [routing.md](./routing.md)
 
-### 心跳系统 (`ethan/core/heartbeat.py`)
+### 心跳系统 (`ethan/core/services/heartbeat.py`)
 系统内部维护任务，启动时作为后台 asyncio 任务运行，每 N 分钟执行一次：画像分区压缩、执行 `~/.ethan/system/heartbeat.md` 中定义的周期性任务。与用户管理的 Scheduler（APScheduler）独立运行。（长期记忆的去重与复评由结构化记忆管道的准入与夜间统一沉淀负责，见 memory.md）
 → 详见 [heartbeat.md](./heartbeat.md)
 
-### 知识库 (`ethan/memory/knowledge.py`)
-基于 `sqlite-vec` 的向量检索，文档写入时生成 embedding，查询时做余弦相似度检索。支持从 Web UI 上传、删除文档，Agent 可通过 `knowledge_search` 工具主动检索，也可通过 `/knowledge/search` HTTP 端点被外部服务调用。
+### 知识库 (`ethan/knowledge/`)
+`registry.py::get_knowledge_backend()` 按配置选择 filesystem / obsidian / external / notion 后端，与长期记忆库分离。本地索引提供关键词、向量与混合检索（`index.py`、`index_vectors.py`、`ranking.py`），具体能力取决于后端；Agent 通过 `tools/builtin/knowledge.py`，HTTP 通过 `interface/routers/knowledge.py` 的 `/api/knowledge/search` 与 `/api/knowledge/read` 访问有界证据。
 
 ### Prompt Caching (`ethan/providers/anthropic.py`)
-Anthropic Provider 在发送 system prompt 前自动将其按 `Current time:` 分界点拆分为稳定层（soul/identity/agent_protocols/tools_reference/技能简表）和动态层（时间、用户画像、纠正准则、Skill 匹配结果等）。稳定层打上 `cache_control: ephemeral`，5 分钟内重复调用成本降至 0.1×。缓存只省费用，不减少实际传输量；当前 full 档单次调用固定开销约 29.7K tokens（含工具 schema），体积实测见 `python -m tests.bench_prompt_size`。
+Anthropic Provider 按 `Current time:` 将 system prompt 分块；画像、纠正准则和记忆提示属于分界点之前的准静态层，命中技能正文等位于动态层。未禁用缓存时稳定块及首个工具定义附 `cache_control: ephemeral`。Anthropic 官方默认 5 分钟 ephemeral 缓存的命中输入单价为 0.1×（写入另计），兼容网关不保证该语义或命中。请求仍完整发送、不释放上下文窗口；延迟与费用收益须实测，旧 29.7K tokens 为历史样本，当前体积用 `python -m tests.bench_prompt_size` 测量。
 → 详见 [caching.md](./caching.md) 与 [agent-loop.md](./agent-loop.md) 的系统提示词构建章节
 
 ---
 
-## 数据流（一次对话）
+## 数据流（早期原生对话示意）
+
+下图不是当前调用栈：当前实际循环入口是 `core/agent_loop.py`，工具执行器仍位于 `tools/registry.py`；收尾抽取由 `interface/routers/tasks.py::_maybe_consolidate()` 编排结构化记忆，而非所有回复固定每 3 轮执行旧 consolidator。CLI 不必经过 HTTP producer，外部内核也不必调用 Ethan Provider。
 
 ![数据流](./images/architecture-dataflow.jpg)
 <!-- diagram-source
@@ -142,12 +150,12 @@ Anthropic Provider 在发送 system prompt 前自动将其按 `Current time:` �
 
 | 用途 | 库 | 版本 | 理由 |
 |------|----|------|------|
-| 异步运行时 | `asyncio` + `uvloop` | 0.22+ | 性能，Mac aarch64 原生支持 |
+| 异步运行时 | `asyncio` | Python 运行时 | 事件循环；不要求安装 uvloop |
 | Claude API | `anthropic` | 0.109+ | 官方 SDK，streaming + tool_use |
 | OpenAI 兼容 | `openai` | 2.41+ | base_url 可配置，覆盖 GPT/Ollama |
 | 定时任务 | `APScheduler` | 3.x | 成熟，SQLite 持久化 |
 | 数据持久化 | `SQLite` + `aiosqlite` | — | 零依赖，本地足够 |
-| 配置管理 | `pydantic-settings` | 2.x | 类型安全，支持 `.env` 覆盖 |
+| 配置管理 | Pydantic `BaseModel` + YAML + `python-dotenv` | — | config.py 显式合并配置与环境覆盖，不是 pydantic-settings API |
 | HTTP API | `FastAPI` + `uvicorn` | — | 异步，SSE/WebSocket streaming |
 | 包管理 | `uv` | 0.11+ | 速度快，已安装 |
 
@@ -159,10 +167,12 @@ Anthropic Provider 在发送 system prompt 前自动将其按 `Current time:` �
 ethan-ai/
 ├── ethan/
 │   ├── core/
-│   │   ├── agent.py          # 主 Agent Loop（含 fast/full path 路由）
+│   │   ├── agent.py          # Agent 公共接口与兼容门面
+│   │   ├── agent_loop.py     # 原生七步循环（chat/stream共用编排）
 │   │   ├── config.py         # 全局配置（Pydantic）
-│   │   ├── heartbeat.py      # 系统心跳（画像压缩 + heartbeat.md 任务）
-│   │   └── onboarding.py     # 新用户引导
+│   │   └── services/
+│   │       ├── heartbeat.py  # 系统心跳
+│   │       └── onboarding.py # 新用户引导
 │   ├── providers/
 │   │   ├── base.py           # 抽象 Provider 接口
 │   │   ├── anthropic.py      # Claude 原生 SDK（含 Prompt Caching）
@@ -189,7 +199,9 @@ ethan-ai/
 │   │   ├── api_keys.py       # memory API 鉴权
 │   │   ├── vector_store.py   # sqlite-vec 向量存储
 │   │   ├── embeddings.py     # Embedding 生成（BGE-small-zh INT8 512-dim）
-│   │   └── knowledge.py      # 知识库（sqlite-vec 向量检索）
+│   │   └── session_wire.py   # 逐轮协议历史的原子保存
+│   ├── knowledge/            # 知识库后端与独立本地索引
+│   ├── kernel/               # 原生 / ACP / CLI 执行内核
 │   ├── skills/
 │   │   ├── loader.py         # 双来源加载（内置 + 用户）
 │   │   ├── registry.py       # 关键词匹配 + 语义补召回 + 注入

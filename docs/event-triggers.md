@@ -120,6 +120,6 @@ ETHAN_NO_WATCHDOG=1 PYTHONPATH="$PWD" /path/to/main/.venv/bin/python -m pytest \
 真实 Agent 集成还验证空工具广播、payload 不进入 system、usage/正文落库、delivery 完成状态与
 单条 assistant 进度行复用（绑定当前运行检查点接口，避免重复空消息）。
 
-在独立 `feature/event-triggers` worktree、main 基线 `19fd224d` 上运行上述命令：**24 passed**；
+以下为原功能交付时的历史验证，不是本次 HEAD 审计重跑：在独立 `feature/event-triggers` worktree、main 基线 `19fd224d` 上运行上述命令：**24 passed**；
 对应修改文件 ruff 与 `git diff --check` 通过。仅使用本 worktree 的 `PYTHONPATH` 和主仓库现有解释器，
 不叠加其他 worktree 代码。线上 token 节省未测，不能视为收益验收。

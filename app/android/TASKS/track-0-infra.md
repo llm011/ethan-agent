@@ -1,5 +1,11 @@
 # Track 0: 基础设施（已完成）
 
+## 当前源码核验（历史任务保留）
+
+以下为当时交付记录，不是本次构建结论。当前 `app/build.gradle.kts` 的 release 签名仍读取环境变量或 `~/.gradle/gradle.properties`，无正式配置时回退 debug key；版本在构建时读取根 `pyproject.toml`，不再需要 auto-bump 额外同步 Android 文件。`app/proguard-rules.pro` 保留一些旧 Hilt/Retrofit 规则不意味着仍使用这些运行时。
+
+日志 UI 在 `app/src/main/kotlin/com/ethan/agent/ui/logs/LogsScreen.kt`，ViewModel 已迁至 `shared/src/commonMain/kotlin/com/ethan/agent/shared/viewmodel/LogsViewModel.kt`（Koin）。`.github/workflows/android.yml` 的 main/PR path filter 还包括 `pyproject.toml`；tag 始终构建，手动触发也走 release 路径，CI SDK 为 35、JDK 为 17。密钥实际配置和 CI 成功与否未经本次核验。旧绝对链接和 `ui/logs/LogsViewModel.kt` 路径仅为历史线索；操作见 [README](../README.md)。
+
 > 状态：✅ 已完成 · 优先级：P0
 
 ## 目标
@@ -8,17 +14,17 @@
 
 ## 独占文件清单
 
-- [.github/workflows/android.yml](file:///Users/jsongo/code/life/ethan-ai/.github/workflows/android.yml) — Android CI workflow
-- [app/android/app/build.gradle.kts](file:///Users/jsongo/code/life/ethan-ai/app/android/app/build.gradle.kts) — 签名配置
-- [app/android/app/proguard-rules.pro](file:///Users/jsongo/code/life/ethan-ai/app/android/app/proguard-rules.pro) — ProGuard keep 规则
-- [app/android/app/src/main/kotlin/com/ethan/agent/ui/logs/LogsViewModel.kt](file:///Users/jsongo/code/life/ethan-ai/app/android/app/src/main/kotlin/com/ethan/agent/ui/logs/LogsViewModel.kt) — 新建
-- [app/android/app/src/main/kotlin/com/ethan/agent/ui/logs/LogsScreen.kt](file:///Users/jsongo/code/life/ethan-ai/app/android/app/src/main/kotlin/com/ethan/agent/ui/logs/LogsScreen.kt) — 新建
+- [.github/workflows/android.yml](../../../.github/workflows/android.yml) — Android CI workflow
+- [app/android/app/build.gradle.kts](../app/build.gradle.kts) — 签名配置
+- [app/android/app/proguard-rules.pro](../app/proguard-rules.pro) — ProGuard keep 规则
+- [app/android/app/src/main/kotlin/com/ethan/agent/ui/logs/LogsViewModel.kt](../shared/src/commonMain/kotlin/com/ethan/agent/shared/viewmodel/LogsViewModel.kt) — 新建
+- [app/android/app/src/main/kotlin/com/ethan/agent/ui/logs/LogsScreen.kt](../app/src/main/kotlin/com/ethan/agent/ui/logs/LogsScreen.kt) — 新建
 
 ## 已完成的工作
 
 ### 1. 补齐 Logs 模块（修复编译失败）
 
-[EthanApp.kt](file:///Users/jsongo/code/life/ethan-ai/app/android/app/src/main/kotlin/com/ethan/agent/ui/EthanApp.kt) 引用了 `ui/logs/LogsScreen` 和 `LogsViewModel`，但 `ui/logs/` 目录整个不存在。
+[EthanApp.kt](../app/src/main/kotlin/com/ethan/agent/ui/EthanApp.kt) 引用了 `ui/logs/LogsScreen` 和 `LogsViewModel`，但 `ui/logs/` 目录整个不存在。
 
 补齐内容：
 - `LogsViewModel`：支持 backend/frontend 类型切换、关键字过滤（300ms debounce）、刷新
@@ -45,7 +51,7 @@
 
 ### 4. Android CI workflow
 
-[.github/workflows/android.yml](file:///Users/jsongo/code/life/ethan-ai/.github/workflows/android.yml) 设计：
+[.github/workflows/android.yml](../../../.github/workflows/android.yml) 设计：
 
 **触发条件**（path-filtered）：
 - `push` 到 main，仅 `app/android/**` 或本 workflow 文件改动时

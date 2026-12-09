@@ -1,5 +1,13 @@
 # Ethan KMP 化路线图（Android → 共享 → iOS）
 
+## 当前源码核验：保留历史路线，不代表 iOS 已接入
+
+下文“2026-08 现状”、期次清单、机器环境和编译结果是当时记录，不是本次测试结论。当前 `settings.gradle.kts` 注册 `:app`、`:core:model`、`:core:network`、`:core:datastore`、`:shared`：core 三层及 Repository、LocalCache、ViewModel、Koin DI 已迁到 `src/commonMain`。Android UI 使用 `koinViewModel`；网络 `HttpClientFactory.kt` 创建 Ktor 客户端，平台 engine 在 `core/network/src/androidMain/`（OkHttp）和 `src/iosMain/`（Darwin）。Phase 1/2 的共享源码已存在，不应再按下面旧的 Hilt 适配步骤重新执行。
+
+`shared/src/iosMain/kotlin/com/ethan/agent/shared/` 中有 `IosViewModels.kt`、`StateFlowWrapper.kt`、平台实现；`shared/build.gradle.kts` 声明三个 iOS target，但没有 XCFramework/framework 产出配置。当前 **`app/ios` 是 Flutter 工程**（`pubspec.yaml`、`lib/app.dart`、`lib/data/api_client.dart`、`ios/Runner.xcodeproj`），Xcode 使用 Flutter 构建脚本，未连接上述 KMP 层，也不是 SwiftUI 壳。共享 UI Phase 3 仍只是可选计划。
+
+本次只读源码与构建配置，不检测本机 Xcode 安装，不执行 Android/iOS 编译、模拟器或真机；需要实际接入和测试后才能更新交付状态。
+
 > 目标：把现有 Android app 里用 Kotlin 写的业务逻辑，通过 Kotlin Multiplatform (KMP) 抽成
 > 跨平台共享代码，供未来的 iOS app 复用，最终两端共享数据/网络/仓库/（可选）ViewModel 层。
 >

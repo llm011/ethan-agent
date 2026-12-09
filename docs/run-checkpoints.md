@@ -1,6 +1,6 @@
 # 原生运行检查点与安全续跑
 
-持久 session_id 的原生 Agent 自动建立 running 占位，进程内无会话调用不持久化。
+`core/checkpoint_lifecycle.py::begin_checkpoint()` 对当前 SessionStore 中确实存在的 session_id 自动建立 running 占位；空 id 或未入库的临时 id 不持久化，不是任意非空 id 都强制建会话。
 API producer 已安装 Recorder 时复用它，不重复建立占位。每次 iteration、工具批次授权前
 prepared、dispatch 与单个工具完成记录都通过独立短 SQLite 事务写入；每个完成结果在下一
 工具或最终 UI 气泡之前可恢复。记录目标、轮次、todos、产物、已完成摘要、inflight 与逐轮 wire。
@@ -14,7 +14,7 @@ commit 后才消费。若进程恰在 checkpoint terminal 与渠道 final 保存
 只恢复完整 assistant/tool-call-id/result 配对，未知结果不能编造 tool message。
 `plan_write`/`plan_update` 跟踪任务状态，成功文件产物留作只读复核线索。
 
-Web 续跑经认证、SessionStore 当前profile查找与 interrupted 状态 CAS 认领，读取结构化
+Web `POST /api/chat/{session_id}/resume/{message_id}` 经认证、SessionStore 当前 profile 查找与 `interrupted → completed` CAS 认领，准备失败/取消时回退 interrupted（`interface/routers/resume.py`），读取结构化
 检查点后走常规 chat。完成部分可供下一请求参考，外部 CLI 内部工具和已有进程不会重连；
 没有已知结果时先核验，无法核验应报告未知。进程内任务中心注册表不等于持久执行队列。
 
@@ -27,3 +27,5 @@ timeout。用户主动停止写 `stopped`，系统取消写 `interrupted + error
 验证仅使用 owned child process 与临时数据库：真实 SIGKILL/os._exit、保存与取消回滚、
 逐工具完成、真实 producer→SQLite→下一请求严格配对、错误/停止/兜底，以及原生渠道兼容。
 不通过杀常驻服务制造测试，也不调用真实外部副作用工具。
+
+源码入口：`core/agent_loop.py` 的 checkpoint/dispatch hook → `core/run_checkpoint.py::RunCheckpointRecorder` → `memory/session_checkpoints.py::persist_run_checkpoint()`。写入同时更新 `run_checkpoints.state` 与旧兼容 `messages.run_checkpoint`；锁冲突重试总预算15秒、单次5秒，不保证无锁等待。终态 wire 优先读取 `message_wire_transcripts`，没有该记录时才从 checkpoint 恢复完整配对。`stopped` 不满足上述 resume CAS，用户另发常规消息与专门中断续跑接口要区分。
