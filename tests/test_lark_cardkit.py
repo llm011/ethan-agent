@@ -273,3 +273,101 @@ async def test_empty_streaming_text_and_before_create(sdk):
     await c.create("oc1", "")
     assert await c.update("")
     assert sdk.element.content.call_args[0][0].request_body.content == " "
+
+
+@run_async
+@pytest.mark.parametrize("reply", [False, True])
+async def test_cancel_during_native_send_commits_id_before_reraise(sdk, reply):
+    c = cardkit.StreamingCard()
+    entered = threading.Event()
+    release = threading.Event()
+
+    def blocked(req):
+        entered.set()
+        release.wait(5)
+        return response(message_id="sent-before-cancel")
+
+    method = sdk.message.reply if reply else sdk.message.create
+    method.side_effect = blocked
+    task = asyncio.create_task(c.create("oc1", "body", "source" if reply else ""))
+    assert await asyncio.to_thread(entered.wait, 5)
+    task.cancel()
+    await asyncio.sleep(0)
+    assert not task.done()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert c.message_id == "sent-before-cancel"
+    assert await c.finish("complete final")
+    assert await c.create("oc1", "retry") == "sent-before-cancel"
+    assert method.call_count == 1
+    sdk.send.assert_not_awaited()
+
+
+@run_async
+async def test_cancel_during_legacy_send_commits_id_before_reraise(sdk):
+    c = cardkit.StreamingCard()
+    sdk.card.create.side_effect = lambda req: response(999)
+    entered = threading.Event()
+    release = threading.Event()
+
+    def blocked():
+        entered.set()
+        release.wait(5)
+        return "legacy-cancel", "interactive"
+
+    async def legacy(*args, **kwargs):
+        return await asyncio.to_thread(blocked)
+
+    sdk.send.side_effect = legacy
+    task = asyncio.create_task(c.create("oc1", "body"))
+    assert await asyncio.to_thread(entered.wait, 5)
+    task.cancel()
+    await asyncio.sleep(0)
+    assert not task.done()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert c.message_id == "legacy-cancel"
+    assert await c.finish("complete final")
+    sdk.edit.assert_awaited_with("legacy-cancel", "complete final", use_card=True, actions=None)
+    assert sdk.send.await_count == 1
+
+
+@run_async
+async def test_definite_failure_allows_create_retry_with_latest_body(sdk):
+    c = cardkit.StreamingCard()
+    sdk.card.create.side_effect = lambda req: response(999)
+    sdk.send.return_value = (None, "interactive")
+    assert await c.create("oc1", "initial") is None
+    sdk.card.create.side_effect = lambda req: response(card_id="recovered")
+    assert await c.create("oc1", "complete latest") == "om1"
+    assert c._latest_text == "complete latest"
+    entity = json.loads(sdk.card.create.call_args[0][0].request_body.data)
+    assert entity["body"]["elements"][0]["content"] == "complete latest"
+    assert await c.finish("final")
+    assert sdk.card.create.call_count == 2
+    assert sdk.message.create.call_count == 1
+
+
+@run_async
+async def test_cancel_during_entity_creation_allows_safe_retry(sdk):
+    c = cardkit.StreamingCard()
+    entered = threading.Event()
+    release = threading.Event()
+
+    def blocked(req):
+        entered.set()
+        release.wait(5)
+        return response(card_id="unused")
+
+    sdk.card.create.side_effect = blocked
+    task = asyncio.create_task(c.create("oc1", "initial"))
+    assert await asyncio.to_thread(entered.wait, 5)
+    task.cancel()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    sdk.card.create.side_effect = lambda req: response(card_id="recovered")
+    assert await c.create("oc1", "latest") == "om1"
+    assert sdk.message.create.call_count == 1

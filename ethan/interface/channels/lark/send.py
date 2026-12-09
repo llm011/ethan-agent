@@ -359,7 +359,17 @@ async def _edit_interactive_card(message_id: str, card: dict) -> bool:
             )
             .build()
         )
-        resp = await asyncio.to_thread(client.im.v1.message.patch, req)
+        task = asyncio.create_task(asyncio.to_thread(client.im.v1.message.patch, req))
+        try:
+            resp = await asyncio.shield(task)
+        except asyncio.CancelledError:
+            # SDK threads continue after cancellation. Join before releasing the
+            # caller's card lock so stale running state cannot overtake finish.
+            try:
+                await task
+            except Exception:
+                logger.debug("Cancelled progress patch failed", exc_info=True)
+            raise
         if not resp.success():
             logger.debug("Lark progress card patch failed: code=%s msg=%s", resp.code, resp.msg)
         return resp.success()

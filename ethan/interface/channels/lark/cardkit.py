@@ -64,6 +64,7 @@ class StreamingCard:
         self._legacy = False
         self._legacy_use_card = True
         self._create_attempted = False
+        self._send_unknown = False
         self._finished = False
         self._latest_text = ""
 
@@ -76,44 +77,74 @@ class StreamingCard:
         self._sequence += 1
         return self._sequence
 
-    async def _call(self, method, request):
-        try:
-            task = asyncio.create_task(asyncio.to_thread(method, request))
+    async def _settle(self, awaitable, commit=None):
+        """Hold the lock until IO settles, commit its result, then deliver cancellation."""
+        task = asyncio.create_task(awaitable)
+        cancelled = False
+        while not task.done():
             try:
-                response = await asyncio.shield(task)
+                await asyncio.shield(task)
             except asyncio.CancelledError:
-                # A running SDK thread cannot be cancelled. Keep the card lock
-                # until it settles, otherwise the next sequence can overtake it.
-                try:
-                    await task
-                except Exception:
-                    pass
-                raise
-            if not response.success():
-                logger.warning("CardKit API failed: code=%s msg=%s", response.code, response.msg)
-            return response
+                cancelled = True
+            except Exception:
+                break
+        try:
+            result = task.result()
         except Exception:
-            logger.warning("CardKit SDK call failed", exc_info=True)
-            return None
+            result = None
+            logger.warning("CardKit IO failed", exc_info=True)
+        if commit is not None:
+            commit(result)
+        if cancelled:
+            if not self._message_id and not self._send_unknown:
+                self._create_attempted = False
+            raise asyncio.CancelledError
+        return result
+
+    async def _call(self, method, request, commit=None):
+        response = await self._settle(asyncio.to_thread(method, request), commit)
+        if response is not None and not response.success():
+            logger.warning("CardKit API failed: code=%s msg=%s", response.code, response.msg)
+        return response
+
+    def _commit_send(self, response):
+        if response is None:
+            self._send_unknown = True
+        elif response.success():
+            self._message_id = getattr(response.data, "message_id", None)
+            self._send_unknown = not bool(self._message_id)
+        else:
+            self._create_attempted = False
 
     async def _fallback_create(self, chat_id: str, text: str, reply_to_msg_id: str):
         self._legacy = True
-        try:
-            mid, msg_type = await _send_message(
-                chat_id, text, use_card=True, reply_to_msg_id=reply_to_msg_id
-            )
+
+        def commit(result):
+            if result is None:
+                self._send_unknown = True
+                return
+            mid, msg_type = result
             self._message_id = mid
             self._legacy_use_card = msg_type == "interactive"
-        except Exception:
-            logger.warning("CardKit fallback send failed", exc_info=True)
+            if not mid:
+                self._create_attempted = False
+
+        await self._settle(
+            _send_message(chat_id, text, use_card=True, reply_to_msg_id=reply_to_msg_id),
+            commit,
+        )
         return self._message_id
 
     async def create(self, chat_id: str, text: str, reply_to_msg_id: str = "") -> str | None:
         async with self._lock:
-            if self._create_attempted:
+            self._latest_text = text
+            if self._message_id or self._send_unknown or self._create_attempted:
                 return self._message_id
             self._create_attempted = True
-            self._latest_text = text
+            self._legacy = False
+            self._card_id = ""
+            self._sequence = 0
+            self._streaming = True
             # Everything before IM send is safe to fall back: no visible message yet.
             try:
                 from lark_oapi.api.cardkit.v1 import CreateCardRequest, CreateCardRequestBody
@@ -159,7 +190,7 @@ class StreamingCard:
                 logger.warning("CardKit setup failed; using legacy transport", exc_info=True)
                 return await self._fallback_create(chat_id, text, reply_to_msg_id)
 
-            resp = await self._call(method, req)
+            resp = await self._call(method, req, self._commit_send)
             if resp is None:
                 # Unknown send outcome: a fallback here could duplicate the answer.
                 return None

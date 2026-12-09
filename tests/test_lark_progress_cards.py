@@ -56,9 +56,54 @@ def test_start_immediate_and_parallel_id_pairing(transport):
         card = p._card()
         assert "另外 1 并行" in serialized(card)
         assert all(panel["expanded"] is False for panel in panels(card))
+        for panel in panels(card):
+            assert panel["header"]["icon"]["token"] == "right_outlined"
+            assert panel["header"]["icon_position"] == "right"
+            assert panel["header"]["icon_expanded_angle"] == 90
+            assert "点击展开/收起" in panel["header"]["title"]["content"]
+        assert "总耗时" in card["body"]["elements"][-1]["content"]
         await p.tool_event(event(id="two"))
         assert p._calls["two"].state == "done"
         await p.finish()
+    run(check())
+
+
+def test_cancelled_tool_is_terminal_and_visible(transport):
+    async def check():
+        p = ProgressCard("chat")
+        await p.start()
+        await p.tool_event(event(id="cancel-me"))
+        await p.tool_event(event(id="cancel-me", state="cancelled"))
+        assert p._calls["cancel-me"].state == "cancelled"
+        assert "已取消" in serialized(p._card())
+        await p.finish()
+        assert p._calls["cancel-me"].state == "cancelled"
+    run(check())
+
+
+def test_cancelled_initial_send_preserves_message_for_finish(transport):
+    async def check():
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def delayed_send(*args):
+            entered.set()
+            await release.wait()
+            return "om_after_cancel"
+
+        transport[0].side_effect = delayed_send
+        p = ProgressCard("chat")
+        task = asyncio.create_task(p.start())
+        await entered.wait()
+        task.cancel()
+        await asyncio.sleep(0)
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert p._message_id == "om_after_cancel"
+        await p.finish("cancelled")
+        assert transport[1].call_args.args[0] == "om_after_cancel"
+        assert "已取消" in serialized(transport[1].call_args.args[1])
+        assert p._heartbeat_task is None
     run(check())
 
 

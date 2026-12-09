@@ -58,7 +58,14 @@ def _text(value: str) -> dict:
 def _panel(title: str, elements: list[dict]) -> dict:
     return {
         "tag": "collapsible_panel", "expanded": False,
-        "header": {"title": {"tag": "markdown", "content": _markdown(title)}},
+        "header": {
+            "title": {"tag": "markdown", "content": _markdown(title + " · 点击展开/收起")},
+            "icon": {"tag": "standard_icon", "token": "right_outlined", "color": "blue"},
+            "icon_position": "right", "icon_expanded_angle": 90,
+            "width": "fill",
+        },
+        "border": {"color": "grey", "corner_radius": "8px"},
+        "padding": "8px 8px 8px 8px",
         "elements": elements,
     }
 
@@ -103,7 +110,7 @@ class ProgressCard:
                 self._heartbeat_task = asyncio.create_task(self._heartbeat())
 
     async def tool_event(self, event: ToolEvent):
-        if not isinstance(event, ToolEvent) or event.state not in {"start", "done", "error"}:
+        if not isinstance(event, ToolEvent) or event.state not in {"start", "done", "error", "cancelled"}:
             return
         async with self._lock:
             if self._finished:
@@ -199,9 +206,19 @@ class ProgressCard:
             if self._message_id:
                 await _edit_interactive_card(self._message_id, card)
             elif allow_send:
-                self._message_id = await _send_interactive_card(
+                task = asyncio.create_task(_send_interactive_card(
                     self.chat_id, card, self.reply_to_msg_id,
-                )
+                ))
+                try:
+                    self._message_id = await asyncio.shield(task)
+                except asyncio.CancelledError:
+                    # Preserve an acknowledged send before handler cancellation
+                    # calls finish; the SDK request can outlive its awaiting task.
+                    try:
+                        self._message_id = await task
+                    except Exception:
+                        logger.warning("Cancelled progress send failed", exc_info=True)
+                    raise
         except Exception:
             # Progress is best-effort and must never abort the answer stream.
             logger.warning("Could not publish Lark progress card", exc_info=True)
@@ -224,7 +241,7 @@ class ProgressCard:
         running = [c for c in calls if c.state == "running"]
         success = sorted((c for c in calls if c.state == "done"), key=lambda c: c.ended or 0)
         failed = sorted((c for c in calls if c.state not in {"running", "done"}), key=lambda c: c.ended or 0)
-        elements = [_text(f"{_LABELS[self._state]} · 总耗时 {elapsed}s")]
+        elements = []
         if not calls:
             elements.append(_text("正在处理请求" if not self._finished else "没有工具调用"))
         if self._plan:
@@ -266,10 +283,11 @@ class ProgressCard:
             if len(success) > 30:
                 children.append(_text(f"省略 {len(success) - 30} 个成功项"))
             elements.append(_panel(f"成功完成 {len(success)}", children))
+        elements.append(_text(f"{_LABELS[self._state]} · 总耗时 {elapsed}s"))
         # Fixed display budgets yield <100 elements including nested panel headers,
         # and <100KB serialized JSON even with escaped command text.
         return {
-            "schema": "2.0", "config": {"wide_screen_mode": True},
+            "schema": "2.0", "config": {"width_mode": "default", "update_multi": True},
             "header": {
                 "title": {"tag": "plain_text", "content": "执行进度"},
                 "template": "red" if failed or self._state == "error" else "blue",
