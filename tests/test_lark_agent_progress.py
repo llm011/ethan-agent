@@ -19,7 +19,7 @@ def test_handler_progress_lifecycle(outcome):
     )
     emitted_updates = []
     progress = SimpleNamespace(start=AsyncMock(), tool_event=AsyncMock(), finish=AsyncMock())
-    card = SimpleNamespace(message_id=None, update=AsyncMock(), finish=AsyncMock())
+    card = SimpleNamespace(message_id=None, update=AsyncMock(), finish=AsyncMock(return_value=True))
 
     async def create(*args, **kwargs):
         card.message_id = "om_answer"
@@ -66,7 +66,10 @@ def test_handler_progress_lifecycle(outcome):
         assert emitted_updates == [1], "工具之后正文也须在生成结束前发送"
         progress.start.assert_awaited_once()
         assert progress.tool_event.await_count == 2
-        progress.finish.assert_awaited_once_with(outcome)
+        if outcome == "done":
+            progress.finish.assert_awaited_once_with(outcome, answer_ready=True)
+        else:
+            progress.finish.assert_awaited_once_with(outcome)
         card.finish.assert_awaited_once()
         assert not stream._lark_running_tasks.get("oc_test")
         if outcome == "done":
