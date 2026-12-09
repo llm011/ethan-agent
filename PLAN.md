@@ -1,5 +1,9 @@
 # Ethan Agent 开发计划
 
+> **历史规划快照，非现行功能 / 待办清单。** 正文保留当时的架构、勾选状态、依赖版本和实现建议；不能据此判断当前代码是否完成。
+> 本次审计 HEAD 为 `1.0.0b93`。最新入口：[系统架构](docs/architecture.md)、[接口层](docs/interface.md)、[安装指南](docs/installation.md)、[技能](docs/skills.md)、[记忆](docs/memory.md)。
+> 现状对照：运行时已含 `ethan/kernel/`，前端共享 `packages/shared/`；生产 Docker 已改为 API + Web UI 同端口单容器；会话 / 记忆数据库写入 `db/`；微信实现入口为 `ethan/interface/commands/wechat.py` 与 `ethan/interface/channels/`；MCP client / server 已有实现。下方旧路径、路由档位与“待实现”标签仅保留历史语境，不是重新实施的指令。
+
 ## 当前架构总览
 
 ```

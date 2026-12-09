@@ -1,4 +1,6 @@
-# 🚀 Android + Desktop 深度重构 - 专业级用户体验 (v0.5.395)
+# 历史 PR 草稿：Android / Desktop v0.5.395
+
+> 历史材料，不是通用 PR 模板，也不代表当前部署/性能已验收。保留当时草稿供追溯；当前架构见 [接口层](docs/interface.md)，发布验收见 [发布流程](docs/release.md)。没有原始报告支撑的性能与覆盖率数字不得作为当前事实。
 
 ## 📋 PR 概览
 
@@ -227,7 +229,7 @@ desktop/
 ### 版本信息
 - **当前版本**: v0.5.394
 - **目标版本**: v0.5.395 ✅ (已 bump)
-- **Release Notes**: [RELEASE_NOTES_v0.5.395.md](../../RELEASE_NOTES_v0.5.395.md)
+- **Release Notes**: [RELEASE_NOTES_v0.5.395.md](RELEASE_NOTES_v0.5.395.md)
 
 ---
 
@@ -236,7 +238,7 @@ desktop/
 - [优化总结报告](./OPTIMIZATION_SUMMARY.md)
 - [Android 优化报告](./app/android/OPTIMIZATION_REPORT.md)
 - [发布说明](./RELEASE_NOTES_v0.5.395.md)
-- [设计指南](./docs/design-guidelines.md)
+- 当前设计入口：[接口层](./docs/interface.md)（原 design-guidelines.md 不在当前仓库）
 
 ---
 

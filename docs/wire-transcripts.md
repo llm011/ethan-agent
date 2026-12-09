@@ -11,8 +11,8 @@ assistant/tool 对。原生循环将每次实际生成的 assistant、对应 too
 配对轮次；不完整的工具轮次不伪造结果。无 wire 的旧消息仍保留旧行为。
 
 StreamCollector 的末轮 reasoning 供 UI Message 显示，完整逐轮 reasoning 另由 transcript
-保存。此模块不自动创建运行占位、不提供每 iteration 崩溃检查点；持久运行生命周期在
-计划条目6实现。
+保存。wire 序列化/存储模块本身不创建运行占位；当前原生每 iteration 检查点已由
+`core/checkpoint_lifecycle.py` / `run_checkpoint.py` 实现，见 [run-checkpoints.md](run-checkpoints.md)，不是尚待实施的计划。
 
 职责拆分同时将超长 SessionStore 和 producer 按 schema/messages/assets/metadata/query/
 maintenance、native/delegate/browser/helpers 拆分；旧导入与 monkeypatch 门面保持兼容。
@@ -21,5 +21,4 @@ maintenance、native/delegate/browser/helpers 拆分；旧导入与 monkeypatch 
 每轮 reasoning/tool-call-id 配对；相关独立套件82项通过。旧过时源码路径契约测试应跟随
 职责模块，不能为通过测试在门面添加假的迁移或 done 字符串。
 
-真实已配置 deepseek-v4.1-flash 网关两步工具调用均未报400，但探针普通/显式thinking均未返回
-非空 reasoning，因此只证明两步可用，不冒充非空 thinking 字段线上回传验收。
+历史首组 deepseek-v4.1-flash 网关两步探针无400且 reasoning 为空，仅证明该组两步可用。优化计划后续记录首轮236字符、后两轮为空的另一组网关入口探针，仍不证明上游原文透传或 DeepSeek 官方线上验收；不把早期全空样本泛化为所有后续探针。当前精确官方 host/型号带 tools 的历史回传规则与离线 HTTP 契约见 [agent-loop.md](agent-loop.md)。

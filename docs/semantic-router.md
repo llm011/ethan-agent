@@ -1,5 +1,7 @@
 # 语义路由器（Semantic Skill Router）
 
+> 评测数字、九分类规模和体积是既有训练版本的历史记录，本次 HEAD 审计未重训或联网复测。运行时标签数以实际 LR 元数据为准。
+
 > Ethan 决定"该给 Agent 注入哪个技能"的第二条通道。关键词匹配负责精度，语义路由负责召回——两者叠加，而非替代。
 
 这是 Ethan 区别于"纯关键词触发"技能系统的核心设计之一。本文剖析它为什么这么做、以及为什么可以做得这么轻。
@@ -174,7 +176,7 @@ match(query):
 
 ## 9. 工程：分发、降级、缓存
 
-- **运行时模型托管在 GitHub**（`llm011/router-models`），首次用到时按 raw URL 下载（ONNX + LR 头 + tokenizer 全套），缓存到本地后离线可用。也可 `ethan router pull` 预拉（Docker / 离线场景）。**包本身不携带模型文件**。
+- **运行时模型托管在 GitHub**（`llm011/router-models`），`ensure_model()` 可按 raw URL 下载（ONNX + LR 头 + tokenizer 全套），缓存后离线可用。但 registry 缺文件时会跳过构建，不保证首条普通聊天触发下载；首次使用建议显式预拉。也可 `ethan router pull` 预拉（Docker / 离线场景）。**包本身不携带模型文件**。
 - **下载落点**：优先包内 `router_models/`，只读安装（site-packages 不可写）时回退 `~/.ethan/models/bge-small-zh/`。
 - **静默降级**：缺 `[embedding]` 依赖、模型没下、离线无缓存——任一不满足，`route()` 返回 `None`，`match()` 退回纯关键词。**零行为变化默认**，不抛异常。
 - **零冷启动探测**：`available` 只检查模型文件是否存在（`model_present()`），不触发模型加载——建 Agent 时只问"能不能用"，不为一句"在吗"白白 load 模型。
@@ -194,6 +196,6 @@ match(query):
 ## 相关文档
 
 - [Skill 系统](skills.md) — 技能加载、注入、渠道过滤
-- [三档推理引擎](routing.md) — 快/中/慢轨路由（与本文的"语义路由器"是两套独立机制，勿混淆）
+- [分档推理引擎](routing.md) — instant/fast/full（旧 medium 已退役）（与本文的"语义路由器"是两套独立机制，勿混淆）
 - 代码：`ethan/skills/router.py`（路由器）、`ethan/skills/registry.py`（关键词 + 语义协同）
 - 训练与评测：`paper_work/router_dataset/`（样本生成器 + train_lr_router.py + 独立评测集）

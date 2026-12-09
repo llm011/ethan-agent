@@ -8,11 +8,13 @@
 
 ## 事件回放
 
+后端入口为 `ethan/interface/routers/chat.py` 的 `GET /api/chat/{session_id}/stream`、`sse.py::_sse_from_run()` 与 `ethan/core/run_manager.py::ChatRun.subscribe()`。事件缓冲和游标只存在于当前进程的 run；服务重启后不能回放旧 SSE，需读取落库结果/检查点另行继续，不能把 SSE 重连解释成跨进程执行恢复。
+
 每条 SSE 事件带独立 `id:`（JSON 字段 `event_id`，工具事件的 `id` 仍是 tool_call_id）
 和 `run_id`。Web / Desktop 记录最后收到的事件游标，断线重连带 `Last-Event-ID` 与
 `run_id`：只补收之后的事件，不把完整缓冲再次追加到正文。服务端误回放旧事件时
 前端也按 `event_id` 去重；旧 run 的游标遇到同会话新 run 返回 409，客户端拉取落库
-结果定稿，不把新任务当成旧流续接。只有 204 表示无活跃 run；网络与非 2xx 错误显式失败。
+结果定稿，不把新任务当成旧流续接。204 表示当前用户看不到可续接的 run（包括不存在或不归属该用户），不证明全局没有运行；网络与非 2xx 错误显式失败。非零 Last-Event-ID 未带 run_id 时服务端返回400。
 
 Web / Desktop 共用 `packages/shared/src/chat/stream-message.ts` 的纯身份更新规则。
 恢复回放时，历史可能已经含主回复的服务器数字 ID，而流仍创建临时占位；

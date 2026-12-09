@@ -2,9 +2,9 @@
 
 ## 概述
 
-ACP（Agent Communication Protocol）是 Ethan 委托复杂编码任务给专业 Coding Agent 的机制。
+本文描述 Ethan 的本地编码 CLI 委派（`ethan/acp/`），不是所有路径都走标准 ACP。标准 ACP 的名称是 **Agent Client Protocol**：Ethan 作为 server 见 [ACP Server](acp-server.md)，作为标准 client 接入 OpenCode/DSH/Antigravity 等内核见 [内核架构](kernel-architecture.md)。
 
-**设计原则**：Ethan 是通用个人 AI Agent，不专注于代码。遇到复杂编码任务时，自动检测并委托给本地 Coding Agent（Claude Code / OpenCode / Codex），把结果整合回对话，并支持多轮续接与过程可视化。
+**当前入口**：模型选择 `delegate_coding` 工具、CLI `ethan code` 或镜像会话续接，调用本地 Coding Agent（Claude Code / OpenCode / Codex）。`is_complex_coding_task()` 是保留的启发式辅助函数，当前没有生产调用点，不能称为自动委派路由。三套 CLI 输出解析为子步骤；标准 ACP 外部内核走另一条运行链路。
 
 ---
 
@@ -70,7 +70,7 @@ ToolEvent 携带 sub_steps → 主对话 Web UI 时间轴折叠展示
 | OpenCode | `opencode` | ✅ `-s <session_id>` | ✅ `--format json` | https://opencode.ai |
 | Codex | `codex` | ✅ `exec resume <thread_id>` | ✅ `--json` | — |
 
-优先级：Claude Code > OpenCode > Codex（按系统 PATH 检测）。可通过 `prefer` 参数指定（`claude` / `opencode` / `codex` / `auto`）。
+优先级：Claude Code > OpenCode > Codex（按系统 PATH 检测）。Python `delegate(prefer=...)` 对 `opencode` / `codex` 显式分派；`auto`（以及 `claude`）走默认 PATH 优先级，`claude` 不会强制要求 Claude 存在。LLM 工具 schema 本身不暴露 `prefer`。
 
 三套现在都走 JSON 事件流：首轮从事件里取出会话 id（claude 的 `session_id` / opencode 的 `sessionID` / codex 的 `thread_id`），续轮带上该 id 续接。
 
@@ -84,9 +84,9 @@ Codex 默认读 `~/.codex/config.toml` 的 provider，但该 provider 可能失�
 
 三套 Coding Agent 都支持续接。Ethan 按「**Coding Agent × 工作目录**」持久化会话 id：
 
-- 持久化文件：`~/.ethan/<user>/acp_sessions.json`，key 为 `"{agent}::{工作目录绝对路径}"`
+- 持久化文件：`user_data_dir()/acp_sessions.json`（默认 `~/.ethan/acp_sessions.json`，命名 profile 为 `~/.ethan/profiles/<name>/acp_sessions.json`），key 为 `"{agent}::{工作目录绝对路径}"`
 - **按 agent 隔离**：codex/claude/opencode 的 id 格式不同，分键存储避免在同一目录互相覆盖导致 resume 失败
-- 连续的 `delegate_coding` 调用若指向同一 `working_dir`，自动续接同一会话
+- Claude 默认路径与显式 `prefer="opencode"/"codex"` 路径会按同一 cwd 读取续接 id；当前 auto 回退 OpenCode/Codex 的分支没有读取历史 id，不能保证该回退路径自动续接。默认 `delegate_coding` 调用使用 auto。
 - `reset_session=true` 可清除该 (agent, 目录) 的会话记忆，从新会话开始
 
 ```python
@@ -149,15 +149,13 @@ Coding Agent 把「turn 是否进行中」记在自己的 session 文件里。�
 - `mirror=False` 避免为同一 session 重复注册 ChatRun（双 writer）；过程的 step/text 经 `on_event` 实时推回这条会话
 - 效果：这条会话名副其实是「能持续对话的 coding agent 会话」——发一句它就接着让 codex/claude/opencode 干，而不是切回 Ethan 默认模型
 
-### 沉浸式工具模式（codex / claude_code / opencode）
+### 外部内核与历史沉浸式模式
 
-除了「临时委派 + 镜像会话」，还有一条对偶路径：**沉浸式工具模式**。在 `ethan/core/modes.py` 里，这三个模式带 `delegate_agent`（`codex` / `claude` / `opencode`）字段：
+旧「`resolve_mode(req.mode).delegate_agent` → `_run_delegate_generation`」沉浸式路由已不在当前 `/api/chat` 中。当前普通流式 producer 在 `producer_native.py` 经 `kernel/dispatch.py::build_runner()` 选择原生或外部内核；默认内核、任务规则、模型同步和标准 ACP 接入见 [内核架构](kernel-architecture.md)。不要把旧 mode 字段当成当前 API。
 
-- 用户在 web 把对话 **mode 切到 Codex / Claude Code / OpenCode** 后，**整条会话的每句话**都直接续接该 coding agent（同一工具 session 多轮），而不是走 Ethan 的 chat 模型。
-- `POST /api/chat` 在 stream 分支最前面解析 `resolve_mode(req.mode).delegate_agent`：非空且有 `session_id` 时，走 `_run_delegate_generation`。
-- **工作目录按会话隔离**：`~/.ethan/agent-sessions/<会话id>/`（`user_agent_session_dir`）。同一会话连续消息复用同一目录 → 复用同一工具 session；不同会话互不干扰。
-- 三段路由优先级：(1) 沉浸式模式 → (2) 镜像会话续接（临时委派会话） → (3) 普通 chat。
-- 两条路径的取舍：临时 `delegate_coding`（主对话里随手让工具干一件事，产出镜像会话）vs 沉浸式（明确切进某工具，持续对话）。
+`direct=true` 优先走直调模型分支；镜像信息命中后走镜像 CLI 续接；其他普通生成走上述内核分派。Web/Desktop 均维护内核设置与选择入口（各自 `components/settings/kernel-tab.tsx`，共享 `kernel-selector.tsx`）。
+
+工作目录与会话/当前 profile 相关，`user_agent_session_dir()` 为当前 profile 的 `agent-sessions/<会话id>/`；CLI 委派仍按传入 cwd 建立映射，不能混同两种会话生命周期。
 
 > cwd 不存在时（临时目录被删等）`_run_delegate_generation` 会给出「工作目录已不存在」的清晰提示，而不是抛 `[Errno 2] No such file or directory`；子进程在 emit 任何文本前就失败时，会把最终结果补推一次，避免 live 流空返回。
 
@@ -218,13 +216,13 @@ delegate_coding(
 - `fast_path=False`（只在 full path 加载）
 - timeout 默认 180 秒
 - 输出超 12000 字符自动截断
-- 返回 `[agent](session=xxxxxxxx) output` 格式，并携带 `sub_steps`
+- 返回形如 `[codex](session=xxxxxxxx) output` 的文本（不是 Markdown 链接），并携带 `sub_steps`；session 显示前 8 位，完整 id 由委派结果/持久映射保存。
 
 ---
 
 ## Web UI 展示
 
-`delegate_coding` 的工具调用在主对话 Web UI 时间轴里有专门处理（`web/components/tool-timeline.tsx`）：
+`delegate_coding` 的工具调用在 Web/Desktop 共用的 `packages/shared/src/components/tool-timeline.tsx` 时间轴里处理：
 
 - **子步骤折叠**：点击「N/总 步」展开 Coding Agent 内部的每次工具调用（如 Bash / Edit / Write），显示工具名、参数摘要、耗时、结果预览
 - **最终结果高亮**：`delegate_coding` 的 `result_preview` 用绿色高亮卡片展示，区别于普通工具的灰字预览
@@ -242,4 +240,4 @@ REPL 模式下也会打印子步骤计数摘要：`↳ N 步工具调用（M 成
 - **双向通信**：让 Coding Agent 在执行中回调 Ethan 澄清需求
 - **上下文传递**：把 Ethan 的记忆（用户偏好、项目信息）传给 Coding Agent
 - **结果审查**：Ethan 自动 review Coding Agent 的输出，提出改进建议
-- **镜像会话前端区分**：侧边栏对 `source="delegate"` 的会话做分组/标记，与普通对话区分
+- 镜像会话当前已按真实 `source="codex"/"claude"/"opencode"` 区分；不再把统一 `delegate` 徽标列为待实现。

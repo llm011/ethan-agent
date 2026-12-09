@@ -1,5 +1,13 @@
 # Ethan Agent v2 架构设计（优化版）
 
+## 文档状态：历史架构提案，非当前实现总览
+
+本文的分层、类定义与伪代码是设计构想，不是 HEAD 已存在的接口；Redis StateStore、Task/Feedback/CodeAssistant 等统一服务未由本文对应源码证实。性能表的「当前耗时」缺少可复现测量记录，兼容性勾选与迁移步骤也不能视为已交付保证。原始提案保留用于追溯，不按文末设计版本或日期判断部署状态。
+
+当前主链是 `ethan/interface/routers/chat.py` → `producers.py` 兼容门面 / `producer_native.py` → `ethan/kernel/dispatch.py::build_runner()`。原生内核复用 `core/agent.py`，实际七步编排在 `core/agent_loop.py`，外部内核使用各自 ACP/CLI 适配。持久会话是 SQLite 检查点与独立 wire（`memory/session_checkpoints.py`、`session_wire.py`），跨模块事件在 `core/events/event_bus.py`，不是本文示例的同步/异步双重发布契约；未要求 Redis。
+
+现状详见 [架构总览](architecture.md)、[内核架构](kernel-architecture.md)、[运行检查点](run-checkpoints.md)。源码审计不证明下面任何性能目标已达到，也不提供线上迁移、回滚或兼容性验收。
+
 ## 🎯 核心原则
 
 1. **简单优先** - 能用简单的就不用复杂的

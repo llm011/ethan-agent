@@ -8,15 +8,17 @@ Ethan 的两个媒体技能——`article-to-video`（文章转视频）和 `boo
 | `edge-tts`（默认） | 微软 Edge 在线语音，装完即用 | 首次运行自动装 `edge-tts` |
 | `ethan-tts` | 本机跑的 [ethan-tts](https://github.com/llm011/ethan-tts)（Qwen3-TTS） | 需要自己安装，仅 Apple Silicon |
 
-**默认就是 `edge-tts`，不配置也能用。** 只有想用本机音色（更自然、可克隆、不联网）时才需要改配置。
+**媒体技能默认就是 `edge-tts`，不配置也能用（需要网络，首次可能安装依赖）。** 只有想用本机音色（更自然、可克隆、不联网）时才需要改配置。
 
 ---
+
+> 外部 ethan-tts 的 setup/doctor、平台、模型体积和时延属于既有接入说明，本次仅核对主仓 wrapper 与双端接口，未联网验证外部 CLI 版本或性能。
 
 ## 快速开始：切到本地 ethan-tts
 
 ### 1. 先装好 ethan-tts
 
-Ethan 不打包它，需要单独安装（仓库：[llm011/ethan-tts](https://github.com/llm011/ethan-tts)）：
+Ethan 不打包它；可单独安装或通过语音设置的一键配置安装（仓库：[llm011/ethan-tts](https://github.com/llm011/ethan-tts)）：
 
 ```bash
 uv tool install --python 3.12 ethan-tts
@@ -97,11 +99,11 @@ python3 audio_pipeline.py validate --manifest /path/to/manifest.json
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
 | `backend` | `edge-tts` | `edge-tts` 或 `ethan-tts` |
-| `voice` | `preset:Vivian` | ethan-tts 后端的音色，id 或名称都行（见 `ethan-tts voices list`） |
+| `voice` | 空（媒体共享后端回退 preset:Vivian） | ethan-tts 后端的音色，id 或名称都行（见 `ethan-tts voices list`） |
 | `instruct` | 空 | ethan-tts 后端的语气指令，如「轻快一点」「沉稳一些」 |
 | `base_url` | 空 | ethan-tts 服务地址，空=用 CLI 默认 `127.0.0.1:8765`；连远端实例时才需要 |
 | `command` | 空 | ethan-tts 可执行文件路径，空=用 PATH 里的 `ethan-tts` |
-| `timeout_sec` | `0` | 单次合成超时秒数，`0`=内置默认 300 秒；长文本可调大 |
+| `timeout_sec` | `0` | 单次合成超时秒数，`0`=共享媒体后端默认 600 秒；长文本可调大 |
 | `rate` | 空 | 默认语速，`+N%` / `-N%` 写法（如 `+10%`）。空=`跟随 manifest`。**配了会覆盖 manifest 的 `voice.rate`** |
 | `autostart` | `true` | 服务没跑时是否让 CLI 自动在后台拉起 |
 
@@ -249,7 +251,7 @@ tts:
 
 **想临时切回在线**
 
-`--backend edge-tts`，或把 `tts.backend` 改成 `edge-tts`，或临时 `ETHAN_TTS_BACKEND=edge-tts`。
+`--backend edge-tts`，或把 `tts.backend` 改成 `edge-tts`，或在 config/manifest 未指定 backend 时临时 `ETHAN_TTS_BACKEND=edge-tts`（环境变量不能覆盖配置文件）。
 
 **改了配置没生效**
 
@@ -261,7 +263,11 @@ tts:
 
 ## 阅读模式朗读
 
-阅读模式右上角有朗读按钮（🔊）。点了会**流式**念出来：边生成边播，不用等整段合成完。
+此入口与媒体技能的 backend 选择分开：`/api/tts/speak` 始终代理 ethan-tts，不因 `tts.backend=edge-tts` 改为在线。请求文本 1–8000 字符，需 API token；音色优先 request.voice，再 tts.voice，再服务默认。路由读取 command/base_url/voice，不使用媒体侧 rate/instruct/timeout/autostart；当前仍会尝试拉起 CLI。可配置 base_url 指向远端，因此“本地”隐私保证以默认回环地址为前提。返回流式 WAV（含 PCM16），不是裸 PCM HTTP body。
+
+语音管理另有鉴权的 `/api/tts/backends`、`/setup`、`/setup/status`、`/select`：一键配置先预检再安装/下载，选择本地后端先验证可用才保存；这些不是普通朗读按钮的隐式安装动作。
+
+阅读模式右上角有朗读按钮（🔊）。Web/Desktop 点了会**流式**念出来：边生成边播，不用等整段合成完。
 
 - **读什么**：正文里有选中就读选中那段，没选中读全篇。卡片（图片/文件/A2UI）不念。
 - **首包延迟**：服务已常驻时约 **0.4 秒**出声。

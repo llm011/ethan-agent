@@ -6,12 +6,14 @@ Web 与 Desktop 的 `AuthProvider` 在启动时读取已保存的 token 并调�
 
 此次修复不改变 `assetUrl`、跨域 query token、后端鉴权或资源访问范围，不增加 URL 中的明文 token。Desktop 保留现有的 URL 编码 query token 行为。
 
+实现入口为 `web/lib/auth-context.tsx`、`desktop/src/lib/auth-context.tsx` 与两端 `lib/api-base.ts`（不是 components 下的 AuthProvider 文件）。验证请求是 `POST /api/auth`。这只修复使用 Cookie 的同源 assets 请求，不让 Bearer-only 的 `/api/browser/shot/*` 自动支持 Cookie。
+
 ## 回归验证
 
 复用 Desktop 的 Vitest / React Testing Library，通过共享参数化用例加载两端 `AuthProvider` 与各自真实 `api-base`；仅 mock 浏览器 `fetch`，不启动服务或使用真实凭证。
 
 ```bash
-NODE_ENV=test pnpm --filter ethan-desktop exec vitest run tests/auth-provider.test.tsx
+ETHAN_NO_WATCHDOG=1 NODE_ENV=test pnpm --filter ethan-desktop exec vitest run tests/auth-provider.test.tsx
 ```
 
 覆盖缺失、过期和旧 Cookie、验证完成前不写 Cookie、受保护图片渲染时 Cookie 已修复、失败验证、空 token、注销、恢复期间注销以及不同 token 登录的竞争。Web 同源图片 URL 不含 token query；Desktop 维持已有 URL 编码语义。jsdom 验证 Cookie 与渲染时序，不声称验证真实图片像素或生产浏览器。

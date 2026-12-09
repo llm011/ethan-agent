@@ -1,4 +1,6 @@
-# Ethan 浏览器控制方案
+# Ethan 浏览器控制方案（历史计划）
+
+> **History：以下保留早期决策与实施清单，不是当前接口或安全保证。** 现状见 [浏览器总览](browser/overview.md)、[传输协议](browser/transport-protocol.md)、[会话与安全](browser/session-security.md)。当前已有多客户端、offscreen document 托管 WS、五个浏览器工具、页面 overlay 与网络捕获；旧计划中的 `ws-client.ts`、单连接 last-wins、三个工具及严格跨对话隔离不能直接当成已实现事实。当前服务端可配置地址，操作的是连接扩展所在浏览器，不强制与 server 同机。原计划中的时长、截图隐私和授权设计以现状文档/源码为准。
 
 > 把一套成熟的浏览器控制链路核心逻辑迁移进 Ethan,实现「不管在哪个渠道对话,都能操作 ethan server 那台机器上的浏览器(前提是装了扩展)」。
 

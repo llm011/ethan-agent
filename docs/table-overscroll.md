@@ -26,9 +26,9 @@ node node_modules/@playwright/test/cli.js test tests/table-overscroll.spec.ts --
 - 宽表 `scrollWidth > clientWidth`；`scrollLeft=120` 正常生效；横向 wheel 正常滚动，两端边界仍可到达。
 - 在宽表上发送纵向 wheel，外层会话容器 `scrollTop` 增加，纵向未被拦截。
 - 容器背景不透明，仍为原有主题混色；奇数行透明，偶数行和表头混色保持不变。
-- 报告包含 computed 状态与主题截图，默认位于 `web/playwright-report/`（本地生成，不提交）。本轮报告已移至 `/tmp/ethan-table-overscroll-playwright-report/`，恢复仓库原有报告，避免生成物差异。
+- 报告包含 computed 状态与主题截图，默认位于 `web/playwright-report/`（本地生成，不提交）。历史验证曾将报告移至 `/tmp/ethan-table-overscroll-playwright-report/`，该临时目录不保证当前仍存在。
 
-验证结果：双端构建及其 TypeScript 检查通过，Chromium 10/10 通过。Next 提示锁定的 TypeScript 5.0.2 低于推荐 5.1；Desktop 有原有动态导入及大 chunk 提示，本次不升级依赖或拆分无关模块。
+历史修复验证记录：双端构建及其 TypeScript 检查通过，Chromium 10/10 通过。本次文档审计只核对实际双端 CSS 与测试源码，不启动真实浏览器，不重复宣称这些实测已执行。Next 提示锁定的 TypeScript 5.0.2 低于推荐 5.1；Desktop 有原有动态导入及大 chunk 提示，本次不升级依赖或拆分无关模块。
 
 ## 原生手势验收边界
 

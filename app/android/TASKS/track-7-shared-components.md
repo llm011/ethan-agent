@@ -1,5 +1,11 @@
 # Track 7: 共享组件 + 主题系统
 
+## 当前源码核验（历史任务保留）
+
+`app/src/main/kotlin/com/ethan/agent/ui/components/` 已有 `Markdown.kt`、`MermaidBlock.kt`、`CodeBlock.kt`、`Lightbox.kt`、`Common.kt`；`ui/theme/{Theme,Themes}.kt` 和 `ui/navigation/Screen.kt` 也已落地。共享 Repository/DataStore 在 `shared/src/commonMain/.../EthanRepository.kt`、`core/datastore/src/commonMain/.../AppConfigStore.kt`，主题默认是 `system`，不必沿用下文跨 Track 的临时兜底约定。
+
+并非全部原需求完成：Mermaid 通过 jsDelivr CDN 加载，未见本地 `assets/mermaid.min.js`，不能承诺离线图表；CodeBlock 当前为等宽纯文本、语言标签/复制/横滚，**没有语法高亮**；Lightbox 有双指缩放、分页、页码和关闭，未见双击缩放或保存到相册。新路由已在 `EthanApp.kt` 注册，而不只是声明。原缺口/验收清单保留历史，不表示所有增强已交付；本次只读源码，未执行设备渲染或编译。
+
 > 状态：⬜ 待认领 · 优先级：P1 · 前置依赖：Track 1 已合并
 
 ## 目标
@@ -38,7 +44,7 @@
   - 主题适配：读 `MaterialTheme.colorScheme.background` 注入到 mermaid 主题（dark/light）
 - 方案 B：调后端渲染（无此 API，所以走 A）
 
-参考 Web 实现：[packages/shared/src/components/mermaid-block.tsx](file:///Users/jsongo/code/life/ethan-ai/packages/shared/src/components/mermaid-block.tsx)
+参考 Web 实现：[packages/shared/src/components/mermaid-block.tsx](../../../packages/shared/src/components/mermaid-block.tsx)
 
 **重要**：Mermaid 性能优化，参考 `project_memory.md`：
 - 必须读取应用强制主题（`documentElement.dark` class）而非仅依赖系统 `prefers-color-scheme`
@@ -53,7 +59,7 @@
 - 方案：用 [Prism4j](https://github.com/JetBrains/prism4j) 或 [Markwon](https://github.com/noties/markwon) 的 syntax-highlight 模块
 - 长按代码块弹「复制」菜单
 
-参考 Web 实现：[packages/shared/src/components/code-block.tsx](file:///Users/jsongo/code/life/ethan-ai/packages/shared/src/components/code-block.tsx)
+参考 Web 实现：[packages/shared/src/components/code-block.tsx](../../../packages/shared/src/components/code-block.tsx)
 
 ### 3. Lightbox 图片灯箱（P1）
 
@@ -65,11 +71,11 @@
 - 点击空白关闭
 - 长按弹「保存到相册」菜单（需要写存储权限，可 P2 实现）
 
-参考 Web 实现：[packages/shared/src/chat/lightbox.tsx](file:///Users/jsongo/code/life/ethan-ai/packages/shared/src/chat/lightbox.tsx)
+参考 Web 实现：[packages/shared/src/chat/lightbox.tsx](../../../packages/shared/src/chat/lightbox.tsx)
 
 ### 4. Markdown.kt 升级（P0）
 
-当前 [Markdown.kt](file:///Users/jsongo/code/life/ethan-ai/app/android/app/src/main/kotlin/com/ethan/agent/ui/components/Markdown.kt) 用 `dev.jeziellago.compose-markdown` 库的 `MarkdownText`。
+当前 [Markdown.kt](../app/src/main/kotlin/com/ethan/agent/ui/components/Markdown.kt) 用 `dev.jeziellago.compose-markdown` 库的 `MarkdownText`。
 
 需求：
 - 改造为支持自定义渲染：
@@ -86,7 +92,7 @@
 
 需求：
 - 新建 `Themes.kt`，定义 5 套 `ColorScheme`
-- 在 [Theme.kt](file:///Users/jsongo/code/life/ethan-ai/app/android/app/src/main/kotlin/com/ethan/agent/ui/theme/Theme.kt) 中：
+- 在 [Theme.kt](../app/src/main/kotlin/com/ethan/agent/ui/theme/Theme.kt) 中：
   - 从 `EthanRepository.config` 读 `themeId`（约定由 Track 1 在 `AppConfig` 加字段 `themeId: String`，默认 `"system"`）
   - 根据 `themeId` 选择 `ColorScheme`
   - `themeId == "system"` 时跟随系统暗黑模式
@@ -96,7 +102,7 @@
   - **协作约定**：Track 1 在 `AppConfig` 加 `themeId: String = "system"` 字段，在 `EthanRepository` 加 `setThemeId(id)` 方法，在 `AppConfigStore` 加持久化逻辑
   - 如果 Track 1 尚未合并，本 Track 先用 `MaterialTheme.colorScheme` 兜底，等 Track 1 合并后再切到 `EthanRepository.config`
 
-参考 Web 实现：[desktop/src/components/chat/themes.ts](file:///Users/jsongo/code/life/ethan-ai/desktop/src/components/chat/themes.ts)
+参考 Web 实现：[desktop/src/components/chat/themes.ts](../../../desktop/src/components/chat/themes.ts)
 
 5 主题颜色（从 Web 抄过来）：
 
@@ -111,7 +117,7 @@
 
 ### 6. 扩展路由表（P0）
 
-在 [Screen.kt](file:///Users/jsongo/code/life/ethan-ai/app/android/app/src/main/kotlin/com/ethan/agent/ui/navigation/Screen.kt) 加新路由：
+在 [Screen.kt](../app/src/main/kotlin/com/ethan/agent/ui/navigation/Screen.kt) 加新路由：
 
 ```kotlin
 data object BackgroundTasks : Screen("background-tasks", "后台任务", Icons.Default.BackgroundTasks)
@@ -127,7 +133,7 @@ data object Annotations : Screen("annotations/{sessionId}", "标注") {
 
 ### 7. 共享 LoadingBox / ErrorSnackbar 增强（P2）
 
-当前 [Common.kt](file:///Users/jsongo/code/life/ethan-ai/app/android/app/src/main/kotlin/com/ethan/agent/ui/components/Common.kt) 的 `LoadingBox` 只是居中转圈。
+当前 [Common.kt](../app/src/main/kotlin/com/ethan/agent/ui/components/Common.kt) 的 `LoadingBox` 只是居中转圈。
 
 需求：
 - 加 `EmptyState` 组件：图标 + 提示文字 + 可选 CTA 按钮
@@ -146,11 +152,11 @@ data object Annotations : Screen("annotations/{sessionId}", "标注") {
 
 ## 参考代码
 
-- Web 主题：[desktop/src/components/chat/themes.ts](file:///Users/jsongo/code/life/ethan-ai/desktop/src/components/chat/themes.ts)
-- Web 主题选择器：[desktop/src/components/chat/theme-picker.tsx](file:///Users/jsongo/code/life/ethan-ai/desktop/src/components/chat/theme-picker.tsx)
-- Web Mermaid：[packages/shared/src/components/mermaid-block.tsx](file:///Users/jsongo/code/life/ethan-ai/packages/shared/src/components/mermaid-block.tsx)
-- Web 代码块：[packages/shared/src/components/code-block.tsx](file:///Users/jsongo/code/life/ethan-ai/packages/shared/src/components/code-block.tsx)
-- Web Lightbox：[packages/shared/src/chat/lightbox.tsx](file:///Users/jsongo/code/life/ethan-ai/packages/shared/src/chat/lightbox.tsx)
+- Web 主题：[desktop/src/components/chat/themes.ts](../../../desktop/src/components/chat/themes.ts)
+- Web 主题选择器：[desktop/src/components/chat/theme-picker.tsx](../../../desktop/src/components/chat/theme-picker.tsx)
+- Web Mermaid：[packages/shared/src/components/mermaid-block.tsx](../../../packages/shared/src/components/mermaid-block.tsx)
+- Web 代码块：[packages/shared/src/components/code-block.tsx](../../../packages/shared/src/components/code-block.tsx)
+- Web Lightbox：[packages/shared/src/chat/lightbox.tsx](../../../packages/shared/src/chat/lightbox.tsx)
 
 ## 验收标准
 

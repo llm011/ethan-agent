@@ -25,9 +25,11 @@ licenses:
 - [`playwright`](https://github.com/microsoft/playwright) — Apache-2.0 License.
   Used by `@open-motion/renderer` for frame-by-frame screenshot capture.
 
-The exact dependency versions are recorded in the skill's `package.json` and
-`pnpm-lock.yaml`. Installed package distributions include their complete
-license texts.
+The exact JavaScript dependency versions are recorded in
+`ethan/defaults/skills/article-to-video/assets/open-motion-template/package.json`
+and its `pnpm-lock.yaml`. Optional Python/CLI runtimes are resolved by their
+installation paths; that JavaScript lockfile does not pin them. Installed
+package distributions include their own license texts.
 
 ---
 

@@ -6,7 +6,15 @@
 
 快照以独立 user **数据**消息置于模型的 System Prompt 之后、对话历史之前，带固定时间戳、
 规范模式与“非指令”标签；JSON 内容不取得 system 权限。System Prompt 本身不改写。
-最多 6000 字符；空召回也记一次。取消照常传播，读取失败回退按需 `recall_memory`。
+召回的memory正文截为最多6000字符；JSON转义、时间戳与说明包装另计，**整条快照
+不是严格6000字符上限**。同步规则召回每域最多6条；陪伴模式含general与companion，
+总条数可能12。空召回也持久化空快照一次，但没有注入空user消息。取消照常传播，
+读取失败回退按需 `recall_memory`。
+
+当前普通System Prompt只提供`memory_recall_hint`，不是每轮再注入`memory_context`。
+后续`recall_memory`走异步候选每域20、默认每域保留6，LLM分类/重排为可选开关，
+与这里不调用分类/重排模型的同步路径不同。同步召回仍会`touch_recalled`写统计，
+不是数据库严格只读；受控测试必须使用临时库。
 
 `sessions.db.session_memory_snapshots` 按 session/mode 保存不可变快照；重启或下一次请求
 重用相同字节，不重新召回、更新时间戳或改写已经发出的前缀。短事务只提交自己的连接，
@@ -24,6 +32,19 @@ Agent chat/stream 集成；个人早餐 fixture 中假模型第一轮即读到�
 该确定性 provider stub 证明后续工具没有被禁用，不证明真实模型会正确选择工具。
 这证明机制与固定案例，不代表已完成生产个人问答质量 A/B 或线上成本测量。
 
+物理路径是当前profile的`db/sessions.db`，首轮事实来源是同profile的`db/memory.db`；
+不是把history当长期事实库，也不是profile文档、工具experience或knowledge证据。
+快照持久化后不会随事实纠正/forget刷新；正常session删除级联并不等于清除归档/备份
+副本。因此用户事实遗忘和会话数据生命周期应分别处理，不能以快照immutability承诺最新事实。
+
+源码：[session_memory.py](../ethan/core/session_memory.py)、[recall.py](../ethan/memory/recall.py)、
+[recall_memory工具](../ethan/tools/builtin/recall_memory.py)、[paths.py](../ethan/core/paths.py)、
+[system_prompt.py](../ethan/core/system_prompt.py)。总架构见 [memory.md](memory.md)。
+下文A/B次数、token与历史live报告保留为原实验记录，本次文档审计未请求模型或复验原报告。
+当前HEAD离线相关回归合计307通过、2失败：`test_session_memory_followup.py`的chat/stream
+fixture构造Agent未设置`_broadcast_cache`，恢复实际广播方法后抛AttributeError。
+这是当前测试基建失配，不能沿用下文历史“74项通过”宣称当前followup回归已通过；本次不改代码。
+
 ## 有限合成 A/B probe
 
 `scripts/probe_session_memory_ab.py` 默认离线，使用真实 Agent chat/stream、临时 SessionStore
@@ -40,8 +61,8 @@ Agent chat/stream 集成；个人早餐 fixture 中假模型第一轮即读到�
 离线命令（不产生真实模型请求）：
 
 ```bash
-uv run python scripts/probe_session_memory_ab.py
-uv run python scripts/probe_session_memory_ab.py --baseline-mode natural
+ETHAN_NO_WATCHDOG=1 uv run python scripts/probe_session_memory_ab.py
+ETHAN_NO_WATCHDOG=1 uv run python scripts/probe_session_memory_ab.py --baseline-mode natural
 # 可选 --transport chat 或 --transport stream；离线默认两种均验证。
 ```
 

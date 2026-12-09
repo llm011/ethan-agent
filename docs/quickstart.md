@@ -1,22 +1,27 @@
 # 快速上手
 
+> 按审计 HEAD `1.0.0b93` 核对。当前为预发布版本线；详细安装与独立测试环境见 [安装指南](installation.md)。下方 key / Token 均是占位符，勿把真实凭据贴入日志。
+
 ## 安装
 
 需要 Python 3.12+：
 
 ```bash
-pip3 install ethan-agent
+pip3 install --pre ethan-agent
 ```
 
-设置 API Key：
+设置 API Key（命令中的真值可能留在 shell 历史 / 进程列表；也可在设置页配置）：
 
 ```bash
 # OpenAI 兼容 API（默认推荐：OpenAI / Gemini / OpenRouter / Ollama 等）
-ethan provider set openai_compat --api-key sk-xxx --base-url https://api.openai.com/v1
-ethan model default gpt-5.4   # 或 gemini-2.5-flash 等
+ethan provider set openai_compat --api-key YOUR_API_KEY --base-url https://api.openai.com/v1
+ethan model add gpt-5.4 --provider openai_compat
+ethan model default openai_compat/gpt-5.4   # 按上游实际支持的模型选择
 
 # 或 Anthropic Claude
-ethan provider set anthropic --api-key sk-ant-xxx
+ethan provider set anthropic --api-key YOUR_ANTHROPIC_KEY
+ethan model add claude-sonnet-4-6 --provider anthropic --type anthropic
+ethan model default anthropic/claude-sonnet-4-6
 ```
 
 启动（若未配置 provider，会进入交互式向导，依次填 base_url / api_key / 默认模型）：
@@ -25,7 +30,7 @@ ethan provider set anthropic --api-key sk-ant-xxx
 ethan
 ```
 
-（源码开发环境下，`ethan` 会在后台自启 Web UI 并自动用浏览器打开它。如果你想在不进对话的情况下单独打开 Web 界面，也可以在终端运行 `ethan web` 命令。Web 界面可能需要认证，你可以使用 `ethan web token` 查看初始生成的登录密钥）。
+`ethan`（无 `-p`）会尝试后台拉起服务并打开 Web UI，不限于源码环境。单独打开界面用 `ethan web`，前台启动服务用 `ethan serve --host 127.0.0.1`。登录 Token 会自动生成；`ethan web token` 明文打印它，仅在自己的终端使用。源码命令加 `uv run`；测试先设置独立 `ETHAN_DATA_DIR` 和 `ETHAN_NO_WATCHDOG=1`，不要启动或重启真实常驻服务。
 
 首次运行自动初始化 `~/.ethan/`。
 
@@ -33,7 +38,7 @@ ethan
 
 ## 对话
 
-打开 Web UI（http://localhost:8900 ，如果使用 Docker compose 容器化运行则是 http://localhost:3000），在底部输入框输入消息，按 Enter 发送。
+打开 Web UI（默认 http://localhost:8900，当前生产 Docker 也使用同一端口；仅 Next.js 开发服务器默认 3000），在底部输入框输入消息，按 Enter 发送。实际地址跟随服务配置。
 
 Ethan 会根据消息内容的意图信号自动选择推理路径（不看字数，详见 [routing.md](routing.md)）：
 
@@ -57,7 +62,7 @@ Ethan 会根据消息内容的意图信号自动选择推理路径（不看字�
 
 Web、Desktop 和 Android 会把同一条回复交付的图片文件合并成网格：两张两列，三张及以上每行最多三张，缩略图裁切填满格子。点击图片可在全屏查看原图，并左右切换；其他文件仍显示为文件卡片。Web/Desktop 的搜索图片和同一 Markdown 段落内的多图也采用网格。Android 图片加载失败时可点击重新签名重试。
 
-维护说明：Android 原有 2273 行 `ChatScreen.kt` 已做行为保持拆分，公共 `ChatScreen` 签名不变。主屏仅保留滚动、分页与页面编排（456 行）；输入/全屏编辑、气泡、弹窗、页头、头像、空态、附件读取分别位于同包 `ChatInputPanel`、`ChatMessageBubble`、`ChatDialogs`、`ChatHeader`、`ChatUserAvatar`、`ChatEmptyState`、`ChatAttachments`，各文件不超过 700 行。跨文件入口使用 `internal`，局部实现仍为 `private`。
+Android 主屏与输入、气泡、附件等组件已按职责拆分；当前文件结构以 `app/android/app/src/main/kotlin/com/ethan/agent/ui/chat/` 为准，本文不把某次重构行数作为持续保证。
 
 ---
 
@@ -80,7 +85,7 @@ Ethan 会调用内置的 `schedule_create` 工具，将任务写入 SQLite，重
 
 ### heartbeat.md
 
-`~/.ethan/system/heartbeat.md` 是一个特殊文件，用自然语言描述你希望 Ethan 周期性执行的任务。心跳系统会定期读取这个文件并执行其中的任务。例如：
+`~/.ethan/system/heartbeat.md` 用自然语言描述心跳任务，心跳系统按配置的间隔读取执行；自定义 workspace 时位置随 workspace 变化。它不等同于精确 cron，以下文字不会自动保证每天 / 每周准点触发；精确时刻请用 `schedule_create`。格式与重复执行约束见 [心跳机制](heartbeat.md)。例如：
 
 ```markdown
 每天总结今天的待办事项完成情况。
@@ -110,7 +115,7 @@ Ethan 会调用内置的 `schedule_create` 工具，将任务写入 SQLite，重
 
 ### 搜索
 
-在 Knowledge 页面的搜索框输入关键词，系统会用向量相似度检索最相关的条目。
+在 Knowledge 页面的搜索框输入关键词，系统结合文本匹配与向量检索排序，并按文档融合结果；向量不可用时仍有文本检索兜底。
 
 对话中，当 Ethan 判断需要参考知识库时，会自动调用 `knowledge_search` 工具——无需手动触发。
 
@@ -162,18 +167,18 @@ fast_path: false
 
 ---
 
-## 通过 API 对话（completions 接口）
+## 通过 API 对话（Ethan chat 接口）
 
 Ethan 提供兼容的 HTTP API，可以用任何 HTTP 客户端或脚本调用。
 
-### 前提：创建 API Key
+### 前提：鉴权
 
-在 Web UI 的 **Settings → API Keys** 中生成一个 Token。
+下方 `/api/chat` 示例使用 Web 登录 Token（`network.auth_token`，可在自己的终端用 `ethan web token` 查看）。**Settings → API Keys** 生成的是 `/v1/chat/completions` 的 API Key；OpenAI 客户端应使用该接口与相应 Key，不能混淆这两套接口。
 
 ### 发起对话请求
 
 ```bash
-curl -X POST http://localhost:8900/chat \
+curl -X POST http://localhost:8900/api/chat \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer YOUR_TOKEN" \
   -d '{
@@ -195,7 +200,7 @@ curl -X POST http://localhost:8900/chat \
 ### 流式响应（SSE）
 
 ```bash
-curl -X POST http://localhost:8900/chat \
+curl -X POST http://localhost:8900/api/chat \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer YOUR_TOKEN" \
   -d '{
@@ -207,7 +212,7 @@ curl -X POST http://localhost:8900/chat \
 ### 继续已有会话
 
 ```bash
-curl -X POST http://localhost:8900/chat \
+curl -X POST http://localhost:8900/api/chat \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer YOUR_TOKEN" \
   -d '{
@@ -220,14 +225,14 @@ curl -X POST http://localhost:8900/chat \
 ### 其他常用接口
 
 ```bash
-GET  /health                    # 健康检查
-GET  /models                    # 可用模型列表
-GET  /sessions                  # 会话列表
-GET  /sessions/{id}             # 会话详情 + 消息历史
-GET  /skills                    # 技能列表
-GET  /schedule                  # 定时任务列表
-GET  /memory/facts              # 事实记忆列表
-GET  /knowledge/search?q=关键词  # 知识库语义搜索
+GET  /api/health                    # 健康检查
+GET  /api/models                    # 可用模型列表
+GET  /api/sessions                  # 会话列表
+GET  /api/sessions/{id}             # 会话详情 + 消息历史
+GET  /api/skills                    # 技能列表
+GET  /api/schedule                  # 定时任务列表
+GET  /api/memory/facts              # 事实记忆列表
+GET  /api/knowledge/search?q=关键词  # 知识库混合搜索
 ```
 
 ---

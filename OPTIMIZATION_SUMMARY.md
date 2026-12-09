@@ -1,5 +1,8 @@
 # 🚀 Ethan Agent 全面深度优化报告
 
+> **历史报告（原文标注 2026-11-13），不是当前验收结果。** 保留当时“已完成”、CI 状态、性能 / 覆盖率数字与文件清单作为记录；这些主张未经本次审计重新实测，不能作为性能承诺。
+> 最新入口：[系统架构](docs/architecture.md)、[安装指南](docs/installation.md)、[发版流程](docs/release.md)。当前生产前端入口在 `web/`、`desktop/`、`packages/shared/`，Android 代码在 `app/android/app/src/main/kotlin/` 与 `app/android/shared/`。当前 `desktop/package.json` 未声明 Zustand，不能把下方迁移成果视为现行架构；旧 `Optimized*.kt` 等清理记录见 [v2 历史复盘](ETHAN_V2_RESTRUCTURE_PLAN.md)。下方旧文档链接也可能已经退役。
+
 ## 📋 优化概览
 
 本次优化对 **Android** 和 **Desktop** 两端进行了彻底的架构重构和性能提升，从专业级产品标准出发，消除所有"塑料感"和性能问题。
@@ -277,7 +280,7 @@ Dark Theme:
 
 - [Android 优化报告](./app/android/OPTIMIZATION_REPORT.md)
 - [PR 模板](./PULL_REQUEST_TEMPLATE.md)
-- [设计指南](./docs/design-guidelines.md)
+- 历史「设计指南」入口 `./docs/design-guidelines.md` 已不存在；当前实现入口见 [系统架构](./docs/architecture.md)。
 
 ---
 

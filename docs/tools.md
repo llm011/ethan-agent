@@ -18,10 +18,10 @@
 
 #### Shell 命令
 ```bash
-shell(command="ls -la", timeout=30)
+shell(command="ls -la", timeout=120)
 ```
-- 默认 30 秒超时
-- 需要用户授权（高危命令每次必问）
+- 默认 120 秒超时
+- 安全只读命令免授权；普通副作用命令按会话授权，高危/密钥泄露面每次授权，临时清理有特定豁免
 
 #### 文件操作
 ```bash
@@ -39,7 +39,7 @@ web_search(query="科技新闻", max_results=5)
 rg_search(pattern="TODO", path="~/projects")
 fd_find(pattern="config", extension="yaml")
 ```
-- `web_search`: 默认 DuckDuckGo（免费），可切换 Tavily/SearXNG
+- `web_search`: 默认 DuckDuckGo（免费），支持 Tavily/SearXNG/DeepSeek；显式 provider 优先，按可用配置 fallback（见 web-search.md）
 - `rg_search`: 按内容搜索（基于 ripgrep）
 - `fd_find`: 按文件名搜索（基于 fd）
 
@@ -92,9 +92,9 @@ schedule_remove(job_id="reminder")
 ```bash
 lark_calendar_events(action="agenda")
 lark_chat_messages(chat_id="xxx", count=20)
-lark_message_send(chat_id="xxx", text="消息内容")
+lark_message_send(chat_id="xxx", content="消息内容")
 ```
-- 内部调用 `lark-cli`
+- 内部调用 `lark-cli`；这些 wrapper 仅在 lark 渠道注册，Web/Desktop 不默认暴露
 - 发消息需要授权
 
 ---
@@ -128,7 +128,7 @@ deliver_file(path="/path/to/file.pptx", title="报告")
 
 | 工具 | 触发条件 | 授权粒度 |
 |------|---------|---------|
-| `shell` | 普通命令 | 会话级（一次授权本会话有效） |
+| `shell` | 非安全只读的普通命令 | 会话级（一次授权本会话有效） |
 | `shell` | 高危命令 | 每次都问（rm -rf, sudo 等） |
 | `file_write` | 非临时目录 | 目录级（子目录自动放行） |
 | `file_read` | secrets 目录 | 单文件 |
@@ -139,7 +139,7 @@ ethan trust add /path/to/trusted/dir
 ethan trust list
 ```
 
-**超级权限模式**（Web 端）:
+**超级权限模式**（Web / Desktop）:
 - 自动批准普通和高危非破坏性操作
 - 仅破坏性操作（如 rm -rf）仍需确认
 
@@ -213,12 +213,13 @@ tools:
 A: 确保图片格式为 png/jpeg/gif/webp，且未损坏。SVG/BMP 仅显示卡片。
 
 **Q: 如何禁用某个工具？**  
-A: 在 `agent_factory.py` 的 `build_tool_registry` 中注释掉对应注册行。
+A: 搜索/日程等可选工具按实际配置开关门控；`defaults.routing.base_tools` / `fast_base_tools` 只控制初始广播，不是安全禁用，find_tools 仍可激活已注册工具。彻底禁用需从注册链路移除，不应建议普通用户直接改源码。
 
 ---
 
 ## 参考文档
 
-- [完整设计文档](./tools-design.md)
+- [工具注册实现](../ethan/core/agent_factory.py)（注册与渠道/模式门控）
+- [工具注册表与执行器](../ethan/tools/registry.py)
 - [Skill 系统](./skills.md)
 - [接口文档](./interface.md)

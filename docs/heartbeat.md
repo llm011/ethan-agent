@@ -1,6 +1,6 @@
 # 心跳系统设计文档
 
-系统内部定期执行的维护任务：画像分区压缩，运行用户定义的周期性指令（heartbeat.md）。
+系统内部定期执行的维护任务：画像分区压缩、heartbeat.md 指令、技能纠正更新、记忆库清理和会话库轮转；另有午夜沉淀循环。watchdog 健康检查先串行，其他 tick 任务并行。
 
 ---
 
@@ -8,10 +8,10 @@
 
 | 维度 | Scheduler (APScheduler) | Heartbeat |
 |------|------------------------|-----------|
-| 创建方式 | 用户通过对话或 CLI 主动创建 | 系统自动运行，不暴露给用户管理 |
+| 创建方式 | 用户通过对话工具/API 创建，CLI 管理 | 系统自动运行；指令可经 heartbeat_add/list/remove 管理 |
 | 任务内容 | 任意用户业务任务（提醒、报告等） | 系统维护：画像压缩 + heartbeat.md |
 | 配置项 | job_id / cron / interval_minutes | config.defaults.heartbeat |
-| 持久化 | `~/.ethan/scheduler.db` | 不持久化，每次随服务启动 |
+| 持久化 | `~/.ethan/db/scheduler.db` | 不持久化，每次随服务启动 |
 | 可见性 | Web UI `/schedule` 页面可见 | 不在调度器页面显示 |
 
 简单说：Scheduler 是给用户用的，Heartbeat 是系统自己的看门狗。
@@ -33,15 +33,17 @@ start_heartbeat()
 _loop():
    ├── 延迟 60 秒（避免服务刚启动时立即触发）
    └── while True:
-       ├── _consolidate_profiles()           # 画像分区压缩
-       ├── _run_heartbeat_md()               # 执行 heartbeat.md 任务
+       ├── watchdog 健康检查（禁用时跳过）
+       ├── 并行：画像压缩 / heartbeat.md / 技能更新 / DB 清理与轮转
        └── sleep(interval_minutes * 60)
 ```
 -->
 
 ---
 
-## 两个维护动作
+## 主要维护动作
+
+实际 tick 还并行调用技能纠正更新、memory.db 清理与 sessions.db 轮转。`ETHAN_NO_WATCHDOG=1` 仅跳过 watchdog，不停止这些维护任务。
 
 > 注：原「Facts 去重（`_consolidate_facts`）」已随 flat-facts 系统退役删除——
 > 长期事实由结构化记忆管道的准入 merge + 夜间复评负责（见 memory.md）。
@@ -58,11 +60,11 @@ _loop():
 
 ### 2. heartbeat.md 任务（`_run_heartbeat_md`）
 
-触发条件：`~/.ethan/system/heartbeat.md` 文件存在且内容非空。
+触发条件：`defaults.workspace/system/heartbeat.md`（默认 `~/.ethan/system/heartbeat.md`）存在，并至少含一行非空且不以 `#` 开头的实质任务。可选 `heartbeat-checks.json` 本地变化 gate 无变化时跳过，检查失败回退周期执行，见 [事件触发](event-triggers.md)。
 
 流程：
-1. 读取 heartbeat.md 完整内容作为 prompt（前缀 `[Heartbeat] 正在执行系统心跳任务：heartbeat.md`）
-2. 启动一个完整 Agent 实例（加载全量工具和 Skills）
+1. 读取 heartbeat.md 作为 prompt（前缀 `[Heartbeat] 正在执行系统心跳任务：heartbeat.md`）；超 20K 字符时仅保留 `[agent:xxx]` 任务定义和缩进行并提示清理，不保证完整发送膨胀的日志。
+2. 在 admin profile 创建原生 Agent，使用 `toolset="heartbeat"` 子集与该 profile 的 Skills，而非全量工具；含基础文件/shell、调度、知识库与 plan 等，不注册记忆/skill/profile 写入工具。工具子集不是 shell 的沙箱，仍需遵循授权策略。
 3. 用 `stream_chat()` 执行，完整记录工具步骤 / 思考过程 / token usage
 4. **按天聚合到一个 `[心跳] <日期> · 系统维护` Session**（如 `[心跳] 2026-09-23 · 系统维护`）：当天第一次心跳创建它，之后每次心跳都往同一条里追加，便于在 Web 侧栏的「心跳」分组里集中查看。
    - 该标题**随创建一起落库**（`create(..., title=...)`），不要写成 create 后再 update_title。`[心跳]` 前缀是侧栏「心跳」分组唯一的识别依据（`/api/sessions?title_prefixes=[心跳]`）：两次写之间进程若被打断，会留下有 `source=heartbeat` 却没有前缀的孤儿会话——它永远落不进心跳 Tab，只能掉进「最新对话」。当天已有会话若因故丢了前缀，再次心跳会自动补回。
@@ -87,7 +89,7 @@ defaults:
   heartbeat:
     enabled: true
     interval_minutes: 10   # 每 10 分钟执行一次
-    profile_consolidate_hour: 3  # 画像压缩在凌晨 3 点后触发
+    profile_consolidate_hour: 2  # 默认 2；按配置的本地时区，在该点后触发
     model: ""              # 心跳任务模型；留空则跟随 defaults.model
 ```
 
@@ -105,7 +107,7 @@ CLI 模式下不启动心跳（心跳更适合长期运行的服务端场景）�
 
 ### 每日 0 点记忆沉淀（`_midnight_loop`）
 
-`start_heartbeat()` 还会启动一条独立的 midnight loop。到达服务器本地 0 点后，它遍历所有用户，并在对应 `ETHAN_USER_ID` 上下文中执行统一的夜间沉淀 `run_nightly_consolidation()`（做梦与结构化每日沉淀已合并为单一编排）：
+`start_heartbeat()` 还会启动一条独立的 midnight loop；启动时 `enabled=false` 会同时跳过 tick 和午夜循环（不是仅停 heartbeat.md）。到达服务器本地 0 点后，它遍历所有用户，并在对应 `ETHAN_USER_ID` 上下文中执行统一的夜间沉淀 `run_nightly_consolidation()`（做梦与结构化每日沉淀已合并为单一编排）：
 
 1. **结构化每日沉淀**：按用户本地自然日补提短 session、重跑 pending 候选准入、标记过期记录、生成 general/companion 分域 DailySummary；
 2. **重建 memory 向量索引**（准入语义配对与混合召回的底层，自愈漂移）；
@@ -128,7 +130,7 @@ CLI 模式下不启动心跳（心跳更适合长期运行的服务端场景）�
    ├─ heartbeat.md 有实质内容？
    │   └─ 是 → Agent.stream_chat(heartbeat.md)
    │          → 收集 tool_steps / thought / usage
-   │          → 写入新 Session：[心跳] <时间戳>
+   │          → 追加当天 Session：[心跳] <日期> · 系统维护
    │
    └─ sleep(interval_minutes * 60)
 

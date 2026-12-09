@@ -1,5 +1,11 @@
 # Track 9: 导航整合
 
+## 当前源码核验（历史任务保留）
+
+`app/src/main/kotlin/com/ethan/agent/ui/EthanApp.kt` 已注册后台任务、PPT、标注及现有业务路由，使用 `koinViewModel` 和共享 ViewModel（`shared/src/commonMain/.../viewmodel/`），不是下文 `hiltViewModel()` 示例。现行导航为 `ModalNavigationDrawer` + `ui/components/AppDrawer.kt`，原四个底部 Tab 约束不再描述现行 UI；当前 MoreScreen 的分组仅含记忆/知识/技能、日程/调度、文档，没有旧验收要求的后台任务入口，路由注册不等于该入口已完成；`Screen.kt` 中旧 bottomNavItems 定义并不等于当前使用。
+
+`app/src/main/AndroidManifest.xml` 已有生物识别/通知/前台服务/安装权限、分享 intent-filter、APK 下载 `dataSync` service 和 FileProvider；这些声明不能证明 FCM 或聊天 SSE service 已实现。`res/xml/network_security_config.xml` 与 manifest 当前仍允许明文，原 CIDR domain 白名单不可直接使用。已有 mdpi/xxxhdpi PNG 图标，原“仅自适应图标”描述过期。`app/build.gradle.kts` 构建时读根 `pyproject.toml`，无需 auto-bump 另外改 Android versionName。本次只读源码和配置，未编译或设备验收。
+
 > 状态：⬜ 待认领 · 优先级：P2 · 前置依赖：Track 2~8 全部合并
 
 ## 目标
@@ -21,7 +27,7 @@
 
 ### 1. 注册新路由（P0）
 
-在 [EthanApp.kt](file:///Users/jsongo/code/life/ethan-ai/app/android/app/src/main/kotlin/com/ethan/agent/ui/EthanApp.kt) 的 `NavHost` 中注册：
+在 [EthanApp.kt](../app/src/main/kotlin/com/ethan/agent/ui/EthanApp.kt) 的 `NavHost` 中注册：
 
 ```kotlin
 // Background Tasks
@@ -65,7 +71,7 @@ composable(
 
 ### 2. MoreScreen 加入口（P0）
 
-在 [MoreScreen.kt](file:///Users/jsongo/code/life/ethan-ai/app/android/app/src/main/kotlin/com/ethan/agent/ui/MoreScreen.kt) 中扩展 `moreMenuItems`：
+在 [MoreScreen.kt](../app/src/main/kotlin/com/ethan/agent/ui/MoreScreen.kt) 中扩展 `moreMenuItems`：
 
 方案 A（推荐）：直接在 `Screen.kt` 的 `moreMenuItems` 列表里追加（但 `Screen.kt` 由 Track 7 管，需要协调）
 

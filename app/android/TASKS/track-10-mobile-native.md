@@ -1,5 +1,11 @@
 # Track 10: 移动端独有特性
 
+## 当前源码核验（历史任务保留）
+
+原“待认领/未实现”不再适用于全部子项：`app/src/main/kotlin/com/ethan/agent/auth/BiometricLockManager.kt`、`MainActivity.kt` 和共享 `SettingsViewModel.kt` 已接应用锁；系统 ACTION_SEND 由 MainActivity 投递 `shared/.../ShareBus.kt`（不是计划中的 ShareReceiver）；更新由 `app/.../data/{AppUpdater,AndroidAppUpdater,ApkDownloadService,ApkDownloader}.kt` 和共享 UpdateViewModel 实现，含 GitHub 检查、多源下载、续传和校验。
+
+缓存已由 `shared/src/commonMain/kotlin/com/ethan/agent/shared/{LocalCache,EthanRepository}.kt` 用 Okio JSON 文件 + SWR 实现，设置有清缓存，**不是 Room**，也不保证原 3 天/20 条等缓存策略。Gradle 已有 biometric/window-size 依赖，但依赖存在不代表原所有平板双栏验收已完成。未见 firebase-messaging/FCM service、Room DAO、ChatStreamService；manifest 的前台服务实际是 APK 下载，不能当作 SSE 保活。原 FCM 后端接口仍为协作计划。本次未运行更新、分享、生物识别、构建或接触设备，只对照源码与构建声明。
+
 > 状态：⬜ 待认领 · 优先级：P3 · 前置依赖：Track 9 已合并
 
 ## 目标

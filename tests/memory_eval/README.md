@@ -1,6 +1,6 @@
 # Memory Eval — 结构化记忆召回评测
 
-> 0-LLM、确定性、可复跑。评测对象 = `ethan/memory/recall.py` 的 `build_structured_recall`。
+> 不调用生成式 LLM；评测对象为 `ethan/memory/recall.py` 的 `build_structured_recall`。向量模型/外部 golden 数据仍需准备，“0-LLM”不等于零依赖、零下载或完整生产验收。返回值通过 `RecallResult.text` 评估，跑在临时数据目录，不应使用生产数据库。
 
 ## 数据与 runner 的关系
 
