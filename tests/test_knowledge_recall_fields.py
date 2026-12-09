@@ -33,3 +33,24 @@ def test_strong_lexical_hit_not_suppressed_by_partial_vectors(tmp_path):
     results = document_ranking(index, 'original', {refs[0]: 100, refs[1]: 1}, {refs[1]: 0.99}, docs)
     assert results[0][0] == refs[0]
     index.close()
+
+
+def test_question_words_remain_searchable(tmp_path):
+    root = tmp_path / 'vault'
+    root.mkdir()
+    (root / 'a.md').write_text('# 为什么是否需要\n\n有没有为什么')
+    index = KnowledgeIndex(root, tmp_path / 'index.db')
+    for query in ['为什么', '是否', '需要', '有没有']:
+        assert index.search(query, mode='keyword'), query
+    index.close()
+
+
+def test_duplicate_hashes_cannot_exhaust_candidates(tmp_path):
+    root = tmp_path / 'vault'
+    root.mkdir()
+    for i in range(101):
+        (root / f'a{i:03}.md').write_text('# topic\n\nidentical content')
+    (root / 'z.md').write_text('# topic\n\ndifferent content')
+    index = KnowledgeIndex(root, tmp_path / 'index.db')
+    assert len(index.search('topic', limit=5, mode='keyword')) == 2
+    index.close()

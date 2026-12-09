@@ -21,7 +21,9 @@ def chunk_metadata(index):
 def keyword_scores(index, query, allowed):
     from .candidate_rerank import clean_query
 
-    terms = list(keywords(clean_query(query)))[:256]
+    original_terms = keywords(query)
+    focused_terms = keywords(clean_query(query))
+    terms = list(original_terms)[:256]
     if not terms or not allowed:
         return {}
     metadata, average = chunk_metadata(index)
@@ -30,6 +32,8 @@ def keyword_scores(index, query, allowed):
     for term in terms:
         rows = index._db.execute("SELECT ref,tf FROM postings WHERE term=?", (term,)).fetchall()
         idf = math.log(1 + (total - len(rows) + 0.5) / (len(rows) + 0.5))
+        if focused_terms and term not in focused_terms:
+            idf *= 0.15  # Downweight scaffolding, never delete original recall terms.
         for row in rows:
             path, length = metadata[row["ref"]]
             if path in allowed:
@@ -78,8 +82,16 @@ def document_ranking(index, query, lexical, semantic, docs):
             ranked[path] = ranked.get(path, 0) + 0.08 * max(0, score)
     from .candidate_rerank import rerank
 
-    candidates = [(path, lex.get(path, sem.get(path))[0], score)
-                  for path, score in sorted(ranked.items(), key=lambda x: (-x[1], x[0]))[:100]]
+    candidates = []
+    seen_hashes = set()
+    for path, score in sorted(ranked.items(), key=lambda x: (-x[1], x[0])):
+        digest = docs[path]['hash'] if 'hash' in docs[path] else path
+        if digest in seen_hashes:
+            continue
+        seen_hashes.add(digest)
+        candidates.append((path, lex.get(path, sem.get(path))[0], score))
     if lex:
-        candidates = rerank(index, query, candidates, len(metadata))
-    return [(ref, score) for path, ref, score in sorted(candidates, key=lambda x: (-x[2], x[0]))]
+        # Bound expensive reranking only; do not discard tail recall candidates.
+        head = rerank(index, query, candidates[:100], len(metadata))
+        candidates = sorted(head, key=lambda x: (-x[2], x[0])) + candidates[100:]
+    return [(ref, score) for path, ref, score in candidates]
