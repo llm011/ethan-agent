@@ -1,5 +1,9 @@
 # DeepSeek 全家桶 API 与 chat-demo 调研：ethan-agent 接入参考
 
+> **历史调研（2026-11-14），不是当前实现或上游 API 合同。** 正文保留当时的引用、模型名、端点推测、代码行号、临时文件、路径、PID 与版本；外部资料与性能 / 价格主张未在本次审计重新联网验证。第 8–10 章的本机操作与交付流程仅属于当时会话，不是当前执行指令，尤其不要重启真实服务、读取凭据或运行会写用户 DB 的 E2E。
+> 本次审计 HEAD `1.0.0b93` 已有 DeepSeek Search / Fetch / OCR 接线：`ethan/tools/builtin/web_search.py`、`web.py`、`ocr.py`；配置入口 `ethan/core/config_schema.py`，协议兼容见 `ethan/providers/openai_compat.py`。所以正文“尚无接入代码”“下一步新增”只说明当时状态；ASR / TTS 不能据此宣称已接 DeepSeek。
+> 最新入口：[安装指南](docs/installation.md)、[工具](docs/tools.md)、[Provider](docs/providers.md)、[TTS](docs/tts.md)、[系统架构](docs/architecture.md)。当前源码前端按根 pnpm workspace 构建，生产端口默认 8900，必须显式隔离开发数据与服务。
+
 > 本文汇总一次完整探索的所有细节，供另一个 agent 直接参考实现。
 > 调研时间：2026-11-14。涉及仓库：`llm011/ethan-agent`（工作路径 `/Volumes/SSDExt/code/life/ethan-agent`，
 > `/Users/jsongo/code/life/ethan-agent` 是它的软链，二者是同一目录）。

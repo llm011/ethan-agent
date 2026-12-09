@@ -1,8 +1,44 @@
 # 记忆系统融合方案：新旧对比、取舍与终态架构
 
-> 本文回答三个问题：新的结构化记忆流程比旧的 flat-facts 流程多了什么？各自有什么优缺点？合并之后长什么样、好在哪里？
->
-> 配套实施计划分 5 个 PR 推进，见文末路线图。
+> **历史设计/实施记录。** 下文“两套并行”“现在”“终态”“全部完成”均指当时阶段，
+> 不是当前 HEAD。保留旧架构、五 PR 路线图和实验数字供追溯；日期、提交及分支名
+> 是原文记录，本次未复验完整历史或外部 golden 报告，不作为当前性能承诺。
+> 当前架构以 [memory.md](../memory.md) 为准。
+
+## 当前 HEAD 对照（先读）
+
+| 历史方案/记录 | 当前代码 |
+|---|---|
+| facts.json + structured 双提取/双注入 | flat-facts 已退役，legacy_migration 保留；自动事实走 memories |
+| 每轮 system `<memory_context>` 唯一读出口 | system 稳定层是 recall hint、手写 profile、procedures；原生 owner 新会话首轮同步召回生成不可变 user 数据快照，后续按需 recall_memory |
+| “短会话即时”/每3轮 | 1–2轮累计 user token≥5 或3轮倍数或修正关键词；夜间仅最多2轮且≥15 tokens兜底，不全量重提取 |
+| 结构化提取永远主模型 | 实时传当前对话模型，backfill用defaults.model；未指定模型的extractor用配置lite_model |
+| 维度白名单写在extractors多处 | dimensions注册表同源生成白名单/prompt，64维七类；custom.*强制observed但可晋升 |
+| 只按精确key去重 | general域先尝试同scope/domain语义配对；同dimension才可语义supersede，跨scope偏好只强化 |
+| observed/六态描述 | candidates四态pending/admitted/merged/rejected；memories七态candidate/active/disputed/superseded/expired/dormant/forgotten |
+| “夜间两步各自job、失败一起重试” | structured有daily job；insight无独立job/水位线，步骤异常隔离、靠向量去重，不承诺共同预算或失败必重跑 |
+| insight反写/进入召回 | 不反写memories/playbook；当前recall只筛type=memory，不召回insight。做梦输入SQL也未按domain/sensitivity过滤；general fact_sync只是去重底库 |
+| 手写profile/行为规范/WorkingMemory | 仍独立保留，工具经验另走全局experience目录；都不是知识库文档索引 |
+| memory.db物理隔离 | 当前profile的db/memory.db；知识索引独立db/knowledge/<root-hash>.db，代码不是db.nosync目录 |
+
+衰减也分两件事：排序默认开（A豁免、B30天/C3天半衰期），夜间归档默认关；
+confidence晋升默认开且不刷新updated_at。forgotten是留行脱敏，不是清除所有历史/快照/衍生副本。
+下文成本、召回率、99.4%噪声等仅为历史实验，不把“零泄漏”扩大到所有写入/做梦/派生存储。
+
+依据：[tasks](../../ethan/interface/routers/tasks.py)、[system_prompt](../../ethan/core/system_prompt.py)、
+[session_memory](../../ethan/core/session_memory.py)、[extractors](../../ethan/memory/extractors.py)、
+[admission](../../ethan/memory/admission.py)、[records](../../ethan/memory/records.py)、
+[nightly](../../ethan/memory/nightly_consolidation.py)、[daily](../../ethan/memory/daily_consolidation.py)、
+[decay](../../ethan/memory/decay.py)、[knowledge/local](../../ethan/knowledge/local.py)。
+对应离线回归：tests/test_structured_memory.py、test_memory_enhancements.py、test_memory_decay.py、
+test_session_memory.py、test_session_memory_followup.py；不等于原文live评测已重跑。
+
+---
+
+## 历史正文
+
+本文原目标：回答新的结构化流程比旧flat-facts多了什么、取舍以及当时融合终态；
+配套实施计划分5个PR，路线图与结果原样保留。
 
 ---
 

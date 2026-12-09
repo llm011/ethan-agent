@@ -1,5 +1,11 @@
 # Track 2: Chat UI 增强
 
+## 当前源码核验（历史任务保留）
+
+下文待认领状态、缺失项及 `ui/chat/ChatViewModel.kt` 是旧阶段记录，不再是当前清单。当前 ViewModel 在 `shared/src/commonMain/kotlin/com/ethan/agent/shared/viewmodel/ChatViewModel.kt`，已有 `stopStreaming`、`resumeStream`、前台探活/退避恢复、`injectMessage`（409 降级）、发送队列、连接状态、滚动/未读状态、重新拉取历史和草稿持久化；UI 在 `app/src/main/kotlin/com/ethan/agent/ui/chat/`，`ChatScreen.kt` 委托 `ChatInputPanel.kt`、`ChatHeader.kt` 等组件，接入 Stop、补充信息、阅读/分享模式及滚到底部按钮。
+
+网络恢复由 `core/network/src/commonMain/.../ChatSseClient.kt` 的 Ktor 实现负责；旧 `HttpException` 示例不再适用，现用 `ApiException`。普通生成中发送为排队，独立“补充信息”入口才 Inject，不应按原设计把全部发送替换为 Inject。原每 3s active_run/UI 文案和可选删单条消息应单独验证，不能从 API 存在推断已完整交付。本次仅对照源码，未编译或连接后端、设备。
+
 > 状态：⬜ 待认领 · 优先级：P1 · 前置依赖：Track 1 已合并
 
 ## 目标
@@ -40,7 +46,7 @@ ChatScreen 已有：
 - 停止后已生成部分保留，末尾追加 `[已停止]` 灰色标记
 - Stop 按钮在等待后端响应期间显示 loading 状态
 
-参考 Web：[desktop/src/components/chat/ChatInput.tsx](file:///Users/jsongo/code/life/ethan-ai/desktop/src/components/chat/ChatInput.tsx) 中的 Stop 按钮
+参考 Web：[desktop/src/components/chat/ChatInput.tsx](../../../desktop/src/components/chat/chat-input.tsx) 中的 Stop 按钮
 
 ### 2. Stream Resume 重连（P0）
 
@@ -53,7 +59,7 @@ ChatScreen 已有：
 - 顶部状态条显示「正在重连…」/「生成中」/「已停止」
 - App 从后台恢复时也触发重连（用 `Lifecycle.Event.ON_RESUME`）
 
-参考 Web：[desktop/src/components/chat/chat-view.tsx](file:///Users/jsongo/code/life/ethan-ai/desktop/src/components/chat/chat-view.tsx) 中的 `streamResume` 调用
+参考 Web：[desktop/src/components/chat/chat-view.tsx](../../../desktop/src/components/chat-view.tsx) 中的 `streamResume` 调用
 
 ### 3. Inject 运行中补充信息（P1）
 
@@ -82,7 +88,7 @@ ChatScreen 已有：
 - 用户手动滚到底部后 FAB 消失
 - 新消息到达时若用户已在底部，自动滚；否则不强制滚（仅显示 FAB + 红点未读数）
 
-参考：[desktop/src/components/chat/message-list.tsx](file:///Users/jsongo/code/life/ethan-ai/desktop/src/components/chat/message-list.tsx)
+参考：[desktop/src/components/chat/message-list.tsx](../../../desktop/src/components/chat/message-list.tsx)
 
 ### 6. 错误重连提示（P2）
 

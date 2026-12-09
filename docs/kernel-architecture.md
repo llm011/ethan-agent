@@ -34,16 +34,16 @@ producers.py                     ← 上游只认 .stream_chat()
 
 ## 能力矩阵（改动这里时务必同步 UI）
 
-`KernelCapabilities`（`runtime.py`）是唯一事实源，经 `GET /api/kernels` 下发到
+`KernelCapabilities` 定义在 `runtime.py`，实际声明在各内核类；OpenCode/Antigravity 继承 `AcpClientKernel.capabilities`。下表是源码声明，不代替每个 CLI 版本的线上授权实测；`consent=True` 也不代表能约束外部 CLI 所有本地工具。经 `GET /api/kernels` 下发到
 Web / Desktop / Android 三端。
 
 | 内核 | 工具共享 | 人格/画像 | 中途授权 | 续接 | 注入方式 |
 |---|---|---|---|---|---|
-| `ethan` | 原生 | ✅ | ✅ | — | — |
+| `ethan` | 原生 | ✅ | ✅ | ✅（sessions.db） | — |
 | `dsh` | ✅ | ❌ | ✅ | ✅ | ACP `new_session(mcp_servers=...)` |
 | `claude_code` | ✅ | ❌ | ❌ | ✅ | `--mcp-config <临时文件>` |
-| `opencode` | ✅ | ❌ | ❌ | ✅ | ACP `mcp_servers`（#464 起） |
-| `antigravity` | ✅ | ❌ | ❌ | ✅ | ACP `mcp_servers`（`agy acp --process-per-session`） |
+| `opencode` | ✅ | ❌ | ✅（声明支持） | ✅ | ACP `mcp_servers`（#464 起） |
+| `antigravity` | ✅ | ❌ | ✅（声明支持） | ✅ | ACP `mcp_servers`（`agy acp --process-per-session`） |
 | `codex` | ❌ | ❌ | ❌ | ✅ | 能接受配置但**不加载工具**（实测工具列表只有自带的 10 个） |
 | `pi` | ❌ | ❌ | ❌ | ✅ | 源码无 MCP 实现 |
 
@@ -61,7 +61,7 @@ Web / Desktop / Android 三端。
 | 档位 | 注入内容 | 适用场景 |
 |---|---|---|
 | `rules_profile`（默认） | `soul.md`（主人授权/安全红线/密钥铁律）、`user_profile.md`、`<behavioral_guidelines>`、`<runtime_context>` 与显式切换的模式角色 | 既保留外部内核原生工作流与语气，又让安全红线、个人画像与会话模式生效 |
-| `full` | 在 `rules_profile` 基础上额外注入 `identity.md`（默认身份与说话风格） | 希望外部内核也完全沿用 Ethan 的人设与说话语气 |
+| `full` | 在 `rules_profile` 基础上额外注入 `identity.md`（默认身份与说话风格） | 提供 Ethan 人设参考，不保证外部内核完全遵从 |
 | `off` | 不注入上述任何规则/画像/人设 | 仅把外部内核当作纯三方执行器（有工具共享时仍给技能与记忆简报） |
 
 ---
@@ -74,7 +74,7 @@ Web / Desktop / Android 三端。
 链路：
 
 ```
-外部内核 (DSH) ──MCP over HTTP──▶ /kernel-tools ──▶ 58 个 Ethan 工具
+外部内核 (DSH) ──MCP over HTTP──▶ /kernel-tools ──▶ 过滤后的 Ethan 工具（数量依注册表/配置）
 ```
 
 ### 暴露规则（`tool_bridge.py`）
@@ -113,11 +113,11 @@ Web / Desktop / Android 三端。
 
 `build_kernel_briefing()` + `match_kernel_skills()` 补的正是这两块，外加 `<memory_write_hint>` 与分层上下文。规则：
 
-- **上下文分层注入（`inject_context`）**：默认 `rules_profile` 注入 `soul.md`、`user_profile.md`、`<behavioral_guidelines>` 与 `<runtime_context>`（不依赖 MCP 工具，Codex / Pi 同样可用）；`full` 再追加 `identity.md` 与模式人设；`off` 关闭；`minimal` 精简模式下不注入画像、记忆提示与技能匹配
+- **上下文分层注入（`inject_context`）**：默认 `rules_profile` 注入 `soul.md`、`user_profile.md`、`<behavioral_guidelines>` 与 `<runtime_context>`（不依赖 MCP 工具，Codex / Pi 同样可用）；`full` 再追加 `identity.md`（显式模式人设在 rules_profile/full 均注入）；`off` 关闭；`minimal` 精简模式下不注入画像、记忆提示与技能匹配
 - **工具简报只在 `shares_ethan_tools=True` 且 `share_tools != "off"` 时注入** —— 教 Codex/Pi 调它们没有的工具，只会让它失败一轮再绕路
 - **每轮按 Skill frontmatter 自动匹配**（`match_kernel_skills()`）：复用 `SkillRegistry.match()` 按 `trigger` / `modes` / `channels` / 语义路由匹配，命中 `default` 技能直接注入 `<relevant_skills>`（正文 + references），命中 `discoverable` 技能注入 `<matched_skills_brief>` 引导调用 `ethan_skill_read`，并发送 `SkillsMatchedEvent` 与记录命中统计
 - **模式专属技能不泄漏** —— `legal-assistant` 只在法律模式的简报里出现，「零污染」的硬保证对外部内核同样成立
-- 按 `(mode, 技能目录 mtime, soul/identity/profile/playbook 指纹)` 缓存；构建失败退化成只给记忆提示，不让整轮失败
+- 静态简报按 mode、共享/注入档位、owner、用户与工作区、技能目录和上下文文件指纹缓存（`briefing.py`）；动态 runtime_context 与每轮技能匹配不当成静态缓存。局部构建失败可保留记忆提示；`KernelRuntime._briefing_prefix()` 顶层失败则返回空串，继续原样派发，不保证一定还有提示
 
 接线在 `KernelRuntime._prepare_prompt()` / `_compose_prompt()`：`_build_prompt()` 保持「只压对话历史」
 的纯粹语义，上下文、简报与命中技能在 `_prepare_prompt` 里前置拼上去。
@@ -135,7 +135,7 @@ Web / Desktop / Android 三端。
   `create_provider()` 会报 `Provider 'openai_compat' not found`），走 Ethan 自己的
   provider 抽记忆。所以是「写得进、想不起来」，不是「记不住」。
 - **外部内核绕开 Ethan 的 `LoopMonitor`**（那套熔断在 `Agent.stream_chat` 内部）。
-  兜底是 `_idle_timeout()`：120s（coding 300s）无任何事件即中止。
+  ACP/Claude 适配器有 `_idle_timeout()`：120s（coding 300s）无任何事件即中止；不能泛化为所有外部内核共用该实现，Pi 使用自己的执行超时。
 - **`skill_category` / `sub_steps` 打不平**：ACP 没有对应字段，留空，不谎报。
 - **token 统计拿不到**：外部内核保持 0，不瞎估（估出来的数会污染内核对比）。
 - **图片不走 inline，改给本地路径**。外部内核的 ACP 传输层普遍声明
@@ -182,6 +182,5 @@ defaults:
     inject_context: rules_profile  # off | rules_profile | full —— 注入准则/画像/人格粒度
 ```
 
-`resolve()` 的选择顺序：请求级显式指定 → `task_rules` → `default` → 兜底原生。
-任何一步选出的内核 `available()` 为 False 就告警并继续往下退 —— **绝不因为选了
-个没装的内核而让整轮对话失败**。
+`KernelRegistry.resolve()` 通用顺序是 explicit → task_rules → 传入 default → 原生。注意当前 `dispatch.build_runner()` 会先把空请求内核替换为配置的 `defaults.kernel.default`，作为 explicit 传入，并将 resolve 的 default 固定为原生：因此实际入口中非空配置默认也会优先于 task_rules，不应按通用顺序推断相反行为。
+候选 `available()` 为 False 会告警并尝试后续候选；这是派发前可用性兜底，不承诺运行中异常自动切内核。

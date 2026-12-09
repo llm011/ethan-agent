@@ -1,6 +1,12 @@
 # Ethan Android App — 产品需求文档 (PRD)
 
-> 版本: 1.0.0 · 包名: `com.ethan.agent` · 最低 SDK: 26 · 目标 SDK: 35
+> 包名: `com.ethan.agent` · 最低 SDK: 26 · 目标/编译 SDK: 35 · 版本构建时读取仓库根 `pyproject.toml`
+
+## 当前实现边界（源码核验）
+
+本文保留产品需求和验收标准，不代表本次做过真机/编译验收。当前源码为 Compose + Koin + KMP core/shared（Ktor 网络），不是旧 Hilt/Retrofit 架构；导航已换侧栏抽屉。Repository/ViewModel 在 `shared/src/commonMain/kotlin/com/ethan/agent/shared/`，核心模型、网络、DataStore 在 `core/*/src/commonMain/`。所有操作以 [README](README.md) 当前目录/SDK/后端说明为准。
+
+主要后续需求已部分落地：记忆四 Tab/沉淀/日摘要、调度创建/立即触发/时间线、Fast Rules/Tool Tiers、知识验证、飞书依赖、后台任务、PPT/标注、应用锁、JSON 缓存、分享和更新已有源码。FCM、Room、聊天 SSE 前台服务和完整平板双栏仍不能标为交付。当前 iOS 是独立 [Flutter 客户端](../ios/README.md)，没有接 KMP 共享运行时。历史任务/路径对照见 [TASKS](TASKS/README.md)，本次未运行原真机截图验收流程。
 
 ## 1. 产品定位
 
@@ -10,7 +16,7 @@ Ethan Android 是 [Ethan Agent](https://github.com/ethan-agent/ethan-agent) 的�
 
 | 维度 | Web | Android App |
 |------|-----|-------------|
-| 导航 | 左侧边栏 + 多页面跳转 | 底部 Tab（对话/全部/更多/设置）+ 手势返回 |
+| 导航 | 左侧边栏 + 多页面跳转 | 侧栏抽屉 + 业务路由 + 手势返回（原四底部 Tab 方案已替换） |
 | 聊天输入 | 桌面键盘 + 悬停引用 | 底部固定输入栏、长按消息引用、系统文件选择器附件 |
 | 会话列表 | 侧边栏 + 独立页面 | 独立「全部对话」页 + 3 秒轮询刷新 |
 | 记忆/知识库 | 双栏桌面布局 | 主从分栏（平板友好），单列列表（手机） |
@@ -125,12 +131,16 @@ error            → 错误提示
 
 ### 2.4 记忆 【P1 · 已实现】
 
-三 Tab 管理 Agent 长期记忆：
+四 Tab 管理 Agent 长期记忆，状态见 `shared/src/commonMain/.../viewmodel/MemoryViewModel.kt`：
 
 | Tab | 功能 | API |
 |-----|------|-----|
 | 事实 Facts | 列表 + 选中编辑 + 删除 | `GET/PATCH/DELETE /api/memory/facts/*` |
-| 流程 Procedures | 列表 + 删除 | `GET/DELETE /api/memory/procedures/*` |
+| 永久记忆 Insights | 分页、日期筛选 | `GET /api/memory/insights`、`GET /api/memory/insights/date/{date}` |
+| 流程 Procedures | 列表、编辑、删除 | `GET/PATCH/DELETE /api/memory/procedures/*` |
+| 结构化 Records | 分页、筛选、搜索、详情、编辑、确认、删除、沉淀/日摘要 | `/api/memory/records/*` |
+
+Facts/Records 提供手动沉淀入口；Episodes 不在当前 UI 中。
 
 ---
 
@@ -149,7 +159,7 @@ error            → 错误提示
 | 步骤 | 行为 | API |
 |------|------|-----|
 | 1 | 左列表展示所有 Skill | `GET /api/skills` |
-| 2 | 选中查看/编辑（name 创建后不可改） | `GET/POST /api/skills/{name}` |
+| 2 | 选中查看/编辑（name 创建后不可改） | `GET /api/skills/{name}`、`POST /api/skills` |
 | 3 | 删除 | `DELETE /api/skills/{name}` |
 
 ---
@@ -163,7 +173,7 @@ error            → 错误提示
 | 3 | 删除 | `DELETE /api/schedule/{id}` |
 | 4 | 查看关联对话 | 跳转 `/chat/{session_id}` |
 
-> 注意：定时任务**创建**仅通过 Agent 对话中的 schedule 工具，App 不提供创建表单（与 Web 一致）。
+> 当前 App 已提供 cron/interval 创建 sheet（`POST /api/schedule`）和立即触发（`POST /api/schedule/{id}/trigger`）。时间线 Tab 展示任务触发竖轴，`timelines.yaml` 阶段流附在对应任务卡片下并提供同步/生命周期动作；不是旧计划的独立 scene 分组视图。
 
 ---
 
@@ -193,7 +203,7 @@ error            → 错误提示
 
 ### 2.10 日志 【P2 · 已实现】
 
-Web 有 `LogsView` 组件但未挂载路由；Android 在「更多」中提供：
+Android 提供日志路由（`ui/logs/LogsScreen.kt`），入口以当前侧栏/更多导航为准；不能据此推断当前 Web 未挂载日志：
 
 | 步骤 | 行为 | API |
 |------|------|-----|
@@ -206,19 +216,20 @@ Web 有 `LogsView` 组件但未挂载路由；Android 在「更多」中提供�
 
 ```
 app/android/
-├── app/                    # 应用层：UI、ViewModel、Repository、DI
+├── app/                    # Compose UI 与 Android 原生适配
 ├── core/
-│   ├── model/              # kotlinx.serialization 数据模型
-│   ├── network/            # Retrofit API + SSE 客户端
-│   └── datastore/          # DataStore 偏好设置
+│   ├── model/              # KMP commonMain 数据模型
+│   ├── network/            # KMP Ktor REST + SSE（Android OkHttp engine）
+│   └── datastore/          # KMP DataStore 偏好设置
+├── shared/                 # commonMain Repository、缓存、ViewModel、Koin DI
 ├── gradle/libs.versions.toml
 └── PRD.md
 ```
 
 **技术栈**：
 - Kotlin 2.1 + Jetpack Compose + Material 3
-- Hilt 依赖注入
-- Retrofit + OkHttp（REST + SSE）
+- Koin 依赖注入（`shared/.../di/SharedModule.kt`）
+- Ktor REST + SSE（Android=OkHttp engine，iOS target=Darwin engine；当前 Flutter iOS 未接入）
 - DataStore Preferences（配置持久化）
 - Navigation Compose（单 Activity 多页面）
 - minSdk 26 / compileSdk 35 / targetSdk 35
@@ -233,7 +244,7 @@ app/android/
 |--------|------|------|
 | LLM API Key | `.env` 或 `config.yaml` providers | Anthropic/OpenAI/GLM 等 |
 | `network.auth_token` | `~/.ethan/config.yaml` | Web/App 登录 Token |
-| `ethan serve` | 终端 | 启动 API 服务（:8900） |
+| `ethan serve` | 终端 | 默认 :8900；worktree 开发使用未占用的 8901–8999 端口并设置 `ETHAN_NO_WATCHDOG=1`，命令见 README |
 | 防火墙 | NAS/路由器 | 确保手机能访问 8900 端口 |
 
 ### 4.2 客户端（App 内配置）
@@ -242,7 +253,7 @@ app/android/
 |--------|------|------|
 | 服务器地址 | 登录页 / 设置→连接 | 如 `http://NAS_IP:8900` |
 | Access Token | 登录页 | 与服务端 auth_token 一致 |
-| 主题 | 跟随系统（可扩展） | 与 Web/Desktop 共享同一套 5 套主题：青瓦（默认）/ 暖橙 / 素纸 / 微雾 / 深色（见 `web/components/chat/themes.ts`） |
+| 主题 | 设置主题选择 | 默认 `system`；支持青瓦 / 暖橙 / 素纸 / 微雾 / 深色，见 `app/src/main/kotlin/com/ethan/agent/ui/theme/Themes.kt` 与 `core/datastore/src/commonMain/.../AppConfigStore.kt` |
 
 ### 4.3 可选配置
 
@@ -259,11 +270,11 @@ app/android/
 | 功能 | 优先级 | 说明 |
 |------|--------|------|
 | 推送通知 | P2 | 定时任务完成、心跳结果通知 |
-| 离线缓存 | P2 | 会话/消息本地 Room 缓存 |
-| 生物识别锁 | P2 | 保护 Token |
+| Room 离线缓存 | P2 | 当前已有 Okio JSON + SWR 缓存与清缓存入口；Room/原缓存保留期策略未实现 |
+| 生物识别锁 | 已有源码 | MainActivity + BiometricLockManager + 设置应用锁；不等于 Token 已加密存储 |
 | 平板双栏布局 | P2 | 聊天 + 会话列表同屏 |
 | 模型发现/添加 | P3 | Web General 中的 discover models |
-| iOS 版本 | P3 | 共享 core 模块或 KMP |
+| iOS KMP 接入 | 后续 | 已有独立 Flutter iOS 工程；KMP core/shared 已声明 iOS target，但 Flutter 未消费共享运行时 |
 
 ---
 
@@ -271,8 +282,9 @@ app/android/
 
 ```bash
 cd app/android
-export ANDROID_HOME=~/Library/Android/sdk
-./gradlew assembleDebug
+export JAVA_HOME=$(/usr/libexec/java_home -v 17)  # macOS，其他系统设 JDK 17 路径
+export ANDROID_HOME="$HOME/Library/Android/sdk"  # 调整为实际 SDK；需 platform 35/build-tools 35.0.0
+./gradlew :app:assembleDebug
 # APK: app/build/outputs/apk/debug/app-debug.apk
 ```
 
@@ -284,4 +296,4 @@ export ANDROID_HOME=~/Library/Android/sdk
 
 完整 OpenAPI 文档：`http://<server>:8900/api/swagger`
 
-Android 与 Web 共用 `web/lib/api.ts` 中定义的全部 `/api/*` 端点，鉴权方式为 `Authorization: Bearer <token>`。
+Android 与 Web 对接同一后端 API，但并非共享 `web/lib/api.ts` 实现或保证全部 UI 端点齐全。实际 Android API 见 `core/network/src/commonMain/kotlin/com/ethan/agent/core/network/EthanApiService.kt` 与 `ChatSseClient.kt`，后端见 `ethan/interface/routers/`；鉴权为 `Authorization: Bearer <token>`。

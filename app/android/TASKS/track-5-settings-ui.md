@@ -1,5 +1,11 @@
 # Track 5: Settings UI 增强
 
+## 当前源码核验（历史任务保留）
+
+当前 `app/src/main/kotlin/com/ethan/agent/ui/settings/SettingsScreen.kt` 与 `shared/src/commonMain/kotlin/com/ethan/agent/shared/viewmodel/SettingsViewModel.kt` 已有 Fast Rules、Tool Tiers、知识库验证、飞书依赖安装/轮询、主题切换；还接入 kernel/voice 子页面、应用锁与清缓存。下文“缺失”、11 Tab 上限、`TODO("Track 7")` 和应用内 ViewModel 位置仅是当时设计，不应作为现行实现方式。
+
+主题通过共享 Repository/DataStore 持久化，实际默认 `themeId="system"`，渲染见 `app/src/main/kotlin/com/ethan/agent/ui/theme/{Theme,Themes}.kt`；DI 为 `shared/src/commonMain/.../di/SharedModule.kt`（Koin）。端点对照 `core/network/src/commonMain/.../EthanApiService.kt` 与 `ethan/interface/routers/settings.py`。本次只读源码，未调用验证/安装、修改服务配置或执行设备测试。
+
 > 状态：⬜ 待认领 · 优先级：P1 · 前置依赖：Track 1 已合并
 
 ## 目标
@@ -43,7 +49,7 @@ SettingsScreen 已有 11 个 Tab：Connection / General / Providers / Channels /
 - 提供「添加规则」入口：从 `fetchFastRuleOptions` 返回的可挂载工具 + 已安装技能中选
 - 编辑后调 `updateFastRules`
 
-参考：[desktop/src/components/SettingsView.tsx](file:///Users/jsongo/code/life/ethan-ai/desktop/src/components/SettingsView.tsx) 中 fast-rules Tab
+参考：[desktop/src/components/SettingsView.tsx](../../../desktop/src/components/settings-view.tsx) 中 fast-rules Tab
 
 ### 2. 新增 Tab：Tool Tiers（P1）
 
@@ -57,7 +63,7 @@ SettingsScreen 已有 11 个 Tab：Connection / General / Providers / Channels /
 - 每个工具显示 name、description、tier
 - 只读，不需要编辑（实时计算）
 
-参考：[desktop/src/components/ToolTiersView.tsx](file:///Users/jsongo/code/life/ethan-ai/desktop/src/components/ToolTiersView.tsx)
+参考：[desktop/src/components/ToolTiersView.tsx](../../../desktop/src/components/tool-tiers-view.tsx)
 
 ### 3. Knowledge 连通性验证（P1）
 
@@ -84,7 +90,7 @@ SettingsScreen 已有 11 个 Tab：Connection / General / Providers / Channels /
 - 未安装时显示「安装依赖」按钮，点击调 `installLarkDeps`
 - 安装完成后停止轮询
 
-参考：[desktop/src/lib/api-misc.ts](file:///Users/jsongo/code/life/ethan-ai/desktop/src/lib/api-misc.ts) 中 `fetchLarkDepsStatus`、`installLarkDeps`
+参考：[desktop/src/lib/api-misc.ts](../../../desktop/src/lib/api-misc.ts) 中 `fetchLarkDepsStatus`、`installLarkDeps`
 
 ### 5. 主题切换入口（P0，仅入口）
 
@@ -123,9 +129,9 @@ enum class SettingsTab(val title: String) {
 
 ## 参考代码
 
-- 后端：[ethan/interface/routers/settings.py](file:///Users/jsongo/code/life/ethan-ai/ethan/interface/routers/settings.py)
-- Web 客户端：[desktop/src/lib/api-settings.ts](file:///Users/jsongo/code/life/ethan-ai/desktop/src/lib/api-settings.ts)、[api-misc.ts](file:///Users/jsongo/code/life/ethan-ai/desktop/src/lib/api-misc.ts)
-- Web 视图：[desktop/src/components/SettingsView.tsx](file:///Users/jsongo/code/life/ethan-ai/desktop/src/components/SettingsView.tsx)
+- 后端：[ethan/interface/routers/settings.py](../../../ethan/interface/routers/settings.py)
+- Web 客户端：[desktop/src/lib/api-settings.ts](../../../desktop/src/lib/api-settings.ts)、[api-misc.ts](../../../desktop/src/lib/api-misc.ts)
+- Web 视图：[desktop/src/components/SettingsView.tsx](../../../desktop/src/components/settings-view.tsx)
 
 ## 验收标准
 

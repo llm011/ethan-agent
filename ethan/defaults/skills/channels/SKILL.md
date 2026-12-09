@@ -1,7 +1,7 @@
 ---
 name: channels
 channels: [lark]
-description: "消息渠道接入配置：飞书 WebSocket 长连接配置与使用说明。未来支持微信、Telegram 等渠道。"
+description: "消息渠道接入配置：飞书 WebSocket 长连接配置与使用说明，以及微信扫码登录。Telegram 等渠道尚未接入。"
 trigger: "渠道|channel|飞书配置|lark配置|接入|webhook|websocket|消息渠道"
 fast_path: true
 ---
@@ -35,9 +35,18 @@ lark-cli config init  # 首次配置，会弹出授权链接
 lark-cli event consume im.message.receive_v1 --as bot --quiet
 ```
 
+## 微信 (WeChat)
+
+通过微信 iLink 接入，使用 CLI 扫码登录：
+
+```bash
+ethan channel add wechat
+ethan channel status wechat
+ethan channel list
+```
+
 ## 未来渠道
 
-- 微信 (WeChat)
 - Telegram
 - Slack
 

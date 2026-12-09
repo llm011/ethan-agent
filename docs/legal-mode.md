@@ -12,7 +12,9 @@
 - **零污染**：技能用 `modes: [法律]` 标记，仅在法律模式生效；普通模式完全不进上下文。
 - **不绑死主仓库**：法律内容（改写整合自上游 CC-BY-NC 项目）托管在独立公开仓库 [`llm011/ethan-legal-skill`](https://github.com/llm011/ethan-legal-skill)，按需安装，不随主仓库分发。
 
-## 能力范围（13 个 playbook）
+## 外部技能能力说明（历史清单）
+
+以下 13 个 playbook、模板、脚本与许可记录来自外部技能既有设计，不在 HEAD 主仓库内。实际能力/许可须核对安装版本的 SKILL.md / ATTRIBUTION.md；本次未联网拉取，不将历史清单当当前远端验收。
 
 | 业务条线 | playbook | 能力 |
 |---------|---------|------|
@@ -34,11 +36,11 @@
 
 ## 工作流（架构链路）
 
-1. **入口**：Web 模式下拉 / CLI `/mode 法律` / 飞书 `/mode 法律` 切到「⚖️ 法律专家」模式。
+1. **入口**：Web/Desktop 模式下拉 / CLI `/mode 法律` / 飞书 `/mode 法律` 切到「⚖️ 法律专家」模式。
 2. **模式解析**：`resolve_mode` 把中文别名（法律/法务/法律专家）归一化为规范 key `legal`（见 [对话模式](./modes.md)）。
 3. **身份覆盖**：注入「执业律师助手」身份，问「你是谁」答专业身份而非默认人设；声明「输出为专业参考，不替代正式律师意见」。
-4. **按需安装**：首次进入若未装 `legal-assistant`，Agent 自动 `install_skill` 从仓库拉取（先告知「正在安装」，不静默联网；失败则提示手动 `ethan skill add legal`）。
-5. **路由执行**：技能 SKILL.md 是路由台，按任务动词 + 业务条线读取对应 playbook 后执行。
+4. **按需安装**：原生请求若未装 `legal-assistant`，prompt 指示 Agent 调 `install_skill` 从仓库拉取（先告知「正在安装」，不静默联网；失败则提示手动 `ethan skill add legal`）。
+5. **路由执行**：安装后下次请求重载；技能 SKILL.md 是路由台，按任务动词 + 业务条线读取对应 playbook 后执行。
 6. **零污染**：`SkillRegistry.match` 按 mode 过滤，普通模式下该技能不进上下文。
 
 ## 安装
@@ -50,7 +52,7 @@ ethan skill add legal
 
 或切到法律模式时由 Agent 自动安装。docker 部署可设 `ETHAN_INSTALL_SKILLS=legal` 在 `docker compose up` 时自动 provision。
 
-## 总硬约束（任何场景）
+## 外部技能要求（非代码级强制保证）
 
 - 材料未提及的信息标注「未提及/待补充」，绝不自行补全；单方陈述不写成已认定事实。
 - 先整理事实、区分证据与陈述，再适用法律下结论。

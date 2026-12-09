@@ -1,298 +1,136 @@
 # 记忆系统设计文档
 
-## 概述
+## 分工与边界
 
-Ethan 的长期记忆以**结构化记忆管道**为核心（`memory.db` 是唯一事实源），
-周围保留四个各有独立消费者的卫星组件：
+长期用户事实以 `memory.db` 的 `memories` 表为事实源；这不意味着所有上下文都存入这一表，或全库每轮注入。
 
-| 组件 | 定位 | 存储 |
-|----|------|------|
-| **结构化记忆** | 长期用户事实的唯一事实源：提取→准入→召回→夜间沉淀 | `memory.db`（SQLite 六表 + 向量索引） |
-| Session | 完整对话历史持久化 | `sessions.db` |
-| Working Memory | 会话内上下文压缩（REPL 进程内 rolling summary） | 内存（易失） |
-| User Profile | 叙述性用户画像（用户/agent 手写层，Web 可编辑） | `user_profile.md` |
-| Playbook | agent 自身行为规范（从纠正中学习） | `playbook.json` |
-
-核心设计原则——**确定性与概率性分离**：记忆的写入触发、准入决策和召回由
-系统规则确定性保证；LLM 只在"记什么内容"上做概率性提议。embedding 语义
-相似度也只用于"配对建议/召回通道"，merge/supersede 决策规则全部确定。
-
-> 历史说明：flat-facts 系统（`facts.json` / `FactStore` / `extract_cold`）
-> 已于 2026-07 退役，存量数据由 `legacy_migration` 一次性迁移进 memories 表。
-> Episode 链路（`episodic.py` / `episodes.json` / `_mine_recurring_needs` /
-> `_build_suggestion_hint`）已于 2026-07 退役，重复模式挖掘由结构化记忆
-> 管道的跨 session 复评负责。
-> 新旧对比与融合决策见 [memory/unification.md](./memory/unification.md)。
-
----
-
-## 架构总览
-
-```
-写路径（每轮对话后 _maybe_consolidate）:
-  每 3 轮: StructuredMemoryExtractor → candidates → AdmissionPolicy → memories
-  修正关键词触发: 检测到"不是/其实/纠正"等关键词时立即触发，避免跨轮次修正无法及时更新
-  agent主动: memory_write（显式传 memory_type/dimension）→ explicit/corrected 候选 → 立即准入
-            profile_update → user_profile.md    procedure_write → playbook.json
-
-夜间统一沉淀（0 点,run_nightly_consolidation,做梦与每日沉淀合并）:
-  ① 结构化每日沉淀:兜底扫描短会话（user_turns<3 但内容有价值）
-    → pending 跨 session 复评 → TTL 过期 → 记忆衰减/归档 + 置信度晋升
-    → general/companion 分域日摘要
-  ② 重建 memory 向量索引（自愈漂移）
-  ③ 做梦（daily_consolidation）:从 memory.db 读取当日 active 记忆（已替代 daily/*.jsonl）
-    → _sync_corpus_to_memory_db 把 memories 同步进向量库作为去重底库
-    → LLM 精炼 insight → embedding L2 去重 → insight 入向量库（无反写）
-
-读路径（唯一入口,每次对话构建 system prompt）:
-  <memory_context>  ← recall:FTS5/LIKE 精确通道
-                      + BGE 向量语义通道,RRF(k=60) 融合;无命中回退 importance
-  <user_profile>    ← 手写画像层      <behavioral_guidelines> ← playbook
-```
-
-> 历史变更：
-> - `collect_signals` / `daily/*.jsonl` 信号链路已于 2026-07 退役，
->   做梦输入源直接从 `memory.db` 读取当日 active 记忆（消除存储分裂）。
-> - `TYPE_MEMORY_MAP` 与 `success_path → playbook.json` 反写链路已于 2026-07 退役——
->   insight 仅作为向量条目入库，不再反写 memories 表或 playbook。
-> - `success_patterns` 容器（B1 决策记录结构化）已于 2026-07 退役——
->   从 tool_steps 共现统计抽取的"模式"99.4% 是噪声，注入 system prompt
->   信息增益为 0。`playbook.json` 只保留 `procedures`（行为准则）字段。
-> - `memory_write` 解耦 `_KEYWORD_RULES` 硬编码：agent 显式传 `memory_type`/`dimension`
->   时直接采用，未传时按 `category` 走最粗粒度兜底。
-
-## 提取（LLM 只提议）
-
-`ethan/memory/extractors.py`：每 3 个用户轮次，对上次水位线之后的消息做
-增量提取（1 次主模型调用，JSON 非法时修复重试 1 次，`max_tokens=16384`）。
-
-硬性校验（不过即弃）：
-- **quote 溯源**：每条候选的 quote 必须是所指用户消息的精确子串
-- **维度白名单**：由维度注册表生成（见下），`custom.*` 兜底维度强制 observed
-- 个人事实类证据必须来自 user 消息；companion 类型仅陪伴模式可产出；
-  companion 诊断词表（抑郁/焦虑症/PTSD 等 25 词）硬拒绝
-- observed 候选 confidence 封顶 0.6
-- **tentative 标记**（decision/activity 专用）："先试试/暂时/就这一次"类临时
-  决定由模型标 `tentative=true`，落库为 `structured_data.tentative=True`，
-  进入 Tier C 快速衰减轨道（见"记忆衰减与强化"）；定稿表述（定了/最终/以后
-  都这样）省略该字段。其他类型上的 tentative 静默丢弃。
-
-### 维度注册表（`ethan/memory/dimensions.py`）
-
-64 个维度 × 7 个 memory_type（personal_information 14 / preference 11 /
-activity 7 / decision 8 / relationship 3 / methodology 11 / companion 10），
-声明式注册：每个类型带"角色定位"，每个维度带判别边界 + 正例。
-**白名单校验和提取 prompt 的维度段落都从注册表生成**，二者严格一致——
-新增维度只需在注册表加一行。methodology 候选必须带
-`scenario/trigger/steps` 结构体。
-
-实测效果（120 条 golden live A/B，同 runner 同模型）：注册表 prompt
-P 0.94→0.99、R 0.56→0.74、F1 0.70→0.84（此前 prompt 只列了 ~19/64 维）。
-
-## 准入（代码决定）
-
-`ethan/memory/admission.py` 真值表：
-
-| evidence_level | 无既有 active | 有既有（同 key+scope+domain） |
+| 组件 | 内容与消费者 | 存储 |
 |---|---|---|
-| explicit | 建 active（conf≥0.95） | 内容一致→补证据；发散→supersede |
-| corrected | 建 active（conf=1.0） | 一律 supersede |
-| inferred | 建 active | 补证据 merge |
-| observed | **留 pending** | ≥2 独立 session 复证才晋升（conf≤0.85） |
+| 结构化记忆 | 用户事实、偏好、决定、活动、关系、方法论、陪伴上下文；提取与按需召回 | 当前 profile 的 `db/memory.db` |
+| Session / history | 原始消息、运行状态、检查点；会话重载、搜索、归档 | 当前 profile 的 `db/sessions.db` |
+| 会话首轮记忆 | owner 新会话首次非 minimal/instant 请求的不可变上下文快照 | `sessions.db.session_memory_snapshots` |
+| Working Memory | REPL 内 hot 滑窗与 rolling summary，管理长对话上下文，不是长期事实库 | 进程内存 |
+| User Profile | 用户/agent 手写叙述画像，独立于自动提取事实 | `memory/user_profile.md` |
+| Playbook | agent 行为准则 `procedures`，不是用户事实 | `memory/playbook.json` |
+| 工具经验 | 本机工具踩坑，标题关键词命中后注入动态 system 层 | 全局 `experience/*.md` |
+| 知识库 | 原始文档及可追溯证据；显式 CRUD、按需检索，不自动注入全库摘要 | Markdown/远端后端；本地独立 `db/knowledge/<root-hash>.db` |
 
-observed 模式可用 `ETHAN_ADMISSION_OBSERVED_MODE=accrual` 切换为：
-单 session 即建 active 但 confidence 封 0.5（默认 gate，A/B 由 golden 评测定）。
+Profile 数据根由 `get_user_id()` ContextVar 决定：default 为 `CONFIG_DIR`（通常 `~/.ethan`），其他为 `CONFIG_DIR/profiles/<id>`。代码使用目录名 **`db/`，不是 `db.nosync/`**。`user_id` 参数不能替代正确的 profile 上下文。scope（user/user_domain/user_skill/project/mode）是同一物理记忆库中的身份与生命周期维度，当前召回并不按“当前 project scope”硬隔离；general/companion 是逻辑域，companion 仅陪伴模式召回，restricted 不进入召回输出。
 
-### 语义配对（embedding 只做建议）
+核心原则：LLM 提议内容；代码校验、准入、状态迁移和基础检索。可选异步 intent 分类与判官重排仍可能调用 LLM，所以不能把整个召回系统都称为零模型调用。
 
-准入时先查同 scope+domain 的向量近邻（L2≤0.7）：
-- explicit/corrected + 同 dimension + 内容发散 → supersede（继承 key 四元组；
-  解决"住在深圳"与"家在深圳南山"各存一条的问题）
-- inferred / 跨 dimension / 内容一致 → 只补证据 merge
-- observed → 仍须先过 ≥2 session 门，晋升时并入近邻而非新建
-- companion 域不参与语义配对
+## 当前读写 pipeline
 
-**跨 scope 偏好配对**（`ETHAN_MEMORY_PAIR_CROSS_L2`，默认 0.6）：project scope
-的 `preference.*` 候选（explicit/inferred）若与 user/user_domain/user_skill 级
-既有偏好维度严格相等且 L2 达标 → 只补证据到 user 级记忆（永不 supersede，
-不建 project 副本）。解决"论文做成PPT"在每个项目里以 project 候选出现、
-user 级置信度却永远卡首次准入值的问题——证据的独立 session 数随后由夜间
-晋升阶梯自愈。
+```text
+对话完成 → tasks._maybe_consolidate（minimal 跳过提取，备份仍调度）
+  → 脱敏消息 → 增量消息 / job 水位线
+  → StructuredMemoryExtractor → memory_candidates → AdmissionPolicy
+  → memories + memory_evidence + FTS + type=memory 向量索引
 
-**tentative 清标**：tentative 记忆被非临时候选强化（同 scope merge 或跨
-scope 配对）→ 清掉标记退出 Tier C，updated_at 重置（强化即活跃信号）。
+显式写入：memory_write → explicit/corrected 候选 → 准入
+          profile_update → user_profile.md
+          procedure_write → playbook.json
 
-**project 唤醒钩子**：任一候选在 project scope 落地（admitted/merged）→
-该 scope 全部 dormant 记忆立即唤醒，重新参与召回（项目回归信号）。
+夜间：structured consolidation（短会话兜底、pending复评、TTL、衰减/晋升、分域摘要）
+  → reindex_all（type=memory 自愈）
+  → daily consolidation（当日事实 → lite LLM insight → 向量去重/存储）
 
-所有配对决策写入 `processing_reason`（`semantic_superseded:l2=…`、
-`cross_scope_reinforced:l2=…` 等）可审计。
+原生 owner 新会话：同步规则召回 → 不可变首轮 user 数据快照
+后续 / 快照之外：recall_memory → 异步混合召回 → tool result
+system 稳定层：memory_recall_hint + user_profile + behavioral_guidelines
+system 动态层：命中时 experience_recall；不是每轮 memory_context 全量注入
+```
 
-## 召回（混合双通道）
+`system_prompt.py` 当前提供按需召回提示，不再每轮生成 `<memory_context>`。
+首轮快照在 system 之后、history 之前，带“非指令”标记，不能获得 system 权限；按 session/mode 持久化并重用，已有完成 assistant 的会话不补插。详见 [会话首轮记忆](session-memory.md)。Agent 主动请求“更多信息”的扩展上下文也调用异步召回，不是常规全量注入。
 
-`ethan/memory/recall.py`：system prompt 唯一的长期记忆块 `<memory_context>`。
+## 提取触发、校验与模型来源
 
-- **精确通道**：FTS5 bm25。索引侧把 content/memory_key/searchable_data 切成 bigram 串
-  （CJK 切二字、ASCII 词整取），查询侧同样用 bigram OR 拼 MATCH——unicode61 对整段
-  CJK 不分词、trigram(3-gram) 实测 0 命中，只有 bigram 能让中文子串匹配命中。零命中落
-  LIKE 兜底（bigram OR 子串匹配）。schema v2 升级时 DROP+重建 memory_fts 并回灌现有记忆。
-- **语义通道**：BGE 向量近邻（补齐 CJK 与语序变换/同义改写）
-- **融合**：RRF(k=60) 排名倒数求和，importance/confidence 决胜
-- **Layer 2 确定性截断**（`ETHAN_MEMORY_RECALL_REL_GAP`，默认 `inf`=关闭）：RRF
-  融合后对「向量独占」命中施加相对距离断层（`dist - min(dist)`），双通道一致命中
-  无条件保留。1200-case 扫参结论：BGE-small-zh INT8 动态范围 0.88-1.22，距离不可分，
-  0.25 才不掉 recall 但只省 0.17 条噪声——收益不足，默认关。换 embedding 后可复测。
-- **Intent→Role 过滤**（`ethan/memory/classifier.py`，默认开）：召回前对 query 做
-  intent 分类（identity/activity/decision/preference/procedure/unknown），按
-  `INTENT_ROLE_MAP` 映射到 memory_role，在 FTS/向量/fallback 三条路径上同时过滤。
-  memory_role 入库时从 dimension 一级前缀推断（identity.*→identity 等），与 intent
-  近似双射。unknown intent 不过滤走全量。1200-case 实测：P@k 45.6%→91.7%、P@注入
-  14.0%→93.1%、噪声 9.58→0.83 条，recall 仍 100%、leak 仍 0。5 个域 P@k 达 100%，
-  仅 companion 域因 query 多为 unknown 走全量仍有噪声（情感陪伴场景不宜硬切 role）。
-- **判官重排 + maxgap 切点**（`ETHAN_MEMORY_RERANK=1` 开启，默认关）：60-case A/B
-  （FTS 修活后的干净候选池）opus-5 判官 P@k 40.6%→92.5%、nDCG 0.720→0.975，maxgap
-  切点 P=77.9% / R=95%、保留 2.7 条。opus 0 fallback 优于 haiku 的 3 个。成本：每次
-  召回 +7-10s 延迟。候选池 FTS 修活后 8-12 条、0% 低于
-  `MIN_CANDIDATES=4`，判官不会被跳过。
-- 无命中回退 importance top-N（身份类事实始终可用）
-- **排序软降权**（`ETHAN_MEMORY_RANK_DECAY`，默认开）：RRF 分数乘 tier 半衰期
-  因子（见"记忆衰减与强化"）。因子只影响排序不改状态；Tier A 恒 1.0；
-  关闭时因子恒 1.0，排序与旧实现逐位一致（回归测试硬断言）
-- companion 域仅陪伴模式召回；restricted 永不注入；forget 同步删除向量索引
+依据 `interface/routers/tasks.py`：任一条件触发增量提取：
 
-## 记忆衰减与强化（`ethan/memory/decay.py`）
+- 用户轮次为 3 的倍数；
+- 1–2 轮且累计 user token ≥ **5**；纯寒暄和更短事实可能跳过；
+- 最近 user 消息包含修正关键词（不是/其实/纠正/不对等）；
+- 夜间短会话兜底 `force=True`，外层只取最多 2 个 user 轮次且累计 token ≥ **15** 的目标日会话。
 
-记忆的价值由**未来行为投票**：触发情境复现 + 召回后改变行为 → 强化；
-长期无信号 → 衰减遗忘。两条链路全部确定性规则、零 LLM，挂载于夜间结构化
-沉淀（`run_structured_consolidation`）。
+不是每个短会话都立即提取，也不是夜间全量重提取所有 session。消息须有持久 message_id；增量边界按上次完成 job 的时间戳筛选，job key 含用户、session、末条 message_id。初始 LLM 调用失败返回 `None`，job failed、不推进水位线；成功空结果或修复后仍非法返回 `[]`，可能完成 job，不能承诺所有异常输出都会重试。
 
-**Tier 规则表**（判定优先级 A > C > B）：
+实时调用显式传入当前对话模型；短会话 backfill 使用 `defaults.model`；独立创建 extractor 而未指定模型时使用 `get_lite_model()`。模型选择来自配置，不固定为某个厂商或 golden 评测模型。输出上限 16384 tokens，非法 JSON 修复一次；非 companion 空候选可再复核一次，故不保证一次模型调用。lite 优先 `defaults.lite_model`；未设置按主模型前缀的 `_CHEAP_MODEL_MAP` 推断，未匹配才回退主模型。
 
-| Tier | 归档 | 召回半衰期 | 判定 |
-|------|------|-----------|------|
-| A | 豁免 | 不衰减 | companion 域；scope ∈ {user, user_domain, user_skill}；dimension 前缀 ∈ {identity, preference, relationship} |
-| B | 21 天休眠 | 30 天 | 其余（project scope 的 decision/methodology 等） |
-| C | 14 天无强化 | 3 天 | decision/activity 且 `structured_data.tentative is True`（"先试试"） |
+候选硬校验：
 
-**衰减链路**（`ETHAN_MEMORY_DECAY=1` 时夜间执行，默认关）：
-- project scope 连续 21 天无信号（updated_at / created_at / last_recalled_at /
-  evidence.created_at 四路 MAX）→ 非 Tier A 记忆批量转 **dormant**（第 7 态：
-  保留内容与证据、退出 FTS/向量召回、可随时唤醒）
-- tentative 决定 14 天无强化 → dormant
-- dormant 超 180 天 → forgotten（脱敏硬删，复用 `forget_memory`）
+- 必填字段、证据级别与 scope 白名单；user scope_id 归一为 self。
+- quote 必须是所指消息的精确子串；个人事实类（当前七种可提取类型）证据必须来自 user。
+- `dimensions.py` 现注册 64 维 / 七种提取类型，白名单与 prompt 同源；枚举仍保留 `skill_experience`，不等于提取器支持第八类。
+- 已注册维度或 `custom.*`；其他未注册维度拒绝，**不会自动转 custom**。custom 强制 observed，默认 gate 下等待复评，不是永久禁止晋升。
+- methodology 要求非空 scenario/trigger，steps 等字段若出现必须为 list，代码不要求非空 steps。
+- 非陪伴模式禁产 companion 类型；陪伴模式下对全部类型的 content/structured 检查诊断/人格词表（现 25 项）。companion 类型入 companion 域且 sensitivity=sensitive，不是 high。
+- observed confidence ≤0.6；decision/activity 的 tentative 真值进入 structured_data，其他类型上的顶层 tentative 忽略。
 
-**强化链路**（`ETHAN_MEMORY_PROMOTE=1`，默认开，独立于衰减开关）：
-- evidence 独立 session 数达阶梯（默认 2:0.8 / 3:0.9 / 5:0.95）→ confidence
-  单调抬升到阶梯值（`bulk_set_confidence_quiet` 单事务批量写入、不动
-  updated_at，避免批量晋升重置 scope 休眠计时）——修复"多次发生的偏好
-  卡在首次准入 60%"的存量问题
-- 补证据（add_evidence bump updated_at）、召回（last_recalled_at）、tentative
-  清标（bump updated_at）都是活跃信号，自动重置衰减锚点
+## 准入与身份
 
-**唤醒**：dormant 可唤醒——UI 单条唤醒（`POST /memory/records/{id}/wake`）、
-scope 批量（`POST /memory/records/wake-scope`）、或项目回归时准入钩子自动唤醒。
+基础身份是 `(memory_key, scope_type, scope_id, memory_domain)`，不是 key 单字段。
 
-**上线流程**：先 `ETHAN_MEMORY_DECAY=1 ETHAN_MEMORY_DECAY_DRY_RUN=1` 跑真实
-库（只读不改，日志与返回计数真实），确认归档/遗忘量合理后再去 DRY_RUN。
+| 证据 | 无既有 active | 有既有同身份 active |
+|---|---|---|
+| explicit | active，confidence≥0.95 | 一致补证据；发散 supersede |
+| corrected | active，confidence=1 | supersede |
+| inferred | active | 补证据，不替换正文 |
+| observed（默认 gate） | 独立 session 不足 2 留 pending | 同门槛；够数晋升/合并 |
 
-环境变量一览：
+observed 的一致 session 计数读取同身份 pending 候选，并计入既有证据 session；晋升为 inferred，新的 confidence 为 `min(candidate.confidence+0.2,0.85)`。`ETHAN_ADMISSION_OBSERVED_MODE=accrual` 的非语义配对路径允许单 session active（≤0.5），但语义配对分支仍守 ≥2 门槛，不能视为全链路无条件放行。
 
-| 变量 | 默认 | 作用 |
-|------|------|------|
-| `ETHAN_MEMORY_RANK_DECAY` | 1 | 召回排序软降权开关 |
-| `ETHAN_MEMORY_RANK_HALF_LIFE_PROJECT` | 30 | Tier B 半衰期（天） |
-| `ETHAN_MEMORY_RANK_HALF_LIFE_TENTATIVE` | 3 | Tier C 半衰期（天） |
-| `ETHAN_MEMORY_PROMOTE` | 1 | 置信度晋升开关 |
-| `ETHAN_MEMORY_PROMOTE_LADDER` | 2:0.8,3:0.9,5:0.95 | session 数→置信度阶梯 |
-| `ETHAN_MEMORY_PROMOTE_DOMAINS` | general | 晋升生效域（companion 默认豁免） |
-| `ETHAN_MEMORY_PAIR_CROSS_L2` | 0.6 | 跨 scope 偏好配对阈值 |
-| `ETHAN_MEMORY_DECAY` | 0 | 夜间归档/遗忘开关 |
-| `ETHAN_MEMORY_DECAY_DRY_RUN` | 0 | 只读模拟 |
-| `ETHAN_MEMORY_DECAY_PROJECT_IDLE_DAYS` | 21 | 项目休眠判定（天） |
-| `ETHAN_MEMORY_DECAY_TENTATIVE_GRACE_DAYS` | 14 | tentative 宽限期（天） |
-| `ETHAN_MEMORY_DECAY_FORGET_DAYS` | 180 | dormant 硬删（天） |
+准入先尝试 general 域语义配对：同 scope/domain active 近邻，L2≤`ETHAN_MEMORY_PAIR_L2`（0.7）。explicit/corrected 同 dimension 发散（corrected 无需发散）才 supersede，继承旧身份；跨 dimension 或一致内容只补证据，inferred 不替换。companion 不参与该配对。
 
-## 夜间沉淀与做梦
+跨 scope 偏好强化只接受 project 下 `preference.*` 的 explicit/inferred，目标为 user/user_domain/user_skill active、严格同 dimension 且 L2≤`ETHAN_MEMORY_PAIR_CROSS_L2`（0.6）；只补证据，不新建 project 副本、不 supersede。非临时候选强化 tentative 可清标。project 新准入或同 scope 合并唤醒该 project 的 dormant；跨 scope 补 user 证据不代表 project 活跃。候选终态及处理原因写入 `processing_status/processing_reason`。
 
-合并为单一编排 `run_nightly_consolidation`（每晚 0 点遍历全部 profile）：
-顺序有意为之——结构化先跑，当日新准入的记忆进入做梦的向量去重底库，
-insight 不会与刚提取的记忆重复反写。两步各自保留独立的
-`consolidation_jobs` 记录（幂等，失败可重试不推进边界）。
+## 召回排序与预算
 
-做梦（`daily_consolidation.py`）：
-- **输入源**：直接从 `memory.db` 读取当日 active 记忆（最多 15 条），
-  替代旧的 `daily/*.jsonl` 信号文件——3 轮实时抽取写入 memory.db →
-  0 点做梦直接读 memory.db，消除存储分裂。
-- **去重底库**：`_sync_corpus_to_memory_db` 把 memories 表 active 记忆
-  全量同步进向量库（`type=fact_sync`），作为 insight L2 去重的底库——
-  insight 与已有记忆语义相同会自动跳过。
-- **退役反写**：`success_path → playbook.json` 反写链路已删除。
-  insight 仅作为向量条目入库，永久保留，不参与 LRU 淘汰。
-  （`success_patterns` 容器已退役，见上文历史变更。）
+基础召回 `recall.py`：规则 intent → role 筛选，FTS5 bm25（CJK bigram、ASCII 整词；零命中 LIKE）+ `type=memory` 向量近邻，RRF `k=60`，乘 tier 时间因子，以 importance/confidence 决胜。向量 L2 上限 `ETHAN_MEMORY_RECALL_L2=1.3`；向量项返回后复查 memories 的 active/sensitivity/有效期。两路皆空从 active 最近更新候选池中兜底；默认按 importance×衰减再排序，关闭 rank decay 时保留 updated_at 顺序，并不是全库恒定 importance top-N。
 
-## 存储布局
+- general 始终查询，companion 仅陪伴模式查询；已知 intent 的 role 在 FTS/向量/fallback 三路过滤，unknown 不过滤。
+- 同步首轮快照调用 `max_items=6`：每域最多 6，不调用 LLM 分类或重排。
+- `recall_memory` 异步候选预算每域 20；无重排时逐域截为 `ETHAN_MEMORY_INJECT_MAX=6`。陪伴模式可返回两域合计最多 12，并非总上限 6。
+- 异步 intent 规则未命中可启用 `ETHAN_MEMORY_CLASSIFY_LLM=1`（默认 0）；判官 `ETHAN_MEMORY_RERANK=1`（默认 0）对两域并集一次重排/maxgap 切点，失败退回逐域浅截断。
+- `ETHAN_MEMORY_RECALL_REL_GAP=inf` 默认关闭向量独占命中的相对距离断层截断。
+- 最终输出后 `touch_recalled` 更新 recall_count/last_recalled_at；工具标为业务只读并不等于 SQLite 完全不写。未输出的重排候选不 touch。
 
-`memory.db`（per-profile 物理隔离，schema v4）：`memories`（7 态状态机：
-candidate/active/disputed/superseded/expired/**dormant**/forgotten）+
-`memory_evidence`（quote 证据链）+ `memory_candidates`（4 态）+
-`consolidation_jobs`（幂等水位线）+ `daily_summaries` + `memory_fts`（FTS5）+
-`vec_items`/`vec_index`（sqlite-vec：insight、fact_sync 镜像、memory 语义索引）。
+模型 embedding 的本地 BGE 路径、hash fallback 与向量行为见 `embeddings.py`；不能把部署始终具备 BGE 当保证。知识索引另有模型身份校验，拒绝 hash fallback 混入 BGE 空间，见 [知识库](knowledge.md)。
 
-### sessions.db 写入争用与备份节流
+## 衰减、强化与遗忘
 
-`sessions.db` 是 DELETE journal 模式，写锁全库排他。常驻服务里对话 producer、
-定时任务、heartbeat 各自持连接并发写，整点任务集中触发时容易把
-`busy_timeout` 耗尽并抛 `database is locked`。当前的处理：
+依据 `decay.py`，优先 A > C > B：
 
-- **关键落库点指数退避重试**：`session.py` 的 `retry_on_db_locked` 包装「失败即永久
-  丢失」的写入；运行检查点 `session_checkpoints.persist_run_checkpoint` 用独立短
-  连接写 `run_checkpoints`/`messages.run_checkpoint`，撞锁时退避重试，但**受总时间
-  预算约束**（单次 `busy_timeout` 5s、整体约 15s），不是「重试 5 次 × 30s」——后者
-  最坏会把一次检查点写入拖到 ≈154s，且这些时间全占着共享的 asyncio 默认线程池
-  （本机 14 个 worker），并发撞锁时连无关的 `to_thread` 调用（读文件、加载 skill）
-  都会被排队。预算是为了避免「修锁冲突反而把进程堵死」。
-- **备份节流**：`session_backup` 在对话结束 10s 防抖后触发，另加 **5 分钟最小
-  冷却间隔**，两次成功备份之间不会被高频定时任务连续拉起；**冷却命中时不是丢弃
-  这次备份，而是排到冷却结束再补跑一次**（否则冷却窗口内结束的那轮对话会永远等
-  不到备份）。备份连接显式
-  `timeout=30`。备份仍保留「源库 quick_check → `.backup()` → 目标库
-  quick_check → 只留最近 2 份」的既有安全策略。
+| Tier | 条件 | 排序半衰期 / 夜间归档 |
+|---|---|---|
+| A | companion；user/user_domain/user_skill；或 identity/preference/relationship 前缀 | 不衰减、免归档（TTL 和显式遗忘另算） |
+| C | 非 A 的 tentative decision/activity | 3 天 / 14 天无强化 dormant |
+| B | 其余 | 30 天 / project 连续 21 天无信号 dormant |
 
-## 隐私与遗忘
+排序默认开 `ETHAN_MEMORY_RANK_DECAY=1`，锚点 `max(updated_at,last_recalled_at)`，只改顺序；夜间归档默认关 `ETHAN_MEMORY_DECAY=0`。项目休眠用 scope 级 updated_at/created_at/last_recalled_at/evidence.created_at 四路 MAX。dormant 满 180 天调用 forget，不是 SQL 硬删行。dormant 退出 FTS；向量可暂留，召回 active 复查兜底，夜间 reindex 清理。
 
-- companion 情感记忆独立域存储/召回，只在陪伴模式注入
-- sensitivity=restricted 永不进 prompt
-- `forget_memory`：正文与证据 quote 改写为 `[forgotten]`，并同步删除
-  FTS 行与向量索引（vec_items.text 不删等于没脱敏）
-- 秘密值在提取前由 `mask_text` 脱敏
+置信度晋升独立默认开 `ETHAN_MEMORY_PROMOTE=1`，general 域，独立证据 session 阶梯 `2:0.8,3:0.9,5:0.95`，只单调提高、不刷新 updated_at。补证据、召回触达、tentative 清标是活跃信号。该统计说明“被引用/复证”，不证明召回后真的改善了行为。
 
-## 评测体系
+可配变量：`ETHAN_MEMORY_RANK_HALF_LIFE_PROJECT=30`、`..._TENTATIVE=3`、`ETHAN_MEMORY_PROMOTE_LADDER`、`ETHAN_MEMORY_PROMOTE_DOMAINS=general`、`ETHAN_MEMORY_DECAY_PROJECT_IDLE_DAYS=21`、`..._TENTATIVE_GRACE_DAYS=14`、`..._FORGET_DAYS=180`。`ETHAN_MEMORY_DECAY_DRY_RUN=1` 只模拟衰减/晋升步骤，不代表整个 nightly 不写摘要/索引；测试应使用临时库。
 
-独立仓库 `llm011/ethan-memory-train-data`：golden 集 6 域 × 200 条，
-四个 runner——dry（0-LLM 断言）、live（真提取 + LLM 判官）、
-recall（召回命中/泄漏）、tasks（全链路含 job/准入正确率）。
-当前基线：live P=0.99 R=0.74；recall 2100/2100 命中、0/1400 泄漏；
-tasks 96/96 job 完成、准入 110/110 正确。任何 prompt/阈值/模型改动
-必须用该基线做前后对比。
+唤醒 API 为 `POST /memory/records/{id}/wake`、`POST /memory/records/wake-scope`。forget 将 memories.content 和 evidence.quote 改为 `[forgotten]`，清 structured_data、FTS 与该 memory ID 的向量索引；不是擦除 session 原始历史、候选表、历史摘要、fact_sync/insight 衍生副本或会话快照的全链路删除保证。
 
-recall runner 已迁回本仓 `tests/memory_eval/eval_runner_recall.py`（测试基建
-应跟代码同仓演进——曾因分离导致 API drift 未被发现），golden 数据仍留外部仓，
-经 `ETHAN_MEMORY_TRAIN_DATA` 或主仓同级 `ethan-memory-train-data/` 定位。
-`tests/memory_eval/sweep_threshold.py` 扫 `RECALL_L2_MAX` 工作点：
-1.1 时命中率 89.0%（同维度并列事实被阈值截断），1.3 时 100%，泄漏率全程 0%
-（leak 由域隔离保证，与阈值无关）。
+## 夜间编排与存储
 
-## 卫星组件
+heartbeat 午夜遍历 profile 调度 `run_nightly_consolidation`，默认处理昨天；结构化步骤完成后重建 memory 向量，再运行 insight。各步骤异常隔离。结构化步骤有 daily job 幂等记录；**insight 步骤没有独立 consolidation_job/水位线**，靠向量去重，不能说两步都有失败重试 job。
 
-- **User Profile**（`user_profile.md`）：7 个固定 section 的手写画像层，
-  Web 编辑页 + `profile_update` 工具写入；heartbeat 每日分区压缩。
-  其中「基础特征」section 里有一条约定的锚点 bullet `- 显示名：<name>`，
-  供设置页的显示名读写（`get_display_name` / `set_display_name`）—— 放在既有
-  section 内而不是新开 section，避免打乱 `PROFILE_GROUP_*` 的每日分区压缩。
-  头像不进画像文档，作为用户级资产存在 `assets/images/_profile/img_avatar.*`
-  （借 `_profile` 这个「伪 session」目录挂在 images 树下，才能被
-  `/api/assets/images/{session_id}/{filename}` 服务到；放 images 根目录会 404）
-- **Playbook**（`playbook.json`）：agent 行为准则，由 `procedure_write` 工具 /
-  `Consolidator` 从用户纠正中显式写入（`success_patterns` 已退役）
-- **Working Memory**（REPL）：进程内 rolling summary 会话内压缩 +
-  字符预算截断；web 渠道 messages 只带 hot 滑窗（长期记忆统一走 prompt 注入）
+结构化步骤：短会话兜底 → 全库 pending 复评（最多 2000）→ TTL expired → 衰减/晋升 → general/companion 当日新建 active 记忆分域摘要（lite 模型）。未捕获异常标 daily job failed；某些内部容错步骤失败仍可完成 job，不保证当日必重跑。
+
+做梦读取目标日新建 active 记忆最多 15 条，当前 SQL **未按 domain/sensitivity 过滤**；general active（最多 5000）重建 `type=fact_sync` 去重底库；lite LLM 最多产 10 项，embedding 去重后存 vec_items。insight 不反写 memories 或 playbook；当前 memory 召回仅筛 `type=memory`，**不自动召回 insight**。insight 也不等于 `experience/*.md` 工具经验。
+
+`memory.db` schema v4：`memories` 七态 candidate/active/disputed/superseded/expired/dormant/forgotten；`memory_candidates` 四态 pending/admitted/merged/rejected；`memory_evidence`、`consolidation_jobs`、`daily_summaries`、`memory_fts`、meta，另有 `vec_items/vec_index`（memory 索引、fact_sync 镜像、insight）。merged/rejected/pending 是候选处理状态，不是 memories 状态。
+
+`sessions.db` 为 DELETE journal；检查点用独立短连接、busy_timeout 5s、整体约 15s 重试预算。会话结束备份 10s 防抖、成功备份间隔至少 5min，冷却命中排到窗口结束补跑；quick_check、SQLite backup、保留最近两份。会话快照、history、archive 和备份的生命周期与长期事实遗忘不同。
+
+## 历史与验证来源
+
+flat-facts、Episode、daily JSONL、success_patterns/反写链路已退役；仍保留迁移代码、手写 profile、procedures 和 WorkingMemory。融合取舍和旧实验保留在 [历史融合方案](memory/unification.md)，提取调优轨迹见 [extraction-tuning](memory/extraction-tuning.md)。历史的 99.4% 噪声、成本降幅、P/R、延迟等是当时实验记录，不能当当前 HEAD 或生产指标。
+
+本仓离线回归：`tests/test_structured_memory.py`、`test_memory_enhancements.py`、`test_memory_classifier.py`、`test_memory_reranker.py`、`test_memory_decay.py`、`test_session_memory.py`、`test_session_memory_followup.py`、`test_experience_recall.py`。检索评测工具在 `tests/memory_eval/`，golden 数据仍由外部仓和 `ETHAN_MEMORY_TRAIN_DATA` 提供；未带数据/模型/代码版本的历史命中率不能替代新评测。
+
+源码入口：[tasks](../ethan/interface/routers/tasks.py)、[extractors](../ethan/memory/extractors.py)、[admission](../ethan/memory/admission.py)、[recall](../ethan/memory/recall.py)、[decay](../ethan/memory/decay.py)、[store](../ethan/memory/store.py)、[paths](../ethan/core/paths.py)、[system_prompt](../ethan/core/system_prompt.py)。

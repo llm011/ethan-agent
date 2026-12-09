@@ -1,5 +1,11 @@
 # Track 4: Schedule UI 增强
 
+## 当前源码核验（历史任务保留）
+
+下文待认领/不能触发/不能创建已经过时。`app/src/main/kotlin/com/ethan/agent/ui/schedule/ScheduleScreen.kt` 与 `shared/src/commonMain/kotlin/com/ethan/agent/shared/viewmodel/ScheduleViewModel.kt` 已接入立即触发、暂停恢复、删除、创建 sheet（cron/interval）、Jobs/Timelines、同步和生命周期动作；ViewModel 不再位于 `ui/schedule/`。
+
+当前“时间线”Tab 以任务触发的竖轴视图为主，阶段流来自 `timelines.yaml`，附在相应任务卡片下方，**不是原计划独立 scene 分组的阶段流列表**。API 位于 `core/network/src/commonMain/.../EthanApiService.kt`，后端 `ethan/interface/routers/schedule.py`；导入/导出、飞书同步有 API，但当前 ViewModel 未接这些 UI 操作，编辑任务也不能按原验收清单算已完成。下文保留原设计，本次未编译、创建/触发任务或设备测试。
+
 > 状态：⬜ 待认领 · 优先级：P1 · 前置依赖：Track 1 已合并
 
 ## 目标
@@ -64,7 +70,7 @@ ScheduleScreen 已有：
   - scene：可选，场景
 - 保存调 `repository.createSchedule(...)`
 
-参考：[desktop/src/components/ScheduleView.tsx](file:///Users/jsongo/code/life/ethan-ai/desktop/src/components/ScheduleView.tsx) 中的创建表单
+参考：[desktop/src/components/ScheduleView.tsx](../../../desktop/src/components/schedule-view.tsx) 中的创建表单
 
 ### 3. Timeline 时间线（P1）
 
@@ -83,7 +89,7 @@ ScheduleScreen 已有：
   - 顶部加「同步」按钮调 `syncTimelines`
   - 顶部加「导出」/「导入」入口（P2，可选）
 
-参考：[desktop/src/components/ScheduleView.tsx](file:///Users/jsongo/code/life/ethan-ai/desktop/src/components/ScheduleView.tsx) Timeline 部分
+参考：[desktop/src/components/ScheduleView.tsx](../../../desktop/src/components/schedule-view.tsx) Timeline 部分
 
 ### 4. 编辑任务（P2）
 
@@ -128,9 +134,9 @@ data class ScheduleUiState(
 
 ## 参考代码
 
-- 后端：[ethan/interface/routers/schedule.py](file:///Users/jsongo/code/life/ethan-ai/ethan/interface/routers/schedule.py)
-- Web 客户端：[desktop/src/lib/api-misc.ts](file:///Users/jsongo/code/life/ethan-ai/desktop/src/lib/api-misc.ts) 中的 `triggerSchedule`、`fetchTimelineStatus`、`timelineLifecycle`
-- Web 视图：[desktop/src/components/ScheduleView.tsx](file:///Users/jsongo/code/life/ethan-ai/desktop/src/components/ScheduleView.tsx)
+- 后端：[ethan/interface/routers/schedule.py](../../../ethan/interface/routers/schedule.py)
+- Web 客户端：[desktop/src/lib/api-misc.ts](../../../desktop/src/lib/api-misc.ts) 中的 `triggerSchedule`、`fetchTimelineStatus`、`timelineLifecycle`
+- Web 视图：[desktop/src/components/ScheduleView.tsx](../../../desktop/src/components/schedule-view.tsx)
 
 ## 验收标准
 

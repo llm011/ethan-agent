@@ -1,5 +1,8 @@
 # 🚀 Ethan Agent v0.5.395 发布说明
 
+> **历史版本 v0.5.395 的原始发布说明（2026-11-14），非现行事实。** 下方“完整重构”、性能提升、覆盖率、CI 与“暂无重大问题”等为当时主张，本次没有重测或追认；部分 Android 优化模块后来被判为无生产引用并清理，复盘见 [v2 历史记录](ETHAN_V2_RESTRUCTURE_PLAN.md)。保留正文不篡改历史，不再建议用户为这些主张特意升级到旧版本。
+> 当前版本以 [GitHub Releases](https://github.com/llm011/ethan-agent/releases) 与 `pyproject.toml` 为准（审计 HEAD `1.0.0b93`）；安装 / 升级见 [安装指南](docs/installation.md)，产物与验证见 [发版流程](docs/release.md)。现行前端共享 `packages/shared/`，Android 也有 `app/android/shared/`，当前 Desktop 依赖未声明 Zustand；旧文件列表和基准不是当前维护入口。
+
 ## 🎉 本次更新亮点
 
 v0.5.395 是一次**深度重构**版本，从架构、性能、交互、审美四个维度全面升级，带来专业级的用户体验。

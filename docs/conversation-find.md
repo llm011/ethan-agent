@@ -22,4 +22,4 @@
 
 两端原 `chat-view.tsx` 均超过 1000 行，保持 `ChatView` 导出路径，将状态/预览尺寸、交互动作、会话加载与队列生命周期、发送逻辑、界面组合拆到 `use-chat-state`、`use-chat-actions`、`use-chat-lifecycle`、`use-chat-send`、`chat-view-layout`。各模块 ≤700 行；平台 API、缓存和路由差异保持不变。共享时间轴底部收起控件未改动。
 
-验证覆盖共享字面匹配、注入安全、全历史合并、快捷键/重开/流式更新/切会话/错误重试，以及实际 Web 浏览器的无 limit 请求与精确匹配滚动；双端类型检查和构建。未改变 Android / iOS，未部署或打 Tauri 安装包。
+实现证据：`packages/shared/src/chat/conversation-find.tsx`，两端 `components/chat/{use-chat-state,use-chat-lifecycle,message-list}.ts[x]`，以及 `desktop/src/__tests__/conversation-find.spec.tsx` / `web/tests/conversation-find.spec.ts`。历史修复验证覆盖字面匹配、全历史合并、快捷键、切会话/错误重试，以及 Web 浏览器无 limit 请求与滚动；这些是历史记录，不代表本次文档审计运行真实浏览器。未同步新增 Android / iOS 查找功能，不把 Web/Desktop 能力推断为移动端也有。

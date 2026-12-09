@@ -43,13 +43,13 @@ workspace 路径 / Current model
 ```
 -->
 
-稳定层内容由 `system/soul.md`、`system/identity.md`、`system/agent.md`、`system/tools.md` 和技能简表组成，这些文件在服务运行期间几乎不变，缓存命中率极高。技能简表（`<available_skills>`）是**一个**块：曾同时在稳定层和动态层各拼一个同名块，已合并；现在整体位于稳定层。
+稳定层内容由 `system/soul.md`、`system/identity.md`、`system/agent.md`、`system/tools.md` 和技能简表组成，这些内容相对稳定，但实际命中率取决于上游、前缀变化、工具集与调用间隔，不能仅据本地分层推断极高命中率。技能简表（`<available_skills>`）是**一个**块：曾同时在稳定层和动态层各拼一个同名块，已合并；现在整体位于稳定层。
 
 `memory_recall_hint`、`<user_profile>`、`<behavioral_guidelines>` 是**准静态**块：`caching.md` 旧版把它们归为动态层并称「每轮都会变化」，但它们只在用户或模型更新配置时才变（`user_profile` 来自 `system/user_profile.md`，`behavioral_guidelines` 是 procedures 的累积纠正规则）。2026-11-25 的提示词重排（计划条目 2）把它们移入稳定层，扩大缓存命中区。intent 调用说明和 `<documents_protocol>` 同理移入稳定层。
 
 动态层只保留真正每轮/每次变化的内容：当前时间、关键词匹配的 Skill 结果、mode 提示、记忆信号、运行时上下文和上一轮摘要。
 
-**注意**：缓存降低的是**费用**（命中时按 0.1× input 计费），并不减少每次请求实际传输的 token 数、不释放上下文窗口、也不缩短首 token 延迟。当前 full 档单次调用的固定开销约 29.7K tokens（system 17.3K + 41 个广播工具的 schema 12.4K，均不含历史消息），且在工具循环的每次迭代里重复发送。真正的体积优化只能靠减少注入内容（见 `ETHAN_V2_RESTRUCTURE_PLAN.md` P1）。
+**注意**：代码仍发送完整请求，缓存不减少传输字节、不释放上下文窗口；上游缓存可能影响首 token 延迟，不能从本地分块代码断言一定无延迟收益。0.1×/1.25× 是 Anthropic 官方默认 ephemeral 输入命中/写入价格语义，不保证兼容网关支持或每次命中。29.7K tokens（system 17.3K + 当时 41 个工具 schema 12.4K）是历史测量，不是当前固定开销；当前实际体积用 `python -m tests.bench_prompt_size` 测量，随运行时文件、模式、技能与工具配置变化。
 
 ---
 
@@ -70,7 +70,7 @@ def _build_system_blocks(system: str) -> list[dict]:
     return blocks
 ```
 
-这个函数在 `chat()` 和 `stream_chat()` 中均被调用，两种模式下行为一致。
+该函数在 `chat()` 和 `stream_chat()` 中均用于 system；`ProviderConfig.disable_prompt_cache=true` 时改发 system 字符串，并取消工具 schema 的缓存标记。默认还会在转换后的**第一个工具定义**附 `cache_control: ephemeral`（`AnthropicProvider._convert_tools()`），不只是 system 分块。
 
 ---
 
@@ -94,10 +94,10 @@ CLI 状态栏显示的 `⚡N` 即为此值，代表本次会话累计缓存涉�
 
 两条轨道都能命中缓存，但方式略有不同：
 
-- **Fast Path**：system prompt 极简（identity + Current time + top-5 facts + Skill），稳定层更短，缓存的绝对体量较小，但命中率同样高
+- **Fast Path**：稳定层包含 soul/identity、模式覆盖、agent_protocols、文档/intent 说明及按条件加入的画像/准则/记忆提示；不再注入旧 top-5 facts，不包含 full 的 tools_reference。块更短不自动证明命中率高
 - **Full Path**：稳定层包含完整的 identity/soul/tools_reference 和全部 Skill 列表，缓存的 token 量更大，节省更显著
 
-在 `ethan serve` 长期运行场景下，同一 identity.md 内容会在所有请求之间复用，稳定层缓存的节省效果随调用频率线性累积。
+在 `ethan serve` 长期运行场景下，同一 identity.md 内容会在所有请求之间复用，是否节省以及节省量仍取决于实际命中、缓存重建与所用模型/网关价格，不能仅按调用频率线性推算。
 
 ---
 
@@ -117,6 +117,6 @@ CLI 状态栏显示的 `⚡N` 即为此值，代表本次会话累计缓存涉�
 
 ## 局限性
 
-- 仅 Anthropic Provider 支持（`anthropic.py`）。OpenAI 兼容协议走的是不同路径，目前不做缓存分割。
+- 仅 Anthropic Provider 显式执行本文 `cache_control` 分块。OpenAI 兼容 provider 不发送该分割标记，但上游可能自动缓存；`providers/_responses.py` / `_usage_observation.py` 解析 cache 字段及原始字段覆盖证据，不能把缺字段默认 0 当作已测零命中。
 - 缓存有效期为 5 分钟（Anthropic 规格）。长时间空闲后的第一次调用会重新写入缓存，成本稍高。
 - `system/identity.md` 内容变化（如修改 system prompt）会使缓存失效，下一次调用重新写入。

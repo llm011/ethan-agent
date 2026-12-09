@@ -1,5 +1,9 @@
 # Ethan Agent v2 重构 — 进度与后续计划
 
+> **历史重构复盘（正文截至 2026-11-21），非当前验收 / 运维手册。** 多个日期对应不同中间态，“全部完成”、测试数、发版全绿、prompt 数字、实际 PID / 服务状态只描述当时，未在本次文档审计重新验证；下方命令不要直接用于真实服务或用户 DB。
+> 本次审计 HEAD `1.0.0b93` 的最新入口：[架构](docs/architecture.md)、[内核](docs/kernel-architecture.md)、[安装](docs/installation.md)、[发版](docs/release.md)。现行 `KernelKind` 已有七项（新增 `antigravity`），OpenCode 已使用 ACP 并声明可共享 Ethan 工具；当时六内核表和“不共享”结论不能覆盖当前实现。源码依据：`ethan/kernel/runtime.py`、`ethan/kernel/acp_client_kernel.py`、`ethan/kernel/dispatch.py`。
+> 用户 `tools.md` 的体积与迁移不是仓库模板或通用环境事实；当前预算回归用隔离配置运行 `tests/test_prompt_budget.py`，不复制用户配置、不运行真实内核 E2E。正文保留历史证据与教训，不改写当时内容。
+
 > 最后更新：2026-11-21
 > 状态：**重构已全部合入 main**。1992 个测试。四条发版流水线全绿。
 >

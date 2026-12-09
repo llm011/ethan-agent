@@ -47,11 +47,11 @@ Docker 容器场景下，由于 macOS Docker Desktop 的 Linux VM 无法直接�
 
 **关键设计点**：
 
-- bridge 是纯 Python stdlib（无第三方依赖），仅做 TCP→UDS 透明转发
+- bridge 是 Python stdlib 实现（无 Python 第三方依赖），除 TCP→UDS 转发外，还在宿主机处理 `set_clipboard/get_clipboard/restore_clipboard/activate_app`，依赖 `pbcopy/pbpaste/osascript`。
 - cua-driver 的 UDS 协议要求客户端发完请求后 `shutdown(SHUT_WR)` 半关闭，driver 才会处理并返回响应。bridge 对每条 TCP 连接自动处理这个半关闭
-- Docker Desktop 把容器流量 NAT 到宿主机 loopback（`127.0.0.1`），不经 macOS 应用层防火墙，无需额外放行
+- Docker Desktop 网络与防火墙行为取决于部署。bridge 默认监听 `0.0.0.0:8000`，**没有 token、TLS 或客户端白名单**，不能当成只允许 Docker/loopback；需限制监听/防火墙，不对公网开放。
 - 容器内不需要装 `cua-computer` 包，纯 stdlib socket 通信
-- 不设 `CUA_BRIDGE_HOST` 环境变量时，`computer_use` 工具自动走 SDK 直连模式，宿主机直跑场景完全不受影响
+- `CUA_BRIDGE_HOST` 非空 **或 `/.dockerenv` 存在**时启用 bridge；Docker 检测会设置默认 host/port。非 Docker 且无 host 才走 SDK。
 
 ## 安装
 
@@ -63,7 +63,7 @@ Docker 容器场景下，由于 macOS Docker Desktop 的 Linux VM 无法直接�
 ethan setup
 ```
 
-选择 `🧩 插件` → `桌面自动化-桥接`，按提示操作。
+选择插件菜单的 `computer-use` 项，提示随宿主机/Docker 环境变化；当前没有独立 `computer-use-bridge` 插件注册名。
 
 ### 方式二：curl 一键安装
 
@@ -125,7 +125,9 @@ extra_hosts:
 CUA_BRIDGE_PORT=9000
 ```
 
-## 验证
+## 验证（需用户显式操作的真实桌面验证）
+
+以下命令会连接真实 bridge/driver；本次文档审计未执行，也未截图、读取窗口或修改剪贴板。离线回归可用 `ETHAN_NO_WATCHDOG=1 ... pytest tests/test_computer_use.py`，需隔离配置/数据目录。
 
 ### 1. 宿主机上验证 bridge
 
@@ -141,7 +143,7 @@ python3 -c "
 import socket, json
 s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 s.connect(('127.0.0.1', 8000))
-s.sendall(json.dumps({'method':'call','name':'get_screen_size','arguments':{}}).encode())
+s.sendall(json.dumps({'method':'call','name':'get_screen_size','args':{}}).encode())
 s.shutdown(socket.SHUT_WR)
 resp = b''
 while True:
@@ -160,7 +162,7 @@ import socket, json
 s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 s.settimeout(5)
 s.connect(('host.docker.internal', 8000))
-s.sendall(json.dumps({'method':'call','name':'get_screen_size','arguments':{}}).encode())
+s.sendall(json.dumps({'method':'call','name':'get_screen_size','args':{}}).encode())
 s.shutdown(socket.SHUT_WR)
 resp = b''
 while True:
@@ -187,10 +189,10 @@ AI 会调用 `computer_use(action="screenshot")`，通过 bridge 截取宿主机
 
 ### 模式自动切换
 
-`computer_use` 工具在每次调用时检测 `CUA_BRIDGE_HOST` 环境变量：
+`computer_use` 的 `_bridge_enabled()` 检测非空 `CUA_BRIDGE_HOST` 或 `/.dockerenv`：
 
-- **存在** → bridge 模式：通过 TCP 连接 cua-bridge，纯 stdlib socket 通信
-- **不存在** → SDK 直连模式：通过 `cua-computer` 包连本地 cua-driver UDS
+- **任一命中** → bridge 模式：TCP 连接 cua-bridge；Docker 中模块加载时填默认 host/port。
+- **均不命中** → SDK 直连：需要 `cua-computer` 与本地 driver。SDK 不支持 bridge 的全部窗口管理 action。
 
 这意味着：
 - 宿主机直跑 ethan 时，不设 `CUA_BRIDGE_HOST` → 走 SDK 直连（需要 `cua-computer` 包）
@@ -226,13 +228,13 @@ cua-driver 0.6.8 的工具面与 `cua-computer` SDK 接口有差异，bridge 模
 | type | `type_text(pid, text)` | 输入文本 |
 | press | `press_key(pid, key)` | 按键 |
 | hotkey | `hotkey(pid, keys)` | 组合键 |
-| scroll | `scroll(pid, direction, amount)` | 滚动 |
+| scroll | `move_cursor` + `scroll(pid, direction, amount)` | 工具 clicks 转 amount，先移动到目标坐标 |
 | launch | `launch_app(name)` | 启动应用 |
 | open | `launch_app(Safari)` + `type_text(url)` + `press_key(return)` | 打开 URL |
 
 ### 焦点窗口缓存
 
-cua-driver 的 click/type 等工具需要 `pid`（进程 ID）寻址。bridge 客户端在首次 `screenshot` 时通过 `list_windows` 获取前台窗口的 pid+window_id 并缓存，后续 click/type/scroll 等复用该缓存。`launch`/`open` 等会改变前台窗口的操作会自动清除缓存。
+cua-driver 的 click/type 等工具需要 `pid`（进程 ID）寻址。bridge 客户端按优先级使用本次 `pid/window_id` 参数、持久 `set_focus`、自动缓存，再通过 `list_windows` 按可见窗口顺序检测。并非只有 screenshot 才能建立缓存，也不保证检测到用户真正想操作的窗口。`launch/open` 等会清自动缓存；显式焦点需 `clear_focus` 撤销。
 
 ## 卸载
 
@@ -293,13 +295,19 @@ except Exception as e:
 
 如果失败，检查 docker-compose.yml 里的 `extra_hosts: ["host.docker.internal:host-gateway"]` 是否存在。
 
+## 当前权限与双端边界
+
+`computer_use` 声明 `side_effect=True`、`no_compress=True`；macOS Accessibility / Screen Recording 授权不替代 Agent 的渠道/工具策略，bridge 裸 TCP 也不执行 Web token 鉴权。截图会以图像工具结果交给模型，可能包含敏感窗口。
+
+这是服务端工具能力，Web/Desktop 可消费对应工具结果，不需要假定任一前端内嵌 cua-driver；它与 `/ws/desktop` 的桌面工具桥是不同链路。当前 bridge 还支持窗口/应用列表、显式焦点、剪贴板粘贴等，SDK 基础直连并不具备全部这些 action。
+
 ## 文件清单
 
 | 文件 | 说明 |
 |------|------|
-| `deploy/cua-bridge/cua-bridge.py` | TCP→UDS 桥（纯 stdlib，~100 行） |
+| `deploy/cua-bridge/cua-bridge.py` | TCP→UDS 转发与宿主机本地方法 |
 | `deploy/cua-bridge/install.sh` | 一键安装脚本（curl 管道友好） |
 | `deploy/cua-bridge/com.ethan.cua-bridge.plist` | launchd plist 模板（install.sh 会生成实际文件） |
 | `ethan/tools/builtin/computer_use.py` | 工具实现（含 bridge 客户端 + SDK 双模式） |
-| `ethan/interface/commands/setup.py` | 插件注册（`computer-use-bridge` 插件项） |
+| `ethan/interface/commands/setup.py` | `computer-use` 插件及环境相关安装提示 |
 | `deploy/docker-compose.yml` | 容器编排（预置 `CUA_BRIDGE_HOST` 环境变量） |

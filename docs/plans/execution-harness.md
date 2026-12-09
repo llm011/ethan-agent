@@ -4,7 +4,11 @@
 
 Obsidian 文章《当你常聊的Bot变成演员——Parallel视频生成探索与落地实践》主张无状态专业角色、结构化产物、经验外置，以及确定性工程任务由代码完成。它不包含三执行路径或业务审批状态机；不把之前 Agent 自评当作文章事实。
 
-## 第一阶段（本轮编码）
+## 当前状态（源码审计）
+
+第一阶段的文件预览、可选版本检查、回读回执已在 `ethan/tools/file_execution.py` 与 `ethan/tools/builtin/file.py` 实现；`ethan/core/run_checkpoint.py` 接收工具 receipt，测试在 `tests/test_file_execution_harness.py`、`tests/test_file_receipt_checkpoint.py`。下面第一阶段列表保留原实施安排，不代表本次审计编码、提交或部署；后续阶段仍是计划，不把已有目录 consent 等同于对象/参数/版本绑定审批。具体实现限制见 [execution-harness.md](../execution-harness.md)。
+
+## 第一阶段（历史实施安排）
 
 1. 审计现有 consent、工具调度、模式与检查点，保留已有安全策略。
 2. 文件写/编辑共享 Harness：非变更预览、可选文件版本检查、精确字节回读、错误与证据分离。

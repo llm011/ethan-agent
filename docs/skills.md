@@ -17,12 +17,12 @@ Ethan 兼顾两者：支持手写 Skill + 从经验自动生成 + 用户纠正�
 
 ## 加载来源
 
-Skill 从 `~/.ethan/skills/` 加载。首次运行时，`config.py` 的 `_init_default_skills()` 会自动将包内 `ethan/defaults/skills/` 中的默认技能复制到该目录（只在目标不存在时复制，不覆盖用户已有文件）。
+Skill 从 `~/.ethan/skills/` 加载。首次运行时，`config.py` 的 `_init_default_skills()` 会自动将包内 `ethan/defaults/skills/` 中的默认技能复制到该目录（首次复制，已有目标按源文件 mtime 整树增量同步，含 scripts/assets；只增不删，跳过用户软链及 `.disabled/<name>` tombstone）。
 
 | 来源 | 路径 | 说明 |
 |------|------|------|
 | 默认技能 | `ethan/defaults/skills/<name>/`（包内） | 首次运行自动复制到用户目录 |
-| 用户 skills | `~/.ethan/skills/<name>/` | 用户自定义或 Agent 生成，可覆盖同名默认 skill |
+| 用户 skills | `~/.ethan/skills/<name>/` | 用户自定义或 Agent 生成；默认 profile 的同名内置文件可能在升级时被覆盖，定制用软链或命名 profile |
 
 两种来源都支持两种存储格式：
 
@@ -60,7 +60,7 @@ version: "1.0"
 | 字段 | 必填 | 说明 |
 |------|------|------|
 | `name` | 是 | 唯一标识，kebab-case |
-| `trigger` | 是 | 触发关键词，`\|` 分隔；也支持 YAML list 格式 |
+| `trigger` | 否 | 触发关键词，`\|` 分隔；也支持 YAML list 格式 |
 | `description` | 否 | 一句话描述 |
 | `fast_path` | 否 | `true` 表示命中 trigger 时直接走 fast 轨（默认 false） |
 | `channels` | 否 | 限定渠道白名单（如 `[lark, web]`）。空列表 = 所有渠道可用 |
@@ -68,7 +68,7 @@ version: "1.0"
 | `version` | 否 | skill 版本号，用于追踪更新 |
 | `metadata` | 否 | 任意 key-value 扩展字段 |
 
-config.yaml 中可通过 `fast_skill_triggers` 手动指定额外的 fast 轨关键词（不需要对应 Skill 文件）。
+额外快轨规则配置在 `defaults.routing.fast_rules`；HEAD 没有 `fast_skill_triggers` 字段。另有 `category: default | discoverable | plugin` 和 `agents` 元数据。trigger 可为空，模式专属技能仍能无条件匹配。
 
 ---
 
@@ -83,13 +83,13 @@ config.yaml 中可通过 `fast_skill_triggers` 手动指定额外的 fast 轨关
          → 渠道过滤：skill.channels 非空 且 当前渠道不在其中 → 跳过
          → 模式过滤：skill.modes 非空 且 当前对话模式不在其中 → 跳过
          → 如果某个 trigger 关键词出现在用户输入中（子串匹配）→ 命中
-         → 最多注入 3 个 Skill 到 system prompt
+         → SkillRegistry.build_context 默认最多 3 个；实际 Agent prompt 有独立分类管线
 ```
 -->
 
-**渠道过滤**：`SkillRegistry.match(query, channel="")` 接收当前渠道标识（如 `"lark"`、`"web"` 或 `""`）。如果 Skill 的 `channels` 列表非空且当前渠道不在其中，该 Skill 不会被注入。这样可以为飞书、Web、CLI 分别准备专属 Skill，互不干扰。
+**渠道过滤**：`SkillRegistry.match(query, channel="")` 接收当前渠道标识（如 `"lark"`、`"web"` 或 `""`）。当前 channel 非空时，如果 Skill 的 `channels` 列表非空且当前渠道不在其中，该 Skill 不会被注入。这样可以为飞书、Web、CLI 分别准备专属 Skill，互不干扰。
 
-**语义补召回**：关键词子串匹配保证 head 精度与强拒识，但对换了说法的表达会漏召回。可选的语义路由器（`ethan/skills/router.py`）在关键词之上补一个语义命中：用 BGE-small-zh INT8 ONNX 把用户输入编码成向量，过一层训练好的 LogisticRegression 头分类到对应 Skill，预测为 `others` / 低于阈值 / 不在已加载 Skill 中则不补。独立手写评测集（规避近重复泄漏）macro F1=0.851（对照早期锚点 max-cosine≈0.60、纯关键词召回≈0.24）。模型缺失或依赖未装时静默退回纯关键词匹配，不影响主流程。装依赖 `pip install 'ethan-agent[router]'`，模型首次由 `ethan router pull` 或首条消息自动下载。详见 [语义路由器深度剖析](semantic-router.md)。
+**语义补召回**：关键词子串匹配保证 head 精度与强拒识，但对换了说法的表达会漏召回。可选的语义路由器（`ethan/skills/router.py`）在关键词之上补一个语义命中：用 BGE-small-zh INT8 ONNX 把用户输入编码成向量，过一层训练好的 LogisticRegression 头分类到对应 Skill，预测为 `others` / 低于阈值 / 不在已加载 Skill 中则不补。独立手写评测集（规避近重复泄漏）macro F1=0.851（对照早期锚点 max-cosine≈0.60、纯关键词召回≈0.24）。模型缺失或依赖未装时静默退回纯关键词匹配，不影响主流程。装依赖 `pip install 'ethan-agent[embedding]'`，用 `ethan router pull` 预拉模型；registry 缺文件跳过构建，不保证首条聊天自动下载。评测数字是历史训练结果，本次未重测。详见 [语义路由器深度剖析](semantic-router.md)。
 
 **模式过滤**：`SkillRegistry.match(query, channel="", mode="")` 还接收当前对话模式（见 [modes.py](../ethan/core/modes.py)，规范英文 key，如 `"legal"`、`"companion"` 或默认 `""`）。如果 Skill 的 `modes` 列表非空且当前模式不在其中，该 Skill 不会被注入；`modes` 里写 key（`legal`）或中文别名（`法律`）都行，匹配时会归一化。这让垂类技能（如「法律专家模式」下的 `legal-assistant`）只在对应模式生效，正常工作模式下完全不进上下文，零污染。模式由 `Agent._mode` 经 `resolve_mode().key` 解析后传入。
 
@@ -109,18 +109,20 @@ config.yaml 中可通过 `fast_skill_triggers` 手动指定额外的 fast 轨关
 </relevant_skills>
 ```
 
-Agent Loop 本身不感知 Skill 的存在 — 它只看到一个更丰富的 system prompt。
+原生 Agent 使用强技能信号选 fast/full、预激活正文引用工具，并按 category 注入正文或简表，并非纯被动拼接。`SkillRegistry.build_context()` 默认前三个、每个 3000 字符并附 references 清单；实际 `system_prompt.py` 有独立管线，不能将前三个上限套到全部请求。references 可用 `skill_read` 按需读；注入不新增授权。
 
 ---
 
-## 内置 Skills
+## 技能示例
+
+具体触发词、数量与能力以安装版本为准，下列不是完整清单。默认本机浏览器入口是 use-browser 扩展；agent-browser 是隔离/兜底。
 
 | Skill | 触发词 | 说明 |
 |-------|--------|------|
 | `lark-im` | 飞书\|lark\|feishu\|发消息\|IM\|群消息 | 飞书 IM 操作（发消息、查群、管理会话等）。加载后先执行 `lark-cli skills read lark-im` 按需拉取完整文档，避免大量文档常驻 context |
 | `channels` | channel\|渠道\|频道\|通知 | 多渠道消息推送（与 `/channels` Web UI 页面联动） |
-| `home-assistant` | 家居\|智能家居\|HA\|home assistant\|灯\|空调 | Home Assistant 集成，控制智能家居设备（`fast_path: true`） |
-| `agent-browser` | 浏览器\|打开网页\|网页操作\|自动填表\|网页截图\|抓取网页\|browser\|screenshot | 默认浏览器能力。包装 `agent-browser`（零依赖 Rust CLI），`snapshot` 输出可交互元素的 `@ref` 引用，极省 token。适合「开页面→读紧凑结构→点/填」这类单步操作 |
+| `home-assistant-control`（外部） | 以安装后的 SKILL.md 为准 | 默认快轨规则引用此名，但 HEAD 包内不分发，需另行安装 |
+| `agent-browser` | agent-browser\|独立浏览器\|隔离浏览器\|扩展不可用\|抓取网页 | 隔离浏览器与扩展不可用时的兜底能力（本机已有标签页优先 use-browser）。包装 `agent-browser`（零依赖 Rust CLI），`snapshot` 输出可交互元素的 `@ref` 引用，极省 token。适合「开页面→读紧凑结构→点/填」这类单步操作 |
 | `dev-browser` | 复杂网页流程\|网页脚本\|playwright\|批量抓取\|多步网页操作\|循环抓取 | 进阶浏览器能力。包装 `dev-browser`，在 QuickJS WASM 沙箱里跑 JS 脚本，拿到完整 Playwright Page API。适合需要循环/条件/多页聚合的复杂流程 |
 | `ppt-generate` | PPT\|pptx\|幻灯片\|演示文稿\|slides\|presentation | 生成原生可编辑的 .pptx。项目制逐页生成：先定大纲（含页间衔接设计）与本 deck 专属 design system（内联主题 + 字体配对），再每页一个 `pages/NN_*.json` 独立构思版式/内容/衔接，最后逐页复审单页返修。中间格式是瘦身版 PPTist schema（JSON：slideType/textType/imageType 语义 + 结构化 runs + 预设几何形状），`render_pptx.py` 渲染为 python-pptx 原生元素（文本/形状/图表/表格/OMML 公式均可二次编辑），带文字溢出检测（中西文分宽估算 + 三级判定：可缩字兜底的 warn / 缩不住必须改文案的 error，表格末行超画布直接 error；`--check --json` 可输出结构化诊断），`gen_image.py` 负责图片瀑布流（Pexels→Unsplash→AI 生图→占位）与 Iconify 图标；两个脚本都接受项目目录或单文件 deck.json。渲染完**强制走 `deliver_file` 可视化交付**（Step 9，缺此步视为任务失败——只报文字路径用户拿不到可点击的预览/下载入口）。依赖（python-pptx 等纯 Python 包）首次运行自动 pip 安装 |
 | `article-to-video` | 文章转视频\|主题做视频\|URL转视频\|生成视频\|口播视频\|article to video | 把主题、文章正文、本地 Markdown/TXT 文件或公开 URL 生成带配音和动态字幕的 MP4。网页正文按不可信素材处理；Python 流水线原子缓存 TTS 音频（默认 Edge TTS，可切本地 ethan-tts），在隔离目录完成 Open Motion 渲染与校验后才发布 H.264/AAC 成片。支持分领域视觉：金融域 K线图（布林带 + 点位标注）、黄色关键词 callouts、虚拟人立绘角色包（`presenter_gen.py` 出 prompt，GPT image 2 出图后导入资产库复用）。在 `h3-comfyui.env` 配置 ComfyUI H3 workflow 地址后可启用 MiniMax H3 动态 presenter 管线（H3 出人物动作前景，菜单/数据由确定性 clean plate 恢复）。失败重跑会归档旧正式产物，避免误交付；最终用 `deliver_file` 交付可在 Web/Desktop 直接播放和下载的 MP4，以及制作文件 ZIP。可选媒体依赖首次使用时懒安装，不进入 `pyproject.toml` |
@@ -141,15 +143,15 @@ Agent Loop 本身不感知 Skill 的存在 — 它只看到一个更丰富的 sy
 | 形态 | 离散子命令（`open`/`click @e2`/`get text`） | 沙箱 JS 脚本（heredoc 喂入） |
 | API | 自带精简语义命令 | 完整 Playwright Page API |
 | token | `snapshot` 自动精简（~300 vs 全 DOM ~4000） | 靠脚本 `console.log` 自控，只回需要的 |
-| 适用 | 简单单步操作（默认首选） | 复杂多步、循环、聚合成结构化结果 |
+| 适用 | 简单单步操作（隔离/兜底） | 复杂多步、循环、聚合成结构化结果 |
 | 复用登录态 | `--profile` / `--session-name` / `--auto-connect` | `--connect` 连用户在跑的 Chrome（CDP） |
 
 > 评估过 `browser-use/browser-harness`，因其内置 LLM agent loop（agent 套 agent、双倍模型成本、中间步骤黑盒、与 Ethan 自身 loop 重复），未采用——Ethan 需要的是「浏览器的手脚」，不是「另一个大脑」。
 
 ### 安装/使用其他 Lark 技能
 
-内置 `lark-im` 是引导文件（bootstrap），完整的飞书操作通过 `lark-cli` 技能体系提供。
-通过 `lark-cli skills list` 可查看 26 个额外 Lark 技能（日历、文档、多维表格、任务等）。
+内置 `lark-im` 的 SKILL.md 与 references 已携带上游飞书文档，`lark-cli` 负责实际执行，不只是单页 bootstrap。
+通过 `lark-cli skills list` 可查看当前 CLI 版本提供的 Lark 技能（数量随版本变化）（日历、文档、多维表格、任务等）。
 
 将某个技能安装到本地：
 
@@ -162,9 +164,9 @@ lark-cli skills read lark-calendar > ~/.ethan/skills/lark-calendar.md
 ## 命中追踪（SkillStats）
 
 文件：`ethan/skills/stats.py`  
-数据文件：`~/.ethan/skills/.stats.json`
+数据文件：默认 `~/.ethan/skills/.stats.json`；命名 profile 使用独立 `user_skill_stats_path()`
 
-每次 Skill 被匹配注入时，`SkillRegistry.record_hit(skill_name)` 记录一次命中，并更新 `last_hit` 时间戳。当用户对某次 Skill 驱动的回复给出纠正时，`record_correction(skill_name, correction)` 将纠正内容追加到该 Skill 的 `corrections` 列表。
+每次 Skill 被匹配注入时，`SkillRegistry.record_hit(skill_name)` 记录一次命中，并更新 `last_hit` 时间戳。`record_correction(skill_name, correction)` 可追加纠正，但 HEAD 没有自动将用户纠正写入该列表的业务调用点；不能保证每次纠正都会积累。
 
 数据结构：
 
@@ -190,11 +192,11 @@ lark-cli skills read lark-calendar > ~/.ethan/skills/lark-calendar.md
 1. 读取 Skill 当前内容
 2. 调用廉价模型将纠正合并进 Skill 正文
 3. 更新前先备份：<name>.md.bak
-4. 写入更新后的 SKILL.md（保留原 frontmatter）
+4. 写入更新后的 SKILL.md（当前只重建 name/description/trigger/fast_path，不能保证保留 channels/modes/category 等全部 frontmatter）
 5. 清空已处理的 corrections，等待下一轮积累
 ```
 
-只有存储在用户目录（`~/.ethan/skills/`）的 Skill 才会被自动更新；内置 Skill 不会被修改。
+只有存储在用户目录（`~/.ethan/skills/`）的 Skill 才会被自动更新；包源码不会被修改，但复制到用户目录的内置技能会被修改，也可能在升级同步时被覆盖。
 
 ---
 
@@ -203,12 +205,12 @@ lark-cli skills read lark-calendar > ~/.ethan/skills/lark-calendar.md
 文件：`ethan/skills/generator.py`
 
 触发条件：
-- 当前 session 对话轮数 > 5
+- 当前 session 至少 5 条 user 消息；Web 收尾入口仅在 user 轮数为 5 的倍数时分析
 - 对话包含多步骤问题解决过程
 
 流程：
 1. 调用 LLM 分析对话："这是否包含一个值得提炼的可复用模式？"
-2. 如果是 → 生成 Skill Markdown 文件 → 保存到 `~/.ethan/skills/`
+2. 如果是 → CREATE 新技能，或 UPDATE 已有技能缺失内容；保存到当前 profile 的 skills 目录
 3. 如果否 → 返回 NO_SKILL
 
 ---

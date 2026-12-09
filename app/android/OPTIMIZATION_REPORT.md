@@ -1,5 +1,25 @@
 # Android 端性能与体验优化报告
 
+## 当前源码核验：历史优化提案/报告，非性能验收
+
+下文“已完成”、2026-11-13 日期、性能表和真机验收是原报告内容，**没有本次测量或验收证据**，不能把 40%/60%/内存降低等预期写成实测收益。当前注册模块以 `settings.gradle.kts` 为准（app、core:model/network/datastore、shared），不含 `core:repository`；虽然 `core/repository/.../ChatRepository.kt` 源码存在，但未注册/接入，不能当作当前主 Repository。
+
+### 真实实施状态与路径对照（路径均相对本目录）
+
+| 原报告路径/能力 | 当前依据与状态 |
+|---|---|
+| `core/repository/.../ChatRepository.kt` | 未注册模块；实际运行仓库为 [EthanRepository.kt](shared/src/commonMain/kotlin/com/ethan/agent/shared/EthanRepository.kt) |
+| `shared/.../OptimizedChatViewModel.kt` | 历史路径（当前缺失）；实际 [ChatViewModel.kt](shared/src/commonMain/kotlin/com/ethan/agent/shared/viewmodel/ChatViewModel.kt) |
+| `ui/chat/OptimizedChatScreen.kt`、`ChatMessageList.kt`、`ChatMessageItem.kt`、`ChatInputBar.kt`、`ChatTopBar.kt` | 历史路径（当前缺失）；现行 [聊天目录](app/src/main/kotlin/com/ethan/agent/ui/chat/) 有 ChatScreen、ChatMessageBubble、ChatInputPanel、ChatHeader 等拆分；原行数不是当前统计 |
+| `ui/OptimizedEthanApp.kt` | 历史路径（当前缺失）；实际 [EthanApp.kt](app/src/main/kotlin/com/ethan/agent/ui/EthanApp.kt) 用 Koin + 抽屉导航 |
+| `ui/components/EnhancedComponents.kt` | 历史路径（当前缺失）；实际 [Common.kt](app/src/main/kotlin/com/ethan/agent/ui/components/Common.kt)、[DesignSystem.kt](app/src/main/kotlin/com/ethan/agent/ui/components/DesignSystem.kt) |
+| `core/utils/ErrorHandling.kt`、`PerformanceMonitor.kt`、`core/accessibility/AccessibilityManager.kt` | 历史路径（当前缺失）；不能据此承诺性能监控、完整无障碍或全局 ErrorManager 已交付 |
+| `res/values-zh/strings.xml`、`app/proguard-rules.pro` | [中文资源](app/src/main/res/values-zh/strings.xml) 与 [规则](app/proguard-rules.pro) 存在，但资源存在不等于所有 UI 已国际化；旧 keep 规则不等于仍使用 Hilt/Retrofit |
+| `app/src/test/.../OptimizedChatViewModelTest.kt` | 历史路径（当前缺失）；现有测试在 [shared commonTest](shared/src/commonTest/) 和 [core/model commonTest](core/model/src/commonTest/) 等目录，不能宣称原测试已运行 |
+| KMP / DI / 离线缓存 | core 和 shared 已有 commonMain + iOS target、Koin；[LocalCache.kt](shared/src/commonMain/kotlin/com/ethan/agent/shared/LocalCache.kt) 是 Okio JSON 文件缓存，不是 Room；iOS Flutter 未接入 KMP 运行时 |
+
+原使用说明的 Gradle 命令必须从仓库 `app/android` 目录执行，构建要求 SDK 35/JDK 17（见 [README](README.md)）；不存在的 PerformanceMonitor 示例仅保留为提案。报告中的崩溃恢复、内存泄漏防护、全覆盖国际化/无障碍等不能由静态文件列表认定验收通过。本次仅只读源码/配置，未编译、跑应用、触碰用户设备或测性能。
+
 ## 📊 优化概览
 
 本次优化全面重构了 Android 端代码，主要聚焦于：

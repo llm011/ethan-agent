@@ -1,86 +1,203 @@
-# Interface 层设计文档
+# Interface 层：入口、生命周期与接口
 
-## 概述
+本文以当前源码为准。HTTP 装配入口是 `ethan/interface/api.py`；业务接口在 `ethan/interface/routers/`，消息渠道在 `ethan/interface/channels/`，CLI 在 `ethan/interface/cli.py`。历史排障数字、远端仓库 ruleset 和工作流启停状态不属于本地源码可保证的接口契约。
 
-Ethan 提供多种交互方式，适应不同场景：
+## 交互入口
 
-| 模式 | 入口 | 适用场景 |
-|------|------|---------|
-| 桌面端 | `Ethan Agent.app` / `Ethan Agent.exe` | 原生桌面应用，独立窗口，内嵌 Web UI |
-| CLI | `ethan` | 日常对话，快速启动 |
-| 单轮 | `ethan -p "..."` | 脚本集成，一问一答 |
-| HTTP API | `ethan serve` | Web UI 对接，远程调用 |
-| Web UI | `http://localhost:3000` | 浏览器访问，多页面管理 |
-| 飞书 Bot | `lark-cli event consume` | 手机/飞书消息接入，无需公网 IP |
+| 入口 | 实现与用途 |
+|---|---|
+| `ethan` | CLI 入口；REPL 实现在 `ethan/interface/repl/` |
+| `ethan -p "..."` | 单轮对话，可用 `--yes` 自动授权；不是常驻服务 |
+| `ethan serve` | FastAPI / uvicorn 前台服务 |
+| Web | `web/`：Next.js 16 App Router + React 19；开发服务通常为 3000，生产静态产物由 Ethan 服务挂载 |
+| Desktop | `desktop/`：Vite + React 19 + Tauri 2；通过 API 与 Ethan 后端通信，并非复用 Next.js 页面运行时 |
+| 飞书 | `channels/lark/`：`lark-cli event consume` 收事件，SDK 发消息 |
+| 微信 | `channels/wechat/`：独立消息消费者 |
+| `ethan acp` | ACP v1 stdio server，见 [ACP Server](acp-server.md) |
 
----
+REPL 会话持久化到 SessionStore，恢复可用 `ethan -r last`。当前上下文重建使用 `WorkingMemory(hot_size=10)`，不是全历史原样注入；`/new`、`/resume`、`/model`、`/mode` 等由 REPL/共享命令路由处理。完整命令以 `ethan --help` 和各子命令帮助为准，当前没有 `--tui` 选项。
 
-## 飞书执行卡片
+### CLI 服务管理
 
-事件接收沿用 lark-cli，消息发送沿用 SDK。执行操作使用原生折叠卡片，计划按当前会话隔离，底部状态/耗时持续刷新；答案接入 CardKit 流式文本，失败回退普通卡片。取消/异常会结束刷新，完整过程只存 tool_steps。详见 [飞书执行进度与流式答案](lark-progress-cards.md)。
+- `ethan serve` 启动服务，`ethan serve stop` 停止已有服务。
+- 常驻服务安装、状态与重启走 `ethan server ...`（如 `ethan server restart`），不要写成 `ethan serve restart`。
+- `ethan code` 是外部编码 CLI 委派入口，见 [编码委派](acp.md)；与 ACP stdio server 方向不同。
 
-## 飞书事件总线生命周期
+## 服务生命周期
 
-服务启动时，在启动各事件消费者之前执行 `lark-cli event stop --app-id <当前应用> --json`，清理遗留的闲置总线。服务停止时先等待自己的消费者退出，再清理该应用的闲置总线。因此 `ethan server restart` 与正常开机后服务启动都会经过这一流程。
+`api.py::lifespan` 负责配置/数据初始化、渠道消费者、heartbeat、浏览器 idle sweep，以及挂载 MCP 子应用的 session manager。MCP 的挂载本身不会执行子应用 lifespan，顶层显式进入它们的 lifespan。
 
-不使用 `--force` 或 `--all`：其他程序正在消费时 CLI 会拒绝停止，保留共享总线并记录日志，不影响其他应用。开发测试 `ETHAN_NO_WATCHDOG=1` 跳过总线清理。电脑断网、平台未投递等问题不保证由此解决；异常退出遗留的外部消费者也不会被强杀。
+停止阶段关闭渠道消费者、heartbeat、事件任务和浏览器扫描任务；飞书消费者退出后才尝试清理闲置事件总线。正常运行依赖进程内 RunManager、consent Future、BrowserHub 和调度状态，**不应直接改成多个 uvicorn worker**。
 
-## 桌面端（`desktop/`）
+### 飞书事件总线
 
-### 技术栈
+启动各消费者前、停止自身消费者后，执行 `lark-cli event stop --app-id <当前应用> --json` 清理闲置总线。实现为 `channels/lark/bus_lifecycle.py`，不使用 `--force` 或 `--all`；其他消费者仍在使用总线时保留共享总线并记日志。它不能保证解决平台未投递、断网等问题，也不强杀外部消费者。`ETHAN_NO_WATCHDOG=1` 跳过此清理。
 
-- **Tauri 2** —— Rust + WebView 的轻量桌面框架，比 Electron 体积小一个数量级
-- **React 19 + Vite**（与 Web UI 共享组件，但用 Vite 而非 Next.js，因为桌面端不需要 SSR）
-- **Rust 后端**（`src-tauri/src/lib.rs`）：窗口管理、文件系统访问、shell 调用等原生能力
+### 开发服务隔离
 
-### 与 Web UI 的关系
+默认端口 8900 只能有一个实例。启动前的单实例 flock 与同 sessions.db 冲突检测分别见 `serve_lock.py`、`cli.py` / `api.py`。不同端口不等于数据库隔离。
 
-桌面端**复用 Web UI 的全部页面和组件**（chat / memory / knowledge / schedule / skills / sessions / settings / channels），但通过 Tauri 的 WebView 加载而非浏览器。区别：
+开发验证必须设置 `ETHAN_NO_WATCHDOG=1`，避免写入 `/tmp/ethan/server.pid`、拉起 watchdog 或接管已有实例；此变量同时跳过重复实例检测，**不替你隔离数据库**。使用独立数据目录、随机 8901–8999 端口，不要 `pkill -f "ethan serve"`。
 
-| 维度 | Web UI | 桌面端 |
-|------|--------|--------|
-| 容器 | 浏览器 | Tauri WebView（系统原生） |
-| 构建 | Next.js 16 App Router | Vite + React 19 |
-| 后端 | `ethan serve`（FastAPI） | 内嵌后端或外接 `ethan serve` |
-| 窗口 | 浏览器标签 | 独立窗口，应用图标，标题栏 |
-| 启动 | 浏览器输入 URL | 双击应用图标 |
-| 自动启动 | 需配置 launchd | 系统登录项 |
+```bash
+PORT=$((RANDOM % 99 + 8901))
+ETHAN_NO_WATCHDOG=1 .venv/bin/ethan serve --host 127.0.0.1 --port "$PORT"
+```
 
-### 路由
+监听地址先按显式参数 > config 的 `server.host/port` > 默认 `0.0.0.0:8900` 解析；`ETHAN_SERVER_HOST/PORT` 会覆盖配置加载值。修改常驻服务端口后需重启。`--force` 绕过保护，不建议用于开发隔离。
 
-桌面端用 `react-router-dom` 的 `HashRouter`（Tauri WebView 里没有服务端路由），路由表在
-`desktop/src/App.tsx`，与 Web 的路径一一对应（`/chat`、`/chat/:sessionId`、`/memory`、
-`/knowledge`、`/documents`、`/schedule`、`/skills`、`/sessions`、`/settings`、`/channels`、`/logs`、`/docs`）。
+## HTTP 路由与鉴权
 
-| 路径 | 功能 |
-|------|------|
-| `/chat` | 新建对话（默认落地页） |
-| `/chat/new` | 「开一个新会话」的虚拟路由，把字面量 `"new"` 映射成空会话（`initialSessionId=undefined`），对齐 Web 的 `chat/[id]` 里 `id !== "new"` 的写法 |
-| `/chat/:sessionId` | 指定会话的对话界面 |
+以下表中的路径是**实际对外路径**（带 `/api`）。前端 API base 已含 `/api` 时只拼相对业务路径。
 
-⚠️ **不要用 `window.history.replaceState` 改 URL**。`HashRouter` 的 history 是内部维护的，
-`replaceState` 只改浏览器地址栏、不触发 router 更新，会让 router 内部 location 与真实 URL
-失步。典型症状：在新会话首次发送时懒创建 session 后 `replaceState` 改 URL，之后点「+」执行
-`navigate("/chat")`，router 认为自己已经在 `/chat` → 导航成为空操作，界面无响应。
-需要「替换当前历史项」的语义时用 `navigate(path, { replace: true })`（等价于 replaceState，
-但 router 状态同步）。同理，**开新会话必须导航到 `/chat/new` 而不是 `/chat`**——只有前者在
-「已经在一个会话里」时仍是一次真实跳转。
+- 管理 API 通常用 `routers/deps.py::verify_token`：要求 `Authorization: Bearer <token>`，解析后将 user/profile 写入 ContextVar。
+- `/api/auth` 用于验证登录，`/api/health` 为公开健康接口。
+- `/api/files/*` 的可直链资源使用 Bearer / `ethan_token` Cookie / 短期签名 URL；`deck` 与 `sign` 仍要求 Bearer。
+- `/api/assets/*` 另有 Bearer / Cookie / query token 兼容链路，不要与 files 签名链混为一谈。
+- `/api/documents/*` 与 `/api/browser/shot/*` 要求 Bearer；不能假定普通 `<img src>` 会自动带 Bearer。
 
-### 构建产物
+| 方法 | 路径 | 契约 |
+|---|---|---|
+| GET | `/api/health` | 健康、版本信息 |
+| POST | `/api/auth` | token 验证 |
+| GET | `/api/models` | 已配置模型 |
+| GET | `/api/modes` | 对话模式 |
+| POST | `/api/chat` | 对话，`stream=true` 为 SSE |
+| GET | `/api/chat/{session_id}/stream` | ChatRun 重连；支持 `Last-Event-ID` 与 `run_id` |
+| POST | `/api/chat/{session_id}/stop` | 用户主动停止 |
+| GET | `/api/poll` | 会话更新、活跃运行及未读水位 |
+| GET / POST | `/api/sessions` | 会话列表 / 新建 |
+| GET | `/api/sessions/{id}` | 全量或 `limit` / `before` 分页详情 |
+| POST | `/api/sessions/{id}/read` | 已读水位 |
+| GET / PATCH | `/api/channels` | 渠道配置 |
+| GET | `/api/system-prompt-preview` | 实际 system prompt 预览 |
+| GET | `/api/knowledge/search` | 知识检索 |
+| POST | `/api/upload?session_id=...` | 聊天附件落盘 |
+| GET | `/api/files/download?path=...&session_id=...` | 已交付文件下载 |
+| GET | `/api/files/view?path=...&session_id=...` | 图片/视频内联读取，支持 Range |
+| GET | `/api/files/deck?path=...&session_id=...` | PPT deck 数据，Bearer |
+| POST | `/api/files/sign` | path 级短期签名（10 分钟） |
+| GET | `/api/files/asset?path=...&session_id=...` | deck 的 assets 图片 |
+| GET | `/api/documents/tree`、`/api/documents/recent` | 文档树 / 最近文件 |
+| GET / PATCH / DELETE | `/api/documents?path=...` | 正文 / 元数据 / 删除 |
+| GET | `/api/documents/download?path=...` | 文档下载 |
+| POST | `/api/documents/move` | 移动/重命名，迁移元数据 |
+| GET | `/api/documents/root` | 文档根目录信息 |
+| GET | `/api/sessions/archive/preview?days=...` | 归档预览 |
+| POST | `/api/sessions/archive/run` | 归档并从主库移除 |
+| GET | `/api/sessions/archives` | 已有归档文件 |
+| GET | `/api/releases/android/{tag}/app-release.apk` | 公开 APK 下载；可返回 CDN 重定向 |
 
-| 平台 | 文件 | 说明 |
-|------|------|------|
-| macOS Apple Silicon | `Ethan.Agent_<ver>_aarch64.dmg` | M1/M2/M3/M4 |
-| macOS Intel | `Ethan.Agent_<ver>_x64.dmg` | Intel Mac |
-| Windows | `Ethan.Agent_<ver>_x64-setup.exe` / `.msi` | Windows 10/11 x64 |
+独立入口：`/ws/browser`、`/ws/desktop` 为 WebSocket，无 `/api` 前缀；`/mcp` 和可用时的 `/kernel-tools` 为挂载的 MCP 应用；OpenAI 兼容接口在 `/v1` 下。
 
-CI 通过 `publish-desktop.yml` 在打 `v*` tag 时自动构建并上传到 GitHub Release。
+文件下载除了 home / tmp jail 与扩展名限制，还要求传入 `session_id`，且该会话消息里的 file 卡片已交付此路径；跨会话凭路径读取会被拒绝。文档库属于 profile，走独立根目录 jail，不依赖某条会话的 deliver_file grant。详见 [文档库](documents.md)。
 
-### 应用内自动更新
+## 聊天生成与 SSE
 
-桌面端用 Tauri updater 插件做半静默更新：endpoint 是 GitHub Release 上的 `latest.json`（Pages 镜像 `llm011.github.io/ethan-agent/latest.json` 兜底），发现新版本后后台下载、提示重启安装。
+示例（合法 JSON）：
 
-**下载地址必须是 CDN 直链**（`github.com/.../releases/download/<tag>/<filename>`）。tauri-action 默认生成的 `latest.json` 里是 GitHub **API** 地址（`api.github.com/.../releases/assets/<id>`），未认证限流 60 次/小时/IP 且对网络环境敏感，updater 下载安装包时会拿到 `403 Forbidden`（现象：设置页「手动检查更新」报 Download request failed with status 403）。`publish-desktop.yml` 的 `fix-updater-json` job 会在每次发布后自动反查 asset id→文件名映射、改写为直链并回传 release；如发现历史版本仍有 403，可 `workflow_dispatch` 手动触发该 workflow 修复指定 tag。
+```json
+{
+  "messages": [{"role": "user", "content": "你好"}],
+  "stream": true,
+  "session_id": "s_xxx",
+  "channel": "web",
+  "mode": ""
+}
+```
+
+`ChatRequest` 的其他字段见 `routers/schemas.py`：`model`、`quote`、`btw`、`direct`、`auto_consent`、`runtime_context`、`resume_summary`。非流式响应含 `content`、`model`、`usage`、`session_id`。
+
+**普通流式生成**是后台 ChatRun，SSE 只是订阅者；刷新/断开订阅不会取消 producer。完成后结果落库。`direct=true` 分支直调 provider（不经普通 ChatRun），不能套用同样的断线恢复保证。镜像会话续接走外部 CLI producer；普通生成可由 `kernel/dispatch.py` 选择原生或外部内核，不是每轮都固定调用原生 Agent。
+
+正数 `Last-Event-ID` 必须同时带 `run_id`（否则 400）；旧 run 游标遇到替换后的新 run 返回 409，无可续接运行返回 204。活跃 run 按用户校验归属。
+
+| SSE 字段 | 含义 |
+|---|---|
+| `content`、`thought` | 正文 / 思考增量（是否展示由渠道决定） |
+| `done`、`model`、`usage` | 正常收尾 |
+| `error`、`interrupted` | 错误 / 系统中断，不冒充用户停止 |
+| `stopped` | 用户主动停止 |
+| `event_id`、`run_id` | 事件游标与轮次身份；工具 `id` 仍是 tool_call_id |
+| `tool_*` | 工具开始、完成、失败等过程 |
+| `heartbeat` | 静默诊断与保活，不取消仍在执行的 producer |
+| `confirm_browser_cleanup` | 本轮浏览器清理确认，见 [会话生命周期](browser/session-security.md) |
+
+工具事件按 tool_call_id 配对。`gen_ms` 是模型产出该批工具调用的耗时；`duration_ms` 是工具执行耗时，不含授权等待。各工具/传输/内核承担自己的 timeout；运行看门狗不因长时间无新 SSE 而自动取消正在执行的任务。
+
+非流式没有 SSE 授权弹窗消费端，普通 WebConsentProvider 下需授权操作会快速拒绝。`auto_consent` 仅本地/私有网段来源可生效，公网来源降级；破坏性操作仍需确认，不能把超级权限当成无条件全放行。
+
+## Web / Desktop 同步与缓存
+
+两端使用对应页面、hook 和 API 模块，共享 `packages/shared/` 的聊天历史、卡片、时间轴等业务组件。Web 文件需要 `"use client"`、`API_URL` 和 Next router；Desktop 用 `getApiUrl()` 与 React Router。**不是全部页面直接来自同一个源码文件**。
+
+Desktop 用 `HashRouter`（`desktop/src/App.tsx`），包括 `/chat`、`/chat/new`、`/chat/:sessionId`、`/documents`、`/memory`、`/knowledge`、`/schedule`、`/agenda`、`/background-tasks`、`/skills`、`/sessions`、`/settings/:tab`、`/channels`、`/logs`、`/docs/:slug`、`/ppt-preview` 等。Web 聊天使用可选 catch-all 路由。
+
+Desktop 替换地址用 `navigate(path, { replace: true })`，不要直接 `window.history.replaceState` 破坏 HashRouter 状态；显式新建走 `/chat/new`。
+
+### 历史与资源体积
+
+- 首屏使用 `fetchSessionPage(limit=30)`；后端按时间正序返回，`before` 是更早消息游标，返回 `has_more` / `oldest_id`。不传 limit 时仍支持全量查询。
+- 流式收尾、静默刷新和续接应保留已翻出的更早前缀；临时消息用 `tmp:` id，不可把它发给只接受落库 id 的接口。共享规则在 `packages/shared/src/chat/history.ts`。
+- Web IndexedDB / Desktop localStorage 的缓存是体验补偿；分页结果合并进已有完整缓存，不能把完整缓存覆盖成最近 30 条。
+- idle 刷新由两端 `use-live-sessions.ts` 轮询 `/api/poll` 的 `updated_at`；不能只依赖瞬时 `active_sessions`。
+- 图片尽量落 `assets/images/<session_id>/`，卡片存相对路径，不重复内联 base64 到消息及 tool_steps。图片认证恢复见 [图片认证](image-auth-recovery.md)。
+
+### 聊天附件
+
+上传文件在当前 profile 的 `uploads/<session_id>/`；未建会话时在 `_pending/`，落库前由 `adopt_uploads()` 认领。消息 `files` 只存 `name/path/rel_path/size/media_type` 元数据，不存全文。附件读取走 `/api/assets/uploads/...`；删除会话清理其上传目录，启动清理 7 天前未认领文件。旧正文上传前缀只在前端回填不可点击的展示信息，不改库。
+
+### 特定 UI 契约
+
+- [当前对话内查找](conversation-find.md)：开启后补全历史并扩大 DOM 搜索范围，不新增后端搜索接口。
+- [表格横滑](table-overscroll.md)：双端实际 CSS 一致；普通 Chromium 测试不等于 WKWebView 原生触控板验收。
+- 分享编辑只改分享副本，不写回聊天。Web 下载位置由浏览器决定；Desktop 的图片复制/保存等依赖 Tauri 原生命令，需要对应安装包。
+- 工具时间轴来自 `packages/shared/src/components/tool-timeline.tsx`，底部收起只影响显示，不取消工具。
+
+## 飞书渠道
+
+当前职责比旧 `events → stream → send → render` 四模块图更细：
+
+| 模块 | 职责 |
+|---|---|
+| `events.py` | 兼容 re-export 入口 |
+| `client.py` | event consume 子进程、重连、消费者启停 |
+| `bus_lifecycle.py` | 当前 app 闲置总线清理 |
+| `stream.py` | 去重、消息类型、命令、合并队列、分发 |
+| `agent.py` | 会话/Agent、授权、流式消费、落库与收尾 |
+| `state.py` | 运行任务、答案登记、会话映射及上下文缓存 |
+| `progress.py`、`tool_trace.py` | 原生执行卡片与共享工具明细格式 |
+| `cardkit.py` | 答案流实体、sequence、串行更新与降级 |
+| `event_handlers.py` | 已读、reaction、答案按钮回调 |
+| `send.py`、`client.py`、`fetch.py`、`render.py`、`auth.py` | 消息 IO、客户端/拉取、渲染与授权引导 |
+
+`webhook.py` 是遗留路径，当前未 include_router；不要为了接入飞书再挂它。当前处理 `text/post/image/file/audio/video` 的 lark-cli 预渲染内容，资源 key 注入下载提示；**不等于所有附件都自动下载并做 OCR**。不支持的类型或空内容会忽略。
+
+每个 EventKey 一个 consumer；message_id 内存去重。命令和精确自然语言停止有快速路径；普通消息通过 THINKING_FACE 给收件反馈。回复为独立执行卡片 + CardKit 答案卡片，失败回退普通卡片，详见 [飞书进度卡片](lark-progress-cards.md)。不要继续称当前工具进度为 post 气泡。
+
+`card.action.trigger` 已处理重新生成、复制原文和测试按钮；reaction handler 会把答案上的有效反馈写入会话，不是仅日志 stub。答案登记表是内存态，重启后旧卡片可能找不到上下文。群聊背景与用户身份 API 取决于平台权限和 lark-cli 授权；缺失/过期 user token 可触发节流的授权引导，不保证解决网络/参数错误。
+
+飞书会话以 `source="lark"` 入库，可从 Web/Desktop 查看；外部编码镜像使用真实 `codex/claude/opencode` source，而非统一 `delegate`。消息渠道非主人副作用限制与工具授权叠加，不能把“能发消息”当成“拥有本机操作权限”。
+
+## 归档与部署
+
+会话归档仅支持 30/90/180 天档位，置顶不归档；快照和主库删除按同一谓词分别求值，避免快照后活跃会话被误删。文件在 profile 的 archive 目录，日期跨度体现在文件名；归档列表不代表已实现恢复 UI。
+
+`ethan serve` 挂载的是 `ethan/web_dist/`，不是 Web 开发源码。修改 Web 后需重建并同步产物，再重启目标实例；`web_dist_check.py` 只按 mtime 警告陈旧产物，不自动构建。
+
+```bash
+pnpm build:web
+# 将 web/out 同步到 ethan/web_dist，再重启自己管理的实例
+```
+
+Desktop 构建与更新配置见 `desktop/src-tauri/` 和 `.github/workflows/publish-desktop.yml`。本地源码不能证明远端自动合并 workflow 当前被启用/停用、required checks 或实时 Release 可用性；此前排障记录不应作为启动或接口前提。
+
+## History：保留的历史资料
+
+以下原记录保留当时数字、日期与结论，**所有“当前/已关闭/实测”等措辞均指记录当时**，不据此保证 HEAD 或远端运行状态。现行 HTTP/双端/生命周期契约见本文上半部；历史源码路径可能已迁移。移动端记录未在本次审计逐项运行或编译，不能替代现状验收。
+
+<details>
+<summary>发布流程排障（历史远端状态，不是当前配置证明）</summary>
 
 ### PR 自动合并（auto-merge）
 
@@ -201,152 +318,10 @@ gh workflow disable auto-merge.yml      # 关闭；enable 可恢复
 
 手动合并（`gh pr merge` / 网页点按钮）产生的 commit 事件正常，发版链完整 —— 这是当前的正常流程。
 
-### macOS 未签名提示
+</details>
 
-桌面端目前未做 Apple Developer 签名公证，首次打开会被 Gatekeeper 拦截提示"已损坏"。这是误导文案，需执行：
-
-```bash
-xattr -dr com.apple.quarantine "/Applications/Ethan Agent.app"
-```
-
-详见 [安装指南](./installation.md#macos-首次打开)。
-
-### 配置目录
-
-桌面端与 CLI / Docker 共用 `~/.ethan/` 目录，配置互通。首次启动自动初始化，进入 Onboarding 流程。
-
-### 本地开发
-
-```bash
-cd desktop
-pnpm install
-pnpm tauri dev    # 开发模式（热重载）
-pnpm tauri build  # 产出 dmg/exe
-```
-
-需要预装 Rust（stable）、Node.js 20+、pnpm。
-
----
-
-## REPL 模式（`ethan/interface/repl/`）
-
-### 设计思路
-
-参考 Hermes Agent 和 Claude Code 的 CLI 体验：
-- **prompt_toolkit** 处理输入（正确支持中文宽字符编辑）
-- **Rich** 渲染输出（Markdown、表格、spinner）
-- **bottom_toolbar** 固定在终端底部显示状态
-
-### 界面结构
-
-```
-（界面结构示意，详见下图）
-```
-
-### 状态栏信息
-
-| 字段 | 含义 |
-|------|------|
-| ⚡ model | 当前使用的模型 |
-| ~/path | 工作目录（~ 替换 home，超长截断） |
-| ↑N ↓M | 输入/输出 token 累计 |
-| ⚡N | 缓存命中 token（如有） |
-
-### 斜杠命令
-
-在 CLI 内输入以 `/` 开头的命令：
-
-| 命令 | 功能 |
-|------|------|
-| `/sessions` | 列出最近会话 |
-| `/resume ID` | 恢复指定会话（支持短 ID 尾部匹配） |
-| `/new` | 新建会话（沿用当前对话模式） |
-| `/model [ID]` | 查看或切换模型 |
-| `/mode [名称]` | 查看或切换对话模式（如 `/mode 法律`；不带参数或 `/mode default` 切回默认）。名称无法识别时保持当前模式不变 |
-| `/help` | 显示帮助 |
-
-> `/mode` 在 CLI（REPL）和消息渠道（飞书等）通用。模式持久化在 `sessions.mode`，`/resume` 恢复会话或切会话时自动同步到 `Agent._mode`，并经 `resolve_mode().key` 参与 Skill 的 `modes` 过滤。垂类技能（如「法律专家模式」的 `legal-assistant`）只在对应模式生效。模式注册表见 [modes.py](../ethan/core/modes.py)。
-
-### Session 集成
-
-每次 CLI 启动自动创建 Session，消息实时写入 SQLite。
-退出后可用 `ethan -r last` 恢复。
-
-### 记忆集成
-
-CLI 内部维护 `WorkingMemory` 实例：
-- 每轮对话后调用 `memory.add_turn()`
-- 热区满后检查是否需要压缩
-- 发送给 LLM 的 context 由 `memory.build_context()` 构建
-
----
-
-## Web UI（`web/`）
-
-### 技术栈
-
-- **Next.js 16**，App Router，React 19
-- 使用 `(protected)` 路由组做统一鉴权，所有页面共享同一 layout shell
-
-### 路由结构
-
-| 路径 | 功能 |
-|------|------|
-| `/chat` | 新建对话（默认落地页） |
-| `/chat/[[...id]]` | 可选 catch-all：`/chat`、`/chat/new`、`/chat/<id>` 命中**同一个组件实例**，指定会话时加载其消息、支持流式输出和工具调用可视化，消息气泡显示 TTFT 耗时。不用 `[id]` 独立路由是因为两者属不同路由段，新建会话后 `replace` 会卸载重建整棵树（白屏闪一下），且静态导出下 `/chat/<真实id>` 没有预生成产物 |
-| `/memory` | 结构化记忆，七个 Tab：个人信息 / 偏好 / 方法论 / 正在做的事 / 决定与约定 / 苏念记忆 / 每日摘要。每条记忆可编辑/遗忘，展示来源、状态、scope、更新时间；苏念记忆仅在显式选择该 Tab 时加载（独立 domain） |
-| `/knowledge` | 知识库管理（查询、上传、删除文档） |
-| `/documents` | 文档库：Agent 产出的文档（md/txt/html/csv 等）按主题目录成树展示，可搜索、收藏、删除；点击复用侧栏预览，可放大到整宽阅读；带来源对话的文档可一键跳回产生它的那条消息 |
-| `/schedule` | 定时任务列表，支持暂停/恢复/删除/重命名 |
-| `/skills` | Skill 列表及内容预览 |
-| `/sessions` | 历史会话列表，支持按标题搜索 |
-| `/settings` | 配置项：代理、max_tokens、max_tool_iterations、fast-path 关键词、心跳配置、System Prompt 预览；「数据管理」Tab 支持旧会话归档（备份 + 从主库移除） |
-| `/channels` | 渠道管理：查看/编辑已配置的通知渠道 |
-
-### 与后端通信
-
-- 所有数据请求走 `ethan serve` 暴露的 FastAPI（默认 `http://localhost:8900`）
-- 流式回复使用 SSE（`/chat` 端点 `stream: true`）
-- 工具调用过程通过 SSE 事件分块推送，前端实时渲染调用详情
-- 生成与连接解耦：一次生成是一个后台 `ChatRun`（`ethan/core/run_manager.py`），SSE 响应只是订阅者。刷新页面断开连接不会中断生成——producer 照常跑完并入库。前端加载会话时若 `active_run` 为真，调 `GET /chat/{id}/stream` 重连。每条事件带 `id:`（内部 `event_id`，不复用工具 `id`）；请求可带 `Last-Event-ID` 只回放之后的事件，并可带 `run_id` 绑定具体一轮。正数游标必须同时带 `run_id`（否则 400）；旧 run 的游标遇到同会话新 run 返回 409，前端据此拉取落库结果而不续接新任务。活跃 run 还按用户校验归属，另一个用户不能顶替或停止它。
-- watchdog 只诊断静默与异常退出：运行中的 producer 即使长时间没有新 SSE 事件，也不会被看门狗自动取消。工具、模型传输、外部内核、交互等待各自承担 timeout；只有 task 已结束却没 `finish()` 才补错误并清理 `running`。用户停止写 `stopped`；系统取消写 `interrupted + error`，不伪装成用户停止。
-- 空闲会话自动刷新：一条会话已跑完、但别处（定时任务 / 另一个窗口 / CLI / 渠道）又追加了一轮时，本窗口没有 SSE 流、也不会有人手动切会话，内容本会一直停在旧样子。为此前端 `useLiveSessions`（`{web,desktop}/…/chat/use-live-sessions.ts`，两端同源）每 3s 拉一次 `/poll`，比对 `sessions[].updated_at` 相对上一轮是否前进（`collectChangedSessions`），前进则广播 `idle-refresh`，`ChatView` 若当前会话在其中就拉一页尾部核对。判据只用 `updated_at`——`/poll` 的 `active_sessions` 在 producer 落库瞬间就翻掉，实测只有毫秒级窗口为真，3s 轮询抓不到。为此后端 `RunManager.create()` 在**每轮开始**也 `touch` 一次 `updated_at`（原先只有结束时推），否则「刚开始」与「已结束」对客户端是同一个观测，长的一轮跑完前界面不知道有事在发生
-
-### 打开会话的性能（不要往回退）
-
-点开会话卡顿的根因是**单条会话响应体过大**，不是前端渲染慢。三条约束必须保持：
-
-1. **图片卡片只存路径，不存 base64**。`file_read` 读图后走 `ethan/core/assets.py` 的 `save_image()`
-   落到 `~/.ethan/assets/images/<session_id>/`，卡片 `url` 写相对路径 `assets/images/...`，
-   且 **`local_path` 必须留空**（`file_read` 与 `_migrate_inline_image_cards` 两条产出路径都要遵守）。
-   仓库历史上曾把整张 base64 内联进卡片，单条消息可达数 MB，落库后每次打开会话都要
-   全量传输 + `JSON.parse`。落盘失败时降级为内联 base64，保证不丢图。
-
-   ⚠️ **消费端契约**：相对路径的卡片 `url` 必须经 `assetUrl()` 拼成 `/api/assets/images/...`
-   才能访问——前端 `image-gallery.tsx` 的 `getImageSrc()` 负责这件事（Web + 桌面端两份都要同步）。
-   若把本机绝对路径写进 `card.local_path`，`getImageSrc()` 会走 `/api/images/<basename>`
-   分支（那是 `image_search` 下载图专用端点，强制 `img_` 前缀），结果 HTTP 400 破图。
-2. **`tool_steps` 不重复挂重卡片**。同一张图片卡片曾被同时写进 `messages.cards` 和
-   `tool_steps`（`ethan/core/stream_collector.py`），一份数据存两遍。现在带内联图片数据的
-   卡片只进消息级 `cards`（前端从那里渲染），step 只保留轻量卡片。
-   `_card_has_inline_image()` 是判据。
-3. **存量数据靠启动迁移收敛**。`SessionStore._migrate_inline_image_cards()` 在 `init()`
-   时把历史内联 base64 卡片落盘为资产路径，幂等（只扫 `LENGTH(cards) > 2048` 或
-   `LENGTH(tool_steps) > 8192` 的行，转换后不再匹配，重启跳过）。解析/落盘失败一律保留原值。
-
-### 对话分享
-
-Web/Desktop 分享弹窗受窗口宽度约束并在两侧留白，默认「自适应」随预览区域换行。紧凑/标准/宽/超宽档位也不超过可用宽度；窄屏消息选择列表移到预览上方。
-
-编辑采用共享的可视化 Markdown 编辑器，标题、粗体、列表、链接、代码和表格可直接编辑，并提供撤销。编辑仅修改本次分享副本，不写回原始聊天；完成编辑后才可生成图片。修改正文、选中消息、宽度或显示选项会使旧图片失效，需要重新生成。
-
-取消「显示角色与时间」同时隐藏角色、时间和底部 Ethan 署名；「显示模型与耗时」独立控制统计。导出不包含编辑按钮。
-
-「生成图片」只生成预览，不自动保存到磁盘。桌面点击「保存图片」成功后显示真实完整路径，并可点击「在文件夹中显示」直接定位，不要求用户猜测「图片/Ethan」目录；Web 下载位置由浏览器决定。
-
-桌面端通过 `copy_share_image` 原生命令复制 PNG，不依赖 WebView 的图片剪贴板权限，需更新桌面安装包才生效。Web 端在点击时同步解码 PNG 并立即调用剪贴板，避免等待 fetch 丢失用户手势；浏览器仍要求 HTTPS/localhost、图片剪贴板支持与权限，失败时可下载图片。
-
-**工具列表就地收起**：Web/Desktop 共用 `packages/shared/src/components/tool-timeline.tsx`，actions 列表与单条工具详情展开后都提供底部「收起 ↑」。Android 的操作列表和详情、iOS 的工具详情同样提供底部入口；各层只折叠自身，不取消工具，也不改变运行状态。iOS 聊天屏按职责拆分，公开 `ChatScreen` 接口保持不变。飞书、微信等无此展开列表的消息渠道不增加无意义的折叠按钮。
+<details>
+<summary>会话性能与静态产物故障（历史样本，不是当前性能指标）</summary>
 
 4. **消息按页加载，首屏只取最近一页**。前三条治的是「单条消息过大」，但长会话的
    **条数**本身也是瓶颈：最大会话 953 条、11MB，全量返回要 1.6s。`SessionStore.load()`
@@ -433,100 +408,10 @@ rm -rf ethan/web_dist && cp -r web/out ethan/web_dist
 所以 `git pull` 后即使没改前端也会提示——那正是需要的语义（pull 后本来就该重建）。
 
 
-### 聊天附件的存储与访问契约
+</details>
 
-对话里上传的**非图片文件**（.md / .pdf / 代码等）和图片一样走「文件落盘、DB 只存元数据」：
-
-| 环节 | 约定 |
-|------|------|
-| 落盘 | `POST /api/upload?session_id=`（前端 `uploadFile()`）→ `ethan/core/uploads.py::store_upload()`，写到 `~/.ethan/uploads/<session_id>/<uuid8>_<原文件名>`；上传时还没有会话 id（新会话第一句）则先落 `uploads/_pending/` |
-| 归属 | `/api/chat` 用户消息落库前调 `adopt_uploads()`，把 `_pending/` 里的文件搬进 `uploads/<session_id>/`（搬不动就留在原地，不阻断落库；文件已不存在的条目直接丢弃） |
-| 入库 | `messages.files`（TEXT JSON）：`[{name, path, rel_path, size, media_type}]`，**不含正文** |
-| 回读 | `GET /api/sessions/{id}` 每条消息带 `files`；前端 `mapDetailMessages()` 映射进 `Message.files` |
-| 访问 | `GET /api/assets/uploads/{session_id}/{filename}`（`ethan/interface/routers/assets.py`），鉴权同图片：Bearer / cookie / `?token=` 三通道；只读 `uploads/<session_id>/`，URL 里的 session 必须存在（否则 404），不做扩展名白名单，`Content-Disposition` 还原原始文件名 |
-| 消费 | 前端共享组件 `packages/shared/src/chat/attachment-list.tsx`：md/html → 侧边预览面板（`preview.open({assetRelPath})`，走 `assets/uploads/...` 拉正文）；图片 → 全局 Lightbox；其他 → 下载 |
-| 清理 | 删除会话时连带 `rmtree(uploads/<session_id>)`；启动时 `prune_pending()` 清掉 7 天前没人认领的 `_pending/` 孤儿 |
-
-⚠️ 不要再用 `tempfile` 把上传落到 `/tmp` / `/var/folders`：不在清理策略里、也不在 `file_jail` 的
-home//tmp 范围内，重启或系统清理后模型 `file_read` 和前端预览都会失效。
-
-⚠️ 老会话没有 `files` 字段，正文里只留着 `[Uploaded file: <name> at <path>]` 前缀。前端
-`legacyFilesFromContent()` 从这个前缀回填名字（没有 `rel_path` → 不可点，仅展示），不改库。
-
-### 记忆列表的分页（不要往回退）
-
-记忆页三端（Android / Web / Desktop）的列表都是**下滑加载更多**，接口统一
-`limit` + `offset`，响应统一带 `total`（前端按 `offset + 本页条数 < total` 推
-「还有没有下一页」）。`total` 比 `has_more` EXISTS 探测更适合这里——前端要显示
-条数，且各接口都有便宜的计数路径（`MemoryStore.count_memories`）。
-
-| 接口 | 分页 |
-|------|------|
-| `GET /memory/facts` | `limit` / `offset` / `total`，**status 过滤下推到 SQL** |
-| `GET /memory/records` | `limit` / `offset` / `total`；`type` 支持逗号分隔多值 |
-| `GET /memory/insights` | `limit` / `offset` / `total` |
-| `GET /memory/insights/date/{d}` | 同上（两条分支前端共用一套判断） |
-| `GET /memory/records/summaries` | `limit` / `offset` / `total`；按日期查的那条分支不分页，见下 |
-| `GET /memory/procedures` | **刻意不分页**，只回 `total`，见下 |
-| `GET /memory/records/search` | **刻意不分页**，只有 `limit` |
-
-⚠️ **`/records/summaries` 也带 `total`**（`MemoryStore.count_daily_summaries`，过滤口径与
-`list_daily_summaries` 一致）。缺了它前端只能退回「本页是否满」猜下一页，摘要条数恰好是页大小
-整数倍时会多转一次圈、多发一个空请求。另外按日期查走的是 `/records/summaries/{date}`，那条
-分支**忽略 `offset`**（一天 1-2 条），前端此时不承诺「还有更多」——否则滚到底会反复拉同一份。
-
-⚠️ **`/facts` 的 status 过滤必须作用在分页之前**。旧实现是
-`list_memories(limit=1000)` 拉回来再在 Python 里按
-`status in ("active", "superseded")` 过滤——先取 1000 再过滤再切页，**一定会漏数据**，
-且返回条数与 `limit` 无关。现在 `list_memories` / `count_memories` 的 `status` /
-`memory_type` 都收多值（`IN (...)`），过滤和计数共用 `_list_filters()` 拼 WHERE，
-`limit` / `offset` 作用在过滤后的集合上。回归测试锁在
-`tests/test_api_memory_paging.py::test_facts_status_filter_applies_before_paging`。
-
-⚠️ **`/procedures` 不做的理由**（别以后当成遗漏补上）：`Procedure` 没有 id 字段，
-路由用 `enumerate(store._procedures)` 现造位置下标，删除走 `pop(idx)`——offset
-分页在这种列表上翻页途中删一条就会漏读/重复，而 `rule` 也不能当 key（它正是要被改的
-字段）。更根本的是这份列表**语义上就该短**：`build_context()` 把全部准则注入每一次
-system prompt，它长到需要分页本身是另一个问题。要做的话前置工作是先给 `Procedure`
-加稳定 `uuid` 并迁移存量 JSON。
-
-**前端侧的 offset 不能用「本地列表长度」。** 三端各自都会在客户端做一层过滤/去重，
-本地条数可能小于服务端已经翻过的条数，拿它当 offset 会原地打转并把后面的条目整段跳过：
-
-- Android `toFactItems()` 会滤掉 superseded（而后端 `/facts` 的 status 过滤**包含**
-  superseded）；
-- Android insights 的 by-date 分支逐条解码 `JsonElement`，失败的会被丢掉；
-- 三端的 `appendPage` 都按 id 去重，后端按 `updated_at DESC` 重排时下一遍可能又发来
-  已加载的行。
-
-所以 Android 侧单独记 `factsOffset` / `insightsOffset` / `recordsOffset`（服务端口径的
-已消费条数），而不是用 `list.size`。
-
-Web / Desktop 侧同理，只是换了个形状：列表和它已覆盖的偏移合成一个 `LoadedList`
-（`items` + `offset`，见 `@ethan/shared/lib/memory-paging` 的 `mergePage`）——**两者必须
-一起更新**，用组件里的 `memories.length` 现算就是上面那个坑。三种情况：
-
-- **追加一页**：水位推进到 `offset + 本页条数`，不能拿去重后的列表长度（去重会让 list 长得比
-  实际拉取的偏移慢，水位跟着卡住、把同一页反复拉）。
-- **刷新第一页**（编辑 / 删除 / 唤醒 / 沉淀后）：只替换第一页覆盖的范围
-  （`replaceHeadKeepLater`），用户已经翻出来的后续页原样留着，水位跟着保留后的列表走。
-  直接 `setItems(firstPage)` 会让列表整个缩回第一页，再滚到底又把第二页重发一遍——
-  体感是「越删越翻不到底」。
-- **换查询**（切 tab / 改日期筛选 / 切归档视图）：新列表和旧的没有关系，整体重建，水位重算。
-  判断依据是 `activeTab|dateFilter|showDormant` 组成的查询键，不是「是不是刷新」。
-
-回归测试锁在 `desktop/src/__tests__/memory-paging.spec.ts` 的 `mergePage` 那组。
-
-**双击 tab 回到顶部**：三端都有，且都保留单击切换。Android 走
-`EthanScrollableTabBar(onTabDoubleTap=...)`（不传时仍是原来的 `clickable`，不吃那
-~300ms 延迟），Web/Desktop 走 `useDoubleTapTab` 自己计时——原生 `onDoubleClick` 不够用：
-dblclick 一定在 click 之后触发，而那时 tab 已经被切走了。注意这是**用户主动触发**的滚动——
-不要顺手加任何隐式滚动（例如切 tab 时自动回顶），那正是 `FactsListContent` 上方那段
-注释里被删掉的问题。
-
-**流程 tab 也因此只有双击回顶、没有分页。**
-
----
+<details>
+<summary>移动端既往实现与故障记录（不是本次移动端验收）</summary>
 
 ## 移动端 App（`app/android`、`app/ios`）
 
@@ -688,363 +573,11 @@ iOS 标题同样加了 `maxLines: 1 + ellipsis`，否则长标题会折行把三
 `watch()`/`unwatch()` 通知订阅页面重读。**后台刷新的结果必须通知界面**——只写缓存不
 通知，表现就是「请求早发了、界面过很久才突然变新」（本仓库修过的真实回归）。
 
----
 
-## HTTP API（`ethan/interface/api.py`）
+</details>
 
-### 设计思路
-
-- FastAPI + uvicorn，异步高性能
-- 支持 SSE（Server-Sent Events）流式输出
-- 无状态设计 — 每个请求独立创建 Agent（后续可加 session 支持）
-
-### 端点
-
-| 方法 | 路径 | 说明 |
-|------|------|------|
-| GET | `/health` | 健康检查，返回版本号 |
-| GET | `/models` | 列出所有已配置模型 |
-| POST | `/chat` | 对话（支持 stream），使用 HOT_SIZE=20 滑动窗口截断历史 |
-| GET | `/chat/{session_id}/stream` | 重连仍在进行的生成：按 `Last-Event-ID` 增量回放 + 继续实时推送；可带 `run_id` 绑定具体一轮；无活跃生成返回 204，游标属于已替换的旧 run 返回 409 |
-| POST | `/knowledge/search` | 语义检索知识库，返回最相关的条目 |
-| GET | `/channels` | 列出所有已配置渠道 |
-| PATCH | `/channels` | 更新渠道配置 |
-| GET | `/system-prompt-preview` | 预览当前实际使用的完整 system prompt（含 skill 注入结果） |
-| GET | `/files/download?path=...&session_id=...` | 下载 deliver_file 交付的本地文件（attachment；jail：home 或 /tmp，扩展名白名单；Bearer / cookie / 短期签名 URL 三通道鉴权） |
-| GET | `/files/view?path=...&session_id=...` | 内联读取已交付的图片或 MP4；支持 HTTP Range，供 Lightbox 与 Web/Desktop 视频播放器使用（cookie / 短期签名 URL） |
-| GET | `/files/deck?path=...&session_id=...` | pptx 项目目录的 deck.json + pages/*.json，`/ppt-preview` 预览页数据源（Bearer） |
-| POST | `/files/sign` | 用 Bearer 把 path 批量换成短期签名（`{path: "exp.sig"}`，10 分钟有效），供 `<img>`/`<a>` 直链拼 `?user=&sig=` 免带 header |
-| GET | `/files/asset?path=...&session_id=...` | deck 项目 assets/ 下的图片（Bearer / cookie / 短期签名 URL 三通道鉴权，供 `<img>` 直链） |
-| GET | `/documents/tree` | 文档库文件树 + 文件总数（`~/.ethan/documents/`，供「文档」页） |
-| GET | `/documents/recent?limit=N` | 最近修改的文档，平铺列表 |
-| GET | `/documents?path=...` | 读取单个文档正文与元数据（收藏/置顶/来源对话）；非文本类型返回 415 |
-| GET | `/documents/download?path=...` | 下载文档（pdf/docx 等二进制类型的出口） |
-| PATCH | `/documents?path=...` | 更新元数据（`favorite` / `pinned` / `title` / `session_id` / `message_id`） |
-| POST | `/documents/move` | 移动/重命名文档，元数据跟随迁移（收藏不丢） |
-| DELETE | `/documents?path=...` | 删除文档（连同其元数据） |
-| GET | `/documents/root` | 文档库根目录路径与是否存在（设置页展示用） |
-| GET | `/releases/android/{tag}/app-release.apk` | Android 客户端 APK 下载（**公开、无鉴权**，见下） |
-| GET | `/sessions/archive/preview?days=N` | 预览归档 N 天前的会话会命中多少（会话/消息数 + 时间范围），不执行 |
-| POST | `/sessions/archive/run` | 归档 N 天前的未置顶会话：`VACUUM INTO` 快照 → 副本删掉保留集 → 主库按同一谓词删除，产出 `archive/sessions.{start}~{end}.db` |
-| GET | `/sessions/archives` | 列出 archive/ 下已有归档库（文件名含日期跨度），设置页展示 + 后续恢复功能选文件 |
-
-**会话归档**（设置 → 数据管理，`ethan/memory/session_archive.py`）：把「1 个月 /
-3 个月 / 半年前」的旧会话备份成独立 SQLite 并从主库移除。要点：
-`days` 只允许 `(30, 90, 180)` 三档（挡住 days=0 误删全库）；置顶会话
-（`pinned_at > 0`）永不归档；快照与主库删除**各自**按同一谓词求值——快照后重新
-活跃的会话留在主库，宁可归档里多一份副本（恢复时去重），不可丢数据；intermediate
-blob 的落盘文件不移动，归档/恢复期间保持原位。GET 归档路由必须注册在
-`/sessions/{session_id}` 之前，否则 `archive`/`archives` 会被当成 session id 吞掉
-（FastAPI 按注册顺序匹配）。
-
-`/api/releases/android/*` 是 Android 应用内自更新的下载源，**不带鉴权**：更新检查本身
-就是匿名可用的，下载也不应该要求登录。`{tag}` 走白名单正则（`^v\d+\.\d+\.\d+...`），
-只允许 `app-release.apk` 与 `app-release.apk.sha256` 两个文件名，防路径穿越。
-
-优先从本地缓存目录（`ETHAN_APK_CACHE_DIR`）返回文件，没有则 **302 重定向到 CDN**
-（`${CDN_PUBLIC_URL}/ethan/releases/android/{tag}/{filename}`）—— 服务端不自己扛带宽。
-客户端拿到的是「CDN → 本服务端 → GitHub」三源列表，哪个通用哪个（见
-`app/android/shared/.../update/DownloadPlan.kt` 的 `candidateSources`）。
-
-`/api/files/*` 文件端点除了路径 jail，还有**会话级隔离**：必须带 `session_id`，且该 session
-的消息里确实存在 deliver_file 写入的 file 卡片（授权派生自 messages 表的 cards 列）——
-即每个对话框只能下载/预览本对话框交付过的文件，跨 session 拿路径直接请求返回 403。
-
-### /chat 请求格式
-
-```json
-{
-  "messages": [
-    {"role": "user", "content": "你好"}
-  ],
-  "model": "claude-sonnet-4-6",  // 可选
-  "stream": false,               // true 则 SSE
-  "session_id": "s_xxx",        // 可选，关联已有会话
-  "channel": "web"              // 可选，默认 "web"
-}
-```
-
-### /chat 响应（非流式）
-
-```json
-{
-  "content": "你好！有什么可以帮你？",
-  "model": "claude-sonnet-4-6",
-  "usage": {"input": 67, "output": 12, "cache": 0}
-}
-```
-
-### /chat 响应（SSE 流式）
-
-```
-id: 1
-data: {"content": "你"}
-
-id: 2
-data: {"content": "好"}
-
-id: 3
-data: {"content": "！"}
-
-id: 4
-data: {"done": true, "model": "...", "usage": {...}}
-```
-
-SSE chunk 类型汇总：
-
-| 字段 | 说明 |
-|------|------|
-| `content` | 文本片段（流式输出） |
-| `done` | 生成结束，附带 `model` / `usage` |
-| `error` | 生成出错，附带错误描述字符串 |
-| `heartbeat` | 超过 3 分钟无真实进展时由 watchdog 发出，附带 `elapsed`（已用秒数）；只用于保活与诊断，不会取消任务 |
-| `event_id` / `run_id` | 每条事件的增量游标与运行身份；重连带 `Last-Event-ID` / `run_id`，工具事件的 `id` 仍是 tool_call_id |
-| `stopped` | 仅用户主动停止时下发；系统取消使用 `interrupted + error`，可显式续跑 |
-| `tool_*` | 工具调用进度（见下方工具调用事件），tool 事件额外带 `id`（tool_call_id）/ `gen_ms` / `duration_ms` |
-
-### 工具事件计时字段
-
-工具 start/done 事件携带两个独立的耗时指标，前端时间线并排展示两个徽标：
-
-| 字段 | 语义 | 下发时机 |
-|------|------|----------|
-| `gen_ms` | **模型生成耗时**：本轮从调用 `provider.stream_chat` 到拿到 final_chunk（含异常重试与 nudge 重试）的毫秒数，即模型产出这批 tool_calls 花了多久 | start 事件即携带（工具还在执行时就能显示），done/error 原样透传 |
-| `duration_ms` | **工具执行耗时**：ToolEvent start→done 的墙钟毫秒数（不含模型生成、不含 consent/ask_user 等待） | done/error 时才计算下发 |
-
-按 `id`（tool_call_id）配对计时：同名工具并行时不串时长（空 id 的旧事件回退按 `tool_name` 匹配）。
-
-### 启动方式
-
-```bash
-ethan serve                    # 监听地址取自 config.yaml 的 server 段，未配置则 0.0.0.0:8900
-ethan serve --port 9000        # 显式参数优先于 config
-ethan serve --host 127.0.0.1   # 只允许本机访问
-```
-
-监听地址的优先级是 **显式命令行参数 > `config.yaml` 的 `server` 段 > 内置默认**：
-
-```yaml
-# config.yaml
-server:
-  host: 127.0.0.1   # 只想本机访问就改这里
-  port: 8900
-```
-
-`ETHAN_SERVER_HOST` / `ETHAN_SERVER_PORT` 环境变量会**无条件覆盖** config.yaml
-（与 `ETHAN_PROXY` / `ETHAN_AUTH_TOKEN` 同语义），方便 docker/脚本临时指定。
-
-> 注意 `save_config` 用 `exclude_defaults=True` 序列化，`server.host`/`server.port`
-> 都等于默认值（`0.0.0.0` / `8900`）时不会写进 config.yaml——**改过端口才落盘**。
-> launchd 的 plist 刻意不带 `--port`，`serve` 启动时自己读 config，所以改完端口
-> 需要 `ethan server restart` 才生效。
-
----
-
-## CLI 命令结构（`ethan/interface/cli.py`）
-
-### 设计决策
-
-- 用 **typer** 做命令路由，支持子命令 + 选项 + 自动帮助
-- 重量级模块（anthropic、openai）**延迟导入**，只在对话时加载
-- `bin/ethan` 脚本覆盖 `sys.argv[0]`，让 Usage 显示 `ethan` 而非 `python -m ...`
-- 子命令无参数时自动输出帮助
-
-### 命令树
-
-```
-ethan                           → CLI (REPL) 对话
-ethan -p "..."                  → 单轮对话
-ethan -m MODEL                  → 指定模型
-ethan -r last                   → 恢复上次会话
-ethan --tui                     → 全屏 TUI 模式
-ethan serve                     → 启动 HTTP API（前台运行）
-ethan serve stop                → 停止后台运行的 serve 进程
-ethan serve restart             → 重启后台 serve 进程
-ethan model list/add/remove/default
-ethan provider list/set
-ethan session list/show/delete
-ethan skill list/show/add/create
-ethan router pull/status        → 语义路由模型：下载 / 查看状态（需 [router] 可选依赖）
-ethan schedule list/remove/pause/resume
-ethan knowledge list/add/search/delete
-ethan update [--channel dev] [--to v0.2.0] [--check] [--no-restart]
-ethan code "query"              → ACP 委派 Coding Agent（详见 acp.md）
-```
-
----
-
-## 飞书 (Lark) 接入（`ethan/interface/channels/lark/events.py`）
-
-### 概述
-
-允许用户通过飞书机器人与 Ethan 对话。采用 **WebSocket 长连接**方式：`ethan serve` 启动时为每个 EventKey 各起一个 `lark-cli event consume <EventKey>` 子进程，无需公网 IP，无需配置 Webhook URL。
-
-### 模块划分
-
-飞书逻辑按职责拆分到 `ethan/interface/channels/lark/` 包下的几个模块：
-
-| 模块 | 职责 |
-|------|------|
-| `render.py` | 纯渲染：把文本/markdown/工具进度转成 post 富文本或 interactive 卡片的 content JSON。无 IO。 |
-| `send.py` | 收发 IO：client 构建、发送/编辑/删除/回复消息、通知/图片、消息详情拉取、引用解析。 |
-| `stream.py` | 消息处理：会话状态（去重 / `chat_id`→`session_id` 映射 / 进行中任务登记）、`/命令` 路由、`_handle_message` 的 Agent 流式回复主循环。 |
-| `events.py` | 入口：`lark-cli event consume` 事件循环 + `start/stop_lark_listener` 生命周期，并 re-export `send_lark_notification` / `send_lark_image` 等供外部（定时任务、browser 模块）使用。 |
-| `webhook.py` | **遗留**：旧的 webhook 模式（`/lark/webhook` 端点），当前未挂载、未使用。保留是因为 `background_task` / `schedule` 仍 import 它的 `_get_lark_client` / `_send_lark_reply`（纯文本回复兜底）。注意：它在模块顶层 `import lark_oapi`，故 **不能** 被 `api.py` 在模块级 `include_router`——否则会触发 lark_oapi 的 ~40s 全量加载，拖垮 `ethan serve` 冷启动。 |
-
-依赖方向单向无环：`events → stream → send → render`。`api.py` 仍从 `channels.lark.events` 导入 `start/stop_lark_listener`。
-
-> **进程组清理（避免孤儿占订阅）**：`lark-cli event consume` 会再 fork 出 `event _bus` 孙子进程，真正握着飞书长连接。而飞书对**同一个 app 的同一个 event_key 只允许一个长连接订阅者**。因此 `events.py` spawn 子进程时带 `start_new_session=True`（自成进程组，与 ethan 主进程隔离），停止时用 `_terminate_proc_group()` 按组 `SIGTERM`→超时→`SIGKILL` 把 consume + `_bus` 一起带走。若只 `terminate()` 直接子进程，`_bus` 会被 init 收养成孤儿（PPID=1）继续占着订阅名额，导致重启后新实例「连上了却收不到任何事件」（日志全绿但 bot 不响应）。
-
-### 配置方式
-
-在 `~/.ethan/config.yaml` 中添加：
-
-```yaml
-lark:
-  app_id: "cli_xxxxxxxxxxxxxxxx"
-  app_secret: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-```
-
-`ethan serve` 启动时自动建立长连接，无需额外配置 Webhook URL。
-
-### 事件处理流程
-
-```
-lark-cli event consume <EventKey>（每个 EventKey 一个子进程，WebSocket 长连接）
-   │
-   ├─ 按 message_id 幂等去重 → 命中重复事件直接丢弃
-   │
-   ├─ /命令 路由（/new /stop /help 等，免加 THINKING 表情，即时响应）
-   │
-   ├─ 自然语言中止快速路径：文本精确匹配「停 / 停下 / 不用了 / 取消 / stop / 中止 / 停止」
-   │    且当前 chat 有进行中的 Agent 任务时，直接 cancel 并回复「🛑 已停止当前回复。」
-   │    无进行中任务则不拦截，继续走 Agent 流程（避免误伤空 chat 的一句"停"）
-   │
-   ├─ 根据 chat_id 查找或创建 Session
-   │
-   ├─ 立即给原消息加 THINKING_FACE 表情 → 告知用户已收到
-   │
-   ├─ 调用 Agent.stream_chat() 流式处理消息
-   │     · 思考阶段（ThinkingEvent）只显示「🤔 thinking...」占位，不打印思考原文
-   │     · 工具调用过程实时更新进度卡片
-   │     · ui_card 工具产出的自定义卡片（lark_card）作为增量额外补发一条 interactive 卡片
-   │
-   └─ 流式追加/编辑回复卡片，结束时附上 token 统计
-```
-
-收到消息后第一步加 `THINKING_FACE` 表情是关键的用户体验设计：飞书消息处理可能需要数秒，及时反馈避免用户以为机器人离线。
-
-> 自然语言中止是 `/stop` 命令的"温柔入口"：用户不必记命令，发个"停"就能中止当前生成。关键词用精确匹配（非包含）防误伤——"停下来一下"或"取消我的会议"不会被拦截。
-
-### 输出形态（两条消息 + 增量卡片）
-
-- **工具进度**：post 富文本气泡，工具开始/结束时流式 `message.update`。
-- **最终回答**：interactive 卡片，流式 `message.patch`；首段缓冲到阈值再发，避免孤立短卡片，出现新工具调用时撤回已发的 narration 卡片。
-- **自定义卡片（增量）**：`ui_card` 工具（`channel="lark"`）走 `lark_card_templates` 生成飞书卡片 JSON，经 `ToolEvent.ui` 透传，工具完成时作为独立 interactive 卡片补发。这是「可有可无、有则更好看」的增量能力——基础的工具进度/答案输出不依赖它。Web 端同一套结构化 `card` 数据则渲染成 A2UI（见 [tools.md](./tools.md#ui_carda2ui-结构化卡片)）。
-
-### 答案卡片交互（按钮 / 反馈 / 长文分段）
-
-最终答案卡片定稿时附加交互能力（`agent.py` 定稿处 + `event_handlers.py` 回调）：
-
-- **操作按钮**：卡片底部带「🔄 重新生成」「📋 复制原文」两个按钮（`card.action.trigger` 回调）。
-  - 重新生成：从答案登记表（`state._lark_answer_map`，内存、24h TTL、上限 100 条）反查原问题 → 删上一轮 user/assistant 落库行（优先用落库时回写的 assistant 行 id 精确锚定；旧条目无 id 时按原问题内容从后往前锚定，绝不误删最新一轮）→ 复用 `_handle_agent_message(save_user_msg=False)` 重跑。task 登记 `_lark_running_tasks`，`/stop` 可取消；同 chat 有任务在跑会提示先 `/stop`。
-  - 复制原文：把答案原始 markdown 用 post 气泡重发（post 文本可长按复制），超 4000 字符自动分段。
-- **Reaction 反馈**：用户对答案卡片点 👍/👎 → 反馈写入会话历史（`[用户反馈] ...` user 消息），bot 加 ✅ reaction 确认。其它 emoji 及非答案卡片上的 reaction 忽略。反馈是孤立 user 行，配不进 user→assistant 上下文配对——下轮处理时由 `_collect_tail_feedback` 显式拼进 agent 上下文（本轮回答落库后自然去重）。
-- **长答案分段**：定稿内容超 6000 字符时按段落边界拆分多张卡片（首段写回原卡片带按钮，其余追加新卡片并一并登记，reaction/复制原文在分段卡片上也可命中），切点避开未闭合的 ``` 代码围栏，避免 patch 超限静默失败丢内容。见 `render._split_long_text`。
-
-> 登记表仅内存态：进程重启后旧卡片的按钮/反馈会回复「找不到上下文」，直接重发问题即可。
-
-### /tasks 命令
-
-消息渠道（飞书/微信）通用命令，列出同进程的后台任务（`background_task.list_tasks`）与定时任务（`scheduler.cron.get_scheduler().list_jobs`），各显示前 10 条。渠道通过 `CommandContext.list_bg_tasks` / `list_cron_jobs` 回调注入，未注入的渠道显示空态。
-
-### 卡片 markdown 表格渲染
-
-飞书卡片 markdown element 内嵌的 GFM pipe-table 触发上限：超过 3 张表格会报 `230099 / 11310`。`render._render_card_content` 按表格数量分两路：
-
-- **≤3 张表格**：手拼 `{"tag":"markdown","content":...}` 单元素，前 3 张表格由飞书原生 markdown 解析渲染（样式与正文一致）。0 表格也走这条路——不付 `lark_oapi.channel.card` 的 lazy import 成本（~10s 首次）。
-- **>3 张表格**：走 `_render_card_content_rich`，lazy import `lark_oapi.channel.card.new_card`（CardBuilder fluent API）。前 3 张表格仍留在 markdown 元素里，超出部分用 `c.table(headers, rows, page_size=10)` 原生 table 元素（`page_size` 被 CardBuilder clamp 到飞书 Card 2.0 允许的 1-10 范围）。表格之间的文本继续走 `c.markdown()`，正文样式优化（标题降级 / 硬换行）与手拼路径一致。
-- **兜底**：CardBuilder import 失败或 build 异常时回退到手拼 markdown + `_sanitize_text_for_card`（超出表格降级成 ` ``` ` 代码块），保证渲染不崩。
-
-> CardBuilder 路径首次调用要付 ~10s 的 `lark_oapi.channel.card` 子树加载（之后 Python 模块缓存命中，~0ms）。冷启动后第一条 >3 表格的消息会感受到这个延迟——目前没在 lifespan 里预热，因为 (a) `_lark_ready()` 探测刻意不触发 lark_oapi 完整加载以保 serve 启动快；(b) >3 张表格的回答不常见。
-
-### 事件去重（幂等）
-
-飞书事件投递是 **at-least-once**：当 bot 未在超时窗口内 ack（长任务耗时、断线重连重放积压事件）时，飞书会重投同一条事件。若不去重，同一条消息会被处理多次，表现为重复回复、以及两份互不相同的 token 统计（每次处理都是独立的 Agent 运行）。
-
-入口处用 `message_id` 做幂等去重（内存 LRU，容量 2000）：命中已处理过的 `message_id` 直接丢弃并记日志。`message_id` 对每条用户消息唯一、重投时保持不变，正好充当幂等键。
-
-
-### 飞书 Session 与普通 Session 的区别
-
-| 维度 | 普通 Session | 飞书 Session |
-|------|-------------|-------------|
-| `source` 标记 | — | `"lark"` |
-| Session 标识 | 启动时生成 UUID | 由 `chat_id` 映射 |
-| 识别方式 | — | Session title 前缀 `lark:<chat_id>:` |
-| 可在 Web UI 查看 | 是 | 是（同一 SQLite 数据库） |
-
-> 此外还有**委派镜像会话**（`source="delegate"`）：每次 Ethan 委派给 Coding Agent（codex/claude/opencode）会落一条独立 session，记录下发的 query + Coding Agent 回复 + 工具步骤，并注册 RunManager run 支持实时 attach。详见 [acp.md](./acp.md)。
-
-### 应用权限要求
-
-在飞书开放平台 → 权限管理中开通：
-- `im:message`（读取消息内容）
-- `im:message:send_as_bot`（发送消息）
-- `im:message.reaction:write`（添加表情反应）
-- `im:message.group_msg:get_as_user`（读取群聊全部消息，用于背景上下文）
-
-> **权限说明：** Bot 身份只能读取 @ 它的消息，无法看到群内其他消息。为了给 Agent 提供群聊背景上下文（让它在回答时知道群里刚才发生了什么），需要用户身份的 `im:message.group_msg:get_as_user` 权限。配置 lark-cli 时按引导授权即可。
-
-### 鉴权失败自动引导
-
-lark-cli 调用用户身份接口（如 `_fetch_recent_chat_messages` 走 `--as user`）时，若 user token 缺失或过期，会触发授权引导卡片，避免群里「静默无回复」的尴尬体验。
-
-**触发条件**（`_is_auth_error` 判定，任一命中即触发）：
-- stderr 含 `need_user_authorization` / `No user logged in`（用户未登录的常见 stderr）
-- stdout JSON 的 `error.type == "auth_error"`
-- stdout JSON 的 `error.code` 为 `99991663`（user auth missing）/ `99991661`（token invalid）
-- stdout JSON 的 `error.message` 含 `User token has expired` / `Token does not exist`
-
-**不触发场景**：网络错误、参数错误（`validation_error`）、`not found`、JSON parse 失败 —— 这些不是鉴权问题，发引导卡片反而误导。
-
-**节流**：模块级 `_auth_card_sent` dict 按 `chat_id` 记录上次发送时间戳，同一 chat 5 分钟内只发一次。避免群里多条用户身份调用连环失败时刷屏。
-
-**卡片内容**：红色 header「需要飞书用户授权」+ markdown body 指引用户在终端执行 `lark-cli auth login --domain im` 完成浏览器授权。复用现有 `_send_interactive_card` 通道发送，结构同 `lark_card_templates` 的 schema 2.0。
-
-**覆盖调用点**（`send.py`）：
-- `_fetch_recent_chat_messages`：用户身份调用，最易触发 → 发卡片
-- `_send_reply`：bot 身份，理论上不会 user 鉴权失败，但保留检测 → 发卡片
-- `_fetch_message_detail`：bot 身份 mget，保留检测 → 仅日志不 发卡片（避免 bot 鉴权失败时刷屏）
-
-> 用户身份的鉴权失败是飞书渠道最常见的「群里突然不回我消息」原因——bot token 一般配在 `config.yaml` 里不会过期，user token 是 Device Flow 授权的，过期/重装机器都会丢。引导卡片把「为什么不回」可视化，用户照着跑一次 `lark-cli auth login` 即可恢复。
-
-### 多事件订阅与卡片回调
-
-`events._EVENT_KEYS` 列出要订阅的 EventKey，`start_lark_listener` 为每个 key 各起一个 `_event_loop` task（独立子进程、独立断线重连、互不影响）。每个子进程把 NDJSON 行解析成 event dict 后交给 `stream._dispatch` 路由：
-
-| EventKey | handler | 用途 |
-|----------|---------|------|
-| `im.message.receive_v1` | `_handle_message` | 收消息 → 完整 Agent 流式回复（fire-and-forget） |
-| `im.message.message_read_v1` | `_handle_message_read` | 用户已读 P2P 消息（仅日志，留「已读回执」扩展点） |
-| `im.message.reaction.created_v1` | `_handle_reaction` | 消息被加 reaction（仅日志，留「点赞触发动作」扩展点） |
-| `card.action.trigger` | `_handle_card_action` | 交互卡片按钮/表单回调（见下） |
-
-新事件类型只需在 `_EVENT_KEYS` 加一行 + 在 `_dispatch` 加一个 elif 分支，handler 实现保持轻量（先记日志留扩展点），重逻辑仍走 `_handle_message` 那条线。
-
-#### card.action.trigger（卡片按钮回调）
-
-需 lark-cli ≥ 1.0.58（PR #1528，本地已升到 1.0.65）且在飞书开发者后台开启该 Console Event。lark-cli 输出扁平结构，`_handle_card_action` 从顶层取 `action_tag`（button/select/input/checker）、`action_value`（JSON 字符串）、`action_name`、`form_value`、`card_content`（原卡片 userDSL）、`token`（30 分钟有效，最多 2 次卡片更新）、`chat_id`/`message_id`/`open_id`。
-
-当前实现：记日志 + 兜底回执（`action_value.cmd == "test"` 时回一张绿色确认卡，验证链路用）。后续可据 `action_value` 路由到具体工作流，用 `lark-cli api POST /open-apis/interactive/v1/card/update` 配合 `token` 更新原卡片（按钮审批/分步表单等场景）。
-
-调试：飞书里发 `/test-card` 命令，bot 回一张带「🔘 点我测试」按钮的蓝色卡片；点按钮后若后台已开启 Console Event，会收到绿色确认卡（链路打通）。若点按钮无反应，先去飞书开发者后台 → 事件订阅 → 开启 `card.action.trigger`。
-
-### 当前限制
-
-- 仅处理 `text` 类型消息，图片/文件等消息类型静默忽略。
-
----
+<details>
+<summary>冷启动优化（历史测量，不是当前速度承诺）</summary>
 
 ## 启动速度优化
 
@@ -1057,3 +590,5 @@ lark-cli 调用用户身份接口（如 `_fetch_recent_chat_messages` 走 `--as 
 - `api.py` 用 `importlib.util.find_spec("lark_oapi")` 轻量探测是否安装，不触发完整 import。
 
 这样 `from ethan.interface.api import app` 约 1.6s，`ethan serve restart` 端口探测在 15s 内通过，不再误报「端口未就绪」。
+
+</details>

@@ -1,6 +1,6 @@
 # 定时任务成本报表
 
-Web / Desktop 的定时任务列表卡片和时间轴均展示近 7 天（滚动 604800 秒）的运行次数、真实输入 token、缓存 token、命中率和平均工具步数。`GET /schedule` 为每个认证用户自己的 job 返回 `cost`；不可读时为 `null`，UI 显示不可用而非虚假零值。
+Web / Desktop 的定时任务列表卡片和时间轴均展示近 7 天（滚动 604800 秒）的运行次数、真实输入 token、缓存 token、命中率和平均工具步数。`GET /api/schedule` 为每个认证用户自己的 job 返回 `cost`；查询异常时为 `null`，UI 显示不可用。当前实现若活跃库文件不存在，则返回零运行聚合；不能把这一情况写成 `null`。
 
 ## 统计口径
 
@@ -67,8 +67,9 @@ JOIN sessions s ON s.id=m.session_id
 JOIN schedule_message_attribution a
   ON a.message_id=m.id AND a.session_id=m.session_id
 WHERE a.job_id=? AND a.user_id=? AND s.source='schedule'
-  AND m.role='assistant' AND m.status NOT IN ('running','pending')
+  AND m.role='assistant' AND COALESCE(m.status,'completed') NOT IN ('running','pending')
   AND m.usage IS NOT NULL AND json_valid(m.usage)
+  AND json_type(m.usage,'$.input') IN ('integer','real')
   AND json_extract(m.usage,'$.input') > 0
   AND m.created_at > ? AND m.created_at <= ?;
 ```
@@ -76,6 +77,8 @@ WHERE a.job_id=? AND a.user_id=? AND s.source='schedule'
 完整生产 SQL 见 `COST_SQL`。合成 fixtures `tests/fixtures/schedule_cost.sql` 的固定 now=1000000、job a 结果：5 次运行，input 3100，cache 1010，命中率 32.6%，平均步骤 1.2，有效 usage 3 次；跨 old/new session 保留归因，shared session 的 job b 另计 900 input，不重复计入 a。
 
 ## 验证
+
+本节的路径、基线和通过数是原功能交付时的历史记录，不代表本次 HEAD 审计执行或收益验收。复测必须使用临时数据目录、假 provider 和 `ETHAN_NO_WATCHDOG=1`，不得把真实 profile 当 fixture。
 
 后端：`PYTHONPATH=$PWD /Volumes/SSDExt/code/life/ethan-agent/.venv/bin/python -m pytest tests/test_schedule_cost.py -q`。
 

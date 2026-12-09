@@ -5,7 +5,7 @@ Agent 产出的文档（报告、整理、记录、笔记、汇总等）的统�
 ## 它解决什么问题
 
 `deliver_file` 的 jail 只约束「home 或 /tmp」，具体路径由 Agent 临场决定，于是产出散落各处。
-实测 sessions.db 里的 **57 个交付文件，只有 1 个仍存在**——48 个写在 `/tmp` 被系统清理：
+历史排障样本中 sessions.db 的 **57 个交付文件，只有 1 个仍存在**——48 个写在 `/tmp` 被系统清理（非当前数据库统计，本次审计未访问真实库）：
 
 | 类型 | 交付数 | 仍存在 |
 |------|--------|--------|
@@ -35,8 +35,8 @@ Agent 产出的文档（报告、整理、记录、笔记、汇总等）的统�
 - **文件树不维护索引表**，直接由文件系统推导。元数据只存附加信息（`favorite` / `pinned` /
   `session_id` / `message_id` / `title`），文件被外部删除时元数据自然失效，不会出现
   「索引与实际不一致」的漂移。
-- 允许的扩展名（`DOC_EXTS`）：`.md` `.markdown` `.txt` `.html` `.htm` `.pdf` `.docx` `.csv` `.xlsx`。
-  隐藏文件（`.` 开头，含 `.library.json` 本身）与空目录不在树里出现。
+- 文件树的扩展名（`DOC_EXTS`）：`.md` `.markdown` `.txt` `.html` `.htm` `.pdf` `.docx` `.csv` `.xlsx`；这不是 doc_save 写入类型清单。隐藏文件与空目录不在树里出现。
+- 根目录 jail 会 resolve 符号链接后检查仍在库内；API 的 path 应使用规范相对路径，否则正文定位清洗与元数据原始键可能不一致。下载/删除/移动不额外复用 DOC_EXTS 白名单，不能把“树里可见文件”当作所有 API 的完整访问范围。
 
 ## 安全边界
 
@@ -56,7 +56,7 @@ Agent 产出的文档（报告、整理、记录、笔记、汇总等）的统�
 
 | 工具 | 作用 |
 |------|------|
-| `doc_save` | 写入文档库并交付文件卡片（一次完成「落盘 + 交付」）。参数：`path`（相对分类路径）、`content`、`title`、`session_id` |
+| `doc_save` | 写文本并交付文件卡片：只支持 md/markdown/txt/html/htm/csv，不写 pdf/docx/xlsx 二进制。参数：`path`、`content`、`title`、`session_id`；来源 session 仅在显式传入时记录，message_id 需后续元数据关联 |
 | `doc_list` | 列出文档库内容，支持 `prefix` 过滤，用于避免重复创建、在原文档上续写 |
 
 两个工具都设了 `no_compress = True`——输出里的路径/清单要被模型逐字回传给 `file_read`，
@@ -83,7 +83,7 @@ Agent 产出的文档（报告、整理、记录、笔记、汇总等）的统�
 
 ## HTTP API
 
-见 [`docs/interface.md`](interface.md) 的端点表（`/documents/*`）。全部要求 Bearer 鉴权。
+实际对外路径为 `/api/documents/*`，见 [Interface](interface.md) 的端点表。全部要求 Bearer 鉴权（`routers/documents.py` 的 `verify_token`），包括 download，不接受 files 的短期签名/Cookie 兜底；前端 API base 已含 `/api`。命名 profile 的文件由当前认证上下文定位；`ETHAN_DOCUMENTS_DIR` 会覆盖该隔离，应仅用于受控测试。
 
 ## Web UI
 
@@ -103,7 +103,9 @@ Web 与 Desktop 两端同源（`web/components/documents-view.tsx` 与
 `desktop/src/components/documents-view.tsx`；`lib/api-documents.ts` 只差 `API_URL` 常量与
 `getApiUrl()` 函数）。Desktop 另在 `use-deep-link.ts` 注册了 `ethan://documents`。
 
-## 迁移已有文档
+## 迁移已有文档（人工运维，不是自动迁移）
+
+以下数据库修改仅为旧数据修复参考，必须先备份并离线验证；当前文档审计不执行这些操作。移动文档库文件及元数据不会自动改写旧消息中的 deliver_file 路径授权。
 
 历史产出散落在各处，不要盲目搬迁：
 

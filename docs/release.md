@@ -1,183 +1,110 @@
 # 发版流程
 
-> 一份「踩过所有坑」的发版手册。改动版本号 / tag 格式 / 发版 workflow 之前先读这里。
+> 按本次审计 HEAD（`pyproject.toml`: `1.0.0b93`）核对。本文是操作手册，历史事故只作背景；本次文档审计没有打 tag、推送、发布或触碰真实服务。
 
-## 一、版本号从哪来
+## 版本来源
 
-**唯一来源是 `pyproject.toml` 的 `version`**，其他文件都由 CI 从它派生。
+项目版本来源是 `pyproject.toml` 的 `project.version`，**`uv.lock` 必须同步**。桌面 / Android 在构建 CI 中读取并转换该值；前端 package 的静态版本不代表当前发行版本。运行时 `ethan --version` 使用已安装的包元数据，可能与工作树不同。
 
-```
-pyproject.toml  version = "1.0.0b25"
-    │
-    ├── PyPI        直接用（PEP 440）
-    ├── Desktop     PEP440 → semver 转换后写进 tauri.conf.json
-    ├── Android     Gradle 从 pyproject 读取
-    └── Docker      镜像 tag
-```
-
-### 三种版本格式必须对齐
-
-| 生态 | 格式 | `1.0.0b25` 的取值 |
-|---|---|---|
-| PyPI（PEP 440） | `1.0.0b25` | 原样 |
-| Tauri（semver） | `1.0.0-beta.25` | CI 自动转换 |
-| Windows MSI | 只能纯数字 | **不打 MSI**（见下） |
-
-> **教训**：`1.0.0b1` 曾被直接写进 `tauri.conf.json`，Tauri 报
-> `must be a semver string`，桌面端连续 3 个版本发不出去。
-
----
-
-## 二、发版怎么触发
-
-**推 `v*` tag 触发四条流水线**：
-
-```bash
-# 1. 确认版本
-grep '^version' pyproject.toml
-
-# 2. 打 tag（tag 名 = v + 版本号，必须带 v）
-git tag v1.0.0b25
-git push origin v1.0.0b25
-```
-
-触发的 workflow：
-
-| Workflow | 产物 |
+| 生态 | 示例（不是当前待发布版本） |
 |---|---|
-| `publish-pypi.yml` | PyPI 包 |
-| `publish-desktop.yml` | macOS arm64/x64 + Windows NSIS + `latest.json` |
-| `publish-docker.yml` | `ghcr.io/llm011/ethan-agent` 镜像 |
-| `android.yml` | `app-release.apk` + `.sha256` |
+| PyPI / PEP 440 | `1.0.0b25` |
+| Tauri / semver | `1.0.0-beta.25`（CI 转换） |
+| Windows | NSIS `.exe`；当前不打 MSI |
+| Android | Gradle 从 pyproject 派生 versionName / versionCode |
+| Docker | `v*` tag 触发镜像发布；镜像标签由 workflow 生成 |
 
-### 自动 bump
+`publish-pypi.yml` 会再次用 tag 去掉 `v` 后的值写入 pyproject 并执行 `uv lock`，所以 **tag、源码版本与 lock 必须在发布前确认一致**。
 
-合并到 main 会触发 `auto-bump-version.yml`，**patch 号自动 +1 并打 tag**，
-所以大多数情况不需要手动发版。
+## 自动 bump
 
-> **预发布版本**（`1.0.0b25`）会自动变成 `1.0.0b26`，不会跨到正式版。
-> 升正式版是人工决策。
+`auto-bump-version.yml` 监听 main push，跳过版本 bump 自身的提交，并忽略仅改 `pyproject.toml` / `web/public/**` 的 push。它：
 
----
+1. 正式版 patch +1，预发布版序号 +1（`1.0.0b25` → `1.0.0b26`，不自动跨正式版）。
+2. 执行 `uv lock`。
+3. 提交 `pyproject.toml` + `uv.lock`，推 main 与 `v<版本>` tag。
 
-## 三、已知的坑（都踩过）
+需要仓库配置 `PAT`；由 `GITHUB_TOKEN` 引发的事件可能不会触发后续 workflow。**不是每次合并都保证发版成功**，须查看实际运行记录。文件头有历史 `workflow_dispatch` 补发建议，但当前 auto-bump 的 `on` 没有该入口，不要据注释尝试手动 dispatch 它。
 
-### 1. 桌面端：三个平台并行构建，`latest.json` 互相覆盖
+## 显式发版
 
-**症状**：某个平台收不到更新，报
-`None of the fallback platforms [...] were found`
-
-**原因**：三个 build job 各自生成 `latest.json` 上传覆盖，最后写完的赢。
-
-**现状**：已修（#474）。三个 job 都设 `uploadUpdaterJson: false`，
-只上传安装包和 `.sig`；`fix-updater-json` 在全部完成后**一次性合成**完整清单。
-
-**兜底**：`fix-updater-json` 里还有 `rebuild_platform()`，
-能从 `.exe` + `.exe.sig` 反推重建缺失的平台条目。
-
-### 2. Windows MSI 拒绝非数字预发布标识
-
-```
-optional pre-release identifier in app version must be numeric-only
-and cannot be greater than 65535 for msi target
-```
-
-**现状**：Windows 只打 NSIS（`--bundles nsis`），不产 MSI。
-仓库的 updater 本来就 `updaterJsonPreferNsis: true`，MSI 是多余产物。
-
-### 3. GitHub API 瞬时超时导致产物缺失
-
-arm64 构建曾因 `Connect Timeout Error api.github.com:443` 失败，
-但矩阵 `fail-fast: false`，x64 成功 → 整体显示 failure 却没人注意，
-release 照常发出**只有一半平台**的版本。
-
-**现状**：构建失败自动重试一次；发布后校验 `latest.json` 必须覆盖
-`darwin-aarch64` / `darwin-x86_64` / `windows-x86_64`。
-
-### 4. PyPI 不允许覆盖同名版本
-
-```
-400 File already exists ('ethan_agent-1.0.0b1-py3-none-any.whl')
-```
-
-**重新发同一版本必须换版本号**。tag 重推没用——PyPI 上已经有了。
-
-### 5. tag 名必须带 `v` 前缀
-
-所有 workflow 的触发条件都是 `tags: ['v*']`。`1.0.0b25` 不带 v 不会触发。
-
----
-
-## 四、客户端怎么检测更新
-
-### 桌面端（Tauri updater）
-
-```
-endpoints:
-  https://github.com/llm011/ethan-agent/releases/latest/download/latest.json
-  https://llm011.github.io/ethan-agent/latest.json     ← 备用镜像
-```
-
-- 启动 5 秒后检查，之后每小时一次
-- 检测到就**后台静默下载**，完成后提示「重启安装」
-- 下载有 5 分钟超时；状态卡死 6 分钟会自动重置
-
-### Android
-
-```
-https://api.github.com/repos/llm011/ethan-agent/releases/latest
-```
-
-- 启动 30 秒后检查，**节流 30 分钟**（原为 4 小时，比发版间隔还长）
-- 只在**成功**检查后记录时间戳（失败立刻允许重试）
-- 手动检查不受节流限制
-
-#### 版本比较必须支持 PEP 440 无横杠写法
-
-```kotlin
-// 1.0.0b25 → numeric=[1,0,0], pre="b25"
-// 旧实现只按 '-' 拆，"0b25".toIntOrNull() 失败变 0
-// → b7 和 b10 都变成 [1,0,0] + pre="" → 判定相等 → 永远收不到更新
-```
-
----
-
-## 五、发版后自检清单
+只在用户明确要求发版时执行。所有版本修改在 feature worktree 完成；不要直接改主仓库 main。先确认是否需要手动版本，避免与合并后的自动 bump 重复。
 
 ```bash
-# 1. 四条流水线都绿
-gh run list --limit 5 --json workflowName,conclusion
-
-# 2. latest.json 平台齐全（6 个）
-gh release download vX.Y.Z -p latest.json -O /tmp/lj.json --clobber
-python3 -c "import json;d=json.load(open('/tmp/lj.json'));print(sorted(d['platforms']))"
-
-# 3. APK 存在
-gh release view vX.Y.Z --json assets | grep -o 'app-release.apk'
-
-# 4. 线上清单可访问
-curl -sL https://github.com/llm011/ethan-agent/releases/latest/download/latest.json | head -c 200
-
-# 5. Pages 镜像同步
-curl -sL https://llm011.github.io/ethan-agent/latest.json | head -c 200
+# 在 feature worktree 修改 pyproject.toml 后
+uv lock
+uv lock --check
+# 运行本次改动所需测试，检查 diff 与 pyproject / uv.lock 版本一致
 ```
 
-**期望的 `platforms`**：
+按正常 PR 流程合并。多数情况下自动 bump 会生成 tag；显式选定版本时，先确认合并结果、auto-bump 状态和最终 commit，再只对预期 commit 打 tag，避免把旧版本号或自动生成的另一版本发布出去：
+
+```bash
+# <version> 和 <verified-commit> 都需替换；仅明确授权发布时运行
+git tag v<version> <verified-commit>
+git push origin v<version>
+```
+
+PyPI 不允许覆盖已发布的同名版本；重推旧 tag 不能解决，需要新版本号。不要为了复跑 CI 擅自删除 / 重写公开 tag。
+
+## tag 触发的产物
+
+| Workflow | 产物与条件 |
+|---|---|
+| `publish-pypi.yml` | wheel；先构建 Web 静态文件，并复制 docs 到包内 |
+| `publish-desktop.yml` | macOS arm64 / x64、Windows NSIS、签名与 `latest.json`；检查 desktop / shared / pyproject 改动，可能跳过构建并沿用清单 |
+| `publish-docker.yml` | linux/amd64 + arm64 的单容器 API + Web UI 镜像 |
+| `android.yml` | release APK 与校验文件；tag 时按 Android 路径改动检查，可能跳过新构建 |
+
+Desktop 手动 `workflow_dispatch` 用于历史 tag 清单修复 / 镜像部署，不等同于重新构建所有平台。Android 也有手动入口。**工作流触发不等于本次 release 一定有四类新产物**。
+
+Web / Docker 构建使用 Node 22、pnpm 11.24.0；当前 Desktop workflow 仍使用 Node 20 与其自身 pnpm 安装步骤，勿将 Web 的工具链要求说成所有 workflow 已统一。真实依赖以各 workflow 和锁文件为准。
+
+## 已踩过的坑与现有防线
+
+### updater 清单被并行覆盖
+
+三个平台不能各自上传 `latest.json`。当前 build job 设置 `uploadUpdaterJson: false`，下游 `fix-updater-json` 统一合成；可从安装包 + `.sig` 重建缺失平台项，最终校验所需平台存在。构建失败重试一次；矩阵 `fail-fast: false` 仍需逐项检查。
+
+### Windows MSI 不接受预发布版本
+
+MSI 对版本格式限制更严，当前 Windows 只构建 NSIS（`--bundles nsis`）。别把 `.msi` 重新写进用户安装指引。
+
+### PEP 440 与 semver 不相同
+
+`1.0.0b25` 不能直接填到 Tauri 版本字段，需边界转换。Android 比较也要识别无横杠的 `b7` / `b10`，不能只按 `-` 拆分。
+
+### 一条流水线成功不代表整个 release 完整
+
+GitHub API / 网络超时可能只损坏单个平台。检查各 job 与实际资产，不把“Release 页面存在”当作发版成功。
+
+## 客户端更新
+
+Desktop updater 使用 GitHub `releases/latest/download/latest.json` 与 Pages 镜像。启动 5 秒后检查，之后每小时检查；下载 5 分钟超时，状态卡住 6 分钟可重置。检测到更新后台下载，完成后由用户决定重启安装。见 `desktop/src/lib/use-updater.ts`、`desktop/src-tauri/tauri.conf.json`。
+
+Android 启动 30 秒后尝试检查，自动检查节流 30 分钟，仅成功检查记录时间戳；手动检查不受该节流限制。见 `app/android/app/src/main/kotlin/com/ethan/agent/data/AppUpdater.kt`、`ui/components/UpdateDialog.kt` 和 shared 的 UpdateViewModel。
+
+## 发版后自检（只读，但需联网）
+
+仅发布操作阶段运行，本次审计不执行这些联网命令。用实际 tag / commit 筛选，不只看“最近 5 条”混合记录：
+
+```bash
+gh run list --commit <release-commit> --json workflowName,status,conclusion
+gh release view v<version> --json assets
+gh release download v<version> -p latest.json -O /tmp/ethan-release-latest.json --clobber
+python3 -c "import json; d=json.load(open('/tmp/ethan-release-latest.json')); print(sorted(d['platforms']))"
+curl -fsSL https://github.com/llm011/ethan-agent/releases/latest/download/latest.json
+curl -fsSL https://llm011.github.io/ethan-agent/latest.json
+```
+
+检查 updater 的六个键：
 
 ```json
-["darwin-aarch64", "darwin-aarch64-app", "darwin-x86_64",
- "darwin-x86_64-app", "windows-x86_64", "windows-x86_64-nsis"]
+["darwin-aarch64", "darwin-aarch64-app", "darwin-x86_64", "darwin-x86_64-app", "windows-x86_64", "windows-x86_64-nsis"]
 ```
 
-缺任何一个 → 对应平台的用户收不到更新。
+还要核对版本、安装包 URL 与对应 `.sig`，以及本次期望的 APK / 校验文件；若 workflow 按改动跳过，明确记录产物是沿用还是新建。GitHub Release 的 prerelease 标志与 PEP 440 版本标识是两回事，`latest` 是否指向目标版本也需核对。
 
----
+## 修改发布配置后的验证
 
-## 六、改发版流程时的注意事项
-
-1. **别在并行 job 里各自上传 `latest.json`** —— 必然互相覆盖
-2. **PEP 440 与 semver 必须在边界转换**，不能指望一边兼容另一边
-3. **`fail-fast: false` 的矩阵要单独检查每个 job**，否则「部分失败」会被忽略
-4. **改完 workflow 必须真跑一次 tag 验证**，语法通过不代表逻辑对
-5. **客户端版本比较要有测试** —— 这类 bug 只在特定版本号格式下暴露，
-   单测覆盖 `b7` / `b10` / `beta.7` / 正式版 各写一遍
+先跑本地 YAML / 脚本检查与对应版本比较测试；只有在明确授权的发布阶段，才用 tag 验证真实 CI。文档审计和单元测试**不要发布、重启服务或访问用户 DB**。安装、独立数据目录与静态文件托管见 [安装指南](installation.md)。
