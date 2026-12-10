@@ -56,6 +56,10 @@ async def recover_sessions_on_startup() -> None:
             store = SessionStore(user_sessions_db_path())
             try:
                 await store.init()
+                # Recovery owns a dedicated write transaction; release all schema
+                # initialization cursors/transactions before opening it.
+                await store._db.commit()
+                await store.close()
                 from ethan.core.run_recovery import RunRecoveryQueue
                 # Atomically captures ONLY this startup's stale running messages.
                 await RunRecoveryQueue(store._db_path, uid).startup()
