@@ -5,6 +5,7 @@ Fallback rounds intentionally use the primary stream provider, not the route.
 """
 import logging
 import time
+from dataclasses import replace
 from datetime import datetime
 
 from ethan.core import agent as compat
@@ -13,12 +14,29 @@ from ethan.providers.base import InjectEvent, Message, ThinkingEvent
 logger = logging.getLogger(__name__)
 
 
+def _log_image_strip(error, agent, image_count: int, *, streaming: bool) -> None:
+    """剥图重试前留一条可检索的日志。
+
+    此前这条路径完全静默：既不打日志也不提示用户，线上只能看到「模型说看
+    不到图」，无法判断是图片被上游拒绝、被尺寸卡住，还是 `_is_image_error`
+    误匹配了别的 400。日志保留上游原文（截断），便于按原因归类。
+    """
+    logger.warning(
+        "图片被上游拒绝，已移除 %d 张内联图片并重试（%s session=%s）：%s",
+        image_count,
+        "流式" if streaming else "非流式",
+        getattr(agent, "session_id", "") or "",
+        str(error)[:400],
+    )
+
+
 class ChatTransport:
     streaming = False
     stop_finalize_tools = False
 
     async def generate(self, agent, state, tools, system, purpose="main"):
         provider = state.provider
+        notice = ""
         try:
             response = await provider.chat(state.working, tools=tools, system=system)
         except Exception as error:
@@ -26,8 +44,11 @@ class ChatTransport:
                 raise
             if compat._is_image_error(error) and not state.image_stripped:
                 state.image_stripped = True
+                image_count = compat._inline_image_count(state.working)
                 if not compat._strip_images_from_messages(state.working, agent.session_id):
                     raise
+                _log_image_strip(error, agent, image_count, streaming=False)
+                notice = compat._image_strip_notice(error, image_count)
             elif compat.is_input_length_error(error) and not state.length_trimmed:
                 state.length_trimmed = True
                 trim_retry(state, system, error)
@@ -35,6 +56,9 @@ class ChatTransport:
                 raise
             response = await provider.chat(state.working, tools=tools, system=system)
         agent.usage.add(response.usage)
+        # 非流式没有可推送的正文流，把提示拼进回复本身，这样落库后刷新仍在。
+        if notice:
+            response = replace(response, content=notice + (response.content or ""))
         state.response = response
         state.generated_wire = response
         state.final_chunk = None
@@ -116,8 +140,13 @@ class StreamTransport:
                 raise
             if compat._is_image_error(error) and not state.image_stripped and not content:
                 state.image_stripped = True
+                image_count = compat._inline_image_count(state.working)
                 if not compat._strip_images_from_messages(state.working, agent.session_id):
                     raise
+                _log_image_strip(error, agent, image_count, streaming=True)
+                # 直接当正文推给前端：StreamCollector 会把它并入 collector.full，
+                # 于是实时可见、落库后刷新也还在（与 `_emit_resume_summary` 同手法）。
+                yield compat._image_strip_notice(error, image_count)
             elif compat.is_input_length_error(error) and not state.length_trimmed and not content:
                 state.length_trimmed = True
                 omitted = trim_retry(state, system, error)

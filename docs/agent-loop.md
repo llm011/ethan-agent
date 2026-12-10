@@ -70,6 +70,19 @@ for i in range(max_iters):
 
 ---
 
+## 图片剥离重试（`core/agent_generation.py`）
+
+上游拒绝图片（`_is_image_error`：尺寸超限 / non-VLM 模型不认 `image_url` block）时，agent 会把图片落盘、从上下文移除并附 `[image_paths: …]` 路径提示后重试一次。**这条路径以前完全静默**——不打日志也不提示用户，表现为「模型答非所问」或「我没看到图片」，无从判断是上游拒图、尺寸超限，还是错误归类误匹配。
+
+现在两个传输层都补上了可观测性：
+
+- **日志**：`_log_image_strip()` 记 WARNING，带 session、移除张数与上游原文（截断 400 字），可按原因归类排查。
+- **用户可见**：`_image_strip_notice()` 生成一句提示（归类为「尺寸超限」/「不接受图片内容」/「上游报错」），并告诉用户换支持图片的模型重发。流式路径直接把提示 yield 成正文块（`StreamCollector` 会并入 `collector.full`，实时可见且落库后刷新仍在）；非流式路径把它前置到 `response.content`。提示不透传原始报文（避免泄露 request id / 账号）。
+
+回归测试：`tests/test_image_strip_notice.py`。
+
+---
+
 ## 系统提示词构建（`_build_system`）
 
 发布模板 `ethan/defaults/system/agent.md` 正文从 7,051 精简至 5,948 字符（低于 6,000 字符预算），合并重复路由与工具说明，完整保留危险操作分级、密钥访问限制和知识写入分流（含判断口诀与 lark-cli 示例）。此变更不覆盖 `~/.ethan/system/agent.md` 的用户定制；实际 `<agent_protocols>` 体积取决于运行时文件，以本地测量为准，不代表全量 prompt 降至 6,000 字符。
