@@ -1,6 +1,8 @@
 "use client";
 
 import { stopGeneration, updateSessionMode, pinSession, unpinSession } from "@/lib/api";
+import { fetchRecoveryRuns, cancelRecoveryRun, resumeRecoveryRun } from "@/lib/api-chat";
+import { RunRecoveryPanel } from "@ethan/shared/chat/run-recovery-panel";
 
 import { isPersistedId } from "@ethan/shared/chat/history";
 import { ReadingMode } from "@/components/chat/reading-mode";
@@ -94,6 +96,11 @@ export function ChatViewLayout({ state, actions, send }: { state: ChatState; act
       />
 
       <ConversationFindBox find={find} />
+      <RunRecoveryPanel
+        key={initialSessionId ?? activeSession ?? "new"}
+        sessionId={initialSessionId ?? activeSession}
+        deps={{ fetchRecoveryRuns, cancelRecoveryRun, resumeRecoveryRun, onUpdate: handleRefreshSession }}
+      />
 
       {/* 后台任务条：这些任务的会话不在侧边栏/全部会话里，从主会话这里进详情 */}
       <BackgroundTaskBar

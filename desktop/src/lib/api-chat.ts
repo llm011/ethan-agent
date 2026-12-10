@@ -1,6 +1,31 @@
 /** Chat streaming 相关类型和 API。 */
 
 import { fetchWithTimeout, getApiUrl, headers } from "./api-base";
+import type { RecoveryRun } from "@ethan/shared/chat/use-run-recovery";
+export type { RecoveryRun, RecoveryStatus } from "@ethan/shared/chat/use-run-recovery";
+
+export async function fetchRecoveryRuns(signal?: AbortSignal): Promise<{ runs: RecoveryRun[] }> {
+  const res = await fetchWithTimeout(`${getApiUrl()}/runs/recovery`, { headers: headers(), signal });
+  if (!res.ok) throw new Error(await friendlyHttpError(res));
+  return res.json();
+}
+
+export async function cancelRecoveryRun(messageId: number): Promise<{ run: RecoveryRun }> {
+  const res = await fetchWithTimeout(`${getApiUrl()}/runs/recovery/${encodeURIComponent(messageId)}/cancel`, {
+    method: "POST", headers: headers(),
+  });
+  if (!res.ok) throw new Error(await friendlyHttpError(res));
+  return res.json();
+}
+
+/** Only explicit user confirmation can resume a run requiring confirmation. */
+export async function resumeRecoveryRun(messageId: number, confirmed = false): Promise<{ run: RecoveryRun }> {
+  const res = await fetchWithTimeout(`${getApiUrl()}/runs/recovery/${encodeURIComponent(messageId)}/resume`, {
+    method: "POST", headers: headers(), body: JSON.stringify({ confirmed }),
+  });
+  if (!res.ok) throw new Error(await friendlyHttpError(res));
+  return res.json();
+}
 
 export interface ChatMessage {
   role: "user" | "assistant";

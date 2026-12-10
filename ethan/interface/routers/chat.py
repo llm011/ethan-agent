@@ -432,8 +432,11 @@ async def chat(req: ChatRequest, request: Request, user_id: str = Depends(verify
         # 破坏性命令（consent_destructive=True，如 rm -rf）即使用户开启超级权限也仍
         # 弹窗确认——用户就在屏幕前，交还用户拍板，而非静默拒绝；其余高危（sudo 等）
         # 在超级权限下自动放行。
-        consent = None
-        if req.auto_consent and _is_local(request):
+        from ethan.core.run_recovery import RECOVERY_CONSENT
+        consent = RECOVERY_CONSENT.get()
+        if consent is not None:
+            pass  # Internal recovery context, never sourced from the request body.
+        elif req.auto_consent and _is_local(request):
             consent = SuperConsentProvider(session_id=req.session_id or "")
         else:
             consent = WebConsentProvider(session_id=req.session_id or "")

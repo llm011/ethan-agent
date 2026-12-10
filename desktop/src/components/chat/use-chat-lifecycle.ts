@@ -248,6 +248,14 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
         }]);
         _setStreaming(false);
         setStopping(false);
+      })
+      .finally(() => {
+        // Release initial-load ownership after loading/streaming settles so recovery polling
+        // can refresh persisted results. A newer route load must retain its own guard.
+        if (!cancelled && sessionLoadRef.current === initialSessionId) {
+          sessionLoadRef.current = null;
+          lastLoadedSessionRef.current = null;
+        }
       });
 
     return () => {

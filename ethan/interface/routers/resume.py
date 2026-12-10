@@ -1,12 +1,18 @@
 """Explicit interrupted-run recovery route and progress summary."""
 from __future__ import annotations
 
-from fastapi import Depends, HTTPException, Query, Request
+from fastapi import Body, Depends, HTTPException, Query, Request
+from pydantic import BaseModel
 
+from ethan.core.run_recovery import RECOVERY_CONSENT, RecoveryConsentProvider, RunRecoveryQueue
 from ethan.memory.session import get_session_store
 
 from .deps import verify_token
 from .schemas import ChatRequest
+
+
+class ResumeConfirmation(BaseModel):
+    confirmed: bool = False
 
 
 def _build_resume_summary(target, process_md: str) -> str:
@@ -65,13 +71,19 @@ def _build_resume_summary(target, process_md: str) -> str:
 
 async def resume_from_message(session_id: str, message_id: int, request: Request,
                               model: str | None = Query(None),
-                              user_id: str = Depends(verify_token)):
+                              user_id: str = Depends(verify_token),
+                              body: ResumeConfirmation | None = Body(None)):
+    return await prepare_resume(session_id, message_id, request, user_id,
+                                confirmed=isinstance(body, ResumeConfirmation) and body.confirmed)
+
+
+async def prepare_resume(session_id, message_id, request, user_id, *, confirmed=False, claim=None):
     """从一条中断的消息继续执行。
 
     读取该消息的过程记录（intermediate blob 或从 tool_steps 重建），构造续接 prompt，
-    把原消息标记为 completed，然后走正常 chat 流程。前端点击「继续」按钮时调用。
+    保留原消息 interrupted 状态，持久队列 claim 后走正常 chat；实际完成后才 completed。
     """
-    from .chat import _is_local, chat
+    from .chat import chat
     store = await get_session_store()
     session = await store.load(session_id)
     if not session:
@@ -85,12 +97,25 @@ async def resume_from_message(session_id: str, message_id: int, request: Request
     if not target:
         raise HTTPException(status_code=404, detail="Message not found in this session")
 
-    # 原子 CAS：仅当状态仍为 interrupted 时才标记为 completed，防止并发重复触发
-    claimed = await store.update_message_status(message_id, "completed", expected="interrupted")
-    if not claimed:
-        raise HTTPException(status_code=409, detail="该消息已不处于中断状态，可能已被其他请求处理")
+    queue = RunRecoveryQueue(store._db_path, user_id)
+    if claim is None:
+        row = await queue.enqueue(message_id)
+        if row and row["status"] == "recovering":
+            await queue.claim(message_id)
+            row = await queue.get(message_id)
+        if row and row["status"] in {"completed", "cancelled", "recovering"}:
+            return {"run": {k: v for k, v in row.items() if k != "lease_token"}}
+        claim = await queue.claim(message_id, confirmed=confirmed)
+    if not claim:
+        row = await queue.get(message_id)
+        raise HTTPException(status_code=409, detail=(row or {}).get("last_error") or "该消息已被处理或需要明确确认恢复")
 
     try:
+        from ethan.core.run_manager import RunManager
+        active = RunManager.instance().get(session_id)
+        if active is not None and not active.done:
+            await queue.finish(message_id, claim["lease_token"], "needs_confirmation", "该会话已有运行中的任务，恢复不会接管或取消它")
+            raise HTTPException(409, "该会话已有运行中的任务，请完成后核查恢复目标")
         # 读取过程记录
         process_md = ""
         blob = await store.load_intermediate_blob(message_id)
@@ -136,17 +161,69 @@ async def resume_from_message(session_id: str, message_id: int, request: Request
             messages=[{"role": "user", "content": "继续执行"}],
             session_id=session_id,
             stream=True,
-            channel="web",
-            mode=session.mode,
-            # 沿用当前窗口选中的模型（前端透传 selectedModel），不回退到默认模型
-            model=model or None,
-            auto_consent=_is_local(request),
+            channel=claim["channel"],
+            mode=claim["mode"],
+            model=claim["model"] or None,
+            auto_consent=False,
             runtime_context=resume_context,
             resume_summary=summary,
         )
-        return await chat(req, request, user_id)
-    except BaseException:
-        # A preparation failure or cancellation must release this request's claim.
+        consent = RecoveryConsentProvider(session_id)
+        consent_token = RECOVERY_CONSENT.set(consent)
+        try:
+            response = await chat(req, request, user_id)
+        finally:
+            RECOVERY_CONSENT.reset(consent_token)
+        if hasattr(response, "body_iterator"):
+            response.body_iterator = _track_resume(response.body_iterator, queue, claim, store, consent)
+        else:
+            await queue.finish(message_id, claim["lease_token"], "needs_confirmation", "派发未返回可跟踪执行流，请核查结果")
+        return response
+    except BaseException as exc:
         import asyncio
-        await asyncio.shield(store.update_message_status(message_id, "interrupted", expected="completed"))
+        await asyncio.shield(queue.retry(message_id, claim["lease_token"], str(exc)))
+        raise
+
+
+async def _track_resume(iterator, queue, claim, store, consent=None):
+    """Completion follows actual producer outcome, never merely HTTP acceptance."""
+    import asyncio
+    import json
+    message_id, token = claim["message_id"], claim["lease_token"]
+    error = ""
+    done = False
+    stopped = False
+    try:
+        async for chunk in iterator:
+            text = chunk.decode() if isinstance(chunk, bytes) else chunk
+            for line in text.splitlines():
+                if not line.startswith("data: "):
+                    continue
+                try:
+                    event = json.loads(line[6:])
+                except (ValueError, TypeError):
+                    continue
+                if isinstance(event, dict):
+                    if event.get("error"):
+                        error = str(event["error"])
+                    if event.get("done"):
+                        done = True
+                    if event.get("stopped") or event.get("cancelled"):
+                        stopped = True
+            yield chunk
+        if stopped:
+            await queue.finish(message_id, token, "cancelled", "用户已停止续跑")
+            await store.update_message_status(message_id, "stopped", expected="interrupted")
+        elif consent is not None and consent.blocked:
+            await queue.finish(message_id, token, "needs_confirmation", "恢复过程中请求非只读操作或授权，已拒绝自动执行，请人工核查")
+        elif done and not error:
+            # Token-fenced update: a cancel/late consumer cannot complete a different claim.
+            if await queue.finish(message_id, token):
+                await store.update_message_status(message_id, "completed", expected="interrupted")
+        elif error:
+            await queue.retry(message_id, token, error)
+        else:
+            await queue.finish(message_id, token, "needs_confirmation", "续跑流结束但缺少完成凭据，请核查后再恢复")
+    except BaseException:
+        await asyncio.shield(queue.finish(message_id, token, "needs_confirmation", "续跑消费已断开，生产任务可能仍在运行；请核查，不要重复派发"))
         raise

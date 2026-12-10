@@ -32,13 +32,14 @@ for (const [platform, lifecycle] of [["Web", useWebLifecycle], ["Desktop", useDe
     const ready = { current: false };
     const finished = { current: null as string | null };
     const writeMessages = vi.fn();
+    const loadOwner = { current: null as string | null };
     function Harness() {
       const rootRef = useRef<HTMLDivElement>(null);
       const store = { switchTo: vi.fn(), queue: [] };
       const state = useRef(new Proxy({
         initialSessionId: "session-a", activeSession: null, streaming: false, sessionTitle: "",
         setMessages: writeMessages, inputStore: store, inputStoreRef: { current: store },
-        streamAbortRef: { current: null }, sessionLoadRef: { current: null },
+        streamAbortRef: { current: null }, sessionLoadRef: loadOwner,
         lastLoadedSessionRef: { current: null }, olderReqSessionRef: { current: null },
         streamingRef: { current: false }, messages: [],
       } as Record<string, unknown>, { get: (target, name: string) => target[name] ?? (() => {}) }));
@@ -59,6 +60,7 @@ for (const [platform, lifecycle] of [["Web", useWebLifecycle], ["Desktop", useDe
     }
     render(<Harness />);
     expect(ready.current).toBe(false);
+    expect(loadOwner.current).toBe("session-a");
     writeMessages.mockClear(); // Desktop clears the empty list at initial load.
     // Model the send taking ownership while the first page is still in flight.
     finished.current = "session-a";
@@ -66,6 +68,7 @@ for (const [platform, lifecycle] of [["Web", useWebLifecycle], ["Desktop", useDe
     await act(async () => deliver({ messages: [], model: "test" }));
     await waitFor(() => expect(mocks.full).toHaveBeenCalledWith("session-a"));
     expect(ready.current).toBe(true);
+    expect(loadOwner.current).toBeNull(); // Recovery polling may refresh after load settles.
     expect(finished.current).toBeNull();
     expect(writeMessages).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("0 / 0"));

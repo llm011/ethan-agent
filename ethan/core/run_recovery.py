@@ -1,0 +1,253 @@
+"""Durable, owner-scoped recovery claims in the same database as their targets."""
+from __future__ import annotations
+
+import asyncio
+import json
+import sqlite3
+import time
+import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
+from pathlib import Path
+
+from ethan.core.consent import ConsentProvider
+
+RECOVERY_CONSENT: ContextVar[ConsentProvider | None] = ContextVar("recovery_consent", default=None)
+
+
+class RecoveryConsentProvider(ConsentProvider):
+    """Fail closed without unattended approval futures or cached session grants."""
+    streamed = False
+
+    def __init__(self, session_id):
+        self.session_id = session_id
+        self.blocked = False
+
+    def policy_check(self, tool, side_effect):
+        if side_effect or tool not in READ_ONLY_TOOLS:
+            self.blocked = True
+            return "恢复过程仅允许明确只读工具；此操作需要用户确认，不会自动执行"
+        return None
+
+    async def request(self, description, tool="", detail="", always=False):
+        self.blocked = True
+        return False
+
+    def cancel_all(self):
+        pass
+
+# Deliberately narrow: polymorphic shell/browser/file tools are NOT read-only.
+READ_ONLY_TOOLS = frozenset({"read", "file_read", "list_directory", "glob", "grep", "web_search", "web_fetch"})
+TERMINAL = frozenset({"completed", "cancelled"})
+SUPPORTED_CHANNELS = frozenset({"web", "desktop"})
+MAX_ATTEMPTS = 3
+
+
+class RunRecoveryQueue:
+    def __init__(self, db_path: Path, user_id: str = "", lease_seconds: float = 300):
+        self.db_path = Path(db_path)
+        self.user_id = user_id
+        self.lease_seconds = lease_seconds
+
+    @contextmanager
+    def _db(self):
+        db = sqlite3.connect(str(self.db_path), timeout=5)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""CREATE TABLE IF NOT EXISTS run_recovery (
+                message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                model TEXT NOT NULL, mode TEXT NOT NULL, channel TEXT NOT NULL,
+                status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+                next_retry_at REAL NOT NULL DEFAULT 0, lease_until REAL NOT NULL DEFAULT 0,
+                lease_token TEXT NOT NULL DEFAULT '', last_error TEXT NOT NULL DEFAULT '',
+                created_at REAL NOT NULL, updated_at REAL NOT NULL)""")
+            yield db
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    def _target(self, db, message_id):
+        return db.execute("""SELECT m.*, s.source AS channel, s.mode,
+            COALESCE(NULLIF(m.model,''),s.model) AS original_model
+            FROM messages m JOIN sessions s ON s.id=m.session_id WHERE m.id=?""", (message_id,)).fetchone()
+
+    def _safety(self, db, target):
+        if target is None:
+            return "cancelled", "恢复目标已删除"
+        if target["status"] == "stopped":
+            return "cancelled", "用户已停止本轮任务"
+        if target["status"] == "completed":
+            return "completed", "目标已经完成"
+        if target["role"] != "assistant" or target["status"] != "interrupted":
+            return "needs_confirmation", "目标不是可恢复的中断 assistant"
+        # Check EVERY later message, not merely the last assistant: user input supersedes a goal.
+        later = db.execute("SELECT id,status FROM messages WHERE session_id=? AND id>? LIMIT 1",
+                           (target["session_id"], target["id"])).fetchone()
+        if later:
+            return "needs_confirmation", "会话已有后续消息，旧目标不能自动续跑"
+        try:
+            checkpoint = json.loads(target["run_checkpoint"] or "{}")
+        except (ValueError, TypeError):
+            checkpoint = None
+        if not isinstance(checkpoint, dict) or not checkpoint:
+            return "needs_confirmation", "缺少有效运行检查点"
+        if checkpoint.get("phase") in {"stopped", "cancelled"}:
+            return "cancelled", "用户已停止本轮任务"
+        schedule = db.execute("SELECT 1 FROM sqlite_master WHERE name='schedule_message_attribution'").fetchone()
+        if schedule and db.execute("SELECT 1 FROM schedule_message_attribution WHERE message_id=?", (target["id"],)).fetchone():
+            return "needs_confirmation", "定时任务需沿原调度来源恢复；当前版本不支持，请确认任务状态后处理"
+        if target["channel"] not in SUPPORTED_CHANNELS:
+            return "needs_confirmation", f"{target['channel']} 来源尚不支持安全派发恢复，请在原渠道确认执行结果；不会转为普通聊天"
+        inflight = checkpoint.get("inflight", [])
+        if not isinstance(inflight, list) or any(not isinstance(c, dict) or c.get("name") not in READ_ONLY_TOOLS for c in inflight):
+            return "needs_confirmation", "在途工具执行结果未知，可能已有副作用；请先核实，禁止自动重放"
+        return "waiting", ""
+
+    def _enqueue(self, db, message_id, startup=False):
+        target = self._target(db, message_id)
+        if target is None:
+            return None
+        status, reason = self._safety(db, target)
+        # Startup never sweeps historical interrupted rows, and only queues checkpointed latest runs.
+        if startup and (not target["run_checkpoint"] or db.execute(
+                "SELECT 1 FROM messages WHERE session_id=? AND id>? LIMIT 1",
+                (target["session_id"], message_id)).fetchone() or status in TERMINAL):
+            return None
+        now = time.time()
+        db.execute("""INSERT OR IGNORE INTO run_recovery
+            (message_id,user_id,session_id,model,mode,channel,status,last_error,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?)""", (message_id, self.user_id, target["session_id"],
+            target["original_model"] or "", target["mode"], target["channel"], status, reason, now, now))
+        return self._get(db, message_id)
+
+    def _get(self, db, message_id):
+        row = db.execute("SELECT * FROM run_recovery WHERE message_id=? AND user_id=?",
+                         (message_id, self.user_id)).fetchone()
+        return dict(row) if row else None
+
+    async def enqueue(self, message_id, startup=False):
+        def run():
+            with self._db() as db:
+                return self._enqueue(db, message_id, startup)
+        return await asyncio.to_thread(run)
+
+    async def startup(self):
+        """Capture this boot's running IDs and convert+enqueue in ONE transaction."""
+        def run():
+            with self._db() as db:
+                ids = [r[0] for r in db.execute("SELECT id FROM messages WHERE status='running'")]
+                db.execute("UPDATE messages SET status='interrupted',error=CASE WHEN COALESCE(error,'')='' THEN ? ELSE error END WHERE status='running'",
+                           ("服务进程重新启动，上轮执行未完成；请检查已完成步骤，避免重复副作用。",))
+                db.execute("UPDATE background_tasks SET status='interrupted',ended_at=? WHERE status='running'", (time.time(),))
+                return [row for mid in ids if (row := self._enqueue(db, mid, startup=True))]
+        return await asyncio.to_thread(run)
+
+    async def get(self, message_id):
+        def run():
+            with self._db() as db:
+                return self._get(db, message_id)
+        return await asyncio.to_thread(run)
+
+    def _recheck(self, db, row):
+        status, reason = self._safety(db, self._target(db, row["message_id"]))
+        if status == "completed" and row["attempts"] > 0:
+            # Old resume implementations marked the target completed as a CLAIM.
+            # Without our token-fenced completion receipt this is not success.
+            status, reason = "needs_confirmation", "旧恢复目标标记完成但缺少实际续跑完成凭据，请核查"
+        if status != "waiting":
+            db.execute("UPDATE run_recovery SET status=?,last_error=?,lease_token='',lease_until=0,updated_at=? WHERE message_id=? AND user_id=?",
+                       (status, reason, time.time(), row["message_id"], self.user_id))
+            return False
+        if row["status"] == "recovering" and row["lease_until"] <= time.time():
+            # No durable receipt tells whether the previous dispatcher reached chat.
+            db.execute("UPDATE run_recovery SET status='needs_confirmation',last_error=?,lease_token='',lease_until=0 WHERE message_id=? AND user_id=?",
+                       ("恢复租约已过期，上一恢复是否已执行未知；请核实后确认", row["message_id"], self.user_id))
+            return False
+        return True
+
+    async def list(self, session_id=None):
+        def run():
+            with self._db() as db:
+                rows = [dict(r) for r in db.execute("SELECT * FROM run_recovery WHERE user_id=? ORDER BY created_at DESC", (self.user_id,))]
+                for row in rows:
+                    if row["status"] not in TERMINAL and (row["status"] != "recovering" or row["lease_until"] <= time.time()):
+                        self._recheck(db, row)
+                rows = [dict(r) for r in db.execute("SELECT * FROM run_recovery WHERE user_id=? ORDER BY created_at DESC", (self.user_id,))]
+                return [r for r in rows if session_id is None or r["session_id"] == session_id]
+        return await asyncio.to_thread(run)
+
+    async def claim(self, message_id, confirmed=False):
+        def run():
+            with self._db() as db:
+                row = self._get(db, message_id)
+                if not row or row["status"] in TERMINAL or (row["status"] == "recovering" and row["lease_until"] > time.time()):
+                    return None
+                if row["status"] == "recovering":
+                    self._recheck(db, row)
+                    return None
+                if row["attempts"] >= MAX_ATTEMPTS:
+                    db.execute("UPDATE run_recovery SET status='needs_confirmation',last_error=? WHERE message_id=? AND user_id=?",
+                               ("已达到恢复重试上限，请核查任务后人工处理", message_id, self.user_id))
+                    return None
+                safe = self._recheck(db, row)
+                if not safe:
+                    # Confirmation is NOT permission to override a new goal, stop, or unknown source.
+                    target = self._target(db, message_id)
+                    status, reason = self._safety(db, target)
+                    if not confirmed or status != "needs_confirmation" or not reason.startswith("在途工具"):
+                        return None
+                elif row["status"] == "needs_confirmation" and not confirmed:
+                    return None
+                if not confirmed and row["next_retry_at"] > time.time():
+                    return None
+                now, token = time.time(), uuid.uuid4().hex
+                db.execute("UPDATE run_recovery SET status='recovering',attempts=attempts+1,lease_token=?,lease_until=?,updated_at=? WHERE message_id=? AND user_id=?",
+                           (token, now + self.lease_seconds, now, message_id, self.user_id))
+                return self._get(db, message_id)
+        return await asyncio.to_thread(run)
+
+    async def finish(self, message_id, token, state="completed", error=""):
+        if state not in {"completed", "failed", "needs_confirmation", "cancelled"}:
+            raise ValueError("Invalid recovery state")
+        def run():
+            with self._db() as db:
+                return bool(db.execute("UPDATE run_recovery SET status=?,last_error=?,lease_token='',lease_until=0,updated_at=? WHERE message_id=? AND user_id=? AND lease_token=? AND status='recovering'",
+                    (state, error, time.time(), message_id, self.user_id, token)).rowcount)
+        return await asyncio.to_thread(run)
+
+    async def retry(self, message_id, token, error):
+        def run():
+            with self._db() as db:
+                row = self._get(db, message_id)
+                if not row:
+                    return False
+                delay = min(300, 2 ** min(row["attempts"], 8))
+                exhausted = row["attempts"] >= MAX_ATTEMPTS
+                return bool(db.execute("UPDATE run_recovery SET status=?,last_error=?,next_retry_at=?,lease_token='',lease_until=0,updated_at=? WHERE message_id=? AND user_id=? AND lease_token=? AND status='recovering'",
+                    ("needs_confirmation" if exhausted else "failed",
+                     "已达到恢复重试上限：" + str(error)[:1000] if exhausted else str(error)[:1000],
+                     time.time() + delay, time.time(), message_id, self.user_id, token)).rowcount)
+        return await asyncio.to_thread(run)
+
+    async def cancel(self, message_id):
+        def run():
+            with self._db() as db:
+                row = self._get(db, message_id)
+                if row and row["status"] not in TERMINAL:
+                    db.execute("UPDATE run_recovery SET status='cancelled',lease_token='',lease_until=0,last_error='用户取消恢复',updated_at=? WHERE message_id=? AND user_id=?", (time.time(), message_id, self.user_id))
+                    db.execute("UPDATE messages SET status='stopped' WHERE id=? AND status='interrupted'", (message_id,))
+                return self._get(db, message_id)
+        return await asyncio.to_thread(run)
+
+
+async def get_recovery_queue(user_id=None):
+    from ethan.core.context import get_user_id
+    from ethan.memory.session import get_session_store
+    store = await get_session_store()
+    return RunRecoveryQueue(store._db_path, get_user_id() if user_id is None else user_id)
