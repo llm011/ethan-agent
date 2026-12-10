@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 # - merge（observed/inferred 补证据）用宽松阈值，误判代价低（多一条证据行）
 # - supersede（explicit/corrected 替换）在同模块校验时要求同 dimension，
 #   阈值即 MERGE_L2_THRESHOLD（配对发现），确定性规则在 admission 里
+#
 MERGE_L2_THRESHOLD = float(os.environ.get("ETHAN_MEMORY_PAIR_L2", "0.7"))
 
 # 召回向量通道的截断：L2 > 阈值视为无关，在 recall_neighbors 里丢弃。

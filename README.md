@@ -95,10 +95,11 @@ These are related but not interchangeable:
 | Component | Purpose |
 |---|---|
 | Session history and working context | Conversation messages, protocol history, summaries and runtime progress |
-| Structured memory | User facts with evidence, admission rules, corrections, lifecycle and relevance-aware retrieval |
-| Profile and procedures | Narrative profile and learned behavioral guidelines |
+| Structured memory | User facts with evidence, admission rules, corrections, lifecycle and relevance-aware retrieval || Profile and procedures | Narrative profile and learned behavioral guidelines |
 | Experience | Tool troubleshooting notes retrieved when relevant, not injected in full |
 | Knowledge | Reference documents with independent indexing, chunk retrieval and stable evidence references |
+
+Extraction normalizes new project slug formatting conservatively without stripping entity names or rewriting existing memories. Execution logs are discouraged while explicit long-term rules and genuine temporary decisions remain eligible; see [memory](docs/memory.md).
 
 Native eligible owner sessions prepare a persisted, immutable first-turn memory snapshot as user data, separate from the system prompt. Later turns can explicitly recall relevant memory; this is not a fresh full-memory system injection on every turn. External kernel memory use follows its briefing/tool bridge, not automatically the native snapshot path.
 
