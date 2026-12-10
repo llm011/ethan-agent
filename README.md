@@ -67,7 +67,7 @@ The published image is `ghcr.io/llm011/ethan-agent`. Validate credentials and mo
 - `ethan/memory/`, `ethan/knowledge/` and `ethan/skills/` own different kinds of persistence and retrieval.
 - `ethan/core/services/` and `ethan/scheduler/` implement background maintenance and scheduling.
 
-Native `chat` and `stream_chat` share orchestration while preserving their transport policies. Tool calls, results and reasoning protocol history are distinct from the final assistant summary. Checkpoints preserve completed work; unknown side effects are not automatically replayed after interruption. Streaming replay uses event/run identity rather than deleting repeated text.
+Native `chat` and `stream_chat` share orchestration while preserving their transport policies. Tool calls, results and reasoning protocol history are distinct from the final assistant summary. Checkpoints preserve completed work; unknown side effects are not automatically replayed after interruption. Streaming replay uses event/run identity rather than deleting repeated text. Hosted agent shells reject common commands that restart their own service; restart recovery explains interrupted runs instead of treating process shutdown as a network retry failure.
 
 See [agent loop](docs/agent-loop.md), [wire history](docs/wire-transcripts.md), [checkpoints](docs/run-checkpoints.md), [startup recovery](docs/session-startup-recovery.md), and [stream replay](docs/chat-stream-replay.md).
 

@@ -608,6 +608,11 @@ class ShellTool(BaseTool):
         return None
 
     async def run(self, command: str, timeout: int = 120) -> str:
+        from ethan.tools.service_restart_guard import self_restart_error
+
+        restart_error = self_restart_error(command)
+        if restart_error:
+            return restart_error
         # 拦截直接访问 .secrets 目录的命令——密钥只能通过 list_secrets / get_secret 访问
         if ".secrets" in command:
             return (

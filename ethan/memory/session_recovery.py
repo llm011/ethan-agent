@@ -21,7 +21,11 @@ class SessionRecoveryMixin:
             raise RuntimeError("SessionStore.init() must precede startup recovery")
         try:
             messages = await self._db.execute(
-                "UPDATE messages SET status='interrupted' WHERE status='running'",
+                "UPDATE messages SET status='interrupted', "
+                "error=CASE WHEN COALESCE(error, '')='' THEN ? ELSE error END "
+                "WHERE status='running'",
+                ('服务进程重新启动，上轮执行未完成；不是网络重试失败。'
+                 '请检查已完成步骤后继续，避免重复执行有副作用的操作。',),
             )
             tasks = await self._db.execute(
                 "UPDATE background_tasks SET status='interrupted', ended_at=? WHERE status='running'",

@@ -8,6 +8,8 @@ from pathlib import Path
 import typer
 from rich.console import Console
 
+from ethan.interface.commands.restart_guard import restart_preflight
+
 app = typer.Typer(help="管理 Ethan 后台服务（macOS launchd）", no_args_is_help=True)
 
 PLIST_NAME = "com.ethan.agent"
@@ -404,7 +406,7 @@ def _launchd_service_port() -> int:
     return 8900
 
 
-def restart_service(console: Console) -> bool:
+def restart_service(console: Console, *, force: bool = False) -> bool:
     """按 launchd 方式重启服务，返回是否真正就绪。
 
     这是 `ethan server restart` 与 `update._restart_serve` **共用**的唯一重启
@@ -421,6 +423,11 @@ def restart_service(console: Console) -> bool:
     调用方区别只在失败处理：`server restart` 要 ``Exit(1)``，`update` 只提示。
     """
     if not _is_installed():
+        return False
+
+    # 必须在重写 plist / unload / 清理残留之前检查。这里只是快照，不是 drain；
+    # 检查结束到 kill 之间仍可能有新任务进入。
+    if not restart_preflight(console, installed=True, force=force):
         return False
 
     # 旧 plist 缺 ETHAN_NO_WATCHDOG / 资源上限等新配置，先按当前模板对齐，
@@ -500,15 +507,18 @@ def _stop_leftover_instances(console: Console) -> None:
 
 
 @app.command("restart")
-def restart() -> None:
-    """重启 Ethan 后台服务。"""
+def restart(
+    force: bool = typer.Option(False, "--force", help="跳过在途保护，可能中断用户任务"),
+) -> None:
+    """重启 Ethan 后台服务（默认拒绝中断在途任务）。"""
     console = Console()
     if _is_installed():
-        if not restart_service(console):
+        if not restart_service(console, force=force):
             raise typer.Exit(1)
     else:
         from ethan.interface.commands.update import _restart_serve
-        _restart_serve(None)
+        if _restart_serve(None, force=force) is False:
+            raise typer.Exit(1)
 
 
 @app.command("stop")

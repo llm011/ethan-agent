@@ -23,6 +23,12 @@ from rich.console import Console
 from ethan.interface.commands import server as server_mod
 
 
+@pytest.fixture(autouse=True)
+def _mock_preflight(monkeypatch):
+    # Existing restart tests must never probe the real service/user databases.
+    monkeypatch.setattr(server_mod, "restart_preflight", lambda *a, **kw: True)
+
+
 @pytest.fixture()
 def plist(tmp_path, monkeypatch):
     """把 PLIST_PATH 指到临时文件，避免碰真实 ~/Library/LaunchAgents。"""
@@ -112,9 +118,13 @@ def test_installed_exe_none_when_path_missing(plist, tmp_path):
 # ── 健康检查轮询 ────────────────────────────────────────────────────
 
 
-def test_wait_for_health_returns_false_on_timeout():
+def test_wait_for_health_returns_false_on_timeout(monkeypatch):
     """没人监听的端口必须在超时后返回 False，而不是直接报成功。"""
 
+    def unavailable(*a, **kw):
+        raise OSError("mock offline")
+
+    monkeypatch.setattr("urllib.request.urlopen", unavailable)
     assert server_mod._wait_for_health(1, timeout=0.5) is False
 
 
