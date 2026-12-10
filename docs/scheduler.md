@@ -36,6 +36,12 @@
 
 保持原有 `coalesce=True`、任务默认 `misfire_grace_time=300` 和各任务自身的覆盖值：过期任务按既有策略跳过或合并，不强制补跑；暂停任务不会恢复。此后端修复同时适用于 Web/Desktop 以及其他渠道，无需前端改动。
 
+## 任务标签与前端暂停筛选
+
+`POST /api/schedule` 与 `schedule_create` 接受 `tags: string[]`，默认 `[]`。标签去首尾空白、去空值、大小写敏感去重，最多 10 个唯一标签，每个最多 32 字符，拒绝控制字符。API 无效输入返回 422，工具在创建执行会话前验证。`PATCH /api/schedule/{id}` 可用 `tags: []` 清空；省略保留原值（显式 null 视为空标签数组）。列表始终返回 tags 数组，旧 job 无此字段时返回 `[]`。
+
+标签随 job kwargs 持久化到 SQLite，重启、暂停/恢复、标题修改和 session 轮转均保留；时间线消息更新触发同 ID job 重建时也保留用户编辑的标签。标签仅展示元数据，不改变调度回调或 scene 时间线隔离。Web/Desktop 创建与编辑标签、内置工作/生活标签 OR 筛选、淡色主题背景和默认隐藏已暂停任务的详细规则见 [schedule-filter.md](./schedule-filter.md)。
+
 ## 调度模式
 
 Cron/Interval 是 `schedule_create` 工具与 `POST /api/schedule` 的入口。底层 Scheduler 另有 `add_date(run_date)` 一次性触发，供日程/时间线等调用；工具 schema 未提供 `run_date`，不可把它当成 `schedule_create` 参数。时区使用 `defaults.timezone`，留空探测系统时区；旧 cron trigger 启动时按当前时区迁移。

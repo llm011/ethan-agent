@@ -125,6 +125,8 @@ docker compose up -d
 
 定时任务、heartbeat 维护、外部事件和即时后台任务各有生命周期。源码默认值不同于用户保存配置；电脑休眠时不能执行任务。
 
+Web/Desktop 定时任务支持创建/编辑多个标签与 OR 标签筛选（工作/生活保留为内置标签）。已暂停任务默认隐藏，可打开“显示已暂停”。自定义标签决定稳定淡色卡片背景，优先于工作/生活基础色。详见[定时任务搜索与标签](docs/schedule-filter.md)。
+
 详见 [接口层](docs/interface.md)、[飞书卡片](docs/lark-progress-cards.md)、[调度器](docs/scheduler.md)、[心跳](docs/heartbeat.md)、[后台任务](docs/background-tasks.md)、[事件触发](docs/event-triggers.md)。
 
 浏览器控制经 Ethan 扩展和服务端 WebSocket 桥操作真实浏览器。桌面控制、TTS/ASR 各有独立运行依赖，详见 [浏览器](docs/browser/overview.md)、[桌面控制桥](docs/computer-use-bridge.md)、[搜索](docs/web-search.md)、[语音](docs/tts.md)。

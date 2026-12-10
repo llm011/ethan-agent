@@ -3,7 +3,7 @@
 import { useEffect, useState, useCallback, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import {
-  ScheduleJob, fetchSchedules, deleteSchedule, patchSchedule, updateSchedulePrompt, updateSchedule, triggerSchedule,
+  ScheduleJob, createSchedule, fetchSchedules, deleteSchedule, patchSchedule, updateSchedulePrompt, updateSchedule, triggerSchedule,
   fetchSessions, SessionInfo, isScheduledSession, scheduledSessionTitle,
 } from "@/lib/api";
 import { Badge } from "@ethan/shared/ui/badge";
@@ -29,6 +29,9 @@ import { Textarea } from "@ethan/shared/ui/textarea";
 import { MdEditor } from "@ethan/shared/components/md-editor";
 import { ScheduleCostSummary } from "./schedule-cost-summary";
 import { filterScheduleJobs } from "@ethan/shared/lib/schedule-filter";
+import { filterPausedSchedules, filterScheduleTags, scheduleLabels, scheduleSceneLabel, scheduleTagBackground } from "@ethan/shared/lib/schedule-tags";
+import { ScheduleTagChips, ScheduleTagsInput } from "@ethan/shared/components/schedule-tags";
+import { ScheduleCreateDialog } from "@ethan/shared/components/schedule-create-dialog";
 
 // all 模式截断展示的时间窗：今天 + 未来 2 天；更远期的折叠进「还有 N 个…点击展开」
 const ALL_VIEW_FUTURE_DAYS = 2;
@@ -109,8 +112,10 @@ export function ScheduleView() {
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const searching = searchQuery.trim().length > 0;
-  const filteredJobs = useMemo(() => filterScheduleJobs(jobs, searchQuery), [jobs, searchQuery]);
-  const [activeScene, setActiveScene] = useState<string>("work");
+  const [showPaused, setShowPaused] = useState(false);
+  const [selectedTags, setSelectedTags] = useState<string[]>(["scene:work"]);
+  const [createOpen, setCreateOpen] = useState(false);
+  const filteredJobs = useMemo(() => filterPausedSchedules(filterScheduleJobs(jobs, searchQuery), showPaused), [jobs, searchQuery, showPaused]);
   const [viewMode, setViewMode] = useState<"today" | "all">("today");
   const [viewLayout, setViewLayout] = useState<"timeline" | "list">("timeline");
   const [expandAll, setExpandAll] = useState(false); // all 模式下点「展开」后不再按时间窗截断，保证与 tab badge 数一致
@@ -119,7 +124,7 @@ export function ScheduleView() {
   const [sessionsExpanded, setSessionsExpanded] = useState(false);
   const [heartbeatSessions, setHeartbeatSessions] = useState<SessionInfo[]>([]);
   const [heartbeatExpanded, setHeartbeatExpanded] = useState(false);
-  const [editDialog, setEditDialog] = useState<{ open: boolean; id: string; name: string; scene: string; cron: string }>({ open: false, id: "", name: "", scene: "work", cron: "" });
+  const [editDialog, setEditDialog] = useState<{ open: boolean; id: string; name: string; scene: string; cron: string; tags: string[] }>({ open: false, id: "", name: "", scene: "work", cron: "", tags: [] });
   const [promptDialog, setPromptDialog] = useState<{ open: boolean; id: string; currentPrompt: string }>({ open: false, id: "", currentPrompt: "" });
 
   // ── Scene 维度：work / life 预置 + 动态发现 ──
@@ -135,12 +140,16 @@ export function ScheduleView() {
     });
   }, [jobs]);
 
-  const sceneLabel = (s: string) => s === "work" ? "工作" : s === "life" ? "生活" : s;
+  const sceneLabel = scheduleSceneLabel;
+  const tagOptions = useMemo(() => [
+    ...scenes.map(scene => ({ key: `scene:${scene}`, label: sceneLabel(scene) })),
+    ...Array.from(new Set(jobs.flatMap(job => job.tags ?? []))).sort().map(tag => ({ key: `tag:${tag}`, label: tag })),
+  ], [scenes, jobs]);
 
   // 按 scene 过滤
   const sceneJobs = useMemo(
-    () => filteredJobs.filter(j => (j.scene || "work") === activeScene),
-    [filteredJobs, activeScene],
+    () => filterScheduleTags(filteredJobs, selectedTags),
+    [filteredJobs, selectedTags],
   );
 
   const loadData = useCallback(async () => {
@@ -195,17 +204,17 @@ export function ScheduleView() {
   };
 
   const openEditJob = (job: ScheduleJob) => {
-    setEditDialog({ open: true, id: job.id, name: job.name, scene: job.scene || "work", cron: job.cron || "" });
+    setEditDialog({ open: true, id: job.id, name: job.name, scene: job.scene || "work", cron: job.cron || "", tags: job.tags ?? [] });
   };
 
-  const doEditJob = async (data: { name: string; scene: string; cron: string }) => {
+  const doEditJob = async (data: { name: string; scene: string; cron: string; tags: string[] }) => {
     const id = editDialog.id;
     const originalCron = editDialog.cron;
     const originalScene = editDialog.scene;
-    setEditDialog({ open: false, id: "", name: "", scene: "work", cron: "" });
-    setJobs(prev => prev.map(j => j.id === id ? { ...j, name: data.name, scene: data.scene, ...(j.cron ? { cron: data.cron } : {}) } : j));
+    setEditDialog({ open: false, id: "", name: "", scene: "work", cron: "", tags: [] });
+    setJobs(prev => prev.map(j => j.id === id ? { ...j, name: data.name, scene: data.scene, tags: data.tags, ...(j.cron ? { cron: data.cron } : {}) } : j));
     try {
-      const patch: { title: string; scene: string; cron?: string } = { title: data.name, scene: data.scene };
+      const patch: { title: string; scene: string; cron?: string; tags: string[] } = { title: data.name, scene: data.scene, tags: data.tags };
       if (originalCron && data.cron && data.cron !== originalCron) patch.cron = data.cron;
       const changedScene = data.scene !== originalScene;
       await updateSchedule(id, patch);
@@ -248,24 +257,6 @@ export function ScheduleView() {
     }
   };
 
-  // 每个 scene 的任务计数（用于 scene Tab badge）
-  // 区分「总任务数」与「暂停数」：badge 显示总数，暂停的在旁边单独标注，一眼分辨
-  const sceneCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
-    const paused: Record<string, number> = {};
-    for (const s of scenes) { counts[s] = 0; paused[s] = 0; }
-    // badge 口径跟随当前视图：today 模式只数今明两天的（和列表对得上），
-    // all 模式数全部。固定数全部的话，today 视图 badge 26 列表只有 10，
-    // 看起来像把已删除/重复的任务也算进去了。
-    for (const j of filteredJobs) {
-      if (!searching && viewMode === "today" && !inTodayWindow(j)) continue;
-      const s = j.scene || "work";
-      counts[s] = (counts[s] || 0) + 1;
-      if (j.status === "paused") paused[s] = (paused[s] || 0) + 1;
-    }
-    return { counts, paused };
-  }, [scenes, filteredJobs, viewMode, searching]);
-
   // today 模式：只展示今天+明天的任务；all 模式：过去全部 + 今天到未来 futureDays 天，点「展开」看剩余
   const visibleJobs = useMemo(() => {
     // 搜索时覆盖当前分类的所有日期，包括暂停与折叠的远期任务。
@@ -273,7 +264,7 @@ export function ScheduleView() {
     const now = new Date();
     const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
     if (viewMode === "today") {
-      return sceneJobs.filter(inTodayWindow);
+      return sceneJobs.filter(j => inTodayWindow(j) || (showPaused && j.status === "paused"));
     }
     // all 模式：展开后不再截断（badge 数的是分类全部任务，列表必须能对上，
     // 否则 tab 显示 4 个列表只有 3 个，第 4 个像凭空消失）
@@ -288,7 +279,7 @@ export function ScheduleView() {
       if (isNaN(d.getTime())) return true;
       return d.getTime() <= maxTime;
     });
-  }, [sceneJobs, viewMode, expandAll, searching]);
+  }, [sceneJobs, viewMode, expandAll, searching, showPaused]);
 
   // all 模式下被时间窗截掉的任务数（提示用户「还有 N 个」，对齐 tab badge 的预期）
   const hiddenCount = !searching && viewMode === "all" && !expandAll ? sceneJobs.length - visibleJobs.length : 0;
@@ -314,16 +305,17 @@ export function ScheduleView() {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
   }
 
-  function EditJobDialog({ open, currentName, currentScene, currentCron, onConfirm, onCancel }: {
-    open: boolean; currentName: string; currentScene: string; currentCron: string;
-    onConfirm: (data: { name: string; scene: string; cron: string }) => void; onCancel: () => void
+  function EditJobDialog({ open, currentName, currentScene, currentCron, currentTags, onConfirm, onCancel }: {
+    open: boolean; currentName: string; currentScene: string; currentCron: string; currentTags: string[];
+    onConfirm: (data: { name: string; scene: string; cron: string; tags: string[] }) => void; onCancel: () => void
   }) {
     const [name, setName] = useState(currentName);
     const [scene, setScene] = useState(currentScene);
     const [cron, setCron] = useState(currentCron);
+    const [tags, setTags] = useState(currentTags);
     useEffect(() => {
-      if (open) { setName(currentName); setScene(currentScene); setCron(currentCron); }
-    }, [open, currentName, currentScene, currentCron]);
+      if (open) { setName(currentName); setScene(currentScene); setCron(currentCron); setTags(currentTags); }
+    }, [open, currentName, currentScene, currentCron, currentTags]);
     const canSubmit = !!name.trim() && (!currentCron || !!cron.trim());
     return (
       <Dialog open={open} onOpenChange={(o: boolean) => !o && onCancel()}>
@@ -339,7 +331,7 @@ export function ScheduleView() {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="任务名称"
-                onKeyDown={(e) => e.key === "Enter" && canSubmit && onConfirm({ name: name.trim(), scene, cron: currentCron ? cron.trim() : "" })}
+                onKeyDown={(e) => e.key === "Enter" && canSubmit && onConfirm({ name: name.trim(), scene, tags, cron: currentCron ? cron.trim() : "" })}
                 autoFocus
               />
             </div>
@@ -360,6 +352,7 @@ export function ScheduleView() {
                 ))}
               </div>
             </div>
+            <ScheduleTagsInput tags={tags} onChange={setTags} />
             {currentCron && (
               <div className="space-y-1.5">
                 <label className="text-xs text-muted-foreground">定时规则（cron 表达式，5 段：分 时 日 月 周）</label>
@@ -368,7 +361,7 @@ export function ScheduleView() {
                   onChange={(e) => setCron(e.target.value)}
                   placeholder="0 9 * * 1-5"
                   className="font-mono"
-                  onKeyDown={(e) => e.key === "Enter" && canSubmit && onConfirm({ name: name.trim(), scene, cron: cron.trim() })}
+                  onKeyDown={(e) => e.key === "Enter" && canSubmit && onConfirm({ name: name.trim(), scene, tags, cron: cron.trim() })}
                 />
                 <p className="text-[11px] text-muted-foreground leading-relaxed">
                   例：<code className="text-foreground">0 9 * * 1-5</code> 表示工作日每天 9:00；周字段 0/7=周日，1=周一 … 6=周六。
@@ -378,7 +371,7 @@ export function ScheduleView() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={onCancel}>取消</Button>
-            <Button onClick={() => canSubmit && onConfirm({ name: name.trim(), scene, cron: currentCron ? cron.trim() : "" })} disabled={!canSubmit}>保存</Button>
+            <Button onClick={() => canSubmit && onConfirm({ name: name.trim(), scene, tags, cron: currentCron ? cron.trim() : "" })} disabled={!canSubmit}>保存</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -432,9 +425,12 @@ export function ScheduleView() {
         currentName={editDialog.name}
         currentScene={editDialog.scene}
         currentCron={editDialog.cron}
+        currentTags={editDialog.tags}
         onConfirm={doEditJob}
-        onCancel={() => setEditDialog({ open: false, id: "", name: "", scene: "work", cron: "" })}
+        onCancel={() => setEditDialog({ open: false, id: "", name: "", scene: "work", cron: "", tags: [] })}
       />
+      <ScheduleCreateDialog open={createOpen} scene={selectedTags.find(key => key.startsWith("scene:"))?.slice(6) || "work"}
+        onCancel={() => setCreateOpen(false)} onCreate={async data => { await createSchedule(data); await loadData(); }} />
       <EditPromptDialog
         open={promptDialog.open}
         currentPrompt={promptDialog.currentPrompt}
@@ -445,6 +441,7 @@ export function ScheduleView() {
         <HeaderFillet />
         <h1 className="font-semibold text-lg">定时任务 (Schedules)</h1>
         <div className="flex items-center gap-2">
+          <Button size="sm" onClick={() => setCreateOpen(true)}>创建任务</Button>
           {/* View mode switch: today / all */}
           <div className="flex items-center rounded-md border border-border overflow-hidden">
             <button
@@ -484,55 +481,41 @@ export function ScheduleView() {
         </div>
       </header>
 
-      <div className="border-b border-border px-4 py-2 flex items-center gap-2 shrink-0">
+      <div className="border-b border-border px-4 py-2 flex flex-wrap items-center gap-2 shrink-0">
         <Input
           type="search"
           aria-label="搜索定时任务"
           placeholder="搜索任务名称或内容…"
           value={searchQuery}
           onChange={event => setSearchQuery(event.target.value)}
-          className="max-w-md"
+          className="max-w-md min-w-48 flex-1"
         />
+        <label className="flex items-center gap-1.5 text-xs shrink-0">
+          <input type="checkbox" checked={showPaused} onChange={event => setShowPaused(event.target.checked)} />显示已暂停
+        </label>
         {searching && (
           <>
             <Button variant="ghost" size="sm" onClick={() => setSearchQuery("")}>清除</Button>
-            <span className="text-xs text-muted-foreground" role="status">当前分类 {sceneJobs.length} 个匹配 · 所有日期</span>
+            <span className="text-xs text-muted-foreground" role="status">当前筛选 {sceneJobs.length} 个匹配 · 所有日期</span>
           </>
         )}
-      </div>
-
-      {/* Scene 切换器：work / life / ... */}
-      <div className="border-b border-border px-4 flex gap-1 shrink-0">
-        {scenes.map(scene => {
-          const active = activeScene === scene;
-          const total = sceneCounts.counts[scene] || 0;
-          const paused = sceneCounts.paused[scene] || 0;
-          return (
-            <button
-              key={scene}
-              onClick={() => setActiveScene(scene)}
-              className={`flex items-center gap-2 px-3 py-2 text-sm border-b-2 -mb-px transition-colors ${
-                active
-                  ? "border-primary text-foreground font-medium"
-                  : "border-transparent text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {sceneLabel(scene)}
-              <span className={`text-xs px-1.5 py-0.5 rounded-full ${
-                active ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"
-              }`}>
-                {total}
-              </span>
-              {paused > 0 && (
-                <span className={`text-[10px] px-1 py-px rounded-full ${
-                  active ? "bg-primary/20 text-primary" : "bg-muted/70 text-muted-foreground"
-                }`} title={`${paused} 个已暂停`}>
-                  {paused} 暂停
-                </span>
-              )}
-            </button>
-          );
+      <div className="flex flex-wrap items-center gap-2" aria-label="标签筛选">
+        <Button size="sm" variant={!selectedTags.length ? "default" : "outline"} onClick={() => setSelectedTags([])}>全部标签</Button>
+        {tagOptions.map(option => {
+          const active = selectedTags.includes(option.key);
+          const count = filterScheduleTags(filteredJobs, [option.key]).filter(job => searching || viewMode === "all" || inTodayWindow(job) || (showPaused && job.status === "paused")).length;
+          return <Button key={option.key} size="sm" variant={active ? "default" : "outline"} aria-pressed={active}
+            onClick={() => setSelectedTags(prev => {
+              if (active) return prev.filter(key => key !== option.key);
+              // Built-in scenes are mutually exclusive; custom selections remain OR.
+              return option.key.startsWith("scene:")
+                ? [...prev.filter(key => !key.startsWith("scene:")), option.key]
+                : [...prev, option.key];
+            })}>
+            {option.label} {count}
+          </Button>;
         })}
+      </div>
       </div>
 
       {/* ── 主体：左侧时间轴 + 右侧对话记录侧栏 ── */}
@@ -569,7 +552,7 @@ export function ScheduleView() {
             /* ── Card Grid Layout ── */
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 p-0.5">
               {sortedListJobs.map(job => (
-                <Card key={job.id} className={`flex flex-col shadow-sm border-border/60 bg-muted/10 ${job.status === "paused" ? "opacity-60" : ""}`}>
+                <Card key={job.id} className={`flex flex-col shadow-sm border-border/60 ${scheduleTagBackground(job.tags, job.scene)} ${job.status === "paused" ? "opacity-60" : ""}`}>
                   <CardHeader className="pb-3 border-b border-border/30">
                     <div className="flex justify-between items-start gap-2">
                       <CardTitle className="text-sm font-semibold leading-tight line-clamp-2 flex-1 cursor-pointer hover:text-primary/70 transition-colors" onClick={() => openEditJob(job)} title="点击编辑">
@@ -590,6 +573,7 @@ export function ScheduleView() {
                     </CardDescription>
                   </CardHeader>
                   <CardContent className="pt-3 pb-2 flex-1">
+                    <ScheduleTagChips tags={scheduleLabels(job)} />
                     <div className="space-y-2">
                       <div className="flex items-start gap-2 text-xs">
                         <TerminalSquare className="h-3.5 w-3.5 shrink-0 text-muted-foreground mt-0.5" />
@@ -664,11 +648,11 @@ export function ScheduleView() {
                     {/* Day section */}
                     <div className="flex gap-0">
                       {/* Left: Day label area */}
-                      <div className="w-[80px] shrink-0 pt-1">
+                      <div className="w-[80px] shrink-0 pt-1 pl-3">
                         {group.key !== "no-date" ? (
                           <span className="text-xs font-semibold text-muted-foreground">{group.day}日</span>
                         ) : (
-                          <span className="text-xs font-semibold text-muted-foreground">待定</span>
+                          <span className="text-xs font-semibold text-muted-foreground">已暂停</span>
                         )}
                       </div>
 
@@ -688,7 +672,7 @@ export function ScheduleView() {
                             </span>
 
                             {/* Compact card */}
-                            <div className={`flex-1 min-w-0 max-w-[520px] border border-border/50 rounded-lg px-3 py-2 transition-colors hover:border-border hover:bg-muted/20 ${
+                            <div className={`flex-1 min-w-0 max-w-[520px] border border-border/50 rounded-lg px-3 py-2 transition-colors hover:border-border ${scheduleTagBackground(job.tags, job.scene)} ${
                               job.status === "paused" ? "opacity-60" : ""
                             }`}>
                               <div className="flex items-center justify-between gap-2">
@@ -735,6 +719,7 @@ export function ScheduleView() {
                                   </Tooltip>
                                 </div>
                               </div>
+                              <div className="mt-1"><ScheduleTagChips tags={scheduleLabels(job)} /></div>
                               {/* Subtitle: trigger + prompt (clickable to edit) */}
                               <div className="mt-1 text-[11px] text-muted-foreground space-y-0.5">
                                 <div className="flex items-center gap-2">
