@@ -445,8 +445,6 @@ async def _handle_agent_message(
         stats_line = "  ".join(stats_parts)
 
         if answer_msg_id:
-            # 新答案卡片不再附带操作按钮，避免底部操作区造成视觉噪音。
-            _ANSWER_ACTIONS: list = []
             if _looks_like_tool_trace(answer_text):
                 await answer_card.finish("⚠️ 本轮未生成有效总结，工具过程已记录在执行卡片中。可重试或补充说明。")
                 extra_msg_ids: list[str] = []
@@ -455,7 +453,8 @@ async def _handle_agent_message(
                 # 超长答案分段：首段写回原卡片，其余段落追加新卡片，避免 patch 超限静默失败
                 from ethan.interface.channels.lark.render import _split_long_text
                 chunks = _split_long_text(final_answer)
-                answer_ready = await answer_card.finish(chunks[0], actions=_ANSWER_ACTIONS)
+                # 答案卡片不附带操作按钮（原「重新生成/复制原文」已下线），避免视觉噪音
+                answer_ready = await answer_card.finish(chunks[0], actions=[])
                 extra_msg_ids = []
                 if len(chunks) > 1:
                     logger.info("[Lark] long answer split into %d cards chat=%s", len(chunks), chat_id)
