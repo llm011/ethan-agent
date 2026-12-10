@@ -114,15 +114,11 @@ _SERVER_BIND: tuple[str, int] = ("0.0.0.0", 8900)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     import logging
-    # 给 ethan logger 配 handler + INFO 级别，否则 lark/heartbeat 等子模块的
-    # info 日志会被 root logger（默认 WARNING）吞掉，serve 前台看不到任何状态。
-    ethan_logger = logging.getLogger("ethan")
-    ethan_logger.setLevel(logging.INFO)
-    if not ethan_logger.handlers:
-        handler = logging.StreamHandler()
-        handler.setFormatter(logging.Formatter("%(asctime)s [%(name)s] %(message)s", "%H:%M:%S"))
-        ethan_logger.addHandler(handler)
-    ethan_logger.propagate = False  # 已有自己的 handler，别再冒泡到 root 重复打印
+    # 日志按天轮转：ethan logger 挂 TimedRotatingFileHandler（uvicorn 的 access
+    # log 由 run_server 传 log_config 覆盖，见 logging_setup）。lifespan 跑在
+    # uvicorn 配好 logging 之后，所以这里直接换 handler 即可。
+    from ethan.interface.logging_setup import configure_ethan_logger
+    configure_ethan_logger()
 
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
@@ -523,8 +519,15 @@ def run_server(host: str | None = None, port: int | None = None, *, force: bool 
 
     # 暴露端口给同进程内的后台任务回调（background_task 用它拼 base url，而非写死 8900）
     os.environ["ETHAN_SERVER_PORT"] = str(port)
+
+    # access log 默认走 StreamHandler(sys.stdout) → launchd 重定向的 api.out.log，
+    # 那两个文件不轮转。传 log_config 把 handler 换成按天轮转的 file handler
+    # （日志目录由 build_log_config 内部创建）。
+    from ethan.interface.logging_setup import build_log_config
+
+    log_config = build_log_config()
     try:
-        uvicorn.run(app, host=host, port=port)
+        uvicorn.run(app, host=host, port=port, log_config=log_config)
     except SystemExit:
         raise
     except BaseException:
