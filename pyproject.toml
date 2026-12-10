@@ -1,6 +1,6 @@
 [project]
 name = "ethan-agent"
-version = "1.0.0b113"
+version = "1.0.0b114"
 description = "Ethan — Lightweight personal AI agent with memory, skills, and multi-model support"
 readme = "README.md"
 license = { text = "MIT" }
