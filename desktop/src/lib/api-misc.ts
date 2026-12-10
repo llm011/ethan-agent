@@ -286,14 +286,31 @@ export interface KnowledgeItem {
 
 export type KnowledgeSearchMode = "keyword" | "hybrid";
 
+export interface KnowledgeIndexStatus {
+  state: "ready" | "refreshing" | "building" | "failed";
+  may_be_stale: boolean;
+  error: string;
+}
+
+export interface KnowledgeSearchResponse {
+  results: KnowledgeItem[];
+  /** Older servers and remote knowledge providers may omit local index status. */
+  index_status?: KnowledgeIndexStatus;
+}
+
+/** Keep the original array API for existing consumers. */
 export async function searchKnowledge(q: string, limit = 10, mode: KnowledgeSearchMode = "hybrid"): Promise<KnowledgeItem[]> {
+  return (await searchKnowledgeWithStatus(q, limit, mode)).results;
+}
+
+export async function searchKnowledgeWithStatus(q: string, limit = 10, mode: KnowledgeSearchMode = "hybrid"): Promise<KnowledgeSearchResponse> {
   const params = new URLSearchParams({ q, limit: String(Math.min(10, Math.max(1, Math.trunc(limit) || 10))), mode });
   const res = await fetchWithTimeout(`${getApiUrl()}/knowledge/search?${params}`, { headers: headers() });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.detail || `Failed (${res.status})`);
   }
-  return res.json().then(d => d.results);
+  return res.json();
 }
 
 /** source 可以是原始路径、远端 URL 或不透明 ref；仅由 URLSearchParams 编码一次。 */
