@@ -111,6 +111,9 @@ def sync_scheduler(scheduler, today: Optional[date] = None) -> dict:
             old_job = existing[job_id]
             old_kwargs = old_job.kwargs or {}
             if old_kwargs.get("prompt") != task.message:
+                # UI labels are user metadata, not generated timeline configuration.
+                # Re-registering a changed action must not erase its edited labels.
+                kwargs["tags"] = list(old_kwargs.get("tags") or [])
                 _register_task(scheduler, task, fire_schedule_job, kwargs)
                 updated += 1
             else:

@@ -4,9 +4,10 @@ import re
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 from ethan.core.config import CONFIG_DIR
+from ethan.scheduler.tags import normalize_tags
 
 from .deps import verify_token
 
@@ -104,6 +105,7 @@ async def get_schedules(user_id: str = Depends(verify_token)):
             "source_timeline": kwargs.get("source_timeline", ""),
             "source_phase": kwargs.get("source_phase", ""),
             "scene": kwargs.get("scene", "work"),
+            "tags": normalize_tags(kwargs.get("tags")),
             "cron": kwargs.get("cron", ""),
             "cost": costs.get(job.id),
         })
@@ -123,6 +125,9 @@ class ScheduleCreateRequest(BaseModel):
     user_id: str = ""
     category: str = ""  # one_off / recurring / timeline；空则按 trigger 推断
     scene: str = "work"  # work / life / ...；用于 UI 分组与隔离
+    tags: list[str] = Field(default_factory=list)
+
+    _normalize_tags = field_validator("tags")(normalize_tags)
 
 
 @router.post("")
@@ -161,6 +166,7 @@ async def _create_schedule_for_user(req: ScheduleCreateRequest, job_user_id: str
         user_id=job_user_id,
         category=category,
         scene=scene,
+        tags=req.tags,
     )
     try:
         if req.cron:
@@ -206,6 +212,9 @@ class SchedulePatchRequest(BaseModel):
     prompt: str | None = None
     cron: str | None = None
     scene: str | None = None  # work / life / ...；修改任务分类
+    tags: list[str] | None = None
+
+    _normalize_tags = field_validator("tags")(normalize_tags)
 
 
 @router.patch("/{job_id}", dependencies=[Depends(verify_token)])
@@ -247,6 +256,9 @@ async def patch_schedule(job_id: str, req: SchedulePatchRequest):
         _validate_scene(req.scene)
         if not scheduler.modify_kwargs(job_id, scene=req.scene):
             raise HTTPException(404, "Job not found or could not update scene")
+    if req.tags is not None:
+        if not scheduler.modify_kwargs(job_id, tags=req.tags):
+            raise HTTPException(404, "Job not found or could not update tags")
     return {"ok": True}
 
 

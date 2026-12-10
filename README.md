@@ -127,6 +127,8 @@ Agenda on Web/Desktop supports ordered multi-tags, project-colored reminders, ta
 
 Scheduled jobs, heartbeat maintenance, external event triggers and immediate background tasks have different lifecycles and controls. Defaults in source are not the same as a user's saved settings. Sleeping machines cannot execute scheduled work.
 
+Web/Desktop schedules support creating/editing multiple labels and OR label filtering (work/life remain built-in labels). Paused tasks are hidden by default, with a “show paused” switch. Custom labels determine stable pale card colors, overriding the work/life base colors. See [schedule search and labels](docs/schedule-filter.md).
+
 See [interface](docs/interface.md), [Lark cards](docs/lark-progress-cards.md), [scheduler](docs/scheduler.md), [heartbeat](docs/heartbeat.md), [background tasks](docs/background-tasks.md), and [event triggers](docs/event-triggers.md).
 
 Browser control uses the Ethan extension and the server's WebSocket bridge to the real browser. Desktop control and optional TTS/ASR have their own runtime requirements. See [browser](docs/browser/overview.md), [computer-use bridge](docs/computer-use-bridge.md), [search](docs/web-search.md), and [TTS](docs/tts.md).

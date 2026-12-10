@@ -32,13 +32,34 @@ export interface ScheduleJob {
   source_timeline?: string;
   source_phase?: string;
   scene?: string;
+  tags?: string[];
   cron?: string;  // 原始 cron 表达式（仅 recurring 的 cron 任务有；供编辑框预填）
 }
 
 export async function fetchSchedules(): Promise<ScheduleJob[]> {
   const res = await fetchWithTimeout(`${API_URL}/schedule`, { headers: headers() });
   if (!res.ok) throw new Error("Failed");
-  return res.json().then(data => data.jobs.map((j: any) => ({ ...j, name: j.title || j.name || j.id })));
+  return res.json().then(data => data.jobs.map((j: any) => ({ ...j, name: j.title || j.name || j.id, tags: j.tags ?? [] })));
+}
+
+export interface ScheduleCreate {
+  job_id: string;
+  title: string;
+  prompt: string;
+  cron: string;
+  session_id: string;
+  scene: string;
+  tags: string[];
+}
+
+export async function createSchedule(data: ScheduleCreate): Promise<void> {
+  const res = await fetchWithTimeout(`${API_URL}/schedule`, {
+    method: "POST", headers: headers(), body: JSON.stringify(data),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(typeof err.detail === "string" ? err.detail : `创建失败 (${res.status})`);
+  }
 }
 
 export async function deleteSchedule(jobId: string): Promise<void> {
@@ -90,6 +111,7 @@ export async function updateScheduleCron(jobId: string, cron: string): Promise<v
 
 export interface ScheduleUpdate {
   title?: string;
+  tags?: string[];
   scene?: string;
   cron?: string;
 }
