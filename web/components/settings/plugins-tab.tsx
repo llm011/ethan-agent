@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import { toast } from "@ethan/shared/components/toaster";
 import { Button } from "@ethan/shared/ui/button";
 import { Input } from "@ethan/shared/ui/input";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@ethan/shared/ui/card";
@@ -11,7 +12,7 @@ import {
   fetchPlugins, addPlugin, removePlugin, restartServer,
   PluginInfo, PluginField,
 } from "@/lib/api";
-import { API_URL } from "@/lib/api-base";
+import { getServerUrl } from "@/lib/api-base";
 
 export function PluginsTab() {
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
@@ -21,7 +22,6 @@ export function PluginsTab() {
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [configDialog, setConfigDialog] = useState<PluginInfo | null>(null);
   const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
-  const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
   // 启用成功但还差外部依赖（如 cua-driver）的告警，per-plugin 持久显示直到重启
   const [pluginWarnings, setPluginWarnings] = useState<Record<string, string>>({});
   // 启用成功、待重启生效的插件名：这些卡片上直接显示「重启并生效」按钮
@@ -33,6 +33,7 @@ export function PluginsTab() {
       setPlugins(data);
     } catch (e) {
       console.error("Failed to load plugins", e);
+      toast.error("插件列表加载失败，请重试");
     } finally {
       setLoading(false);
     }
@@ -41,8 +42,7 @@ export function PluginsTab() {
   useEffect(() => { loadPlugins(); }, [loadPlugins]);
 
   const showMessage = (type: "success" | "error", text: string) => {
-    setMessage({ type, text });
-    setTimeout(() => setMessage(null), 3000);
+    toast[type](text);
   };
 
   const markPending = (name: string, restartRequired: boolean, warning?: string) => {
@@ -145,7 +145,7 @@ export function PluginsTab() {
       for (let i = 0; i < 30; i++) {
         await new Promise(r => setTimeout(r, 2000));
         try {
-          const res = await fetch(`${API_URL}/health`);
+          const res = await fetch(`${getServerUrl()}/api/health`);
           if (res.ok) {
             setRestarting(false);
             setRestartNeeded(false);
@@ -205,15 +205,7 @@ export function PluginsTab() {
         </div>
       )}
 
-      {message && (
-        <div className={`text-sm px-3 py-2 rounded-md ${
-          message.type === "success"
-            ? "bg-green-50 text-green-700 dark:bg-green-900/20 dark:text-green-300"
-            : "bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-300"
-        }`}>
-          {message.text}
-        </div>
-      )}
+
 
       <div className="grid gap-3">
         {plugins.map(plugin => {

@@ -162,7 +162,7 @@ async def add_plugin(name: str, req: AddPluginRequest) -> PluginActionResponse:
     preset = next((p for p in PRESET_PLUGINS if p["name"] == name), None)
     if preset:
         try:
-            _do_install(preset)
+            await asyncio.to_thread(_do_install, preset)
         except Exception as e:  # noqa: BLE001
             return PluginActionResponse(ok=False, message=f"安装失败: {e}", restart_required=False)
         warning = ""
@@ -192,6 +192,23 @@ async def remove_plugin(name: str) -> PluginActionResponse:
 
     plugin = PLUGIN_REGISTRY.get(name)
     if not plugin:
+        from ethan.interface.commands.setup import PRESET_PLUGINS
+
+        preset = next((p for p in PRESET_PLUGINS if p["name"] == name), None)
+        if preset and preset.get("install_type") in {"skill", "builtin_skill"}:
+            from ethan.interface.routers.skills import delete_skill
+
+            try:
+                await delete_skill(name, user_id="")
+            except Exception as exc:
+                from fastapi import HTTPException
+
+                if isinstance(exc, HTTPException) and exc.status_code == 404:
+                    return PluginActionResponse(ok=True, message=f"插件 {name} 当前未安装")
+                return PluginActionResponse(ok=False, message=f"移除失败: {exc}")
+            return PluginActionResponse(ok=True, message=f"插件 {name} 已移除", restart_required=True)
+        if preset:
+            return PluginActionResponse(ok=False, message=f"插件 {name} 不支持在此卸载，请使用对应安装工具管理")
         return PluginActionResponse(ok=False, message=f"未知插件: {name}", restart_required=False)
 
     config = get_config()
