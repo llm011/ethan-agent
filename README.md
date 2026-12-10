@@ -1,5 +1,7 @@
 # Ethan Agent
 
+Saving a config field back to its default value now persists. Previously the change was dropped, so removing a config-based plugin (or reverting any setting) appeared to succeed while the old value stayed on disk. See [config save semantics](docs/config-save.md).
+
 Plugin management can remove preset skills (including companion-listen) using the existing skill-deletion state, preventing built-in skills from being restored on restart. Web/Desktop operation feedback uses toast notifications. See [plugin removal](docs/plugin-removal.md).
 
 A personal AI agent for persistent use on your own hardware: native or external execution kernels, tools and skills, local memory and knowledge, scheduled work, and Web/Desktop/mobile/chat interfaces.
