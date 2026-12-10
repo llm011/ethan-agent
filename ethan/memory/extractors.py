@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -23,6 +24,26 @@ from ethan.memory.records import (
 logger = logging.getLogger(__name__)
 
 EXTRACTOR_VERSION = "v1"
+
+
+def normalize_scope_id(scope_type: str, scope_id: str) -> str:
+    """Normalize formatting of generated project slugs, never guess entity aliases.
+
+    Skill/mode/domain IDs are externally meaningful and must remain unchanged.
+    Repository paths, URLs, meaningful prefixes/suffixes and numeric IDs retain
+    their identity. Existing memories are not rewritten by this helper.
+    """
+    if scope_type != "project":
+        return scope_id
+    value = scope_id.strip()
+    if not value or value.lower() in {"none", "null", "n/a", "self"}:
+        raise ValueError("project scope_id must identify a project")
+    if "/" in value or ":" in value:
+        return value
+    normalized = re.sub(r"[\s_-]+", "-", value.lower()).strip("-")
+    if not normalized:
+        raise ValueError("project scope_id must identify a project")
+    return normalized
 
 # 提取调用的输出上限:批量候选(JSON 数组,methodology 带 structured)很容易
 # 超过全局默认 8192 被截断成非法 JSON,修复重试也救不回。单独放宽。
@@ -298,6 +319,17 @@ class StructuredMemoryExtractor:
             "这类记忆会快速衰减；用户明确定稿的（定了/最终/以后都这样）省略 tentative 字段。\n"
             "scope_type 只能是 user/user_domain/user_skill/project/mode 之一。\n"
             "一段对话可能包含多个值得记住的事实：请逐句检查每条用户消息，不要遗漏。\n"
+            "但以下内容不值得提取，请直接跳过：\n"
+            "  (a) 技能/流程的临时执行细节——脚本名、命令行、参数、群 ID、文件路径、接口地址、"
+            "本次运行的步骤。这些以 SKILL.md 和任务记录为准，不重复记成长期事实。"
+            "例外：用户明确要求以后遵守的流程、长期规则、纠正和负面偏好仍须提取；"
+            "不要仅因其中包含命令或步骤就跳过。\n"
+            "  (b) 定时任务/例行任务的重复执行过程——「又跑了一轮扫描」「本次扫描了 N 条」"
+            "这类每轮都会出现的执行流水账。任务本身的事实以 scheduler 和技能文档为准。\n"
+            "  (c) 一次性任务态——「正在排查某个 logid」「正在查某个群的某条消息」"
+            "这类随任务结束即失效的中间状态。\n"
+            "区分长期事实与执行流水账；用户明确的短期决定或正在进行的真实活动仍按原规则提取，"
+            "可用 tentative/valid_until 标记临时性，不能以半年后无用为由全部丢弃。\n"
             "用户说「别/不要/不喜欢/别再用」也是明确的负面偏好（preference.negative），同样值得提取。"
             "\n本会话不是陪伴模式，禁止输出 companion 维度的情感类记忆。"
         )
@@ -379,6 +411,9 @@ class StructuredMemoryExtractor:
             scope_id = "self"
         elif not scope_id:
             raise ValueError(f"scope_id required for {scope_type}")
+        else:
+            # 归一化模型自由生成的 scope_id，避免同物异名导致语义配对失效
+            scope_id = normalize_scope_id(scope_type, scope_id)
 
         # Companion domain/type coupling.
         is_companion_type = memory_type == MemoryType.COMPANION.value

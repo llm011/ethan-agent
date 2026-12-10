@@ -60,6 +60,8 @@ system 动态层：命中时 experience_recall；不是每轮 memory_context 全
 候选硬校验：
 
 - 必填字段、证据级别与 scope 白名单；user scope_id 归一为 self。
+- 新候选的 project slug 仅统一大小写、空白/下划线/重复连字符；保留路径/URL、实体前后缀及数字标识。user_skill/user_domain/mode 标识不改写，无效 project 标识拒绝，不归入共享 misc。已有记忆不迁移，不宣称格式统一能消除全部语义别名。
+- 提取提示跳过临时执行步骤、例行流水账与一次性排查状态；用户明确的长期流程/纠正/负面偏好仍保留，短期真实决定/活动可用 tentative/valid_until 标记。此为模型提示约束，不是确定性噪声分类器。
 - quote 必须是所指消息的精确子串；个人事实类（当前七种可提取类型）证据必须来自 user。
 - `dimensions.py` 现注册 64 维 / 七种提取类型，白名单与 prompt 同源；枚举仍保留 `skill_experience`，不等于提取器支持第八类。
 - 已注册维度或 `custom.*`；其他未注册维度拒绝，**不会自动转 custom**。custom 强制 observed，默认 gate 下等待复评，不是永久禁止晋升。
