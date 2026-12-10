@@ -37,6 +37,17 @@ def plist(tmp_path, monkeypatch):
     return path
 
 
+def test_install_refuses_active_work_before_any_service_mutation(monkeypatch, plist):
+    monkeypatch.setattr(server_mod.sys, "platform", "darwin")
+    monkeypatch.setattr(server_mod, "restart_preflight", lambda *a, **kw: False)
+    actions = []
+    monkeypatch.setattr(server_mod, "_launchctl", lambda *args: actions.append(args))
+    with pytest.raises(server_mod.typer.Exit):
+        server_mod.install()
+    assert actions == []
+    assert not plist.exists()
+
+
 def _quiet() -> Console:
     return Console(file=io.StringIO())
 

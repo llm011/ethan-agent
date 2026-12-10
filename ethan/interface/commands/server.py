@@ -99,6 +99,8 @@ def install() -> None:
         console.print("[red]此命令仅支持 macOS。[/red]")
         raise typer.Exit(1)
 
+    if not restart_preflight(console, installed=_is_installed()):
+        raise typer.Exit(1)
     exe = _ethan_exe()
     ethan_home = Path.home() / ".ethan"
     log_dir = ethan_home / "logs"
