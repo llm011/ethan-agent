@@ -29,7 +29,7 @@ export function AgendaBatchDialog({ open, onCancel, onConfirm, tags, channels, a
     <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto" showCloseButton={!saving}>
       <DialogHeader><DialogTitle>批量添加日程</DialogTitle><DialogDescription>最多 100 条。预览并逐条编辑后，一次提交。</DialogDescription></DialogHeader>
       <p className="text-xs text-muted-foreground">每行：时间|标题|描述|标签|渠道；标签和渠道用英文逗号分隔。时间必须为 YYYY-MM-DD HH:mm。渠道 desktop,lark；渠道列留空会报错，省略渠道列使用默认渠道。JSON 使用单条 payload 的数组：title、when、note、tags、notification_channels；渠道数组不可为空，省略字段使用默认渠道。</p>
-      <p className="text-xs text-muted-foreground">聊天截图：请在对话中发送截图并要求批量建立日程，Agent 会通过 agenda_create 一次创建，无需在此上传。</p>
+      <p className="text-xs text-muted-foreground">聊天截图：请在对话中发送截图并要求批量建立日程，Agent 会通过 agenda_add 的 events 参数一次创建，无需在此上传。</p>
       <Textarea aria-label="批量导入文本" disabled={saving} value={text} onChange={e => { setText(e.target.value); setRows([]); }} className="min-h-28" placeholder={'2026-08-10 09:00|项目会议|准备资料|工作,项目 A|desktop,lark\n[{"when":"2026-08-11 10:00","title":"复盘","tags":["项目 A"],"notification_channels":["desktop"]}]'} />
       <Button variant="outline" onClick={preview} disabled={saving || !text.trim()}>生成预览</Button>
       <fieldset disabled={saving} className="space-y-4">{rows.map((row, i) => <section key={i} className="rounded border p-3 space-y-2">

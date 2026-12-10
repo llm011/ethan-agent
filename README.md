@@ -123,7 +123,7 @@ See [skills](docs/skills.md), [routing](docs/routing.md), [semantic router](docs
 - **WeChat:** iLink adapter.
 - **CLI/ACP:** REPL and stdio integration.
 
-Agenda on Web/Desktop supports ordered multi-tags, project-colored reminders, tag filtering and batch creation with descriptions. Each reminder can select desktop notifications, Feishu messages, or both; notification delivery is separate from task completion. See [Agenda usage and requirements](docs/agenda.md).
+Agenda on Web/Desktop supports ordered multi-tags, project-colored reminders, tag filtering and batch creation with descriptions. Each reminder can select desktop notifications, Feishu messages, or both; notification delivery is separate from task completion. The built-in `agenda` skill guides screenshot/checklist extraction and a single `agenda_add(events=[...])` batch call, with ambiguous times clarified first. See [Agenda usage and requirements](docs/agenda.md).
 
 Scheduled jobs, heartbeat maintenance, external event triggers and immediate background tasks have different lifecycles and controls. Defaults in source are not the same as a user's saved settings. Sleeping machines cannot execute scheduled work.
 
