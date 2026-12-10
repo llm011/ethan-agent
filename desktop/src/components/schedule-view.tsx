@@ -30,6 +30,7 @@ import { filterPausedSchedules, filterScheduleTags, scheduleLabels, scheduleScen
 import { ScheduleTagChips, ScheduleTagsInput } from "@ethan/shared/components/schedule-tags";
 import { ScheduleCreateDialog } from "@ethan/shared/components/schedule-create-dialog";
 import { HeaderFillet } from "@/components/header-fillet";
+import { handleHeaderWindowMouseDown } from "@/lib/header-window-drag";
 
 // all 模式截断展示的时间窗：今天 + 未来 2 天；更远期的折叠进「还有 N 个…点击展开」
 const ALL_VIEW_FUTURE_DAYS = 2;
@@ -435,7 +436,7 @@ export function ScheduleView() {
         onConfirm={doEditPrompt}
         onCancel={() => setPromptDialog({ open: false, id: "", currentPrompt: "" })}
       />
-      <header className="relative h-12 border-b border-border bg-sidebar flex items-center px-4 justify-between shrink-0">
+      <header onMouseDown={handleHeaderWindowMouseDown} className="relative h-12 border-b border-border bg-sidebar flex items-center px-4 justify-between shrink-0">
         <HeaderFillet />
         <h1 className="font-semibold text-lg">定时任务 (Schedules)</h1>
         <div className="flex items-center gap-2">
