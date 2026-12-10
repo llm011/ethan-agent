@@ -169,6 +169,26 @@ ethan server uninstall
 
 启动失败优先检查端口占用和重复数据目录：即使端口不同，两个实例仍可能同时持有同一个 `db/sessions.db`。不要将旧文档的 DELETE journal 模式当作所有当前数据库的保证。默认 serve 会获取单实例 `flock` 锁；Windows 无 `fcntl` 时降级，`--force` 不推荐。
 
+## 日志与轮转
+
+日志**在写的地方就按天轮转**，不需要外部定时任务，也不需要重启服务。服务启动时给 uvicorn 传自定义 `log_config`（`ethan/interface/logging_setup.py`），把 handler 换成 `TimedRotatingFileHandler`（`when="midnight"`、`backupCount=14`、本地时区）。
+
+| 文件 | 内容 |
+|---|---|
+| `~/.ethan/logs/api.out.log` | uvicorn access log |
+| `~/.ethan/logs/api.err.log` | `ethan` 业务日志 |
+| `~/.ethan/logs/uvicorn.err.log` | uvicorn 自身 + 未配 handler 的第三方库 warning |
+
+归档名形如 `api.out.log.2026-12-11`，保留 14 天后自动删除，**不会 gzip**（想压缩可自行加 cron）。
+
+launchd 仍然把 stdout / stderr 重定向到 `api.{out,err}.log`，但进程内已不再往这两个 fd 写日志，只有崩溃前的输出会落进去——所以**不要靠 `tail -f api.err.log` 排错了，业务日志还在这个文件名下，access log 也是，但 uvicorn 自身的启动信息换到了 `uvicorn.err.log`**。
+
+**为什么不用 copytruncate**：早期版本靠 launchd 定时任务 + 外部脚本做 `cp` + 截断。`TimedRotatingFileHandler` 内部是 rename + 新建，进程自己的 fd 在 rename 后跟着走，不会丢日志，也不需要第二个守护进程。
+
+**为什么每个文件只挂一个 handler**：两个 `TimedRotatingFileHandler` 指向同一路径时，先 rollover 的把文件 rename 走，后一个发现 `baseFilename` 已不存在会直接 return，它的 stream 还指着旧 inode——后续日志写进归档文件，跨天那一刻必然有一方错位。所以按来源拆成三个文件。
+
+前端轮询（`/api/health`、`/api/poll`）是 access log 的主要增长来源，实测不轮转会攒到 245MB+。
+
 ## 数据目录
 
 默认 `~/.ethan/`；`ETHAN_DATA_DIR` 可覆盖。命名 profile 位于 `profiles/<name>/`，记忆、技能、知识库、会话按 profile 隔离，配置 / system 全局共享。
