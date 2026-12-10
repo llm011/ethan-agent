@@ -25,6 +25,12 @@ from ethan.interface.commands import update as update_mod
 
 
 @pytest.fixture(autouse=True)
+def _mock_preflight(monkeypatch):
+    monkeypatch.setattr(server_mod, "restart_preflight", lambda *a, **kw: True)
+    monkeypatch.setattr(update_mod, "restart_preflight", lambda *a, **kw: True)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_console(monkeypatch):
     """把两个模块的 console 都换成不落盘的，避免测试输出污染。"""
     monkeypatch.setattr(update_mod, "console", Console(file=io.StringIO()))

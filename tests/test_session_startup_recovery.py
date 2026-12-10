@@ -51,6 +51,9 @@ def test_explicit_startup_recovers_both_types_once(tmp_path):
         try:
             await store.init()
             running = await seed(store)
+            existing_error = await seed(store)
+            await store._db.execute("UPDATE messages SET error=? WHERE id=?", ("已有具体错误", existing_error[0]))
+            await store._db.commit()
             terminal = {status: await seed(store, status) for status in ("completed", "stopped", "interrupted", "error")}
             before = {status: records(path, *ids) for status, ids in terminal.items()}
             await store.close()
@@ -59,6 +62,12 @@ def test_explicit_startup_recovers_both_types_once(tmp_path):
             await store.recover_interrupted_runs()
             message, task = records(path, *running)
             assert message == ("interrupted", "partial")
+            with sqlite3.connect(path) as db:
+                error = db.execute("SELECT error FROM messages WHERE id=?", (running[0],)).fetchone()[0]
+            assert "服务进程重新启动" in error
+            assert "不是网络重试失败" in error
+            with sqlite3.connect(path) as db:
+                assert db.execute("SELECT error FROM messages WHERE id=?", (existing_error[0],)).fetchone()[0] == "已有具体错误"
             assert task[0] == "interrupted" and task[1] is not None
             assert task[2] == "partial result"
             assert {status: records(path, *ids) for status, ids in terminal.items()} == before

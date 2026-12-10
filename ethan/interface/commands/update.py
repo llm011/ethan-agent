@@ -16,6 +16,8 @@ from typing import Optional
 import typer
 from rich.console import Console
 
+from ethan.interface.commands.restart_guard import restart_preflight
+
 console = Console()
 app = typer.Typer(help="更新 ethan-agent 到最新版本", invoke_without_command=True)
 
@@ -218,7 +220,7 @@ def _launchd_registered() -> bool:
         return False
 
 
-def _restart_via_launchd() -> bool:
+def _restart_via_launchd(*, force: bool = False) -> bool:
     """交给 launchd 重启，返回是否就绪。
 
     这里是**唯一**允许重启 launchd 托管服务的入口。`update` 以前自己
@@ -237,13 +239,15 @@ def _restart_via_launchd() -> bool:
     try:
         from ethan.interface.commands import server as server_mod
 
+        if force:
+            return server_mod.restart_service(console, force=True)
         return server_mod.restart_service(console)
     except Exception as e:
         console.print(f"[yellow]launchd 重启失败：{e}[/yellow]")
         return False
 
 
-def _restart_serve(repo: Optional[Path]) -> None:
+def _restart_serve(repo: Optional[Path], *, force: bool = False) -> bool | None:
     """重启 ethan serve 进程。
 
     流程：SIGTERM 旧进程 → 等其真正退出（最多 8s，超时 SIGKILL）→ 确认端口已释放 →
@@ -266,14 +270,18 @@ def _restart_serve(repo: Optional[Path]) -> None:
     # 调用处用 `_launchd_registered()` 把关，不会走到这里。
     if _launchd_installed():
         console.print("[dim]检测到 launchd 托管，交由 launchd 重启...[/dim]")
-        if _restart_via_launchd():
-            return
+        restarted = _restart_via_launchd(force=True) if force else _restart_via_launchd()
+        if restarted:
+            return True
         console.print(
             "[yellow]⚠ launchd 重启未成功，请查看 "
             f"{Path.home() / '.ethan' / 'logs' / 'api.err.log'}[/yellow]"
         )
-        return
+        return False
 
+    # 非 launchd 的 update fallback 同样必须在发送信号/启动新进程前检查。
+    if not restart_preflight(console, installed=False, force=force):
+        return False
     pid = _find_serve_pid()
     if pid:
         console.print(f"[dim]发送 SIGTERM 到 ethan serve (pid={pid})...[/dim]")
