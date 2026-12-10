@@ -136,6 +136,10 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
         pixelRatio: 2,
         cacheBust: true,
         backgroundColor: "#ffffff",
+        // 卡片用 mx-auto 在预览区居中，固定宽度档位下会算出左右 margin。
+        // html-to-image 会把这个 margin 一起画进导出画布，导致整张卡片右移、
+        // 右侧被裁掉（预览正常，只有导出异常）。导出时把 margin 归零。
+        style: { margin: "0" },
         filter: (node) => !(node instanceof HTMLElement && node.dataset.shareControl === "true"),
       });
       if (imageRevision.current === revision) setResultImage(dataUrl);
@@ -263,19 +267,21 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
           <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-muted/40">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-background/60 px-4 py-2">
               <div className="flex flex-wrap items-center gap-4">
-                <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+                <label className={`flex items-center gap-1.5 text-xs text-muted-foreground ${cardsOnly ? "cursor-not-allowed opacity-40" : "cursor-pointer"}`}>
                   <input
                     type="checkbox"
                     checked={includeMeta}
+                    disabled={cardsOnly}
                     onChange={(e) => setIncludeMeta(e.target.checked)}
                     className="h-3.5 w-3.5 accent-primary"
                   />
                   显示角色与时间
                 </label>
-                <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+                <label className={`flex items-center gap-1.5 text-xs text-muted-foreground ${cardsOnly ? "cursor-not-allowed opacity-40" : "cursor-pointer"}`}>
                   <input
                     type="checkbox"
                     checked={includeStats}
+                    disabled={cardsOnly}
                     onChange={(e) => setIncludeStats(e.target.checked)}
                     className="h-3.5 w-3.5 accent-primary"
                   />
@@ -283,10 +289,11 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
                 </label>
                 {hasCards && (
                   <>
-                    <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+                    <label className={`flex items-center gap-1.5 text-xs text-muted-foreground ${cardsOnly ? "cursor-not-allowed opacity-40" : "cursor-pointer"}`}>
                       <input
                         type="checkbox"
                         checked={includeCards}
+                        disabled={cardsOnly}
                         onChange={(e) => setIncludeCards(e.target.checked)}
                         className="h-3.5 w-3.5 accent-primary"
                       />

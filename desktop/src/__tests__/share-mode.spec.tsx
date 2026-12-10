@@ -44,6 +44,55 @@ for (const [name, Component] of [["Web", WebShare], ["Desktop", DesktopShare]] a
       expect(screen.getByText("保留修改")).toBeTruthy();
       expect(screen.queryByLabelText("可视化编辑")).toBeNull();
     });
+    it("disables inapplicable options while sharing cards only", async () => {
+      const withCard = { ...props, messages: [{ ...props.messages[1], a2ui: [{ surfaceId: "test" }] }], defaultSelectedKey: "idx:0" } as React.ComponentProps<typeof Component>;
+      render(<Component {...withCard} />);
+      const meta = screen.getByLabelText("显示角色与时间") as HTMLInputElement;
+      const stats = screen.getByLabelText("显示模型与耗时") as HTMLInputElement;
+      const cards = screen.getByLabelText("包含卡片") as HTMLInputElement;
+      expect(meta.disabled || cards.disabled).toBe(false);
+
+      fireEvent.click(screen.getByText("只分享卡片"));
+      // 只分享卡片时，角色时间、模型耗时、包含卡片都不适用，必须置灰且不可切换
+      for (const option of [meta, stats, cards]) {
+        expect(option.disabled).toBe(true);
+        expect(option.closest("label")?.className).toContain("opacity-40");
+      }
+
+      fireEvent.click(screen.getByText("只分享卡片"));
+      for (const option of [meta, stats, cards]) {
+        expect(option.disabled).toBe(false);
+        // 置灰样式也要恢复，不能只恢复可点击
+        expect(option.closest("label")?.className).not.toContain("opacity-40");
+      }
+    });
+    it("keeps the user's previous choices when toggling cards only", async () => {
+      const withCard = { ...props, messages: [{ ...props.messages[1], a2ui: [{ surfaceId: "test" }] }], defaultSelectedKey: "idx:0" } as React.ComponentProps<typeof Component>;
+      render(<Component {...withCard} />);
+      const meta = screen.getByLabelText("显示角色与时间") as HTMLInputElement;
+      const stats = screen.getByLabelText("显示模型与耗时") as HTMLInputElement;
+      // 用户先取消这两项
+      fireEvent.click(meta);
+      fireEvent.click(stats);
+      expect(meta.checked).toBe(false);
+      expect(stats.checked).toBe(false);
+
+      fireEvent.click(screen.getByText("只分享卡片"));
+      fireEvent.click(screen.getByText("只分享卡片"));
+      // 进出只分享卡片一轮后，用户之前的选择必须保留
+      expect(meta.checked).toBe(false);
+      expect(stats.checked).toBe(false);
+    });
+    it("zeroes the centering margin when exporting so the card is not clipped", async () => {
+      render(<Component {...props} />);
+      fireEvent.click(screen.getByText("生成图片"));
+      await screen.findByText("复制图片");
+      expect(mocks.toPng).toHaveBeenCalledTimes(1);
+      // 卡片用 mx-auto 居中，固定宽度档位下有左右 margin。导出库会把它画进画布，
+      // 导致整张卡片右移、右侧被裁。必须在导出参数里归零。
+      const options = (mocks.toPng.mock.calls[0] as unknown as [unknown, { style?: unknown }])[1];
+      expect(options.style).toEqual({ margin: "0" });
+    });
     it("cannot enter editing while image generation is waiting for fonts", async () => {
       let ready!: () => void;
       const original = Object.getOwnPropertyDescriptor(document, "fonts");
