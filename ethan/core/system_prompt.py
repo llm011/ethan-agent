@@ -34,6 +34,42 @@ def _documents_protocol() -> str:
     )
 
 
+def _markdown_format_protocol() -> str:
+    """Markdown 输出硬约束（两条 prompt 分支共用）。
+
+    为什么必须写进 prompt：前端（web/desktop 都用 remark-gfm）只认合法 GFM。
+    模型经常把表格写成「多行粘成一行、表头单元格不用 | 隔开、没有分隔行」，
+    这类文本会被 remark 整段当普通段落——界面上就是「表格渲染不出来」，
+    看起来像前端 bug。用真实样本验证过：缺分隔行 / 缺 | 的表格，
+    remark-parse + remark-gfm 的解析结果里根本没有 table 节点。
+
+    第二条（URL 逐字复制）来自实测：工具结果里的链接是完整的
+    `https://jobs.bytedance.com/experienced/position/<id>/detail`，但模型在
+    正文里「凭记忆重打」时把 `/experienced/position/` 前后的斜杠打丢了，
+    变成 `/experiencedposition.../detail`，点开就是 404。用户指出后模型重发，
+    仍然错——因为每次都是重新手打，而不是复制。弱模型（flash 级）尤其明显。
+    """
+    return (
+        "<markdown_format>\n"
+        "输出 Markdown 时必须是**合法 GFM**，前端才能正确渲染：\n"
+        "- 表格：表头一行、分隔行一行、每个数据行一行，单元格之间用 `|` 分隔，"
+        "行与行之间必须换行。最小形态：\n"
+        "  `| 列1 | 列2 |`\n"
+        "  `| --- | --- |`\n"
+        "  `| 值1 | 值2 |`\n"
+        "  缺分隔行、把多行表格压成一行、或表头单元格不写 `|`，都会整段退化成普通段落。\n"
+        "- 列表、引用、粗体同理：每条一行，不要把多条挤进同一行。\n"
+        "</markdown_format>\n"
+        "<url_fidelity>\n"
+        "引用 URL 时必须**逐字复制**出现在工具结果里的原串，不要凭记忆重打。\n"
+        "常见事故：把 `https://a.com/experienced/position/123/detail` 写成 "
+        "`https://a.com/experiencedposition123/detail`（丢了路径里的 `/`），用户点开就是 404。\n"
+        "输出链接前自查：协议 `://` 保留、路径里每个 `/` 都在、没有把相邻两段拼成一个词。\n"
+        "如果记不清完整 URL，重新读一遍工具结果再写，不要猜。\n"
+        "</url_fidelity>"
+    )
+
+
 
 def _ocr_available() -> bool:
     """OCR 工具是否注册（与 agent_factory 的判断保持一致）。
@@ -336,6 +372,7 @@ def build_system_prompt(
         # behavioral_guidelines 都是准静态（仅在用户或模型更新配置时才变），
         # 移入稳定层扩大缓存命中区；原在分割点之后导致每轮重新计费（P2）。
         parts.append(_documents_protocol())
+        parts.append(_markdown_format_protocol())
         if _ocr_available():
             parts.append(_image_priority_protocol())
         parts.append(_INTENT_SYSTEM_INSTRUCTION)
@@ -457,6 +494,7 @@ def build_system_prompt(
         parts.append(f"<tools_reference>\n{tools_content}\n</tools_reference>")
         parts.append(_INTENT_SYSTEM_INSTRUCTION)
     parts.append(_documents_protocol())
+    parts.append(_markdown_format_protocol())
     # 图片处理优先级：只在 OCR 工具真的注册时注入（否则会教模型用不存在的工具）。
     if _ocr_available():
         parts.append(_image_priority_protocol())
