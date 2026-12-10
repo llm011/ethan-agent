@@ -23,10 +23,11 @@ class SessionCheckpointsMixin(SessionWireMixin):
         # A short dedicated connection avoids interleaving execute/commit with
         # schedule attribution or another coroutine on the singleton connection.
         encoded = json.dumps(checkpoint, ensure_ascii=False)
-        if len(encoded) > _CHECKPOINT_WARN_BYTES:
+        size = len(encoded.encode("utf-8"))
+        if size > _CHECKPOINT_WARN_BYTES:
             logger.warning(
                 "运行检查点过大 row=%s bytes=%d：会长时间占用 sessions.db 写锁",
-                row_id, len(encoded),
+                row_id, size,
             )
         def persist():
             # 每次尝试的 busy_timeout 必须小，否则 retry 会把「一次 30s」放大成

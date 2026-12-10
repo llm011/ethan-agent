@@ -128,11 +128,22 @@ def schedule_interrupted_retry(
     if not row_id:
         return None
 
+    async def _resolve() -> "SessionStore":
+        """坏掉的单例连接按 db_path 重建；没有 _db_path 的自定义 store 原样使用。"""
+        if _is_store_alive(store) or not hasattr(store, "_db_path"):
+            return store
+        try:
+            return await get_session_store(store._db_path)
+        except Exception:
+            logger.warning("重建 session store 失败 row=%s", row_id, exc_info=True)
+            return store
+
     async def _retry() -> None:
         for delay in delays:
             await asyncio.sleep(delay)
             try:
-                changed = await store.update_message_status(row_id, "interrupted", expected="running")
+                current = await _resolve()
+                changed = await current.update_message_status(row_id, "interrupted", expected="running")
             except Exception:
                 logger.warning("延迟标记 interrupted 仍失败 row=%s", row_id, exc_info=True)
                 continue

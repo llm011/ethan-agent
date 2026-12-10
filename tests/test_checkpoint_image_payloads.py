@@ -49,7 +49,7 @@ def test_checkpoint_persists_image_references_not_payloads(tmp_path):
             tool_images = [m["images"] for m in json.loads(state)["transcript"] if m["role"] == "tool"]
             assert len(tool_images) == 30
             assert all(
-                images == [{"omitted": True, "media_type": "image/png", "bytes": len(SCREENSHOT)}]
+                images == [{"omitted": True, "media_type": "image/png", "base64_chars": len(SCREENSHOT)}]
                 for images in tool_images
             )
 
@@ -91,3 +91,42 @@ def test_final_wire_transcript_still_keeps_image_payloads(tmp_path):
             await store.close()
 
     asyncio.run(run())
+
+
+def test_restore_keeps_path_format_images(tmp_path):
+    """path 格式图片（_persist_images_to_disk 产出）没有 data，恢复时必须原样保留。"""
+    async def run():
+        store = SessionStore(tmp_path / "s.db")
+        await store.init()
+        try:
+            session = await store.create("fake")
+            message = Message("assistant", "done")
+            message._wire_transcript = [
+                Message("assistant", "", tool_calls=[ToolCall("call-1", "read", {})]),
+                Message("tool", "ok", tool_call_id="call-1",
+                        images=[{"path": "s/1.png", "media_type": "image/png"}]),
+            ]
+            row = await store.save_message(session.id, message)
+            restored = (await store.load_wire_transcripts(session.id))[row]
+            assert restored[1].images == [{"path": "s/1.png", "media_type": "image/png"}]
+        finally:
+            await store.close()
+
+    asyncio.run(run())
+
+
+def test_restore_wire_drops_only_checkpoint_references():
+    from ethan.core.wire_transcript import restore_wire
+
+    restored = restore_wire([{
+        "role": "tool", "content": "x", "tool_call_id": "c",
+        "images": [
+            {"omitted": True, "media_type": "image/png", "base64_chars": 580_000},
+            {"path": "s/1.png", "media_type": "image/png"},
+            {"data": "AAAA", "media_type": "image/png"},
+        ],
+    }])
+    assert restored[0].images == [
+        {"path": "s/1.png", "media_type": "image/png"},
+        {"data": "AAAA", "media_type": "image/png"},
+    ]

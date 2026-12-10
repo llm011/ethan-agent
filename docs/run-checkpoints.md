@@ -25,6 +25,8 @@ timeout。用户主动停止写 `stopped`，系统取消写 `interrupted + error
 `interrupted + error` 并关闭流，不遗留 `running`。终态落库与最后的 interrupted 标记
 都撞锁失败时，脱离 producer 起后台重试（2s→60s，约 4 分钟预算），锁释放后把行移出
 `running`；CAS 只改仍为 running 的行，不会覆盖已定稿的 completed/stopped。
+`checkpoint_lifecycle` 的 begin/end 同样处理（定时任务等非 producer 渠道没有看门狗）；
+重试每次重新解析 store，坏掉的单例连接按 db_path 重建。
 
 验证仅使用 owned child process 与临时数据库：真实 SIGKILL/os._exit、保存与取消回滚、
 逐工具完成、真实 producer→SQLite→下一请求严格配对、错误/停止/兜底，以及原生渠道兼容。
@@ -32,4 +34,4 @@ timeout。用户主动停止写 `stopped`，系统取消写 `interrupted + error
 
 源码入口：`core/agent_loop.py` 的 checkpoint/dispatch hook → `core/run_checkpoint.py::RunCheckpointRecorder` → `memory/session_checkpoints.py::persist_run_checkpoint()`。写入同时更新 `run_checkpoints.state` 与旧兼容 `messages.run_checkpoint`；锁冲突重试总预算15秒、单次5秒，不保证无锁等待。终态 wire 优先读取 `message_wire_transcripts`，没有该记录时才从 checkpoint 恢复完整配对。`stopped` 不满足上述 resume CAS，用户另发常规消息与专门中断续跑接口要区分。
 
-检查点里的逐轮 wire 只保存图片引用（`omitted`/`media_type`/`bytes`），不保存 base64 载荷。检查点每个工具事件整份重写，带截图的一轮会把十几 MB 同时写进 `run_checkpoints.state` 与 `messages.run_checkpoint`；sessions.db 是 DELETE journal 模式，写锁全库排他，于是其他写入全部 `database is locked`，在途运行被打死、占位行停在 `running`（2026-12-10 线上事故）。终态 `message_wire_transcripts` 仍保存完整载荷（只写一次）；从检查点恢复出的 wire 不含图片。编码后超过 1MB 会记 warning。
+检查点里的逐轮 wire 只保存图片引用（`omitted`/`media_type`/`base64_chars`），不保存 base64 载荷。检查点每个工具事件整份重写，带截图的一轮会把十几 MB 同时写进 `run_checkpoints.state` 与 `messages.run_checkpoint`；sessions.db 是 DELETE journal 模式，写锁全库排他，于是其他写入全部 `database is locked`，在途运行被打死、占位行停在 `running`（2026-12-10 线上事故）。终态 `message_wire_transcripts` 仍保存完整载荷（只写一次）；从检查点恢复出的 wire 不含图片。编码后超过 1MB 会记 warning。

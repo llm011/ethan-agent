@@ -7,6 +7,8 @@ sessions.db 的写锁被大事务占住时，producer 的最后兜底（标 inte
 import asyncio
 import sqlite3
 
+import pytest
+
 from ethan.memory.session import schedule_interrupted_retry
 from ethan.providers.base import Message
 
@@ -151,6 +153,163 @@ def test_real_producer_never_strands_running_row_when_final_save_fails(tmp_path,
             assert len(loaded.messages) == 1
             assert loaded.messages[0].status == "interrupted"
             assert flaky.status_attempts == 3
+        finally:
+            await store.close()
+
+    asyncio.run(run())
+
+
+def test_retry_rebuilds_a_dead_singleton_connection(monkeypatch):
+    """失败时那个 store 的连接若已坏掉，重试要按 db_path 重新取，而不是一直打在坏连接上。"""
+    import ethan.memory.session as session_module
+
+    class DeadStore:
+        _db_path = "dead.db"
+        _db = None  # _is_store_alive -> False
+
+        async def update_message_status(self, *args, **kwargs):
+            raise sqlite3.OperationalError("database is locked")
+
+    rebuilt = LockedStore(unlock_after=0)
+
+    async def get_store(db_path=None):
+        assert str(db_path) == "dead.db"
+        return rebuilt
+
+    monkeypatch.setattr(session_module, "get_session_store", get_store)
+
+    async def run():
+        task = schedule_interrupted_retry(DeadStore(), 7, delays=(0.01,))
+        await asyncio.wait_for(task, 2)
+        assert rebuilt.attempts == 1
+
+    asyncio.run(run())
+
+
+def _lifecycle_env(tmp_path, monkeypatch):
+    """begin/end_checkpoint 用的真实 store 与假 agent。"""
+    import ethan.memory.session as session_module
+    from types import SimpleNamespace
+
+    from ethan.memory.session import SessionStore
+
+    store = SessionStore(tmp_path / "s.db")
+
+    async def get_store():
+        return store
+
+    monkeypatch.setattr(session_module, "get_session_store", get_store)
+    return store, SimpleNamespace(session_id="", _wire_transcript=[], _checkpoint_callback=None)
+
+
+def test_end_checkpoint_marks_row_even_when_checkpoint_write_fails(tmp_path, monkeypatch):
+    from ethan.core.checkpoint_lifecycle import begin_checkpoint, end_checkpoint
+
+    async def run():
+        store, agent = _lifecycle_env(tmp_path, monkeypatch)
+        await store.init()
+        try:
+            session = await store.create("fake")
+            agent.session_id = session.id
+            recorder = await begin_checkpoint(agent, [Message("user", "goal")])
+            assert recorder is not None
+
+            async def locked(*args, **kwargs):
+                raise sqlite3.OperationalError("database is locked")
+
+            monkeypatch.setattr(store, "persist_run_checkpoint", locked)
+            with pytest.raises(sqlite3.OperationalError):
+                await end_checkpoint(agent, recorder, "completed")
+            rows = (await store.load(session.id)).messages
+            assert rows[0].status == "interrupted", "检查点写失败不能把行留在 running，也不能声称 completed"
+        finally:
+            await store.close()
+
+    asyncio.run(run())
+
+
+def test_end_checkpoint_schedules_retry_when_status_write_is_locked(tmp_path, monkeypatch):
+    import ethan.memory.session as session_module
+    from ethan.core.checkpoint_lifecycle import begin_checkpoint, end_checkpoint
+
+    async def run():
+        store, agent = _lifecycle_env(tmp_path, monkeypatch)
+        await store.init()
+        try:
+            session = await store.create("fake")
+            agent.session_id = session.id
+            recorder = await begin_checkpoint(agent, [Message("user", "goal")])
+            original = store.update_message_status
+            attempts = []
+
+            async def locked_status(row_id, status, expected=None):
+                attempts.append(status)
+                if len(attempts) <= 2:
+                    raise sqlite3.OperationalError("database is locked")
+                return await original(row_id, status, expected=expected)
+
+            async def locked_checkpoint(*args, **kwargs):
+                raise sqlite3.OperationalError("database is locked")
+
+            monkeypatch.setattr(store, "persist_run_checkpoint", locked_checkpoint)
+            monkeypatch.setattr(store, "update_message_status", locked_status)
+            retries = []
+            monkeypatch.setattr(
+                session_module, "schedule_interrupted_retry",
+                lambda s, row_id: retries.append(
+                    schedule_interrupted_retry(s, row_id, delays=(0.01, 0.01, 0.01, 0.01))
+                ),
+            )
+            with pytest.raises(sqlite3.OperationalError):
+                await end_checkpoint(agent, recorder, "completed")
+            assert len(retries) == 1, "非 producer 渠道也要有后台重试兜底"
+            await asyncio.wait_for(retries[0], 2)
+            rows = (await store.load(session.id)).messages
+            assert rows[0].status == "interrupted"
+            assert attempts[0] == "interrupted"
+        finally:
+            await store.close()
+
+    asyncio.run(run())
+
+
+def test_begin_checkpoint_schedules_retry_when_marking_is_locked(tmp_path, monkeypatch):
+    import ethan.memory.session as session_module
+    from ethan.core.checkpoint_lifecycle import begin_checkpoint
+
+    async def run():
+        store, agent = _lifecycle_env(tmp_path, monkeypatch)
+        await store.init()
+        try:
+            session = await store.create("fake")
+            agent.session_id = session.id
+            original = store.update_message_status
+            attempts = []
+
+            async def locked_status(row_id, status, expected=None):
+                attempts.append(status)
+                if len(attempts) <= 1:
+                    raise sqlite3.OperationalError("database is locked")
+                return await original(row_id, status, expected=expected)
+
+            async def locked_checkpoint(*args, **kwargs):
+                raise sqlite3.OperationalError("database is locked")
+
+            monkeypatch.setattr(store, "persist_run_checkpoint", locked_checkpoint)
+            monkeypatch.setattr(store, "update_message_status", locked_status)
+            retries = []
+            monkeypatch.setattr(
+                session_module, "schedule_interrupted_retry",
+                lambda s, row_id: retries.append(
+                    schedule_interrupted_retry(s, row_id, delays=(0.01, 0.01, 0.01, 0.01))
+                ),
+            )
+            with pytest.raises(sqlite3.OperationalError):
+                await begin_checkpoint(agent, [Message("user", "goal")])
+            assert len(retries) == 1
+            await asyncio.wait_for(retries[0], 2)
+            rows = (await store.load(session.id)).messages
+            assert rows[0].status == "interrupted"
         finally:
             await store.close()
 

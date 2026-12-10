@@ -21,7 +21,7 @@ def image_reference(image) -> dict:
     reference = {"omitted": True, "media_type": image.get("media_type", "")}
     data = image.get("data")
     if isinstance(data, str):
-        reference["bytes"] = len(data)
+        reference["base64_chars"] = len(data)
     return reference
 
 
@@ -41,9 +41,14 @@ def checkpoint_wire_message(message) -> dict:
     return wire
 
 
-def _restorable_images(images) -> list[dict]:
-    """Replay only real payloads; a reference without `data` would break providers."""
-    return [img for img in (images or []) if isinstance(img, dict) and img.get("data")]
+def _restorable_images(images) -> list:
+    """Drop only checkpoint references; every other image shape replays untouched.
+
+    Path-format entries ({"path", "media_type"} from _persist_images_to_disk)
+    carry no `data` and are resolved later by _resolve_images_for_llm, so they
+    must survive restore_wire().
+    """
+    return [img for img in (images or []) if not (isinstance(img, dict) and img.get("omitted"))]
 
 
 def restore_wire(messages: list[dict]) -> list[Message]:
