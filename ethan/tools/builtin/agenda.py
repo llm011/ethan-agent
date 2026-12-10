@@ -77,6 +77,10 @@ class AgendaAddTool(BaseTool):
     name = "agenda_add"
     description = (
         "Add one agenda reminder with title/when OR atomically add 1..100 reminders with events. "
+        "For a screenshot/checklist/project with multiple reminder nodes, call agenda_list first, "
+        "resolve unclear dates with the user, then make ONE call with events=[{title,when,note,tags,"
+        "notification_channels}, ...] (not one call per reminder). Explicitly pass the user's "
+        "chosen channels or agenda_list defaults per event. Verify IDs/count with agenda_list. "
         "Never combine events with single-event fields. Supports ordered project tags and "
         "desktop/lark notification channels (desktop when omitted). "
         "NOT a scheduled agent task — no LLM runs. For scheduled agent work use schedule_create."
