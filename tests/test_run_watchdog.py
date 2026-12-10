@@ -1,5 +1,6 @@
 """Run watchdog regressions: long tools are alive, system cancellation is recoverable."""
 import asyncio
+import sqlite3
 
 import pytest
 
@@ -225,6 +226,51 @@ def test_watchdog_finishes_producer_that_exited_without_finalizing(monkeypatch, 
         assert calls == [(42, "interrupted", "running")]
         assert "crash" in manager._runs
         assert manager._runs["crash"].done
+
+    asyncio.run(run())
+
+
+def test_watchdog_schedules_retry_when_marking_stays_locked(monkeypatch):
+    from ethan.memory import session as session_module
+
+    async def run():
+        _fast_watchdog(monkeypatch)
+        chat_run = rm.ChatRun("locked-crash")
+        chat_run.progress_msg_id = 42
+        attempts = []
+
+        async def producer():
+            raise RuntimeError("fixture producer crash")
+
+        class Store:
+            async def update_message_status(self, row_id, status, **kwargs):
+                attempts.append(row_id)
+                raise sqlite3.OperationalError("database is locked")
+
+        store = Store()
+
+        async def get_store():
+            return store
+
+        async def retry(fn, *args, **kwargs):
+            return await fn(*args, **kwargs)
+
+        scheduled = []
+        monkeypatch.setattr(session_module, "get_session_store", get_store)
+        monkeypatch.setattr(session_module, "retry_on_db_locked", retry)
+        monkeypatch.setattr(
+            session_module, "schedule_interrupted_retry",
+            lambda s, row_id: scheduled.append((s, row_id)),
+        )
+        chat_run.task = asyncio.create_task(producer())
+        await asyncio.gather(chat_run.task, return_exceptions=True)
+        manager = rm.RunManager()
+        manager._runs["locked-crash"] = chat_run
+        await rm._run_watchdog(chat_run, manager)
+
+        assert chat_run.done
+        assert attempts == [42]
+        assert scheduled == [(store, 42)], "写锁未释放时必须交给后台重试，别让占位行永远 running"
 
     asyncio.run(run())
 

@@ -3,10 +3,17 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import sqlite3
 import time
 
 from .session_wire import SessionWireMixin
+
+logger = logging.getLogger(__name__)
+
+# 检查点每个工具事件都会整份重写；超过这个体积说明又有大载荷漏进来，
+# 在大 sessions.db 上会长时间占住全库写锁（见 docs/run-checkpoints.md）。
+_CHECKPOINT_WARN_BYTES = 1_000_000
 
 
 class SessionCheckpointsMixin(SessionWireMixin):
@@ -16,6 +23,12 @@ class SessionCheckpointsMixin(SessionWireMixin):
         # A short dedicated connection avoids interleaving execute/commit with
         # schedule attribution or another coroutine on the singleton connection.
         encoded = json.dumps(checkpoint, ensure_ascii=False)
+        size = len(encoded.encode("utf-8"))
+        if size > _CHECKPOINT_WARN_BYTES:
+            logger.warning(
+                "运行检查点过大 row=%s bytes=%d：会长时间占用 sessions.db 写锁",
+                row_id, size,
+            )
         def persist():
             # 每次尝试的 busy_timeout 必须小，否则 retry 会把「一次 30s」放大成
             # 几分钟：每次尝试各自等满 timeout，最坏 5×30s+退避 ≈ 154s，而这些
