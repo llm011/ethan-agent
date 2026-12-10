@@ -15,6 +15,7 @@ from ethan.memory.session import get_session_store, retry_on_db_locked
 from ethan.providers.base import Message
 
 from . import resume as _resume
+from .resume import prepare_resume
 from .deps import create_agent, verify_token
 from .helpers import (
     _friendly_error,
