@@ -65,6 +65,8 @@ _PLIST_TEMPLATE = """\
              （表现为「桌面端老失联」）。此处让 launchd 独占守护职责。 -->
         <key>ETHAN_NO_WATCHDOG</key>
         <string>1</string>
+        <key>ETHAN_DATA_DIR</key>
+        <string>{ethan_home}</string>
     </dict>
 </dict>
 </plist>"""
@@ -102,7 +104,9 @@ def install() -> None:
     if not restart_preflight(console, installed=_is_installed()):
         raise typer.Exit(1)
     exe = _ethan_exe()
-    ethan_home = Path.home() / ".ethan"
+    from ethan.core.recovery_worker import default_data_dir
+
+    ethan_home = default_data_dir()
     log_dir = ethan_home / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
     PLIST_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -118,6 +122,15 @@ def install() -> None:
     result = _launchctl("load", str(PLIST_PATH))
     if result.returncode != 0:
         console.print(f"[red]launchctl load 失败：{result.stderr.strip()}[/red]")
+        raise typer.Exit(1)
+
+    # 独立 label，只在 install 管理；restart/stop 不卸载恢复器。
+    from ethan.interface.commands.recovery import install_service
+
+    if not install_service(
+        console, exe=exe, plist_path=PLIST_PATH.with_name("com.ethan.recovery.plist"),
+        data_dir=ethan_home, launchctl=_launchctl,
+    ):
         raise typer.Exit(1)
 
     # 同 restart：load 成功 ≠ 服务起来，等健康检查通过再宣告安装完成。
@@ -207,7 +220,11 @@ def uninstall() -> None:
         return
     _launchctl("unload", str(PLIST_PATH))
     PLIST_PATH.unlink(missing_ok=True)
-    console.print("[green]✓ 服务已卸载。[/green]")
+    recovery_path = PLIST_PATH.with_name("com.ethan.recovery.plist")
+    if recovery_path.exists():
+        _launchctl("unload", str(recovery_path))
+        recovery_path.unlink()
+    console.print("[green]✓ 服务及独立恢复器已卸载。[/green]")
 
 
 def _installed_exe() -> Path | None:
@@ -220,29 +237,32 @@ def _installed_exe() -> Path | None:
     if not PLIST_PATH.exists():
         return None
     try:
-        text = PLIST_PATH.read_text()
-    except OSError:
+        import plistlib
+
+        body = plistlib.loads(PLIST_PATH.read_bytes())
+        exe = Path(body["ProgramArguments"][0])
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
         return None
-    m = re.search(r"<key>ProgramArguments</key>\s*<array>\s*<string>([^<]+)</string>", text)
-    if not m:
-        return None
-    exe = Path(m.group(1).strip())
     return exe if exe.exists() else None
 
 
-def _render_plist(exe: Path | None = None) -> str:
+def _render_plist(exe: Path | None = None, data_dir: Path | None = None) -> str:
     """按当前代码里的模板渲染 plist 内容。
 
     ``exe`` 缺省取当前进程的 ethan；``restart`` 会传入已安装 plist 里的路径，
     避免把服务绑到临时 worktree 上。
     """
+    from xml.sax.saxutils import escape
+
+    from ethan.core.recovery_worker import default_data_dir
+
     exe = exe or _ethan_exe()
-    ethan_home = Path.home() / ".ethan"
+    ethan_home = data_dir or default_data_dir()
     return _PLIST_TEMPLATE.format(
-        ethan_exe=str(exe),
-        bin_dir=str(exe.parent),
-        user_bin=str(Path.home() / ".local" / "bin"),
-        ethan_home=str(ethan_home),
+        ethan_exe=escape(str(exe)),
+        bin_dir=escape(str(exe.parent)),
+        user_bin=escape(str(Path.home() / ".local" / "bin")),
+        ethan_home=escape(str(ethan_home)),
     )
 
 
@@ -263,7 +283,17 @@ def _refresh_plist_if_stale(console: Console) -> bool:
         current = PLIST_PATH.read_text()
     except OSError:
         return False
-    desired = _render_plist(_installed_exe())
+    # Preserve installed data scope when restart is invoked from another worktree.
+    data_dir = None
+    try:
+        import plistlib
+
+        env = plistlib.loads(current.encode()).get("EnvironmentVariables", {})
+        if env.get("ETHAN_DATA_DIR"):
+            data_dir = Path(env["ETHAN_DATA_DIR"])
+    except (ValueError, TypeError):
+        pass
+    desired = _render_plist(_installed_exe(), data_dir=data_dir)
     if current == desired:
         return False
     PLIST_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -398,7 +428,14 @@ def _launchd_service_port() -> int:
 
         from ethan.core.config import CONFIG_FILE
 
-        with open(CONFIG_FILE) as f:
+        config_file = CONFIG_FILE
+        if PLIST_PATH.exists():
+            import plistlib
+
+            env = plistlib.loads(PLIST_PATH.read_bytes()).get("EnvironmentVariables", {})
+            if env.get("ETHAN_DATA_DIR"):
+                config_file = Path(env["ETHAN_DATA_DIR"]) / "config.yaml"
+        with open(config_file) as f:
             raw = yaml.safe_load(f) or {}
         port = (raw.get("server") or {}).get("port")
         if port is not None:

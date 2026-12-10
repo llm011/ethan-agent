@@ -1,0 +1,44 @@
+"use client";
+
+import { isRecoveryPending, useRunRecovery, type RecoveryStatus, type RunRecoveryDeps } from "./use-run-recovery";
+
+const labels: Record<RecoveryStatus, string> = {
+  waiting: "等待服务恢复",
+  recovering: "恢复中",
+  completed: "恢复已完成",
+  needs_confirmation: "需要确认",
+  cancelled: "已取消自动恢复",
+  failed: "恢复失败",
+};
+
+export function RunRecoveryPanel({ sessionId, deps }: { sessionId: string | null; deps: RunRecoveryDeps }) {
+  const { runs, offline, pending, error, cancel, resume } = useRunRecovery(sessionId, deps);
+  if (!sessionId || (!runs.length && !offline)) return null;
+  return (
+    <section aria-label="持久恢复队列" className="mx-auto w-full max-w-3xl px-4 py-2 text-sm">
+      <div className="max-h-48 overflow-y-auto rounded-lg border bg-muted/30 px-3 py-2 space-y-2">
+        <p className="text-xs text-muted-foreground">自动恢复由独立恢复器请求，关闭页面也不会停止。</p>
+        {offline && <p role="status">等待服务恢复，连接恢复后自动更新状态（保留上次记录）。</p>}
+        {runs.map(run => {
+          const busy = pending.includes(run.message_id);
+          return (
+            <div key={run.message_id} className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p>消息 #{run.message_id} · <span role="status">{offline && isRecoveryPending(run.status) ? "等待服务恢复" : labels[run.status]}</span></p>
+                {run.attempts > 0 && <p className="text-xs text-muted-foreground">已尝试 {run.attempts} 次</p>}
+                {run.status === "waiting" && run.next_retry_at && <p className="text-xs text-muted-foreground">下次重试：{new Date(run.next_retry_at * 1000).toLocaleString()}</p>}
+                {run.status === "needs_confirmation" && <p className="text-xs text-muted-foreground">上次中断可能涉及有副作用的操作，请确认后继续。</p>}
+                {run.last_error && <p className="text-xs text-muted-foreground break-words">{run.last_error}</p>}
+              </div>
+              <div className="flex shrink-0 gap-2">
+                {run.status === "needs_confirmation" && <button type="button" disabled={busy || offline} className="text-primary disabled:opacity-50" onClick={() => void resume(run.message_id)}>确认继续</button>}
+                {isRecoveryPending(run.status) && <button type="button" disabled={busy || offline} className="text-muted-foreground hover:text-foreground disabled:opacity-50" onClick={() => void cancel(run.message_id)}>取消自动恢复</button>}
+              </div>
+            </div>
+          );
+        })}
+        {error && <p role="alert" className="text-destructive">{error}</p>}
+      </div>
+    </section>
+  );
+}

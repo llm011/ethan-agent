@@ -44,7 +44,8 @@
 | [知识排序](knowledge-ranking.md) | 本地排序优化与评测边界 |
 | [协议历史](wire-transcripts.md) | 逐轮 wire transcript 与最终 UI 消息 |
 | [运行检查点](run-checkpoints.md) | 完成事实、续跑条件与副作用边界 |
-| [启动恢复](session-startup-recovery.md) | 启动时中断遗留运行，不自动重放 |
+| [启动恢复](session-startup-recovery.md) | 启动对账与遗留运行评估 |
+| [持久续跑](durable-run-recovery.md) | 恢复队列、独立恢复器及副作用边界 |
 | [回复流恢复](chat-stream-replay.md) | SSE 游标、运行 ID 与前端归并 |
 
 ## 自动化与后台工作

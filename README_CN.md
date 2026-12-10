@@ -71,7 +71,7 @@ docker compose up -d
 - `ethan/memory/`、`ethan/knowledge/`、`ethan/skills/`：分别管理不同类型的记忆、参考资料与技能。
 - `ethan/core/services/`、`ethan/scheduler/`：后台维护与调度。
 
-原生 `chat` 与 `stream_chat` 共用编排，保留各自传输策略。工具调用、结果与 reasoning 协议历史不同于最终 assistant 汇总。检查点保留已完成事实；中断后未知副作用不能自动重放。流式回放按事件/运行 ID 去重，不删除合法重复正文。服务内 Agent 的 shell 拒绝常见自重启命令；启动恢复明确说明进程重启造成的中断，不把它当成网络退避失败。
+原生 `chat` 与 `stream_chat` 共用编排，保留各自传输策略。工具调用、结果与 reasoning 协议历史不同于最终 assistant 汇总。检查点保留已完成事实；中断后未知副作用不能自动重放。流式回放按事件/运行 ID 去重，不删除合法重复正文。服务内 Agent 的 shell 拒绝常见自重启命令；启动恢复明确说明进程重启造成的中断，不把它当成网络退避失败。持久恢复队列与独立恢复器可在服务恢复后续跑符合条件的任务；未知副作用需要确认，用户主动停止的工作不自动重放。详见 [持久续跑](docs/durable-run-recovery.md)。
 
 详见 [Agent Loop](docs/agent-loop.md)、[协议历史](docs/wire-transcripts.md)、[运行检查点](docs/run-checkpoints.md)、[启动恢复](docs/session-startup-recovery.md)、[回复流恢复](docs/chat-stream-replay.md)。
 

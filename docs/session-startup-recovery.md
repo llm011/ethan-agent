@@ -15,12 +15,12 @@ heartbeat 的 `_rotate_session_dbs()` 每次为维护打开独立连接，因而
 - 同一 store 成功恢复后重复调用为 no-op；失败回滚且向上抛出，不允许半恢复后静默启动，可重试。
 - API `lifespan` 在任何渠道监听、心跳或调度器启动前 await `recover_sessions_on_startup()`；遍历配置用户（默认 `""` 也包括），按 ContextVar 解析各自数据库并去重用户。每个启动使用独立短连接，完成后关闭，ContextVar 在成功/异常时均复原。
 - 实际接线为 `ethan/interface/api.py::lifespan()` → `ethan/memory/session_recovery.py::recover_sessions_on_startup()` → 每个独立 SessionStore 的 `recover_interrupted_runs()`；`ethan/memory/session.py` 仅组合 mixin 与连接接口。
-- 下一次真实 lifespan 仍会重新扫描，不用进程全局永久标记掩盖真正重启。CLI、维护、独立读连接不触发启动恢复。无自动任务重放，用户手动继续。
+- 下一次真实 lifespan 仍会重新扫描，不用进程全局永久标记掩盖真正重启。CLI、维护、独立读连接不触发启动恢复。对本次遗留运行记录进行持久恢复评估，符合条件才入队自动续接；用户停止、未知副作用及不支持来源保持保守，见 [持久续跑](durable-run-recovery.md)。
 - 显式恢复调用者负责确保旧进程已退出、尚无新 producer；它不是运行期清理 API。现有 serve 单实例保护不变，强制双实例仍不安全。
 
 ## 服务重启与网络退避的区别
 
-网络退避在当前进程中执行，只处理支持重试的连接/上游故障；不能在服务进程被停止后继续运行。启动恢复保留检查点与部分输出，但不会自动重放可能已经发消息、改文件或合并代码的工具。
+网络退避在当前进程中执行，只处理支持重试的连接/上游故障；不能在服务进程被停止后继续运行。启动恢复保留检查点与部分输出，并将可安全续接的目标写入持久队列，由独立恢复器在服务可用后请求续跑；不会自动重放可能已经发消息、改文件或合并代码的未知工具调用。
 
 服务内 Agent 的 shell 对常见自重启/停止命令（`ethan server restart/stop/uninstall`、`ethan update`、针对 `com.ethan.agent` 的 launchctl 停止操作）直接报错，避免杀掉承载自身与其他会话的进程。该检查是常用命令保护，不是 shell 沙箱；不能保证识别任意脚本或直接 PID kill。部署应由独立终端在在途工作结束后执行，不应使用延迟 shell 绕过。
 
@@ -35,4 +35,4 @@ heartbeat 的 `_rotate_session_dbs()` 每次为维护打开独立连接，因而
 
 ## English summary
 
-Opening or reconnecting a database is not a process restart. Plain `init()` remains callable without arguments and never changes running records. API lifespan explicitly recovers each configured user's stale running messages and background tasks before starting producers. Both updates commit atomically; failures roll back and prevent silent partial startup. Partial results and terminal states are retained. A later real startup still recovers new stale runs; CLI/maintenance reads and singleton reconnects do not. No automatic replay or deployment is implied.
+Opening or reconnecting a database is not a process restart. Plain `init()` remains callable without arguments and never changes running records. API lifespan explicitly recovers each configured user's stale running messages and background tasks before starting producers. Both updates commit atomically; failures roll back and prevent silent partial startup. Partial results and terminal states are retained. A later real startup still recovers new stale runs; CLI/maintenance reads and singleton reconnects do not. Eligible interrupted runs are assessed for a durable queue and independent recovery worker; this does not authorize replay of uncertain side effects or stopped work. See [durable recovery](durable-run-recovery.md) for scope and deployment requirements.

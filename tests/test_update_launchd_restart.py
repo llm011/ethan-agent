@@ -241,7 +241,7 @@ def test_launchd_port_ignores_shell_env(monkeypatch, tmp_path):
     ETHAN_SERVER_PORT（env 赢过 config.yaml），用它等于没修。
     """
     plist = tmp_path / "com.ethan.agent.plist"
-    plist.write_text(server_mod._render_plist(tmp_path / "ethan"))
+    plist.write_text(server_mod._render_plist(tmp_path / "ethan", data_dir=tmp_path))
     monkeypatch.setattr(server_mod, "PLIST_PATH", plist)
     monkeypatch.setenv("ETHAN_SERVER_PORT", "8981")
 
@@ -255,7 +255,7 @@ def test_launchd_port_ignores_shell_env(monkeypatch, tmp_path):
 def test_launchd_port_defaults_when_no_config(monkeypatch, tmp_path):
     """既没 plist 键也没配置文件时回退 8900。"""
     plist = tmp_path / "com.ethan.agent.plist"
-    plist.write_text(server_mod._render_plist(tmp_path / "ethan"))
+    plist.write_text(server_mod._render_plist(tmp_path / "ethan", data_dir=tmp_path))
     monkeypatch.setattr(server_mod, "PLIST_PATH", plist)
     monkeypatch.setenv("ETHAN_SERVER_PORT", "8981")
     monkeypatch.setattr("ethan.core.config.CONFIG_FILE", tmp_path / "missing.yaml")

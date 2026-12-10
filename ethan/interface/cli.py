@@ -37,6 +37,7 @@ def _register_subcommands():
     from ethan.interface.commands import model as model_cmd
     from ethan.interface.commands import plugin as plugin_cmd
     from ethan.interface.commands import provider as provider_cmd
+    from ethan.interface.commands import recovery as recovery_cmd
     from ethan.interface.commands import router as router_cmd
     from ethan.interface.commands import schedule as schedule_cmd
     from ethan.interface.commands import secret as secret_cmd
@@ -60,6 +61,7 @@ def _register_subcommands():
     app.add_typer(update_cmd.app, name="update")
     app.add_typer(channel_cmd.app, name="channel")
     app.add_typer(router_cmd.app, name="router")
+    app.add_typer(recovery_cmd.app, name="recovery")
     app.add_typer(command_cmd.app, name="command")
     app.add_typer(server_cmd.app, name="server")
     app.add_typer(setup_cmd.app, name="setup")

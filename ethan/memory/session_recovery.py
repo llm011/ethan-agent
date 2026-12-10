@@ -56,7 +56,9 @@ async def recover_sessions_on_startup() -> None:
             store = SessionStore(user_sessions_db_path())
             try:
                 await store.init()
-                await store.recover_interrupted_runs()
+                from ethan.core.run_recovery import RunRecoveryQueue
+                # Atomically captures ONLY this startup's stale running messages.
+                await RunRecoveryQueue(store._db_path, uid).startup()
             finally:
                 await store.close()
         finally:

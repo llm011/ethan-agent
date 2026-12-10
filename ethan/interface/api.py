@@ -37,6 +37,7 @@ from ethan.interface.routers import (
     plugins,
     reading,
     releases,
+    run_recovery,
     schedule,
     sessions,
     settings,
@@ -224,6 +225,8 @@ async def lifespan(app: FastAPI):
     from ethan.interface.channels.wechat.events import stop_wechat_listener
     stop_wechat_listener()
     stop_heartbeat()
+    from ethan.interface.routers.run_recovery import stop_recovery_tasks
+    await stop_recovery_tasks()
     from ethan.core.event_producer import stop_event_tasks
     await stop_event_tasks()
     stop_idle_sweep()
@@ -269,6 +272,7 @@ app.add_middleware(
 
 app.include_router(events.router, prefix="/api")
 app.include_router(chat.router, prefix="/api")
+app.include_router(run_recovery.router, prefix="/api")
 app.include_router(sessions.router, prefix="/api")
 app.include_router(settings.router, prefix="/api")
 app.include_router(memory.router, prefix="/api")
