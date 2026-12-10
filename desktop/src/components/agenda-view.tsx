@@ -1,10 +1,13 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
+import { addHandler, removeHandler } from "@/lib/desktop-ws";
 import {
-  AgendaEvent, AgendaRepeat, AgendaCompletion, fetchAgenda, createAgendaEvent, updateAgendaEvent,
+  AgendaEvent, AgendaCompletion, fetchAgenda, createAgendaEvent, updateAgendaEvent,
+  createAgendaBatch, fetchAgendaTags, setAgendaPreferences,
   deleteAgendaEvent, setAgendaEnabled,
-} from "@/lib/api";
+} from "@/lib/api-misc";
 import { Badge } from "@ethan/shared/ui/badge";
+import { HeaderFillet } from "@/components/header-fillet";
 import { Button } from "@ethan/shared/ui/button";
 import { Loader2, RefreshCw, Trash2, Pencil, Plus, BellRing, ChevronLeft, ChevronRight, MessageCircle } from "lucide-react";
 import { ConfirmDialog } from "@ethan/shared/components/confirm-dialog";
@@ -23,15 +26,16 @@ import {
   DialogTitle,
 } from "@ethan/shared/ui/dialog";
 import { Input } from "@ethan/shared/ui/input";
-import { Textarea } from "@ethan/shared/ui/textarea";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ethan/shared/ui/select";
-import { addHandler, removeHandler } from "@/lib/desktop-ws";
-import { HeaderFillet } from "@/components/header-fillet";
+import { EventDialog } from "./agenda-event-dialog";
+import { AgendaBatchDialog } from "./agenda-batch-dialog";
+import { AgendaTagDialog } from "./agenda-tag-dialog";
+import { AgendaChannels } from "@ethan/shared/components/agenda-fields";
+import { tagColorClass, matchesTagFilter } from "@ethan/shared/lib/agenda";
+import type { AgendaPayload, AgendaNotificationChannel, AgendaNotificationAvailability, AgendaTagFilter } from "@ethan/shared/lib/agenda";
 
 // ── Helpers ─────────────────────────────────────────────────────
 
 const WEEKDAY_LABELS = ["一", "二", "三", "四", "五", "六", "日"];
-const WEEKDAY_SHORT = ["一", "二", "三", "四", "五", "六", "日"];
 
 function repeatLabel(ev: AgendaEvent): string {
   if (ev.repeat === "daily") return "每天";
@@ -99,8 +103,6 @@ function groupEventsByDate(events: AgendaEvent[]): DateGroup[] {
   return groups;
 }
 
-// ── 月历导航组件 ─────────────────────────────────────────────────
-
 // ── 当前时间指示器 ─────────────────────────────────────────────────
 
 function useNow(intervalMs = 1000): Date {
@@ -123,6 +125,8 @@ const NowIndicator = React.forwardRef<HTMLDivElement, { now: Date }>(function No
   );
 });
 
+// ── 月历导航组件 ─────────────────────────────────────────────────
+
 function MonthCalendar({ currentDate, eventDates, onSelectDate }: {
   currentDate: Date;
   eventDates: Set<string>;
@@ -132,7 +136,7 @@ function MonthCalendar({ currentDate, eventDates, onSelectDate }: {
   const todayKey = dateKey(new Date());
 
   const daysInMonth = new Date(displayMonth.getFullYear(), displayMonth.getMonth() + 1, 0).getDate();
-  const firstWeekday = getISOWeekday(displayMonth);
+  const firstWeekday = getISOWeekday(displayMonth); // 1=Mon
 
   const cells: (Date | null)[] = [];
   for (let i = 1; i < firstWeekday; i++) cells.push(null);
@@ -171,7 +175,7 @@ function MonthCalendar({ currentDate, eventDates, onSelectDate }: {
         </button>
       </div>
       <div className="grid grid-cols-7 gap-0">
-        {WEEKDAY_SHORT.map(w => (
+        {WEEKDAY_LABELS.map(w => (
           <div key={w} className="text-center text-[9px] text-muted-foreground py-0.5">{w}</div>
         ))}
         {cells.map((date, i) => {
@@ -206,149 +210,7 @@ function MonthCalendar({ currentDate, eventDates, onSelectDate }: {
   );
 }
 
-// ── 事件编辑弹窗 ─────────────────────────────────────────────────
-
-interface EventDraft {
-  title: string;
-  whenLocal: string;
-  repeat: AgendaRepeat;
-  weekdays: number[];
-  note: string;
-}
-
-function draftFromEvent(ev: AgendaEvent | null): EventDraft {
-  if (!ev) {
-    const d = new Date(Date.now() + 60 * 60 * 1000);
-    d.setMinutes(0, 0, 0);
-    return {
-      title: "",
-      whenLocal: `${dateKey(d)}T${String(d.getHours()).padStart(2, "0")}:00`,
-      repeat: "none",
-      weekdays: [],
-      note: "",
-    };
-  }
-  const d = parseWhen(ev.when);
-  return {
-    title: ev.title,
-    whenLocal: d
-      ? `${dateKey(d)}T${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`
-      : ev.when.replace(" ", "T").slice(0, 16),
-    repeat: ev.repeat,
-    weekdays: ev.weekdays || [],
-    note: ev.note || "",
-  };
-}
-
-function EventDialog({ open, editing, onConfirm, onCancel }: {
-  open: boolean;
-  editing: AgendaEvent | null;
-  onConfirm: (draft: EventDraft) => void;
-  onCancel: () => void;
-}) {
-  const [draft, setDraft] = useState<EventDraft>(draftFromEvent(null));
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    if (open) {
-      setDraft(draftFromEvent(editing));
-      setError("");
-    }
-  }, [open, editing]);
-
-  const valid = draft.title.trim() && draft.whenLocal && (draft.repeat !== "weekly" || draft.weekdays.length > 0);
-
-  const submit = () => {
-    if (!valid) return;
-    onConfirm(draft);
-  };
-
-  return (
-    <Dialog open={open} onOpenChange={(o: boolean) => !o && onCancel()}>
-      <DialogContent showCloseButton={false} className="max-w-md">
-        <DialogHeader>
-          <DialogTitle>{editing ? "编辑日程" : "添加日程"}</DialogTitle>
-          <DialogDescription className="mt-1">
-            时间到了会发送桌面通知{editing ? "；修改后立即生效" : ""}。
-          </DialogDescription>
-        </DialogHeader>
-        <div className="space-y-3 py-1">
-          <Input
-            value={draft.title}
-            onChange={(e) => setDraft(d => ({ ...d, title: e.target.value }))}
-            placeholder="要做什么？（如：下午 3 点开周会）"
-            autoFocus
-          />
-          <Input
-            type="datetime-local"
-            value={draft.whenLocal}
-            onChange={(e) => setDraft(d => ({ ...d, whenLocal: e.target.value }))}
-          />
-          <div className="flex items-center gap-2">
-            <Select
-              value={draft.repeat}
-              onValueChange={(v) => v && setDraft(d => ({ ...d, repeat: v as AgendaRepeat }))}
-            >
-              <SelectTrigger className="w-[120px]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">单次</SelectItem>
-                <SelectItem value="daily">每天</SelectItem>
-                <SelectItem value="weekly">每周</SelectItem>
-              </SelectContent>
-            </Select>
-            {draft.repeat === "weekly" && (
-              <div className="flex gap-1">
-                {WEEKDAY_LABELS.map((label, i) => {
-                  const iso = i + 1;
-                  const active = draft.weekdays.includes(iso);
-                  return (
-                    <button
-                      key={iso}
-                      type="button"
-                      className={`h-7 w-7 rounded-md text-xs transition-colors ${
-                        active ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:text-foreground"
-                      }`}
-                      onClick={() => setDraft(d => ({
-                        ...d,
-                        weekdays: active
-                          ? d.weekdays.filter(x => x !== iso)
-                          : [...d.weekdays, iso],
-                      }))}
-                    >{label}</button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-          <Textarea
-            value={draft.note}
-            onChange={(e) => setDraft(d => ({ ...d, note: e.target.value }))}
-            placeholder="备注（可选）"
-            className="min-h-[60px]"
-          />
-          {error && <p className="text-xs text-destructive">{error}</p>}
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={onCancel}>取消</Button>
-          <Button onClick={submit} disabled={!valid}>
-            {editing ? "保存" : "添加"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-// ── 主视图 ───────────────────────────────────────────────────────
-
-const STATUS_BADGE: Record<string, { label: string; variant: "default" | "secondary" | "destructive" | "outline" }> = {
-  pending: { label: "待提醒", variant: "default" },
-  fired: { label: "已提醒", variant: "secondary" },
-  missed: { label: "已错过", variant: "destructive" },
-  done: { label: "已完成", variant: "outline" },
-};
+// ── 完成状态切换组件 ─────────────────────────────────────────────
 
 const COMPLETION_OPTIONS: { value: AgendaCompletion; label: string; icon: string; color: string }[] = [
   { value: "not_started", label: "未开始", icon: "○", color: "text-muted-foreground" },
@@ -383,6 +245,15 @@ function CompletionToggle({ event, onChange }: { event: AgendaEvent; onChange: (
   );
 }
 
+// ── 主视图 ───────────────────────────────────────────────────────
+
+const STATUS_BADGE: Record<string, { label: string; variant: "default" | "secondary" | "destructive" | "outline" }> = {
+  pending: { label: "待提醒", variant: "default" },
+  fired: { label: "已提醒", variant: "secondary" },
+  missed: { label: "已错过", variant: "destructive" },
+  done: { label: "已完成", variant: "outline" },
+};
+
 // 「拆解该安排」：生成发给新对话的 prompt（ChatView 挂载时消费 sessionStorage 中的 pending prompt）
 const PENDING_PROMPT_KEY = "ethan:pending-prompt";
 
@@ -402,6 +273,17 @@ function buildBreakdownPrompt(ev: AgendaEvent): string {
 export function AgendaView() {
   const navigate = useNavigate();
   const [events, setEvents] = useState<AgendaEvent[]>([]);
+  const [filter, setFilter] = useState<AgendaTagFilter>({ kind: "all" });
+  const [tags, setTags] = useState<string[]>([]);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [tagMode, setTagMode] = useState<"manage" | "batch" | null>(null);
+  const [channels, setChannels] = useState<AgendaNotificationChannel[]>(["desktop"]);
+  const [availability, setAvailability] = useState<AgendaNotificationAvailability>();
+  const [pageError, setPageError] = useState("");
+  const [preferencesOpen, setPreferencesOpen] = useState(false);
+  const [preferencesBusy, setPreferencesBusy] = useState(false);
+  const [preferenceDraft, setPreferenceDraft] = useState<AgendaNotificationChannel[]>([]);
   const [enabled, setEnabled] = useState(false);
   const [loading, setLoading] = useState(true);
   const [selectedDate, setSelectedDate] = useState<Date>(new Date());
@@ -409,7 +291,7 @@ export function AgendaView() {
   const [dialogState, setDialogState] = useState<{ open: boolean; editing: AgendaEvent | null }>({ open: false, editing: null });
   const [abandonState, setAbandonState] = useState<{ open: boolean; event: AgendaEvent | null; text: string }>({ open: false, event: null, text: "" });
   const [togglingEnabled, setTogglingEnabled] = useState(false);
-  const [scrolledToToday, setScrolledToToday] = useState(false);
+  const scrolledToToday = useRef(false);
   const timelineRef = useRef<HTMLDivElement>(null);
   const groupRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const nowIndicatorRef = useRef<HTMLDivElement>(null);
@@ -421,41 +303,62 @@ export function AgendaView() {
       const data = await fetchAgenda();
       setEvents(data.events);
       setEnabled(data.enabled);
+      setAvailability(data.notification_availability);
+      setChannels(data.default_notification_channels ?? ["desktop"]);
+      setSelectedIds(ids => ids.filter(id => data.events.some(e => e.id === id)));
+      const catalog = await fetchAgendaTags();
+      const allTags = Array.from(new Set([...catalog, ...data.events.flatMap(e => e.tags || [])]));
+      setTags(allTags);
+      setFilter(f => f.kind === "tag" && !allTags.includes(f.tag) ? { kind: "all" } : f);
+      setPageError("");
     } catch (e) {
-      console.error("Failed to load agenda", e);
+      setPageError(e instanceof Error ? e.message : "加载日程失败");
     } finally {
       setLoading(false);
     }
   }, []);
 
-  useEffect(() => { loadData(); }, [loadData]);
+  useEffect(() => { void Promise.resolve().then(loadData); }, [loadData]);
 
-  // 监听后端 WS 推送（日程到点/错过时自动刷新列表）
   useEffect(() => {
-    const handler = (method: string) => {
-      if (method === "agenda_changed") loadData();
-    };
+    const handler = (method: string) => { if (method === "agenda_changed") void loadData(); };
     addHandler(handler);
     return () => removeHandler(handler);
   }, [loadData]);
 
-  const dateGroups = useMemo(() => groupEventsByDate(events), [events]);
+  const visibleEvents = useMemo(() => events.filter(e => matchesTagFilter(e, filter)), [events, filter]);
+  const dateGroups = useMemo(() => groupEventsByDate(visibleEvents), [visibleEvents]);
 
   const eventDates = useMemo(() => {
     const set = new Set<string>();
-    for (const ev of events) {
+    for (const ev of visibleEvents) {
       const d = (ev.status === "pending" && ev.next_run_time)
         ? new Date(ev.next_run_time)
         : parseWhen(ev.when);
       if (d && !isNaN(d.getTime())) set.add(dateKey(d));
     }
     return set;
-  }, [events]);
+  }, [visibleEvents]);
+
+  const scrollToDate = useCallback((key: string) => {
+    const el = groupRefs.current.get(key);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+    } else {
+      // 如果目标日期没有事件，滚动到最近的有事件的日期
+      const sorted = dateGroups.map(g => g.key).sort();
+      const closest = sorted.find(k => k >= key) || sorted[sorted.length - 1];
+      if (closest) {
+        const closestEl = groupRefs.current.get(closest);
+        closestEl?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    }
+  }, [dateGroups]);
 
   // 首次加载完成后自动滚到当前时间指示器（红线）并垂直居中
   useEffect(() => {
-    if (!loading && dateGroups.length > 0 && !scrolledToToday) {
-      setScrolledToToday(true);
+    if (!loading && dateGroups.length > 0 && !scrolledToToday.current) {
+      scrolledToToday.current = true;
       requestAnimationFrame(() => {
         if (nowIndicatorRef.current) {
           nowIndicatorRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -465,21 +368,7 @@ export function AgendaView() {
         }
       });
     }
-  }, [loading, dateGroups, scrolledToToday]);
-
-  const scrollToDate = (key: string) => {
-    const el = groupRefs.current.get(key);
-    if (el) {
-      el.scrollIntoView({ behavior: "smooth", block: "start" });
-    } else {
-      const sorted = dateGroups.map(g => g.key).sort();
-      const closest = sorted.find(k => k >= key) || sorted[sorted.length - 1];
-      if (closest) {
-        const closestEl = groupRefs.current.get(closest);
-        closestEl?.scrollIntoView({ behavior: "smooth", block: "start" });
-      }
-    }
-  };
+  }, [loading, dateGroups, scrollToDate]);
 
   const handleSelectDate = (key: string) => {
     const parts = key.split("-").map(Number);
@@ -500,28 +389,22 @@ export function AgendaView() {
     }
   };
 
-  const submitEvent = async (draft: EventDraft) => {
-    const editing = dialogState.editing;
-    setDialogState({ open: false, editing: null });
-    const when = draft.whenLocal.replace("T", " ");
-    try {
-      if (editing) {
-        await updateAgendaEvent(editing.id, {
-          title: draft.title.trim(), when,
-          repeat: draft.repeat, weekdays: draft.weekdays, note: draft.note,
-        });
-      } else {
-        await createAgendaEvent({
-          title: draft.title.trim(), when,
-          repeat: draft.repeat, weekdays: draft.weekdays, note: draft.note,
-        });
-      }
-      await loadData();
-    } catch (e) {
-      console.error("Failed to save agenda event", e);
-      alert(e instanceof Error ? e.message : "保存日程失败");
-      await loadData();
-    }
+  const submitEvent = async (draft: AgendaPayload) => {
+    if (dialogState.editing) await updateAgendaEvent(dialogState.editing.id, draft);
+    else await createAgendaEvent(draft);
+    await loadData();
+  };
+  const submitBatch = async (rows: AgendaPayload[]) => {
+    const result = await createAgendaBatch(rows);
+    if (!result.ok) throw new Error("批量添加失败");
+    await loadData();
+  };
+  const openSettings = () => navigate("/settings/channels");
+  const savePreferences = async () => {
+    setPreferencesBusy(true);
+    try { await setAgendaPreferences(preferenceDraft); setChannels(preferenceDraft); setPreferencesOpen(false); }
+    catch (e) { setPageError(e instanceof Error ? e.message : "保存默认渠道失败"); }
+    finally { setPreferencesBusy(false); }
   };
 
   const doSetCompletion = async (ev: AgendaEvent, completion: AgendaCompletion) => {
@@ -570,11 +453,12 @@ export function AgendaView() {
   const startBreakdownChat = (ev: AgendaEvent) => {
     try {
       sessionStorage.setItem(PENDING_PROMPT_KEY, buildBreakdownPrompt(ev));
-      navigate("/chat/new");
     } catch {
       // sessionStorage 不可用（极端情况）时降级为 URL 参数
       navigate(`/chat/new?q=${encodeURIComponent(buildBreakdownPrompt(ev))}`);
+      return;
     }
+    navigate("/chat/new");
   };
 
   return (
@@ -587,12 +471,21 @@ export function AgendaView() {
         onConfirm={doRemove}
         onCancel={() => setConfirmState({ open: false, id: "" })}
       />
-      <EventDialog
+      <AgendaBatchDialog open={batchOpen} onCancel={() => setBatchOpen(false)} onConfirm={submitBatch} tags={tags} channels={channels} availability={availability} onSettings={openSettings} />
+      <AgendaTagDialog mode={tagMode} tags={tags} ids={selectedIds} onCancel={() => setTagMode(null)} onUpdated={loadData} />
+      <Dialog open={preferencesOpen} onOpenChange={o => { if (!preferencesBusy) setPreferencesOpen(o); }}>
+        <DialogContent showCloseButton={!preferencesBusy}><DialogHeader><DialogTitle>默认通知渠道</DialogTitle><DialogDescription>用于之后新建的日程，不会改变旧日程。</DialogDescription></DialogHeader>
+          <fieldset disabled={preferencesBusy}><AgendaChannels value={preferenceDraft} onChange={setPreferenceDraft} availability={availability} onSettings={openSettings} /></fieldset>
+          <DialogFooter><Button disabled={preferencesBusy} onClick={savePreferences}>{preferencesBusy ? "保存中…" : "保存默认"}</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
+      {dialogState.open && <EventDialog
+        tags={tags} channels={channels} availability={availability} onSettings={openSettings}
         open={dialogState.open}
         editing={dialogState.editing}
         onConfirm={submitEvent}
         onCancel={() => setDialogState({ open: false, editing: null })}
-      />
+      />}
       <Dialog open={abandonState.open} onOpenChange={(o: boolean) => !o && setAbandonState({ open: false, event: null, text: "" })}>
         <DialogContent className="max-w-sm">
           <DialogHeader>
@@ -619,6 +512,7 @@ export function AgendaView() {
         <HeaderFillet />
         <h1 className="font-semibold text-lg">日程 (Agenda)</h1>
         <div className="flex items-center gap-2">
+          <Button size="sm" variant="outline" onClick={() => setBatchOpen(true)}>批量添加</Button>
           <Button size="sm" variant="outline" onClick={() => setDialogState({ open: true, editing: null })}>
             <Plus className="h-3.5 w-3.5 mr-1.5" /> 添加
           </Button>
@@ -628,6 +522,16 @@ export function AgendaView() {
         </div>
       </header>
 
+      <div className="border-b px-4 py-2 flex flex-wrap items-center gap-2">
+        <Button size="sm" variant={filter.kind === "all" ? "default" : "outline"} onClick={() => setFilter({ kind: "all" })}>全部标签</Button>
+        <Button size="sm" variant={filter.kind === "untagged" ? "default" : "outline"} onClick={() => setFilter({ kind: "untagged" })}>未分类</Button>
+        {tags.map(tag => <button key={tag} aria-pressed={filter.kind === "tag" && filter.tag === tag} onClick={() => setFilter({ kind: "tag", tag })} className={`rounded px-2 py-1 text-xs ${tagColorClass(tag)} ${filter.kind === "tag" && filter.tag === tag ? "ring-2 ring-primary" : ""}`}>{tag}</button>)}
+        <Button size="sm" variant="ghost" onClick={() => setTagMode("manage")}>管理标签</Button>
+        <Button size="sm" variant="ghost" onClick={() => { setPreferenceDraft([...channels]); setPreferencesOpen(true); }}>默认通知</Button>
+        <label className="text-xs"><input type="checkbox" checked={visibleEvents.length > 0 && visibleEvents.every(e => selectedIds.includes(e.id))} onChange={e => setSelectedIds(ids => e.target.checked ? Array.from(new Set([...ids, ...visibleEvents.map(e => e.id)])) : ids.filter(id => !visibleEvents.some(ev => ev.id === id)))} />勾选当前筛选</label>
+        {selectedIds.length > 0 && <><Button size="sm" variant="outline" onClick={() => setTagMode("batch")}>为 {selectedIds.length} 条添加标签</Button><button className="text-xs" onClick={() => setSelectedIds([])}>清空勾选</button></>}
+      </div>
+      {pageError && <p role="alert" className="px-4 py-2 text-xs text-destructive">{pageError}</p>}
       {/* 左右布局：左侧时间轴（主体） + 右侧月历 */}
       <div className="flex flex-1 min-h-0">
         {/* 左侧：时间轴 */}
@@ -638,7 +542,7 @@ export function AgendaView() {
             </div>
           ) : dateGroups.length === 0 ? (
             <div className="text-center text-muted-foreground pt-10">
-              暂无日程，点击右上角「添加」创建
+              当前筛选暂无日程，点击右上角「添加」创建
             </div>
           ) : (
             <div className="relative pl-2">
@@ -690,11 +594,12 @@ export function AgendaView() {
                                   ev.status === "pending" ? "bg-primary" : ev.status === "missed" ? "bg-destructive" : "bg-muted-foreground/40"
                                 }`} />
                                 <span className="text-[11px] font-mono text-muted-foreground mt-2 w-[38px] shrink-0">{timeStr}</span>
-                                <div className={`flex-1 min-w-0 border border-border/50 rounded-lg px-3 py-2 transition-colors hover:border-border hover:bg-muted/20 ${
+                                <div className={`flex-1 min-w-0 ${ev.tags?.[0] ? tagColorClass(ev.tags[0]) : ""} border border-border/50 rounded-lg px-3 py-2 transition-colors hover:border-border hover:bg-muted/20 ${
                                   (ev.completion === "done" || ev.completion === "abandoned") ? "opacity-60" : ""
                                 }`}>
                                   <div className="flex items-center justify-between gap-2">
                                     <div className="flex items-center gap-2 min-w-0">
+                                      <input type="checkbox" aria-label={`勾选日程 ${ev.title}`} checked={selectedIds.includes(ev.id)} onChange={e => setSelectedIds(ids => e.target.checked ? [...ids, ev.id] : ids.filter(id => id !== ev.id))} />
                                       <CompletionToggle event={ev} onChange={(c) => void doSetCompletion(ev, c)} />
                                       <span className={`text-sm font-medium truncate ${
                                         ev.completion === "done" ? "line-through text-muted-foreground" :
@@ -717,6 +622,7 @@ export function AgendaView() {
                                       </Button>
                                     </div>
                                   </div>
+                                  <div className="mt-1 flex flex-wrap gap-1">{(ev.tags || []).map(tag => <button key={tag} onClick={() => setFilter({ kind: "tag", tag })} className={`rounded px-1.5 py-0.5 text-[10px] ${tagColorClass(tag)}`}>{tag}</button>)}<span className="text-[10px] text-muted-foreground">{(ev.notification_channels || []).map(c => c === "desktop" ? "桌面" : "飞书").join(" · ") || "不通知"}</span></div>
                                   {ev.note && (
                                     <p className="mt-1 text-[11px] text-muted-foreground whitespace-pre-wrap break-words line-clamp-2">{ev.note}</p>
                                   )}

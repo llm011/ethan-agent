@@ -123,6 +123,8 @@ See [skills](docs/skills.md), [routing](docs/routing.md), [semantic router](docs
 - **WeChat:** iLink adapter.
 - **CLI/ACP:** REPL and stdio integration.
 
+Agenda on Web/Desktop supports ordered multi-tags, project-colored reminders, tag filtering and batch creation with descriptions. Each reminder can select desktop notifications, Feishu messages, or both; notification delivery is separate from task completion. See [Agenda usage and requirements](docs/agenda.md).
+
 Scheduled jobs, heartbeat maintenance, external event triggers and immediate background tasks have different lifecycles and controls. Defaults in source are not the same as a user's saved settings. Sleeping machines cannot execute scheduled work.
 
 See [interface](docs/interface.md), [Lark cards](docs/lark-progress-cards.md), [scheduler](docs/scheduler.md), [heartbeat](docs/heartbeat.md), [background tasks](docs/background-tasks.md), and [event triggers](docs/event-triggers.md).

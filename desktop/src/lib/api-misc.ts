@@ -120,28 +120,11 @@ export async function triggerSchedule(jobId: string): Promise<void> {
 
 // ── Agenda（日程） ────────────────────────────────────────────────
 
-export type AgendaRepeat = "none" | "daily" | "weekly";
-export type AgendaStatus = "pending" | "fired" | "missed" | "done";
-export type AgendaCompletion = "not_started" | "done" | "partial" | "abandoned";
-
-export interface AgendaEvent {
-  id: string;
-  title: string;
-  note: string;
-  when: string;              // 'YYYY-MM-DD HH:MM'（本地时区）
-  repeat: AgendaRepeat;      // none / daily / weekly
-  weekdays: number[];        // ISO：1=周一 … 7=周日（仅 weekly）
-  status: AgendaStatus;
-  completion?: AgendaCompletion;
-  created_at: string;
-  updated_at: string;
-  next_run_time?: string | null;
-}
-
-export interface AgendaData {
-  enabled: boolean;
-  events: AgendaEvent[];
-}
+export * from "@ethan/shared/lib/agenda";
+import type {
+  AgendaData, AgendaEvent, AgendaPayload, AgendaPatch, AgendaBatchResult,
+  AgendaNotificationChannel,
+} from "@ethan/shared/lib/agenda";
 
 export async function fetchAgenda(): Promise<AgendaData> {
   const res = await fetchWithTimeout(`${getApiUrl()}/agenda`, { headers: headers() });
@@ -149,7 +132,7 @@ export async function fetchAgenda(): Promise<AgendaData> {
   return res.json();
 }
 
-export async function createAgendaEvent(item: { title: string; when: string; repeat?: AgendaRepeat; weekdays?: number[]; note?: string }): Promise<AgendaEvent> {
+export async function createAgendaEvent(item: AgendaPayload): Promise<AgendaEvent> {
   const res = await fetchWithTimeout(`${getApiUrl()}/agenda`, {
     method: "POST",
     headers: headers(),
@@ -162,7 +145,7 @@ export async function createAgendaEvent(item: { title: string; when: string; rep
   return res.json().then(d => d.event);
 }
 
-export async function updateAgendaEvent(id: string, patch: Partial<{ title: string; when: string; repeat: AgendaRepeat; weekdays: number[]; note: string; completion: AgendaCompletion }>): Promise<AgendaEvent> {
+export async function updateAgendaEvent(id: string, patch: AgendaPatch): Promise<AgendaEvent> {
   const res = await fetchWithTimeout(`${getApiUrl()}/agenda/${encodeURIComponent(id)}`, {
     method: "PATCH",
     headers: headers(),
@@ -192,6 +175,45 @@ export async function setAgendaEnabled(enabled: boolean): Promise<void> {
     body: JSON.stringify({ enabled }),
   });
   if (!res.ok) throw new Error("Failed");
+}
+
+/** All batch/tag mutations surface the backend's validation detail. */
+async function agendaMutation(path: string, method: string, payload?: unknown): Promise<Response> {
+  const res = await fetchWithTimeout(`${getApiUrl()}/agenda${path}`, {
+    method, headers: headers(),
+    ...(payload !== undefined ? { body: JSON.stringify(payload) } : {}),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(typeof err.detail === "string" ? err.detail : JSON.stringify(err.detail ?? `Failed (${res.status})`));
+  }
+  return res;
+}
+
+export async function createAgendaBatch(events: AgendaPayload[]): Promise<AgendaBatchResult> {
+  return (await agendaMutation("/batch", "POST", { events })).json();
+}
+
+export async function addAgendaBatchTags(event_ids: string[], tags: string[]): Promise<AgendaBatchResult> {
+  return (await agendaMutation("/batch", "PATCH", { event_ids, tags })).json();
+}
+
+export async function fetchAgendaTags(): Promise<string[]> {
+  const res = await fetchWithTimeout(`${getApiUrl()}/agenda/tags`, { headers: headers() });
+  if (!res.ok) throw new Error(`Failed (${res.status})`);
+  return res.json().then(data => data.tags);
+}
+
+export async function renameAgendaTag(tag: string, new_tag: string): Promise<void> {
+  await agendaMutation("/tags", "PATCH", { tag, new_tag });
+}
+
+export async function deleteAgendaTag(tag: string): Promise<void> {
+  await agendaMutation(`/tags/${encodeURIComponent(tag)}`, "DELETE");
+}
+
+export async function setAgendaPreferences(notification_channels: AgendaNotificationChannel[]): Promise<void> {
+  await agendaMutation("/preferences", "PUT", { notification_channels });
 }
 
 // ── Timeline ──────────────────────────────────────────────────────
