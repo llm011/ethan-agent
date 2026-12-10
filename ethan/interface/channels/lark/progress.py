@@ -9,9 +9,15 @@ import time
 from collections import Counter
 from dataclasses import dataclass
 
+from ethan.interface.channels.lark.card_entity import CardEntity as _CardEntity
 from ethan.interface.channels.lark.render import _build_tool_elements, _tool_post_rows_to_card_elements
 from ethan.interface.channels.lark.send import _edit_interactive_card, _send_interactive_card
-from ethan.interface.channels.lark.tool_trace import format_tool_trace, sanitize_args_summary, sanitize_result_preview
+from ethan.interface.channels.lark.tool_trace import (
+    TOOL_DISPLAY,
+    format_tool_trace,
+    sanitize_args_summary,
+    sanitize_result_preview,
+)
 from ethan.providers.base import ToolEvent
 from ethan.tools.builtin.plan import _load_plan, _session_plan_path
 
@@ -20,10 +26,16 @@ _HEARTBEAT_SECONDS = 10
 _TEXT_LIMIT = 360
 _PLAN_LIMIT = 30
 _PLAN_TOOLS = {"plan_write", "plan_read", "plan_update"}
-_LABELS = {
-    "running": "进行中", "done": "已完成", "error": "失败",
-    "cancelled": "已取消", "interrupted": "已中断",
-}
+# 步骤行 element_id 前缀：CardKit 要求字母开头、≤20 字符。
+_STEP_ID_PREFIX = "s"
+# 步骤行到达上限后追加的溢出提示行。
+_OVERFLOW_ID = "overflow"
+# 单卡最多 200 个组件（飞书硬限制），卡片内容上限 30KB。
+# 步骤行按「工具名 120 + 明细 100 + 标记开销」估算，80 行约 20KB，
+# 给骨架、计划面板和明细折叠区留出余量。
+_MAX_STEP_ROWS = 80
+_STEP_DETAIL_LIMIT = 100
+_STEP_COLOR = {"running": "blue", "done": "green", "error": "red", "cancelled": "grey", "interrupted": "orange"}
 
 
 def _safe(value: str, *, result: bool = False, limit: int = _TEXT_LIMIT) -> str:
@@ -82,6 +94,31 @@ def _panel(title: str, elements: list[dict]) -> dict:
     }
 
 
+def _step_row(call: "_Call", element_id: str = "") -> dict:
+    """一条步骤一行：图标 + 工具名 + 意图/参数摘要，状态用颜色区分。
+
+    与 `_call_element`（展开明细用的两行格式）不同，这里只给「扫一眼知道在做什么」，
+    参数和结果摘要仍走同一套脱敏与截断。行内预算刻意收紧：步骤行数量多，
+    单行过长会让整卡体积超出飞书 30KB 限制。
+    """
+    display = TOOL_DISPLAY.get(call.name, f"🔧 {call.name}")
+    color = _STEP_COLOR.get(call.state, "grey")
+    detail = call.intent or call.args
+    body = f"**{_markdown(display, limit=120)}**"
+    if detail:
+        body += f" {_markdown(detail, limit=_STEP_DETAIL_LIMIT)}"
+    mark = {"running": "◉", "done": "✓", "error": "✗", "cancelled": "■", "interrupted": "⚠"}.get(call.state, "○")
+    row = {"tag": "markdown", "content": f"<font color='{color}'>{mark}</font> {body}"}
+    if element_id:
+        row["element_id"] = element_id
+    return row
+
+
+def _step_patch(call: "_Call") -> dict:
+    """更新已有步骤行时只传 content：CardKit 的 partial_element 不允许带 tag（300312）。"""
+    return {"content": _step_row(call)["content"]}
+
+
 @dataclass
 class _Call:
     name: str
@@ -111,6 +148,18 @@ class ProgressCard:
         self._anonymous = 0
         self._plan: list[dict] = []
         self._answer_ready = False
+        # 局部更新通道：CardKit 实体可用时逐条追加步骤，否则整卡 patch。
+        # 经模块属性取类，便于测试替换成离线替身（避免单测打到真实 API）。
+        self._entity = _CardEntity()
+        self._live = False
+        self._row_ids: dict[str, str] = {}
+        self._rows_sent = 0
+        # 后台刷新：网络 IO 不阻塞 Agent 主循环（慢网络下单个 CardKit 请求可达数秒）。
+        self._dirty = False
+        self._flush_task: asyncio.Task | None = None
+        self._pending_rows: set[str] = set()  # 尚未上屏的调用 key
+        self._pending_updates: set[str] = set()  # 状态变了、需要改写的已上屏行
+        self._overflow_sent = False  # 溢出提示行是否已上屏
 
     async def start(self):
         async with self._lock:
@@ -141,16 +190,19 @@ class ProgressCard:
                         _safe(event.tool_name, limit=80), _safe(event.args_summary),
                         _safe(event.intent), now,
                     )
+                    self._pending_rows.add(key)
             else:
                 if call is None:
                     call = _Call(_safe(event.tool_name, limit=80), _safe(event.args_summary),
                                  _safe(event.intent), now)
                     self._calls[key] = call
+                    self._pending_rows.add(key)
                 # Late duplicate start/done cannot resurrect or change a terminal call.
                 if call.state == "running":
                     call.state = event.state
                     call.ended = now
                     call.result = _safe(event.result_preview, result=True)
+                self._pending_updates.add(key)
                 if (
                     event.state == "done" and event.tool_name in _PLAN_TOOLS and self.session_id
                     and not re.match(
@@ -159,8 +211,48 @@ class ProgressCard:
                     )
                 ):
                     await self._refresh_plan()
-            # Heartbeats never create/retry messages. A failed initial send remains disabled.
-            await self._publish()
+            self._dirty = True
+            self._schedule_flush()
+
+    def _schedule_flush(self):
+        """确保有且仅有一个后台刷新任务在跑（调用方须持锁）。"""
+        if self._flush_task is None or self._flush_task.done():
+            self._flush_task = asyncio.create_task(self._flush_loop())
+
+    async def _flush_loop(self):
+        """把内存里的最新状态刷到卡片，直到没有新的脏数据。
+
+        网络 IO 在锁外执行：Agent 主循环可以继续处理事件，只是标记脏数据。
+        """
+        while True:
+            async with self._lock:
+                if not self._dirty or self._message_id is None:
+                    self._dirty = False
+                    return
+                self._dirty = False
+                rows, updates = self._pending_rows, set(self._pending_updates)
+                self._pending_rows, self._pending_updates = set(), set()
+            try:
+                await self._apply(rows, updates)
+            except asyncio.CancelledError:
+                # 取消时这批可能没写完：放回队列，由 finish 触发的下一次刷新补上。
+                async with self._lock:
+                    self._pending_rows |= rows
+                    self._pending_updates |= updates
+                    self._dirty = True
+                raise
+            except Exception:
+                # Progress is best-effort and must never abort the answer stream.
+                # 局部更新意外出错后卡片可能与内存不一致：关掉局部通道，改用整卡 patch 兜底。
+                # 整卡用的是内存里的完整状态，不依赖这批增量，所以不会丢步骤。
+                logger.warning("Could not publish Lark progress card", exc_info=True)
+                async with self._lock:
+                    self._live = False
+                try:
+                    await _edit_interactive_card(self._message_id, self._card())
+                except Exception:
+                    # 兜底也失败（如断网）：安静停止，后续事件或 finish 会再触发刷新。
+                    logger.warning("Could not repaint Lark progress card", exc_info=True)
 
     async def finish(self, state: str = "done", *, answer_ready: bool = False):
         # Freeze state under lock before cancelling the task. Never await it under lock:
@@ -172,12 +264,16 @@ class ProgressCard:
                 self._state = state if state in {"done", "error", "cancelled", "interrupted"} else "error"
                 self._ended = time.monotonic()
                 terminal = "interrupted" if self._state == "done" else self._state
-                for call in self._calls.values():
+                for key, call in self._calls.items():
                     if call.state == "running":
                         call.state, call.ended = terminal, self._ended
+                        self._pending_updates.add(key)
             task = self._heartbeat_task
             if task:
                 task.cancel()
+            # 终态必须上屏：标记脏数据并确保刷新任务在跑，然后等它把终态写出去。
+            self._dirty = True
+            self._schedule_flush()
         if task:
             try:
                 await task
@@ -185,9 +281,24 @@ class ProgressCard:
                 pass
             except Exception:
                 logger.warning("Could not join Lark progress heartbeat", exc_info=True)
+        # 等到终态真正写出去：刷新任务可能在中途被新的脏数据续上，所以要循环等到没有脏数据。
+        for _ in range(50):
+            async with self._lock:
+                flush = self._flush_task
+                pending = self._dirty or bool(self._pending_rows) or bool(self._pending_updates)
+            if flush is None:
+                break
+            try:
+                await flush
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.warning("Could not flush Lark progress card", exc_info=True)
+            if not pending:
+                break
         async with self._lock:
             self._heartbeat_task = None
-            await self._publish()
+            self._flush_task = None
 
     async def _heartbeat(self):
         try:
@@ -196,7 +307,8 @@ class ProgressCard:
                 async with self._lock:
                     if self._finished or not self._message_id:
                         return
-                    await self._publish()
+                    self._dirty = True
+                    self._schedule_flush()
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -215,27 +327,130 @@ class ProgressCard:
             logger.warning("Could not load session-local progress plan", exc_info=True)
 
     async def _publish(self, *, allow_send: bool = False):
+        """首次发送（start 调用）。之后的状态变化走后台刷新 _flush_loop。"""
+        if self._message_id is None and allow_send:
+            try:
+                await self._send_initial()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                # Progress is best-effort and must never abort the answer stream.
+                logger.warning("Could not publish Lark progress card", exc_info=True)
+
+    async def _send_initial(self):
+        """首次发送：优先建 CardKit 实体（之后可逐条追加），失败回退普通卡片。"""
+        card = self._card()
+        task = asyncio.create_task(self._entity.create(card, self.chat_id, self.reply_to_msg_id))
         try:
-            card = self._card()
-            if self._message_id:
-                await _edit_interactive_card(self._message_id, card)
-            elif allow_send:
-                task = asyncio.create_task(_send_interactive_card(
-                    self.chat_id, card, self.reply_to_msg_id,
-                ))
-                try:
-                    self._message_id = await asyncio.shield(task)
-                except asyncio.CancelledError:
-                    # Preserve an acknowledged send before handler cancellation
-                    # calls finish; the SDK request can outlive its awaiting task.
-                    try:
-                        self._message_id = await task
-                    except Exception:
-                        logger.warning("Cancelled progress send failed", exc_info=True)
-                    raise
+            self._message_id = await asyncio.shield(task)
+        except asyncio.CancelledError:
+            # Preserve an acknowledged send before handler cancellation
+            # calls finish; the SDK request can outlive its awaiting task.
+            try:
+                self._message_id = await task
+            except Exception:
+                logger.warning("Cancelled progress send failed", exc_info=True)
+            raise
         except Exception:
-            # Progress is best-effort and must never abort the answer stream.
-            logger.warning("Could not publish Lark progress card", exc_info=True)
+            self._message_id = None
+        if self._message_id:
+            self._live = True
+            return
+        if getattr(self._entity, "send_unknown", False):
+            # 发送结果未知：消息可能已经发出，补发会让用户看到两张执行卡片。
+            # 宁可这一轮没有进度卡片，也不重复发送。
+            logger.warning("Lark progress card send outcome unknown; not resending")
+            return
+        # CardKit 不可用（未开权限 / 客户端不支持）：普通卡片 + 整卡 patch。
+        task = asyncio.create_task(_send_interactive_card(
+            self.chat_id, card, self.reply_to_msg_id,
+        ))
+        try:
+            self._message_id = await asyncio.shield(task)
+        except asyncio.CancelledError:
+            # Preserve an acknowledged send before handler cancellation
+            # calls finish; the SDK request can outlive its awaiting task.
+            try:
+                self._message_id = await task
+            except Exception:
+                logger.warning("Cancelled progress send failed", exc_info=True)
+            raise
+
+    async def _apply(self, rows: set[str], updates: set[str]) -> None:
+        """把一批变化写到卡片（不持锁：网络 IO 不能阻塞 Agent 主循环）。
+
+        rows 是尚未上屏的调用 key（按发生顺序追加），updates 是状态变化、需要改写的行。
+        局部通道可用时只发增量；任何一步失败都回退到整卡 patch，保证卡片与内存一致。
+        """
+        if self._live:
+            if await self._apply_delta(rows, updates):
+                return
+            # 局部更新失败：降级为整卡 patch，后续不再尝试局部通道。
+            self._live = False
+        await _edit_interactive_card(self._message_id, self._card())
+
+    async def _apply_delta(self, rows: set[str], updates: set[str]) -> bool:
+        """局部更新：追加新行 / 更新变化的行 + 刷新计数与状态。返回是否全部成功。"""
+        ok = True
+        if rows and self._rows_sent == 0:
+            # 首个步骤上屏前移除「正在处理请求」占位行。
+            ok = await self._entity.delete("placeholder") and ok
+        # 同一批待追加的行合并成一次请求：慢网络下每个请求可达数秒，逐行发送会严重滞后。
+        batch = []
+        for key, call in self._calls.items():
+            if key not in rows or key in self._row_ids:
+                continue
+            if self._rows_sent + len(batch) >= _MAX_STEP_ROWS:
+                break
+            row_id = f"{_STEP_ID_PREFIX}{self._rows_sent + len(batch)}"
+            self._row_ids[key] = row_id
+            batch.append(_step_row(call, row_id))
+        if batch:
+            self._rows_sent += len(batch)
+            # 到达上限时补一行溢出提示：局部模式下整卡的「另有 N 个步骤」不会渲染，
+            # 不补的话卡片停在 80 行、计数却继续涨，用户看不出还有没显示的步骤。
+            if self._rows_sent >= _MAX_STEP_ROWS and not self._overflow_sent:
+                batch.append({"tag": "markdown", "element_id": _OVERFLOW_ID, "content": _markdown(self._overflow_text())})
+                self._overflow_sent = True
+            ok = await self._entity.append(batch, "steps") and ok
+        if self._overflow_sent:
+            # 溢出数字随新调用增长，每次刷新同步一次。
+            ok = await self._entity.patch(_OVERFLOW_ID, {"content": _markdown(self._overflow_text())}) and ok
+        for key in self._calls:
+            # 刚追加的行已按当前状态渲染，无需再改写一次。
+            if key in updates and key in self._row_ids and key not in rows:
+                ok = await self._entity.patch(self._row_ids[key], _step_patch(self._calls[key])) and ok
+        # 状态与计数合并成一个元素：每次刷新少一次网络往返。
+        ok = await self._entity.patch("head", {"content": self._head_text()}) and ok
+        return ok
+
+    def _overflow_text(self) -> str:
+        return f"另有 {len(self._calls) - _MAX_STEP_ROWS} 个步骤未逐条展示"
+
+    def _counter_text(self) -> str:
+        text = f"已调用 {len(self._calls)} 次工具"
+        running = sum(1 for c in self._calls.values() if c.state == "running")
+        if running > 1:
+            text += f" · {running} 个并行进行中"
+        return _markdown(text)
+
+    def _head_text(self) -> str:
+        return self._status_text() + "  \n" + self._counter_text()
+
+    def _status_text(self) -> str:
+        elapsed = max(0, int((self._ended if self._ended is not None else time.monotonic())
+                            - (self._started if self._started is not None else 0)))
+        if self._finished:
+            label = {"done": "✓ 执行完成", "error": "✗ 执行失败", "cancelled": "■ 已取消",
+                     "interrupted": "⚠ 已中断"}.get(self._state, "执行已结束")
+            color = {"done": "green", "error": "red", "cancelled": "grey", "interrupted": "orange"}.get(self._state, "grey")
+            text = f"**<font color='{color}'>{_markdown(label)}</font>** · {_duration(elapsed)}"
+            if self._answer_ready:
+                text += " · 详见回复卡片"
+            elif self._state == "done":
+                text += " · 未生成有效总结"
+            return text
+        return f"**<font color='blue'>{_markdown('◉ 执行中')}</font>** · {_duration(elapsed)}"
 
     def _call_element(self, call: _Call, now: float) -> dict:
         elapsed = max(0, (call.ended if call.ended is not None else now) - call.started)
@@ -250,12 +465,23 @@ class ProgressCard:
         now = self._ended if self._ended is not None else time.monotonic()
         elapsed = max(0, int(now - (self._started if self._started is not None else now)))
         calls = list(self._calls.values())
-        running = [c for c in calls if c.state == "running"]
         success = sorted((c for c in calls if c.state == "done"), key=lambda c: c.ended or 0)
         failed = sorted((c for c in calls if c.state not in {"running", "done"}), key=lambda c: c.ended or 0)
-        elements = []
-        if not calls:
-            elements.append(_text("正在处理请求" if not self._finished else "没有工具调用"))
+        elements = [
+            {"tag": "markdown", "element_id": "head", "content": self._head_text()},
+        ]
+        # 步骤面板：默认展开，逐条追加。超过上限的旧步骤不再上屏，明细仍在下方折叠区。
+        # 骨架位置固定（head / steps），CardKit 按 element_id 追加，不依赖下标。
+        placeholder = "" if calls else ("正在处理请求" if not self._finished else "没有工具调用")
+        placeholder_row = {"tag": "markdown", "element_id": "placeholder", "content": _markdown(placeholder)}
+        step_rows = [_step_row(c, self._row_ids.get(k, "")) for k, c in list(self._calls.items())[:_MAX_STEP_ROWS]]
+        if len(calls) > _MAX_STEP_ROWS:
+            step_rows.append({"tag": "markdown", "element_id": _OVERFLOW_ID, "content": _markdown(self._overflow_text())})
+        elements.append({
+            "tag": "collapsible_panel", "element_id": "steps", "expanded": True,
+            "header": {"title": {"tag": "plain_text", "content": "执行步骤"}},
+            "elements": ([placeholder_row] if placeholder else []) + step_rows,
+        })
         if self._plan:
             counts = Counter(s["status"] for s in self._plan)
             summary = f"计划完成 {counts['done']}/{len(self._plan)} · " + " / ".join(
@@ -292,17 +518,7 @@ class ProgressCard:
                     ],
                 }],
             })
-        if running:
-            first = running[0]
-            summary = first.intent or first.name
-            running_elapsed = max(0, int(now - first.started))
-            title = f"进行中 {len(running)} · {summary} · {running_elapsed}s"
-            if len(running) > 1:
-                title += f" · 另外 {len(running) - 1} 并行"
-            children = [self._call_element(c, now) for c in running[:8]]
-            if len(running) > 8:
-                children.append(_text(f"省略 {len(running) - 8} 个运行项"))
-            elements.append(_panel(title, children))
+        # 运行中的调用已由步骤列表里的蓝色 ◉ 行标出，不再单独放「进行中」面板（避免重复）。
         if failed:
             # Failures are separate and immediately visible, not hidden in success panels.
             elements.append(_text(f"❌ 失败 / 中断 / 取消：{len(failed)}"))

@@ -8,6 +8,19 @@ from ethan.interface.channels.lark import progress
 from ethan.providers.base import ToolEvent
 
 
+class _OfflineEntity:
+    """CardKit 不可用的离线替身：这些用例验证的是整卡 patch 路径的布局。"""
+
+    send_unknown = False
+
+    async def create(self, card, chat_id, reply_to_msg_id=""):
+        return None
+
+
+def _offline_entity():
+    return _OfflineEntity()
+
+
 @pytest.mark.parametrize("seconds, expected", [(0, "0s"), (59, "59s"), (60, "1m 00s"), (284, "4m 44s"), (4440, "1h 14m")])
 def test_duration(seconds, expected):
     assert progress._duration(seconds) == expected
@@ -23,6 +36,7 @@ def test_duration(seconds, expected):
 def test_completion_sections(monkeypatch, state, statuses, expected_color):
     monkeypatch.setattr(progress, "_send_interactive_card", AsyncMock(return_value="om_test"))
     monkeypatch.setattr(progress, "_edit_interactive_card", AsyncMock(return_value=True))
+    monkeypatch.setattr(progress, "_CardEntity", _offline_entity)
 
     async def check():
         p = progress.ProgressCard("chat")
@@ -37,7 +51,7 @@ def test_completion_sections(monkeypatch, state, statuses, expected_color):
         plan = next(e for e in elements if e["tag"] == "column_set")
         assert plan["columns"][0]["background_style"] == "grey-50"
         assert "执行步骤" in plan["columns"][0]["elements"][0]["content"]
-        details = next(e for e in elements if e["tag"] == "collapsible_panel")
+        details = next(e for e in elements if e["tag"] == "collapsible_panel" and e.get("element_id") != "steps")
         assert not details["expanded"] and "border" not in details
         assert details["background_color"] == "grey-50"
         assert "执行过程" in details["header"]["title"]["content"]
@@ -57,6 +71,7 @@ def test_completion_sections(monkeypatch, state, statuses, expected_color):
 def test_no_answer_does_not_point_to_nonexistent_card(monkeypatch):
     monkeypatch.setattr(progress, "_send_interactive_card", AsyncMock(return_value="om_test"))
     monkeypatch.setattr(progress, "_edit_interactive_card", AsyncMock(return_value=True))
+    monkeypatch.setattr(progress, "_CardEntity", _offline_entity)
 
     async def check():
         p = progress.ProgressCard("chat")

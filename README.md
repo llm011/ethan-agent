@@ -124,7 +124,7 @@ See [skills](docs/skills.md), [routing](docs/routing.md), [semantic router](docs
 - **Web:** Next.js UI backed by the API; production serves built static assets.
 - **Desktop:** Vite/React/Tauri client sharing business components, not the same frontend build as Web.
 - **Android/iOS:** Native client implementations; source changes do not imply a new installed binary or device validation.
-- **Feishu/Lark:** `lark-cli` event consumption with SDK message sending. Execution cards separate expanded plans, collapsible tool details and terminal status; answers use CardKit with fallback. Tool detail rendering reuses the original parser.
+- **Feishu/Lark:** `lark-cli` event consumption with SDK message sending. Execution cards show each tool call as a live step appended via CardKit, with expanded plans, collapsible details and terminal status; answers use CardKit with fallback. Tool detail rendering reuses the original parser.
 - **WeChat:** iLink adapter.
 - **CLI/ACP:** REPL and stdio integration.
 

@@ -125,7 +125,7 @@ docker compose up -d
 - **Web**：Next.js UI，通过 API 工作；生产服务挂载已构建静态产物。
 - **Desktop**：Vite/React/Tauri 客户端，共享业务组件，但不等于 Web 的同一份构建。
 - **Android/iOS**：原生客户端；源码变化不等于已安装新包或已完成真机验收。
-- **飞书**：`lark-cli` 消费事件、SDK 发消息。执行卡片把展开步骤、折叠工具明细与终态分开，答案走 CardKit 并有降级；明细直接复用旧解析器。
+- **飞书**：`lark-cli` 消费事件、SDK 发消息。执行卡片把每次工具调用作为一条步骤逐条追加展示，并把计划、折叠明细与终态分开；答案走 CardKit 并有降级；明细直接复用旧解析器。
 - **微信**：iLink 适配器。
 - **CLI/ACP**：REPL 和 stdio 集成。
 

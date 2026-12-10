@@ -1,6 +1,7 @@
 """Offline progress-card lifecycle, isolation, security and transport tests."""
 import asyncio
 import json
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -11,13 +12,77 @@ from ethan.interface.channels.lark.progress import ProgressCard
 from ethan.providers.base import ToolEvent
 
 
+class FakeEntity:
+    """离线 CardEntity 替身：记录局部操作，按需模拟失败。"""
+
+    def __init__(self, *, available=True, fail_append=False, send_unknown=False):
+        self.available = available
+        self.fail_append = fail_append
+        self.send_unknown = send_unknown
+        self.message_id = None
+        self.initial = None
+        self.appends = []  # (target_element_id, elements)
+        self.patches = []  # (element_id, partial_element)
+        self.replaced = None
+        self.deleted = []
+
+    @property
+    def active(self):
+        return bool(self.message_id)
+
+    async def create(self, card, chat_id, reply_to_msg_id=""):
+        if not self.available:
+            return None
+        if self.send_unknown:
+            return None  # 模拟发送结果未知：没有 message_id，但消息可能已发出
+        self.initial = card
+        self.message_id = "om_entity"
+        return self.message_id
+
+    async def append(self, elements, target_element_id=""):
+        self.appends.append((target_element_id, elements))
+        return not self.fail_append
+
+    async def patch(self, element_id, partial_element):
+        self.patches.append((element_id, partial_element))
+        return True
+
+    async def delete(self, element_id):
+        self.deleted.append(element_id)
+        return True
+
+    async def replace_all(self, card):
+        self.replaced = card
+        return True
+
+
 @pytest.fixture
 def transport(monkeypatch):
     send = AsyncMock(return_value="om_progress")
     edit = AsyncMock(return_value=True)
     monkeypatch.setattr(progress, "_send_interactive_card", send)
     monkeypatch.setattr(progress, "_edit_interactive_card", edit)
+    # 默认 CardKit 不可用：沿用整卡 patch 路径，保持原有断言语义。
+    monkeypatch.setattr(progress, "_CardEntity", lambda: FakeEntity(available=False))
     return send, edit
+
+
+@pytest.fixture
+def live(monkeypatch):
+    """CardKit 可用：步骤逐条追加。自带发送 mock，不与 transport fixture 叠用。"""
+    entities = []
+
+    def factory(**kwargs):
+        entity = FakeEntity(**kwargs)
+        entities.append(entity)
+        return entity
+
+    monkeypatch.setattr(progress, "_CardEntity", factory)
+    send = AsyncMock(return_value="om_progress")
+    edit = AsyncMock(return_value=True)
+    monkeypatch.setattr(progress, "_send_interactive_card", send)
+    monkeypatch.setattr(progress, "_edit_interactive_card", edit)
+    return entities
 
 
 def event(name="shell", state="start", id="a", **kwargs):
@@ -34,6 +99,23 @@ def panels(card):
 
 def run(coro):
     return asyncio.run(coro)
+
+
+async def settled(p):
+    """等后台刷新把当前状态写完（进度更新不阻塞 Agent 主循环，断言前需等待）。
+
+    _flush_task 只在 finish 时清空，所以这里等的是「任务跑完」，而不是它变成 None。
+    """
+    for _ in range(200):
+        async with p._lock:
+            task = p._flush_task
+        if task is None or task.done():
+            return
+        try:
+            await asyncio.wait_for(asyncio.shield(task), timeout=2)
+        except asyncio.TimeoutError:
+            break
+    raise AssertionError("progress flush did not settle")
 
 
 def test_start_immediate_and_parallel_id_pairing(transport):
@@ -54,9 +136,14 @@ def test_start_immediate_and_parallel_id_pairing(transport):
         assert p._calls["three"].state == "running"
         assert p._calls["two"].result == "second result"
         card = p._card()
-        assert "另外 1 并行" in serialized(card)
-        assert all(panel["expanded"] is False for panel in panels(card))
-        for panel in panels(card):
+        # 并行信息并入计数行；运行中的调用由步骤列表里的蓝色 ◉ 行标出
+        assert "2 个并行进行中" in serialized(card)
+        assert serialized(card).count("<font color='blue'>◉</font>") == 2
+        # 步骤面板默认展开（过程逐条可见）；明细面板默认收起。
+        step_panel, *detail_panels = panels(card)
+        assert step_panel["element_id"] == "steps" and step_panel["expanded"] is True
+        assert all(panel["expanded"] is False for panel in detail_panels)
+        for panel in detail_panels:
             assert panel["header"]["icon"]["token"] == "right_outlined"
             assert panel["header"]["icon_position"] == "right"
             assert panel["header"]["icon_expanded_angle"] == 90
@@ -151,7 +238,11 @@ def test_redaction_and_no_markdown_injection(transport):
         assert "<at" not in raw
         assert "[click](https://evil)" not in raw
         assert "❌" in raw
-        assert not panels(p._card())  # errors are visible outside collapsible panels
+        # 错误明细不进折叠面板：步骤面板只放一行摘要，带错误详情的明细直接可见。
+        step_panel, *rest = panels(p._card())
+        assert step_panel["element_id"] == "steps"
+        assert not rest  # errors are visible outside collapsible panels
+        assert "Authorization" not in serialized(step_panel)
         await p.finish()
     run(check())
 
@@ -294,7 +385,7 @@ def test_bounds_recent_success_running_errors_and_plan(transport):
         card = p._card()
         raw = serialized(card)
         assert "省略 35 个成功项" in raw
-        assert "省略 7 个运行项" in raw
+        assert "15 个并行进行中" in raw
         assert "省略 4 个失败" in raw
         assert "省略 70 个计划步骤" in raw
         assert "recent64" in raw and "recent0 " not in raw
@@ -341,3 +432,265 @@ def test_patch_helper_uses_raw_card_and_returns_failure(monkeypatch):
         assert not await send._edit_interactive_card("message", card)
         assert not await send._edit_interactive_card("", card)
     run(check())
+
+
+# ── CardKit 局部更新：步骤逐条追加 ─────────────────────────────────────────────
+
+def test_live_steps_append_one_row_per_call(live):
+    async def check():
+        p = ProgressCard("chat", "reply", "session")
+        await p.start()
+        entity = live[0]
+        assert progress._send_interactive_card.await_count == 0, "CardKit 可用时不走普通卡片发送"
+        assert entity.message_id == "om_entity" and p._live
+        initial = entity.initial
+        ids = [e.get("element_id") for e in initial["body"]["elements"]]
+        assert ids[:2] == ["head", "steps"]
+        assert initial["body"]["elements"][1]["expanded"] is True
+        # 还没有工具调用时，面板里只有一行占位提示
+        assert [e["element_id"] for e in initial["body"]["elements"][1]["elements"]] == ["placeholder"]
+
+        await p.tool_event(event(id="one", args_summary="first"))
+        await settled(p)
+        await p.tool_event(event(name="search", id="two", intent="查天气"))
+        await settled(p)
+        assert [len(e) for _, e in entity.appends] == [1, 1]
+        assert entity.deleted == ["placeholder"], "首个步骤上屏前移除占位行"
+        assert all(target == "steps" for target, _ in entity.appends)
+        first, second = (e[0] for _, e in entity.appends)
+        assert first["element_id"] == "s0" and second["element_id"] == "s1"
+        assert "terminal" in first["content"] and "查天气" in second["content"]
+        assert "color='blue'" in first["content"]  # running
+
+        await p.tool_event(event(id="one", state="done", result_preview="ok"))
+        await settled(p)
+        # 完成一个调用只改它自己那一行，不追加新行
+        assert len(entity.appends) == 2
+        patched = [eid for eid, _ in entity.patches]
+        assert "s0" in patched
+        row = dict(entity.patches)[ "s0"] if False else next(pe for eid, pe in entity.patches if eid == "s0")
+        assert "color='green'" in row["content"] and "✓" in row["content"]
+        head = [pe for eid, pe in entity.patches if eid == "head"][-1]
+        assert "已调用 2 次工具" in head["content"]
+        await p.finish()
+    run(check())
+
+
+def test_live_steps_fall_back_to_full_patch_on_failure(live):
+    async def check():
+        p = ProgressCard("chat")
+        await p.start()
+        entity = live[0]
+        entity.fail_append = True
+        await p.tool_event(event(id="one"))
+        await settled(p)
+        assert not p._live, "局部更新失败后必须降级"
+        assert progress._edit_interactive_card.await_count == 1
+        assert progress._edit_interactive_card.call_args.args[0] == "om_entity"
+        patched = progress._edit_interactive_card.call_args.args[1]
+        assert any(e.get("element_id") == "s0" for e in patched["body"]["elements"][1]["elements"])
+        # 降级后不再尝试局部通道
+        await p.tool_event(event(id="two"))
+        await settled(p)
+        assert progress._edit_interactive_card.await_count == 2
+        assert len(entity.appends) == 1
+        await p.finish()
+    run(check())
+
+
+def test_live_finish_patches_terminal_state(live):
+    async def check():
+        p = ProgressCard("chat")
+        await p.start()
+        entity = live[0]
+        await p.tool_event(event(id="one"))
+        await settled(p)  # 先让「进行中」上屏，再取消
+        await p.finish("cancelled")
+        assert progress._edit_interactive_card.await_count == 0, "收尾仍走局部更新，不整卡重绘"
+        head = [pe for eid, pe in entity.patches if eid == "head"][-1]
+        assert "已取消" in head["content"]
+        row = [pe for eid, pe in entity.patches if eid == "s0"][-1]
+        assert "color='grey'" in row["content"]
+    run(check())
+
+
+def test_live_cancelled_initial_send_preserves_message(live):
+    async def check():
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def delayed(*args, **kwargs):
+            entered.set()
+            await release.wait()
+            return "om_after_cancel"
+
+        entity = FakeEntity()
+        entity.create = delayed
+        live.append(entity)
+        monkey = progress._CardEntity
+        progress._CardEntity = lambda: entity
+        try:
+            p = ProgressCard("chat")
+            task = asyncio.create_task(p.start())
+            await entered.wait()
+            task.cancel()
+            await asyncio.sleep(0)
+            release.set()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert p._message_id == "om_after_cancel"
+            await p.finish("cancelled")
+        finally:
+            progress._CardEntity = monkey
+    run(check())
+
+
+def test_slow_network_does_not_block_agent_loop(live):
+    """核心保证：网络再慢，tool_event 也立即返回，Agent 主循环不被进度更新拖住。"""
+    async def check():
+        entity = FakeEntity()
+        live.append(entity)
+        progress._CardEntity = lambda: entity
+        gate = asyncio.Event()
+        calls = 0
+
+        async def blocked(elements, target_element_id=""):
+            nonlocal calls
+            calls += 1
+            await gate.wait()
+            return True
+
+        entity.append = blocked
+        p = ProgressCard("chat")
+        await p.start()
+        started = time.monotonic()
+        for i in range(20):
+            await p.tool_event(event(id=f"c{i}"))
+        elapsed = time.monotonic() - started
+        assert elapsed < 0.2, f"tool_event blocked for {elapsed:.2f}s"
+        assert len(p._calls) == 20, "内存状态立即更新"
+        gate.set()
+        await settled(p)
+        # 20 个事件被合并：刷新循环按批发送，而不是每个事件一轮网络往返
+        assert calls <= 2
+        await p.finish()
+    run(check())
+
+
+def test_flush_error_falls_back_to_full_card_without_losing_steps(live):
+    """局部刷新意外出错：卡片用整卡兜底，步骤不丢，且不会反复重试打网络。"""
+    async def check():
+        entity = FakeEntity()
+        live.append(entity)
+        progress._CardEntity = lambda: entity
+        p = ProgressCard("chat")
+        await p.start()
+        await p.tool_event(event(id="one"))
+        await settled(p)
+
+        async def broken(elements, target_element_id=""):
+            raise RuntimeError("socket closed")
+
+        entity.append = broken
+        await p.tool_event(event(id="two"))
+        await settled(p)
+        assert not p._live, "出错后关闭局部通道"
+        # 整卡 patch 用内存里的完整状态，两条步骤都在
+        patched = progress._edit_interactive_card.call_args.args[1]
+        rows = patched["body"]["elements"][1]["elements"]
+        assert [r["element_id"] for r in rows] == ["s0", "s1"]
+        # 出错后不会自己反复重试：没有新的刷新任务在跑
+        assert p._flush_task is None or p._flush_task.done()
+        await p.finish()
+    run(check())
+
+
+def test_full_card_failure_stops_quietly(live):
+    """整卡兜底也失败：安静停止，不抛异常、不无限重试，后续事件仍可再触发刷新。"""
+    async def check():
+        p = ProgressCard("chat")
+        await p.start()
+        entity = live[0]
+
+        async def broken(elements, target_element_id=""):
+            raise RuntimeError("socket closed")
+
+        entity.append = broken
+        progress._edit_interactive_card.side_effect = RuntimeError("offline")
+        await p.tool_event(event(id="one"))
+        await settled(p)
+        assert p._flush_task is None or p._flush_task.done()
+        # 网络恢复后，新事件能继续刷新
+        progress._edit_interactive_card.side_effect = None
+        await p.tool_event(event(id="two"))
+        await settled(p)
+        patched = progress._edit_interactive_card.call_args.args[1]
+        rows = patched["body"]["elements"][1]["elements"]
+        # 整卡用的是内存里的完整状态：两条步骤都在（与是否成功上屏过无关）
+        assert len(rows) == 2
+        assert "terminal" in rows[0]["content"] and "terminal" in rows[1]["content"]
+        await p.finish()
+    run(check())
+
+
+def test_finish_waits_for_terminal_state_even_if_flush_was_running(live):
+    """finish 时已有刷新在跑：仍要等到终态真正写出才返回。"""
+    async def check():
+        gate = asyncio.Event()
+
+        async def blocked(elements, target_element_id=""):
+            await gate.wait()
+            return True
+
+        p = ProgressCard("chat")
+        await p.start()
+        entity = live[0]
+        entity.append = blocked
+        await p.tool_event(event(id="one"))  # 刷新任务卡在 append 上
+        finish_task = asyncio.create_task(p.finish("cancelled"))
+        await asyncio.sleep(0.01)
+        assert not finish_task.done()
+        gate.set()
+        await asyncio.wait_for(finish_task, timeout=2)
+        head = [pe for eid, pe in entity.patches if eid == "head"][-1]
+        assert "已取消" in head["content"]
+        assert p._flush_task is None
+    run(check())
+
+
+def test_ambiguous_send_never_duplicates_progress_card(live):
+    """实体消息发送结果未知时不补发：宁可没有进度卡片，也不让用户看到两张。"""
+    async def check():
+        entity = FakeEntity(send_unknown=True)
+        live.append(entity)
+        progress._CardEntity = lambda: entity
+        p = ProgressCard("chat")
+        await p.start()
+        assert p._message_id is None and not p._live
+        assert progress._send_interactive_card.await_count == 0
+        # 没有卡片时后续事件不应报错
+        await p.tool_event(event(id="one"))
+        await p.finish()
+    run(check())
+
+
+def test_step_overflow_is_announced_in_live_mode(live):
+    """步骤超过上限：局部模式下也要有一行提示，说明还有步骤没显示。"""
+    async def check():
+        p = ProgressCard("chat")
+        await p.start()
+        entity = live[0]
+        for i in range(_MAX + 5):
+            await p.tool_event(event(id=f"c{i}"))
+        await settled(p)
+        rows = [e for batch in entity.appends for e in batch[1]]
+        assert len([r for r in rows if r["element_id"] != "overflow"]) == _MAX
+        overflow = [r for r in rows if r["element_id"] == "overflow"]
+        assert len(overflow) == 1
+        assert "另有 5 个步骤未逐条展示" in overflow[0]["content"]
+        # 提示行在最后
+        assert rows[-1]["element_id"] == "overflow"
+        await p.finish()
+    run(check())
+
+
+_MAX = progress._MAX_STEP_ROWS

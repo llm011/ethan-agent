@@ -6,9 +6,12 @@
 
 每轮生成开始发送 JSON 2.0 执行卡片，工具执行区与答案分开：
 
-- 运行操作使用原生 `collapsible_panel`，默认折叠，标题展示摘要、耗时及并行数量。
+- 卡片顶部是状态行（执行中 / 已完成 / 已取消等）与工具计数，下方是默认展开的「执行步骤」面板：每个工具调用一行，图标 + 工具名 + 意图，进行中为蓝色 ◉、完成为绿色 ✓、失败为红色 ✗、取消为灰色 ■。步骤随执行逐条出现，最多展示 80 行，超出部分在步骤列表末尾标明数量（局部更新模式下同样有这行提示）。
+- 步骤通过 CardKit 局部更新上屏：新调用追加一行，调用结束时只改写那一行，不重绘整张卡片。CardKit 不可用（未开通权限等）时回退为普通卡片 + 整卡 patch，布局不变。实体消息发送结果未知（超时、响应丢失）时不补发，避免用户看到两张执行卡片；这一轮没有进度卡片，但答案不受影响。
+- 进度更新不阻塞模型执行：工具事件只更新内存状态并标记待刷新，网络请求在后台合并发送。慢网络下步骤显示会滞后，但不会拖慢 Agent 主循环。
+- 运行中的调用由步骤列表里的蓝色 ◉ 行标出，并行数量并入工具计数行，不再单独放「进行中」面板。
 - 展开明细直接复用旧 `_build_tool_elements` 解析器，再将其 post 行元素适配为 Card 2.0 组件，不再独立实现一套明细样式。旧工具文本格式化迁为共享函数：图标/加粗工具名、斜体意图、参数摘要；成功结果斜体，失败结果保留多行代码块，兼容 thinking 占位与 hr 分隔。脱敏、缩略和耗时规则沿用旧逻辑，运行/取消/中断保持明确状态。卡片适配层只负责组件格式与转义，不重新判断工具行语义。
-- 已完成操作集中折叠；显式配置蓝色展开箭头与旋转角度，无输入框式描边；失败操作单独展示，不被成功明细淹没。
+- 已完成操作集中折叠；显式配置蓝色展开箭头与旋转角度，无输入框式描边；失败操作单独展示，不被成功明细淹没。折叠区提供参数与结果摘要等细节，与步骤列表的「一行一意图」互补。
 - 计划步骤放在浅灰背景区并保持展开，逐行用勾选图标与状态颜色区分；只有所有步骤真正 done 才显示“全部完成”。执行明细入口为无描边浅灰折叠条，与正文、底部终态区分。
 - 底部以分割线及独立状态色收尾，正常绿色、存在失败或未完成计划橙色、异常红色、取消灰色；不把本轮停止执行当成全部计划成功。耗时显示秒/分秒/时分。
 - 答案定稿成功之后才显示“详见回复卡片”，没有有效答案则明确说明；避免提示用户查看不存在的回复。
@@ -33,12 +36,16 @@ CardKit 接口不可用时降级现有普通卡片发送/编辑，日志记录�
 
 ## 源码与双端边界
 
-当前发送/消费在 `ethan/interface/channels/lark/{agent,progress,cardkit,tool_trace,render,event_handlers}.py`；事件消费者与总线分别在 `client.py` / `bus_lifecycle.py`，`events.py` 为兼容入口。取消/异常由 handler 调用 finish 收尾，卡片失败不应被当成模型任务失败。
+当前发送/消费在 `ethan/interface/channels/lark/{agent,progress,cardkit,card_entity,tool_trace,render,event_handlers}.py`；事件消费者与总线分别在 `client.py` / `bus_lifecycle.py`，`events.py` 为兼容入口。取消/异常由 handler 调用 finish 收尾，卡片失败不应被当成模型任务失败。
+
+`card_entity.CardEntity` 是执行卡片的 CardKit 传输层（建实体、发送、局部增删改组件），与答案流的 `cardkit.StreamingCard` 互不依赖。同一卡片实体的操作串行化并使用严格递增的 sequence；`patch` 会主动剥掉 `tag` / `element_id`（CardKit 的 partial_element 不允许带 tag）。
 
 Web/Desktop 继续消费共用后端 ToolEvent，时间轴在 `packages/shared/src/components/tool-timeline.tsx`；飞书原生卡片与 CardKit 专属于飞书，不宣称双端使用飞书卡片 UI。浏览器清理确认等 HTTP 生命周期也不是这条消息渠道的隐含功能。
 
 ## 验证与限制
 
-离线测试通过 mock SDK 和真实 handler 事件消费验证配对、脱敏、计划隔离、刷新任务清理、CardKit sequence/降级、并行完成顺序及取消。真实飞书客户端的交互、平台权限和动画效果仍需线上消息验证，不能把 mock 测试当客户端实测。
+离线测试通过 mock SDK 和真实 handler 事件消费验证配对、脱敏、计划隔离、刷新任务清理、CardKit sequence/降级、并行完成顺序及取消；步骤逐条追加、后台刷新不阻塞调用方、局部更新失败回退整卡也有覆盖。真实飞书客户端的交互、平台权限和动画效果仍需线上消息验证，不能把 mock 测试当客户端实测。
+
+CardKit 局部更新需要应用开通 `cardkit:card:write` 权限；未开通时自动回退普通卡片，功能不受影响，只是每次刷新会重绘整张卡片。
 
 官方契约：[流式卡片流程](https://open.feishu.cn/document/uAjLw4CM/ukzMukzMukzM/feishu-cards/streaming-updates-openapi-overview)、[文本更新](https://open.feishu.cn/document/cardkit-v1/card-element/content.md)、[卡片 JSON 2.0](https://open.feishu.cn/document/uAjLw4CM/ukzMukzMukzM/feishu-cards/card-json-v2-structure)。
