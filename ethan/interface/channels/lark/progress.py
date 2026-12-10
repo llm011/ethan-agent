@@ -28,16 +28,13 @@ _PLAN_LIMIT = 30
 _PLAN_TOOLS = {"plan_write", "plan_read", "plan_update"}
 # 步骤行 element_id 前缀：CardKit 要求字母开头、≤20 字符。
 _STEP_ID_PREFIX = "s"
-_STEP_ID_LIMIT = 20
+# 步骤行到达上限后追加的溢出提示行。
+_OVERFLOW_ID = "overflow"
 # 单卡最多 200 个组件（飞书硬限制），卡片内容上限 30KB。
 # 步骤行按「工具名 120 + 明细 100 + 标记开销」估算，80 行约 20KB，
 # 给骨架、计划面板和明细折叠区留出余量。
 _MAX_STEP_ROWS = 80
 _STEP_DETAIL_LIMIT = 100
-_LABELS = {
-    "running": "进行中", "done": "已完成", "error": "失败",
-    "cancelled": "已取消", "interrupted": "已中断",
-}
 _STEP_COLOR = {"running": "blue", "done": "green", "error": "red", "cancelled": "grey", "interrupted": "orange"}
 
 
@@ -162,6 +159,7 @@ class ProgressCard:
         self._flush_task: asyncio.Task | None = None
         self._pending_rows: set[str] = set()  # 尚未上屏的调用 key
         self._pending_updates: set[str] = set()  # 状态变了、需要改写的已上屏行
+        self._overflow_sent = False  # 溢出提示行是否已上屏
 
     async def start(self):
         async with self._lock:
@@ -358,6 +356,11 @@ class ProgressCard:
         if self._message_id:
             self._live = True
             return
+        if getattr(self._entity, "send_unknown", False):
+            # 发送结果未知：消息可能已经发出，补发会让用户看到两张执行卡片。
+            # 宁可这一轮没有进度卡片，也不重复发送。
+            logger.warning("Lark progress card send outcome unknown; not resending")
+            return
         # CardKit 不可用（未开权限 / 客户端不支持）：普通卡片 + 整卡 patch。
         task = asyncio.create_task(_send_interactive_card(
             self.chat_id, card, self.reply_to_msg_id,
@@ -404,7 +407,15 @@ class ProgressCard:
             batch.append(_step_row(call, row_id))
         if batch:
             self._rows_sent += len(batch)
+            # 到达上限时补一行溢出提示：局部模式下整卡的「另有 N 个步骤」不会渲染，
+            # 不补的话卡片停在 80 行、计数却继续涨，用户看不出还有没显示的步骤。
+            if self._rows_sent >= _MAX_STEP_ROWS and not self._overflow_sent:
+                batch.append({"tag": "markdown", "element_id": _OVERFLOW_ID, "content": _markdown(self._overflow_text())})
+                self._overflow_sent = True
             ok = await self._entity.append(batch, "steps") and ok
+        if self._overflow_sent:
+            # 溢出数字随新调用增长，每次刷新同步一次。
+            ok = await self._entity.patch(_OVERFLOW_ID, {"content": _markdown(self._overflow_text())}) and ok
         for key in self._calls:
             # 刚追加的行已按当前状态渲染，无需再改写一次。
             if key in updates and key in self._row_ids and key not in rows:
@@ -412,6 +423,9 @@ class ProgressCard:
         # 状态与计数合并成一个元素：每次刷新少一次网络往返。
         ok = await self._entity.patch("head", {"content": self._head_text()}) and ok
         return ok
+
+    def _overflow_text(self) -> str:
+        return f"另有 {len(self._calls) - _MAX_STEP_ROWS} 个步骤未逐条展示"
 
     def _counter_text(self) -> str:
         text = f"已调用 {len(self._calls)} 次工具"
@@ -457,17 +471,17 @@ class ProgressCard:
             {"tag": "markdown", "element_id": "head", "content": self._head_text()},
         ]
         # 步骤面板：默认展开，逐条追加。超过上限的旧步骤不再上屏，明细仍在下方折叠区。
-        # 骨架位置固定（status / counter / steps），CardKit 按 element_id 追加，不依赖下标。
+        # 骨架位置固定（head / steps），CardKit 按 element_id 追加，不依赖下标。
         placeholder = "" if calls else ("正在处理请求" if not self._finished else "没有工具调用")
         placeholder_row = {"tag": "markdown", "element_id": "placeholder", "content": _markdown(placeholder)}
+        step_rows = [_step_row(c, self._row_ids.get(k, "")) for k, c in list(self._calls.items())[:_MAX_STEP_ROWS]]
+        if len(calls) > _MAX_STEP_ROWS:
+            step_rows.append({"tag": "markdown", "element_id": _OVERFLOW_ID, "content": _markdown(self._overflow_text())})
         elements.append({
             "tag": "collapsible_panel", "element_id": "steps", "expanded": True,
             "header": {"title": {"tag": "plain_text", "content": "执行步骤"}},
-            "elements": ([placeholder_row] if placeholder else [])
-            + [_step_row(c, self._row_ids.get(k, "")) for k, c in list(self._calls.items())[:_MAX_STEP_ROWS]],
+            "elements": ([placeholder_row] if placeholder else []) + step_rows,
         })
-        if len(calls) > _MAX_STEP_ROWS:
-            elements.append(_text(f"另有 {len(calls) - _MAX_STEP_ROWS} 个步骤未逐条展示"))
         if self._plan:
             counts = Counter(s["status"] for s in self._plan)
             summary = f"计划完成 {counts['done']}/{len(self._plan)} · " + " / ".join(

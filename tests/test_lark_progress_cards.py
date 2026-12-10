@@ -15,9 +15,10 @@ from ethan.providers.base import ToolEvent
 class FakeEntity:
     """离线 CardEntity 替身：记录局部操作，按需模拟失败。"""
 
-    def __init__(self, *, available=True, fail_append=False):
+    def __init__(self, *, available=True, fail_append=False, send_unknown=False):
         self.available = available
         self.fail_append = fail_append
+        self.send_unknown = send_unknown
         self.message_id = None
         self.initial = None
         self.appends = []  # (target_element_id, elements)
@@ -32,6 +33,8 @@ class FakeEntity:
     async def create(self, card, chat_id, reply_to_msg_id=""):
         if not self.available:
             return None
+        if self.send_unknown:
+            return None  # 模拟发送结果未知：没有 message_id，但消息可能已发出
         self.initial = card
         self.message_id = "om_entity"
         return self.message_id
@@ -652,3 +655,42 @@ def test_finish_waits_for_terminal_state_even_if_flush_was_running(live):
         assert "已取消" in head["content"]
         assert p._flush_task is None
     run(check())
+
+
+def test_ambiguous_send_never_duplicates_progress_card(live):
+    """实体消息发送结果未知时不补发：宁可没有进度卡片，也不让用户看到两张。"""
+    async def check():
+        entity = FakeEntity(send_unknown=True)
+        live.append(entity)
+        progress._CardEntity = lambda: entity
+        p = ProgressCard("chat")
+        await p.start()
+        assert p._message_id is None and not p._live
+        assert progress._send_interactive_card.await_count == 0
+        # 没有卡片时后续事件不应报错
+        await p.tool_event(event(id="one"))
+        await p.finish()
+    run(check())
+
+
+def test_step_overflow_is_announced_in_live_mode(live):
+    """步骤超过上限：局部模式下也要有一行提示，说明还有步骤没显示。"""
+    async def check():
+        p = ProgressCard("chat")
+        await p.start()
+        entity = live[0]
+        for i in range(_MAX + 5):
+            await p.tool_event(event(id=f"c{i}"))
+        await settled(p)
+        rows = [e for batch in entity.appends for e in batch[1]]
+        assert len([r for r in rows if r["element_id"] != "overflow"]) == _MAX
+        overflow = [r for r in rows if r["element_id"] == "overflow"]
+        assert len(overflow) == 1
+        assert "另有 5 个步骤未逐条展示" in overflow[0]["content"]
+        # 提示行在最后
+        assert rows[-1]["element_id"] == "overflow"
+        await p.finish()
+    run(check())
+
+
+_MAX = progress._MAX_STEP_ROWS

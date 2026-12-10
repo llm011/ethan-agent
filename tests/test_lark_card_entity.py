@@ -26,7 +26,7 @@ def sdk(monkeypatch):
             return response(**data)
         return Mock(side_effect=invoke)
 
-    card = SimpleNamespace(create=method("create", card_id="card1"), update=method("full"))
+    card = SimpleNamespace(create=method("create", card_id="card1"))
     element = SimpleNamespace(create=method("append"), patch=method("patch"), delete=method("delete"))
     message = SimpleNamespace(create=method("send", message_id="om1"),
                               reply=method("reply", message_id="om1"))
@@ -59,13 +59,12 @@ def test_create_reply_and_local_operations(sdk):
         # patch 主动剥掉 tag / element_id：CardKit 的 partial_element 带 tag 会报 300312
         assert await e.patch("status", {"tag": "markdown", "element_id": "status", "content": "执行中"})
         assert await e.delete("s1")
-        assert await e.replace_all(card)
         names = [name for name, _ in sdk.calls]
-        assert names == ["create", "reply", "append", "patch", "delete", "full"]
+        assert names == ["create", "reply", "append", "patch", "delete"]
         # sequence 在同一实体上严格递增
         bodies = [req.request_body for _, req in sdk.calls[2:]]
-        assert [b.sequence for b in bodies] == [1, 2, 3, 4]
-        assert len({b.uuid for b in bodies}) == 4
+        assert [b.sequence for b in bodies] == [1, 2, 3]
+        assert len({b.uuid for b in bodies}) == 3
         append = sdk.calls[2][1]
         assert append.card_id == "card1" and append.request_body.type == "append"
         assert append.request_body.target_element_id == "steps"
@@ -75,8 +74,6 @@ def test_create_reply_and_local_operations(sdk):
         assert json.loads(patch.request_body.partial_element) == {"content": "执行中"}
         delete = sdk.calls[4][1]
         assert delete.element_id == "s1"
-        full = sdk.calls[5][1]
-        assert json.loads(full.request_body.card.data) == card
     run(check())
 
 
@@ -196,4 +193,24 @@ def test_cancelled_thread_does_not_release_lock_early(sdk):
             await first
         assert await second
         assert sdk.calls[-1][1].request_body.sequence == 2
+    run(check())
+
+
+def test_ambiguous_send_marks_unknown_but_definite_failure_does_not(sdk):
+    async def check():
+        # 超时：结果未知，消息可能已发出
+        sdk.message.create.side_effect = RuntimeError("timeout")
+        e = CardEntity()
+        assert await e.create({"schema": "2.0"}, "oc1") is None
+        assert e.send_unknown and not e.active
+        # 明确失败：可以安全降级
+        sdk.message.create.side_effect = lambda req: response(999)
+        e2 = CardEntity()
+        assert await e2.create({"schema": "2.0"}, "oc1") is None
+        assert not e2.send_unknown and not e2.active
+        # 发送成功但响应里没有 message_id：消息已发出，同样算未知
+        sdk.message.create.side_effect = lambda req: response()
+        e3 = CardEntity()
+        assert await e3.create({"schema": "2.0"}, "oc1") is None
+        assert e3.send_unknown
     run(check())

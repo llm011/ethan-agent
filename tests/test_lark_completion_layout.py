@@ -11,6 +11,8 @@ from ethan.providers.base import ToolEvent
 class _OfflineEntity:
     """CardKit 不可用的离线替身：这些用例验证的是整卡 patch 路径的布局。"""
 
+    send_unknown = False
+
     async def create(self, card, chat_id, reply_to_msg_id=""):
         return None
 

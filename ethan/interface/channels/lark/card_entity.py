@@ -27,10 +27,16 @@ class CardEntity:
         self._message_id: str | None = None
         self._sequence = 0
         self._client = None
+        # 发送结果未知（超时/响应丢失）：消息可能已经发出，调用方不得补发。
+        self._send_unknown = False
 
     @property
     def message_id(self) -> str | None:
         return self._message_id
+
+    @property
+    def send_unknown(self) -> bool:
+        return self._send_unknown
 
     @property
     def card_id(self) -> str:
@@ -64,10 +70,10 @@ class CardEntity:
         return resp
 
     async def create(self, card: dict, chat_id: str, reply_to_msg_id: str = "") -> str | None:
-        """建实体并发送。返回 message_id；失败返回 None（调用方自行降级）。
+        """建实体并发送。返回 message_id；失败返回 None。
 
-        发送结果未知（超时/异常）时同样返回 None，但调用方不应再补发：
-        消息可能已经发出，补发会造成重复卡片。
+        返回 None 时看 send_unknown：True 表示发送结果未知（超时/响应丢失），
+        消息可能已经发出，调用方不得补发；False 表示明确失败，可以安全降级。
         """
         async with self._lock:
             if self._message_id:
@@ -111,7 +117,15 @@ class CardEntity:
             resp = await self._call(method, req)
             if resp is not None and resp.success():
                 self._message_id = getattr(resp.data, "message_id", None) or None
-            return self._message_id
+                if self._message_id:
+                    return self._message_id
+                # 发送成功但拿不到 message_id：消息已发出，只是无法再更新它。
+                self._send_unknown = True
+                return None
+            # resp 为 None（超时/响应丢失）→ 结果未知，消息可能已发出；
+            # 明确失败 → 可以安全降级到普通卡片。
+            self._send_unknown = resp is None
+            return None
 
     @property
     def active(self) -> bool:
@@ -176,24 +190,4 @@ class CardEntity:
                 return bool(resp is not None and resp.success())
             except Exception:
                 logger.warning("CardKit delete failed", exc_info=True)
-                return False
-
-    async def replace_all(self, card: dict) -> bool:
-        """整卡更新（终态收尾用）。"""
-        if not self.active:
-            return False
-        async with self._lock:
-            try:
-                from lark_oapi.api.cardkit.v1 import Card, UpdateCardRequest, UpdateCardRequestBody
-
-                req = UpdateCardRequest.builder().card_id(self._card_id).request_body(
-                    UpdateCardRequestBody.builder().card(
-                        Card.builder().type("card_json")
-                        .data(json.dumps(card, ensure_ascii=False)).build()
-                    ).sequence(self._next_sequence()).uuid(str(uuid4())).build()
-                ).build()
-                resp = await self._call(self._client.cardkit.v1.card.update, req)
-                return bool(resp is not None and resp.success())
-            except Exception:
-                logger.warning("CardKit full update failed", exc_info=True)
                 return False
