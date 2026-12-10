@@ -164,6 +164,9 @@ class KnowledgeIndex:
         """Bypass the next scan TTL without forcing a full-vault hash pass."""
         with self._lock:
             self._last_sync = float("-inf")
+            from .background_sync import invalidate_snapshot
+
+            invalidate_snapshot(self)
 
     def sync(self, force: bool = False) -> int:
         """Stat scan per TTL; hash only changed stats, or every file with force.

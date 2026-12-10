@@ -53,6 +53,11 @@ async def search_knowledge(q: str, limit: int = Query(10, ge=1, le=10),
     if mode not in {"keyword", "hybrid", "semantic"}:
         raise HTTPException(400, "mode must be keyword, hybrid or semantic")
     try:
+        if isinstance(manager, LocalIndexMixin):
+            results, index_status = await asyncio.to_thread(
+                manager.search_with_status, q, limit=limit, mode="hybrid" if mode == "semantic" else mode,
+                before=before, after=after, source_type=source_type)
+            return {"results": [asdict(r) for r in results], "index_status": index_status}
         if mode == "semantic" and (not isinstance(manager, LocalIndexMixin)
                                    or not any((before, after, source_type))):
             # Preserve remote backends' existing semantic search protocol.

@@ -192,28 +192,11 @@ export async function timelineLifecycle(timelineId: string, action: "skip_phase"
 
 // ── Agenda（日程） ────────────────────────────────────────────────
 
-export type AgendaRepeat = "none" | "daily" | "weekly";
-export type AgendaStatus = "pending" | "fired" | "missed" | "done";
-export type AgendaCompletion = "not_started" | "done" | "partial" | "abandoned";
-
-export interface AgendaEvent {
-  id: string;
-  title: string;
-  note: string;
-  when: string;
-  repeat: AgendaRepeat;
-  weekdays: number[];
-  status: AgendaStatus;
-  completion?: AgendaCompletion;
-  created_at: string;
-  updated_at: string;
-  next_run_time?: string | null;
-}
-
-export interface AgendaData {
-  enabled: boolean;
-  events: AgendaEvent[];
-}
+export * from "@ethan/shared/lib/agenda";
+import type {
+  AgendaData, AgendaEvent, AgendaPayload, AgendaPatch, AgendaBatchResult,
+  AgendaNotificationChannel,
+} from "@ethan/shared/lib/agenda";
 
 export async function fetchAgenda(): Promise<AgendaData> {
   const res = await fetchWithTimeout(`${API_URL}/agenda`, { headers: headers() });
@@ -221,7 +204,7 @@ export async function fetchAgenda(): Promise<AgendaData> {
   return res.json();
 }
 
-export async function createAgendaEvent(item: { title: string; when: string; repeat?: AgendaRepeat; weekdays?: number[]; note?: string }): Promise<AgendaEvent> {
+export async function createAgendaEvent(item: AgendaPayload): Promise<AgendaEvent> {
   const res = await fetchWithTimeout(`${API_URL}/agenda`, {
     method: "POST",
     headers: headers(),
@@ -234,7 +217,7 @@ export async function createAgendaEvent(item: { title: string; when: string; rep
   return res.json().then(d => d.event);
 }
 
-export async function updateAgendaEvent(id: string, patch: Partial<{ title: string; when: string; repeat: AgendaRepeat; weekdays: number[]; note: string; completion: AgendaCompletion }>): Promise<AgendaEvent> {
+export async function updateAgendaEvent(id: string, patch: AgendaPatch): Promise<AgendaEvent> {
   const res = await fetchWithTimeout(`${API_URL}/agenda/${encodeURIComponent(id)}`, {
     method: "PATCH",
     headers: headers(),
@@ -264,6 +247,45 @@ export async function setAgendaEnabled(enabled: boolean): Promise<void> {
     body: JSON.stringify({ enabled }),
   });
   if (!res.ok) throw new Error("Failed");
+}
+
+/** All batch/tag mutations surface the backend's validation detail. */
+async function agendaMutation(path: string, method: string, payload?: unknown): Promise<Response> {
+  const res = await fetchWithTimeout(`${API_URL}/agenda${path}`, {
+    method, headers: headers(),
+    ...(payload !== undefined ? { body: JSON.stringify(payload) } : {}),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(typeof err.detail === "string" ? err.detail : JSON.stringify(err.detail ?? `Failed (${res.status})`));
+  }
+  return res;
+}
+
+export async function createAgendaBatch(events: AgendaPayload[]): Promise<AgendaBatchResult> {
+  return (await agendaMutation("/batch", "POST", { events })).json();
+}
+
+export async function addAgendaBatchTags(event_ids: string[], tags: string[]): Promise<AgendaBatchResult> {
+  return (await agendaMutation("/batch", "PATCH", { event_ids, tags })).json();
+}
+
+export async function fetchAgendaTags(): Promise<string[]> {
+  const res = await fetchWithTimeout(`${API_URL}/agenda/tags`, { headers: headers() });
+  if (!res.ok) throw new Error(`Failed (${res.status})`);
+  return res.json().then(data => data.tags);
+}
+
+export async function renameAgendaTag(tag: string, new_tag: string): Promise<void> {
+  await agendaMutation("/tags", "PATCH", { tag, new_tag });
+}
+
+export async function deleteAgendaTag(tag: string): Promise<void> {
+  await agendaMutation(`/tags/${encodeURIComponent(tag)}`, "DELETE");
+}
+
+export async function setAgendaPreferences(notification_channels: AgendaNotificationChannel[]): Promise<void> {
+  await agendaMutation("/preferences", "PUT", { notification_channels });
 }
 
 // ── Background Tasks ──────────────────────────────────────────────
@@ -307,14 +329,31 @@ export interface KnowledgeItem {
 
 export type KnowledgeSearchMode = "keyword" | "hybrid";
 
+export interface KnowledgeIndexStatus {
+  state: "ready" | "refreshing" | "building" | "failed";
+  may_be_stale: boolean;
+  error: string;
+}
+
+export interface KnowledgeSearchResponse {
+  results: KnowledgeItem[];
+  /** Older servers and remote knowledge providers may omit local index status. */
+  index_status?: KnowledgeIndexStatus;
+}
+
+/** Keep the original array API for existing consumers. */
 export async function searchKnowledge(q: string, limit = 10, mode: KnowledgeSearchMode = "hybrid"): Promise<KnowledgeItem[]> {
+  return (await searchKnowledgeWithStatus(q, limit, mode)).results;
+}
+
+export async function searchKnowledgeWithStatus(q: string, limit = 10, mode: KnowledgeSearchMode = "hybrid"): Promise<KnowledgeSearchResponse> {
   const params = new URLSearchParams({ q, limit: String(Math.min(10, Math.max(1, Math.trunc(limit) || 10))), mode });
   const res = await fetchWithTimeout(`${API_URL}/knowledge/search?${params}`, { headers: headers() });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.detail || `Failed (${res.status})`);
   }
-  return res.json().then(d => d.results);
+  return res.json();
 }
 
 /** source 可以是原始路径、远端 URL 或不透明 ref；仅由 URLSearchParams 编码一次。 */

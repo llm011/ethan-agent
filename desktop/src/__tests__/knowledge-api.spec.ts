@@ -25,6 +25,18 @@ for (const [name, api] of [["Desktop", Desktop], ["Web", Web]] as const) {
       expect(url.searchParams.get("mode")).toBe("keyword");
       expect(url.searchParams.get("limit")).toBe("1");
     });
+    it.each(["ready", "refreshing", "building", "failed"] as const)("preserves %s status without changing array consumers", async state => {
+      const results = [{ source: "a.md", title: "A" }];
+      const index_status = { state, may_be_stale: state !== "ready", error: state === "failed" ? "同步错误" : "" };
+      request.mockResolvedValue({ ok: true, json: async () => ({ results, index_status }) });
+      expect(await api.searchKnowledgeWithStatus("q")).toEqual({ results, index_status });
+      expect(await api.searchKnowledge("q")).toEqual(results);
+    });
+    it("supports servers without local index status", async () => {
+      request.mockResolvedValue({ ok: true, json: async () => ({ results: [] }) });
+      expect(await api.searchKnowledgeWithStatus("q")).toEqual({ results: [] });
+      expect(await api.searchKnowledge("q")).toEqual([]);
+    });
     it.each(["/目录/a & b+#%20.md", "https://remote/a?q=中文&x=1#part", "opaque:/ref+#%abc"])("reads full body with source encoded once: %s", async source => {
       const item = { source, title: "A", content: "完整正文", tags: [] };
       request.mockResolvedValue({ ok: true, json: async () => ({ item }) });

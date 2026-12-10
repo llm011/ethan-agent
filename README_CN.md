@@ -2,7 +2,7 @@
 
 用于在自有硬件上持久运行的个人 AI Agent：原生或外部执行内核、可插拔工具与技能、本地记忆和知识库、定时任务，以及 Web、桌面、移动端和聊天渠道。
 
-本地 knowledge_search 默认走关键词；标题字段和邻接证据重排改进词法检索。评测结果和边界见 [召回优化](docs/knowledge-recall.md)。冷查询优化新增轻量覆盖索引与路径/段落序号索引，减少元数据扫描、邻接证据读取时访问大正文行；旧库有一次性建索引成本，见 [冷查询实验](docs/knowledge-cold-search.md)。
+本地 knowledge_search 默认走关键词；标题字段和邻接证据重排改进词法检索。评测结果和边界见 [召回优化](docs/knowledge-recall.md)。冷查询优化新增轻量覆盖索引与路径/段落序号索引，减少元数据扫描、邻接证据读取时访问大正文行；旧库有一次性建索引成本，见 [冷查询实验](docs/knowledge-cold-search.md)。已有本地索引检索读取已提交只读快照，关键词同步在后台执行；工具/API明确同步或失败状态。首次空库建立索引和严格 knowledge_read 仍同步，见 [索引解耦](docs/knowledge-async-sync.md)。
 
 [![PyPI](https://img.shields.io/pypi/v/ethan-agent)](https://pypi.org/project/ethan-agent/)
 [![Python](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/)
@@ -122,6 +122,8 @@ docker compose up -d
 - **飞书**：`lark-cli` 消费事件、SDK 发消息。执行卡片把展开步骤、折叠工具明细与终态分开，答案走 CardKit 并有降级；明细直接复用旧解析器。
 - **微信**：iLink 适配器。
 - **CLI/ACP**：REPL 和 stdio 集成。
+
+Web/Desktop 日程支持有序多标签、项目背景色、标签筛选，以及带描述的批量添加。每条提醒可选择桌面通知、飞书消息或两者；通知发出与事情完成相互独立。使用方法和运行条件见 [日程管理](docs/agenda.md)。
 
 定时任务、heartbeat 维护、外部事件和即时后台任务各有生命周期。源码默认值不同于用户保存配置；电脑休眠时不能执行任务。
 

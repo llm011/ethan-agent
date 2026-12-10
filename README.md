@@ -2,7 +2,7 @@
 
 A personal AI agent for persistent use on your own hardware: native or external execution kernels, tools and skills, local memory and knowledge, scheduled work, and Web/Desktop/mobile/chat interfaces.
 
-Local knowledge_search defaults to keyword retrieval; title fields and bounded adjacent-evidence reranking improve lexical navigation. See [recall evaluation and limits](docs/knowledge-recall.md). Cold-query optimization adds lightweight covering indexes and a path/ordinal index so metadata scans and adjacent evidence reads avoid repeatedly touching large document/chunk rows. Existing databases pay a one-time index build; see [cold-query experiments](docs/knowledge-cold-search.md).
+Local knowledge_search defaults to keyword retrieval; title fields and bounded adjacent-evidence reranking improve lexical navigation. See [recall evaluation and limits](docs/knowledge-recall.md). Cold-query optimization adds lightweight covering indexes and a path/ordinal index so metadata scans and adjacent evidence reads avoid repeatedly touching large document/chunk rows. Existing databases pay a one-time index build; see [cold-query experiments](docs/knowledge-cold-search.md). Existing local indexes can serve committed read-only snapshots while keyword sync runs in the background; tool/API responses expose refresh or failure state. First empty-index bootstrap and strict knowledge_read remain synchronous. See [async index sync](docs/knowledge-async-sync.md).
 
 [![PyPI](https://img.shields.io/pypi/v/ethan-agent)](https://pypi.org/project/ethan-agent/)
 [![Python](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/)
@@ -122,6 +122,8 @@ See [skills](docs/skills.md), [routing](docs/routing.md), [semantic router](docs
 - **Feishu/Lark:** `lark-cli` event consumption with SDK message sending. Execution cards separate expanded plans, collapsible tool details and terminal status; answers use CardKit with fallback. Tool detail rendering reuses the original parser.
 - **WeChat:** iLink adapter.
 - **CLI/ACP:** REPL and stdio integration.
+
+Agenda on Web/Desktop supports ordered multi-tags, project-colored reminders, tag filtering and batch creation with descriptions. Each reminder can select desktop notifications, Feishu messages, or both; notification delivery is separate from task completion. See [Agenda usage and requirements](docs/agenda.md).
 
 Scheduled jobs, heartbeat maintenance, external event triggers and immediate background tasks have different lifecycles and controls. Defaults in source are not the same as a user's saved settings. Sleeping machines cannot execute scheduled work.
 

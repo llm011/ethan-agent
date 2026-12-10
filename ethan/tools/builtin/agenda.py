@@ -1,8 +1,6 @@
-"""Agenda Tools — 让 agent 通过 tool call 管理日程（到点桌面通知，区别于定时任务）。
+"""Agenda Tools — 同进程管理日程、项目标签和提醒渠道。
 
-仅在 config tools.agenda.enabled=true 时注册（见 agent_factory），默认不启用，
-由日程页面的开关控制——类似插件机制，但属于内置的特殊插件。
-同进程直接操作 AgendaStore，不走 HTTP。
+仅在 config tools.agenda.enabled=true 时注册；不运行定时 Agent 任务。
 """
 from __future__ import annotations
 
@@ -19,6 +17,28 @@ _REPEAT_DESC = (
     "'weekly' (on selected weekdays, requires weekdays param)."
 )
 _WEEKDAYS_DESC = "ISO weekdays 1=Monday … 7=Sunday. Required when repeat='weekly'."
+_TAGS_DESC = (
+    "Ordered project tags, trimmed and deduplicated. The first tag determines the color. "
+    "No tags means unclassified (do not create an unclassified tag). Update replaces tags."
+)
+_CHANNELS_DESC = (
+    "Reminder channels: desktop and/or lark. Omit to use desktop (legacy default). "
+    "Check agenda_list availability first: offline desktop is allowed with a status warning; "
+    "unavailable lark is rejected."
+)
+_EVENT_PROPERTIES: dict[str, Any] = {
+    "title": {"type": "string", "description": "Short event title, e.g. '和 PM 对齐排期'."},
+    "when": {"type": "string", "description": _WHEN_DESC},
+    "repeat": {"type": "string", "description": _REPEAT_DESC},
+    "weekdays": {"type": "array", "items": {"type": "integer"}, "description": _WEEKDAYS_DESC},
+    "note": {"type": "string", "description": "Optional note shown in the agenda UI."},
+    "short_title": {"type": "string", "description": "Short countdown label (max 10 chars)."},
+    "tags": {"type": "array", "items": {"type": "string"}, "description": _TAGS_DESC},
+    "notification_channels": {
+        "type": "array", "items": {"type": "string", "enum": ["desktop", "lark"]},
+        "description": _CHANNELS_DESC,
+    },
+}
 
 
 def _fmt(ev: dict) -> str:
@@ -30,6 +50,8 @@ def _fmt(ev: dict) -> str:
         days = ",".join(names[d - 1] for d in ev.get("weekdays", []))
         line += f" (每周{days})"
     line += f" [{ev['status']}]"
+    line += f" 标签：{', '.join(ev.get('tags') or []) or '无'}"
+    line += f" 提醒渠道：{', '.join(ev.get('notification_channels', ['desktop'])) or '无'}"
     if ev.get("short_title"):
         line += f" 〔{ev['short_title']}〕"
     if ev.get("note"):
@@ -37,39 +59,71 @@ def _fmt(ev: dict) -> str:
     return line
 
 
+def _channel_status() -> str:
+    from ethan.scheduler.agenda import get_default_notification_channels, get_notification_channels
+    statuses = get_notification_channels()
+    lines = [f"默认提醒渠道：{', '.join(get_default_notification_channels()) or '无'}"]
+    for name, status in statuses.items():
+        availability = "可用" if status["available"] else "不可用"
+        reason = status.get("reason", "")
+        lines.append(f"- {name}: {availability}" + (f"（{reason}）" if reason else ""))
+    return "\n".join(lines)
+
+
 class AgendaAddTool(BaseTool):
     fast_path = False
     side_effect = True
+    no_compress = True  # 批量输出 event_id，后续操作需原样引用。
     name = "agenda_add"
     description = (
-        "Add an agenda event: a lightweight day-schedule reminder that fires a desktop "
-        "notification at the given time (NOT a scheduled agent task — no LLM runs). "
-        "Use for '几点做什么' style reminders. For tasks that need the agent to actually "
-        "do something on schedule, use schedule_create instead."
+        "Add one agenda reminder with title/when OR atomically add 1..100 reminders with events. "
+        "Never combine events with single-event fields. Supports ordered project tags and "
+        "desktop/lark notification channels (desktop when omitted). "
+        "NOT a scheduled agent task — no LLM runs. For scheduled agent work use schedule_create."
     )
     parameters: dict[str, Any] = {
         "type": "object",
         "properties": {
-            "title": {"type": "string", "description": "Short event title, e.g. '和 PM 对齐排期'."},
-            "when": {"type": "string", "description": _WHEN_DESC},
-            "repeat": {"type": "string", "description": _REPEAT_DESC},
-            "weekdays": {"type": "array", "items": {"type": "integer"}, "description": _WEEKDAYS_DESC},
-            "note": {"type": "string", "description": "Optional note shown in the agenda UI."},
-            "short_title": {"type": "string", "description": "Very short label (max 10 chars) shown on the desktop countdown widget when this event fires. E.g. '对齐排期' or 'deep work'."},
+            **_EVENT_PROPERTIES,
+            "events": {
+                "type": "array", "minItems": 1, "maxItems": 100,
+                "description": "Atomic batch; each event has the same fields as a single reminder.",
+                "items": {
+                    "type": "object", "properties": _EVENT_PROPERTIES,
+                    "required": ["title", "when"],
+                },
+            },
         },
-        "required": ["title", "when"],
+        "required": [],
+        "oneOf": [
+            {"required": ["title", "when"], "not": {"required": ["events"]}},
+            {"required": ["events"], "not": {"anyOf": [
+                {"required": [field]} for field in _EVENT_PROPERTIES
+            ]}},
+        ],
     }
 
     async def run(self, **kwargs) -> str:
-        from ethan.scheduler.agenda import AgendaError, create_event
+        from ethan.scheduler.agenda import AgendaError, create_event, create_events
         try:
+            if "events" in kwargs:
+                if any(field in kwargs for field in _EVENT_PROPERTIES):
+                    return "Error: events 与单条日程字段不能同时提供"
+                events = kwargs["events"]
+                if not isinstance(events, list) or not 1 <= len(events) <= 100:
+                    return "Error: events 必须包含 1..100 条日程"
+                if any(not isinstance(ev, dict) for ev in events):
+                    return "Error: events 中每条日程必须是对象"
+                created = create_events(events)
+                return "日程已批量添加：\n" + "\n".join(_fmt(ev) for ev in created)
+            if "title" not in kwargs or "when" not in kwargs:
+                return "Error: 请提供 title/when 或 events"
             ev = create_event(
-                kwargs.get("title", ""),
-                kwargs.get("when", ""),
-                kwargs.get("repeat", "none") or "none",
-                kwargs.get("weekdays") or [],
-                kwargs.get("note", ""),
-                kwargs.get("short_title", ""),
+                title=kwargs["title"], when=kwargs["when"],
+                repeat=kwargs.get("repeat", "none") or "none",
+                weekdays=kwargs.get("weekdays") or [], note=kwargs.get("note", ""),
+                short_title=kwargs.get("short_title", ""), tags=kwargs.get("tags"),
+                notification_channels=kwargs.get("notification_channels"),
             )
         except AgendaError as e:
             return f"Error: {e}"
@@ -79,22 +133,20 @@ class AgendaAddTool(BaseTool):
 class AgendaUpdateTool(BaseTool):
     fast_path = False
     side_effect = True
+    no_compress = True
     name = "agenda_update"
     description = (
-        "Update an existing agenda event (title/time/repeat/note). "
-        "Changing time or repeat re-arms the reminder; a finished/missed event "
-        "becomes pending again when its time changes."
+        "Update an existing agenda event (title/time/repeat/note/short_title/completion, "
+        "ordered project tags, desktop/lark notification channels). Tags replace the old list. "
+        "Changing time or repeat re-arms the reminder; a finished/missed event becomes pending "
+        "again when its time changes."
     )
     parameters: dict[str, Any] = {
         "type": "object",
         "properties": {
-            "event_id": {"type": "string", "description": "Event id from agenda_list (e.g. 'agenda:1a2b3c4d')."},
-            "title": {"type": "string", "description": "New title (optional)."},
-            "when": {"type": "string", "description": _WHEN_DESC},
-            "repeat": {"type": "string", "description": _REPEAT_DESC},
-            "weekdays": {"type": "array", "items": {"type": "integer"}, "description": _WEEKDAYS_DESC},
-            "note": {"type": "string", "description": "New note (optional)."},
-            "short_title": {"type": "string", "description": "New short label (max 10 chars) for countdown widget."},
+            **_EVENT_PROPERTIES,
+            "event_id": {"type": "string", "description": "Event id from agenda_list."},
+            "completion": {"type": "string", "description": "Optional completion summary."},
         },
         "required": ["event_id"],
     }
@@ -102,15 +154,9 @@ class AgendaUpdateTool(BaseTool):
     async def run(self, **kwargs) -> str:
         from ethan.scheduler.agenda import AgendaError, update_event
         try:
-            ev = update_event(
-                kwargs.get("event_id", ""),
-                kwargs.get("title"),
-                kwargs.get("when"),
-                kwargs.get("repeat"),
-                kwargs.get("weekdays"),
-                kwargs.get("note"),
-                kwargs.get("short_title"),
-            )
+            changes = {field: kwargs[field] for field in (*_EVENT_PROPERTIES, "completion")
+                       if field in kwargs}
+            ev = update_event(kwargs.get("event_id", ""), **changes)
         except AgendaError as e:
             return f"Error: {e}"
         return f"日程已更新：{_fmt(ev)}"
@@ -138,11 +184,12 @@ class AgendaRemoveTool(BaseTool):
 
 class AgendaListTool(BaseTool):
     fast_path = False
-    no_compress = True  # 输出含 event_id，模型需原样回传给 update/delete
+    no_compress = True  # 输出含 event_id，模型需原样回传给 update/delete。
     name = "agenda_list"
     description = (
-        "List agenda events (day-schedule reminders). Default: pending events from today "
-        "onwards. Set include_completed=true to also show fired/missed/done ones."
+        "List agenda reminders with ordered project tags and notification channels, plus channel "
+        "availability/reasons and defaults even when no events exist. Default: pending reminders "
+        "and today's finished ones. Set include_completed=true to show all finished events."
     )
     parameters: dict[str, Any] = {
         "type": "object",
@@ -164,7 +211,6 @@ class AgendaListTool(BaseTool):
             if ev["status"] == "pending" or include_completed:
                 visible.append(ev)
             elif ev["status"] in ("fired", "missed", "done") and ev["when"] >= today:
-                visible.append(ev)  # 今天已结束的也展示，方便回顾
-        if not visible:
-            return "当前没有日程。"
-        return "\n".join(_fmt(ev) for ev in visible)
+                visible.append(ev)
+        summary = "\n".join(_fmt(ev) for ev in visible) if visible else "当前没有日程。"
+        return summary + "\n" + _channel_status()

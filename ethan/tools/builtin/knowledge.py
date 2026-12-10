@@ -54,24 +54,29 @@ class KnowledgeSearchTool(BaseTool):
     async def run(self, query: str, limit: int = 3, scene: str = "", before: str = "",
                   after: str = "", source_type: str = "") -> str:
         kb = _kb_for(self._user_id, scene)
+        index_status = None
         try:
             from ethan.knowledge.local import LocalIndexMixin
 
             if isinstance(kb, LocalIndexMixin):
                 def search_local():
-                    return kb._get_index().search(query, limit=max(1, min(limit, 10)),
-                                                  mode="keyword", before=before, after=after,
-                                                  source_type=source_type)
+                    return kb.search_with_status(query, limit=max(1, min(limit, 10)),
+                                                 mode="keyword", before=before, after=after,
+                                                 source_type=source_type)
 
-                results = await asyncio.to_thread(search_local)
+                results, index_status = await asyncio.to_thread(search_local)
             else:
                 results = await kb.hybrid_search(query, limit=max(1, min(limit, 10)),
                                                  before=before, after=after, source_type=source_type)
         except ValueError as exc:
             return f"知识库检索参数错误：{exc}"
+        notice = ""
+        if index_status and index_status["state"] != "ready":
+            notice = ("知识索引同步失败，结果可能不是最新，请稍后重试。" if index_status["state"] == "failed" else
+                      "知识索引正在后台同步，以下为已提交快照；新资料可能尚未进入结果，请稍后重试。")
         if not results:
-            return f"No results found in knowledge base for: {query}"
-        lines = []
+            return notice or f"No results found in knowledge base for: {query}"
+        lines = [notice] if notice else []
         for item in results:
             lines.append(
                 f"## {item.title}\n{item.content[:1800]}\n[source: {item.source}]\n[ref: {item.ref or item.source}]"

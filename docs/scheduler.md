@@ -42,6 +42,10 @@
 
 标签随 job kwargs 持久化到 SQLite，重启、暂停/恢复、标题修改和 session 轮转均保留；时间线消息更新触发同 ID job 重建时也保留用户编辑的标签。标签仅展示元数据，不改变调度回调或 scene 时间线隔离。Web/Desktop 创建与编辑标签、内置工作/生活标签 OR 筛选、淡色主题背景和默认隐藏已暂停任务的详细规则见 [schedule-filter.md](./schedule-filter.md)。
 
+## Agenda 日程
+
+Agenda 复用调度器，但到点只发送选定渠道的通知，不执行 Agent。它支持多标签、按首标签区分项目背景、标签筛选及批量添加；详情见 [日程管理](agenda.md)。日程的通知状态与事情完成状态独立，不能把「已提醒」等同于「已完成」。
+
 ## 调度模式
 
 Cron/Interval 是 `schedule_create` 工具与 `POST /api/schedule` 的入口。底层 Scheduler 另有 `add_date(run_date)` 一次性触发，供日程/时间线等调用；工具 schema 未提供 `run_date`，不可把它当成 `schedule_create` 参数。时区使用 `defaults.timezone`，留空探测系统时区；旧 cron trigger 启动时按当前时区迁移。
