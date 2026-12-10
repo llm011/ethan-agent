@@ -124,6 +124,7 @@ async def _handle_card_action(event_data: dict) -> None:
             chat_id, bool(token),
         )
         return
+    # 新答案卡片不再渲染重新生成/复制原文按钮；以下分支仅兼容历史卡片。
     if cmd == "regenerate":
         # 起独立 task：重生成要跑完整 Agent 流程，不能阻塞事件消费循环
         import asyncio as _aio

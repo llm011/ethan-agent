@@ -28,19 +28,8 @@ def run_async(coro):
 
 # ── 卡片操作按钮渲染 ──────────────────────────────────────────────────────────
 
-def test_card_action_buttons_format():
-    buttons = _card_action_buttons([
-        {"cmd": "regenerate", "text": "🔄 重新生成"},
-        {"cmd": "copy", "text": "📋 复制原文"},
-        {"cmd": "", "text": "空 cmd 应被跳过"},
-        {"cmd": "x", "text": ""},
-    ])
-    assert len(buttons) == 2
-    assert buttons[0]["tag"] == "button"
-    assert buttons[0]["behaviors"] == [{"type": "callback", "value": {"cmd": "regenerate"}}]
-    assert "value" not in buttons[0]
-    assert buttons[0]["text"]["content"] == "🔄 重新生成"
-    assert buttons[1]["behaviors"][0]["value"] == {"cmd": "copy"}
+def test_new_answer_card_actions_are_empty():
+    assert _card_action_buttons([]) == []
 
 
 def test_render_card_content_with_actions():
@@ -56,10 +45,11 @@ def test_render_card_content_with_actions():
     assert all(element["tag"] != "action" for element in elements)
 
 
-def test_render_card_content_without_actions_has_no_action_element():
-    content = json.loads(_render_card_content("hello"))
-    tags = [e["tag"] for e in content["body"]["elements"]]
-    assert "action" not in tags
+def test_new_answer_cards_render_without_actions():
+    content = json.loads(_render_card_content("hello", actions=[]))
+    elements = content["body"]["elements"]
+    assert [element["tag"] for element in elements] == ["markdown"]
+    assert all(element["tag"] not in {"action", "column_set"} for element in elements)
 
 
 # ── 长答案分段 ────────────────────────────────────────────────────────────────

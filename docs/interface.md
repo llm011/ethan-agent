@@ -179,7 +179,7 @@ Web/Desktop 的 `/agenda` 同步提供多标签筛选、按首标签区分背景
 
 每个 EventKey 一个 consumer；message_id 内存去重。命令和精确自然语言停止有快速路径；普通消息通过 THINKING_FACE 给收件反馈。回复为独立执行卡片 + CardKit 答案卡片，失败回退普通卡片，详见 [飞书进度卡片](lark-progress-cards.md)。不要继续称当前工具进度为 post 气泡。
 
-`card.action.trigger` 已处理重新生成、复制原文和测试按钮；reaction handler 会把答案上的有效反馈写入会话，不是仅日志 stub。答案登记表是内存态，重启后旧卡片可能找不到上下文。群聊背景与用户身份 API 取决于平台权限和 lark-cli 授权；缺失/过期 user token 可触发节流的授权引导，不保证解决网络/参数错误。
+新答案卡片不再渲染重新生成、复制原文按钮；`card.action.trigger` 仍保留这两个回调以兼容历史卡片，并处理测试按钮。reaction handler 会把答案上的有效反馈写入会话，不是仅日志 stub。答案登记表是内存态，重启后旧卡片可能找不到上下文。群聊背景与用户身份 API 取决于平台权限和 lark-cli 授权；缺失/过期 user token 可触发节流的授权引导，不保证解决网络/参数错误。
 
 飞书会话以 `source="lark"` 入库，可从 Web/Desktop 查看；外部编码镜像使用真实 `codex/claude/opencode` source，而非统一 `delegate`。消息渠道非主人副作用限制与工具授权叠加，不能把“能发消息”当成“拥有本机操作权限”。
 
