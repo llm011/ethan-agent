@@ -14,11 +14,44 @@ def wire_message(message: Message) -> dict:
     }
 
 
+def image_reference(image) -> dict:
+    """Durable stand-in for an image payload: keeps shape and size, drops base64."""
+    if not isinstance(image, dict):
+        return {"omitted": True}
+    reference = {"omitted": True, "media_type": image.get("media_type", "")}
+    data = image.get("data")
+    if isinstance(data, str):
+        reference["bytes"] = len(data)
+    return reference
+
+
+def checkpoint_wire_message(message) -> dict:
+    """Wire shape for run checkpoints: image payloads become references.
+
+    A checkpoint is rewritten in full on every tool event, so one base64
+    screenshot in the transcript multiplies into hundreds of megabytes of
+    SQLite writes on a large sessions.db. The write lock is database-wide in
+    DELETE journal mode, so those writes starve every other writer until
+    in-flight runs die on "database is locked" and their placeholder rows stay
+    `running` forever. Structure (roles, tool calls, results, pairing) is kept;
+    only the payload is dropped, and restore_wire() skips references.
+    """
+    wire = wire_message(message) if isinstance(message, Message) else dict(message)
+    wire["images"] = [image_reference(image) for image in wire.get("images") or []]
+    return wire
+
+
+def _restorable_images(images) -> list[dict]:
+    """Replay only real payloads; a reference without `data` would break providers."""
+    return [img for img in (images or []) if isinstance(img, dict) and img.get("data")]
+
+
 def restore_wire(messages: list[dict]) -> list[Message]:
     return [Message(
         role=m["role"], content=m.get("content", ""), reasoning=m.get("reasoning") or None,
         tool_calls=[ToolCall(**c) for c in m.get("tool_calls", [])],
-        tool_call_id=m.get("tool_call_id"), images=m.get("images", []), files=m.get("files"),
+        tool_call_id=m.get("tool_call_id"), images=_restorable_images(m.get("images")),
+        files=m.get("files"),
     ) for m in messages]
 
 

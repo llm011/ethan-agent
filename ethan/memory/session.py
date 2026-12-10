@@ -107,6 +107,49 @@ async def retry_on_db_locked(
     raise AssertionError("unreachable")
 
 
+# 收尾落库失败后，把占位行移出 running 的后台重试间隔（秒）。
+# 撞锁常常是分钟级的（大事务、整库备份），producer 早已结束，不能让 UI 永远转圈。
+_INTERRUPT_RETRY_DELAYS = (2.0, 5.0, 10.0, 20.0, 30.0, 60.0, 60.0, 60.0)
+_interrupted_retry_tasks: set[asyncio.Task] = set()
+
+
+def schedule_interrupted_retry(
+    store: "SessionStore",
+    row_id: int,
+    delays: tuple[float, ...] = _INTERRUPT_RETRY_DELAYS,
+) -> asyncio.Task | None:
+    """producer 结束后仍持续尝试把占位行标成 interrupted。
+
+    终态落库失败（典型是 sessions.db 写锁被长时间占用）会让这条 assistant 行
+    永远停在 `running`：前端一直转圈、新消息只能排队，会话实际不可用。锁迟早
+    会释放，所以这里脱离 producer 继续重试。CAS 只改仍为 running 的行；返回
+    False 说明已被别处定稿（completed/stopped），立即停止，不会覆盖。
+    """
+    if not row_id:
+        return None
+
+    async def _retry() -> None:
+        for delay in delays:
+            await asyncio.sleep(delay)
+            try:
+                changed = await store.update_message_status(row_id, "interrupted", expected="running")
+            except Exception:
+                logger.warning("延迟标记 interrupted 仍失败 row=%s", row_id, exc_info=True)
+                continue
+            if changed:
+                logger.info("延迟标记 interrupted 成功 row=%s", row_id)
+            return
+        logger.error("进度行 %s 仍停在 running：数据库长时间不可写，重启服务可由启动扫描清理", row_id)
+
+    try:
+        task = asyncio.create_task(_retry())
+    except RuntimeError:
+        return None  # 没有运行中的事件循环：留给启动扫描
+    _interrupted_retry_tasks.add(task)
+    task.add_done_callback(_interrupted_retry_tasks.discard)
+    return task
+
+
 async def session_exists(session_id: str) -> bool:
     """会话是否存在（便宜查询，不加载消息）。
 

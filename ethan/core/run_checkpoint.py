@@ -10,7 +10,9 @@ import json
 import time
 from dataclasses import asdict, is_dataclass
 
-from ethan.core.wire_transcript import complete_wire, restore_wire, wire_message  # noqa: F401
+from ethan.core.wire_transcript import (
+    checkpoint_wire_message, complete_wire, restore_wire, wire_message,  # noqa: F401
+)
 from ethan.providers.base import Message
 
 
@@ -55,8 +57,11 @@ class RunCheckpointRecorder:
             if transcript is not None:
                 # loop sends complete working history. Persist only this run's wire
                 # delta so UI history can expand it without duplicating user turns.
+                # Image payloads are persisted as references: this state is rewritten
+                # in full on every event, and base64 screenshots would turn one run
+                # into hundreds of megabytes of database-wide write locks.
                 delta = transcript if "messages" in payload else transcript[payload.get("history_len", self.history_len):]
-                self.state["transcript"] = [wire_message(m) if isinstance(m, Message) else m for m in delta]
+                self.state["transcript"] = [checkpoint_wire_message(m) for m in delta]
             call = payload.get("tool_call")
             if call is not None:
                 call = asdict(call) if is_dataclass(call) else dict(call)

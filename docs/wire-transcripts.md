@@ -13,6 +13,8 @@ assistant/tool 对。原生循环将每次实际生成的 assistant、对应 too
 StreamCollector 的末轮 reasoning 供 UI Message 显示，完整逐轮 reasoning 另由 transcript
 保存。wire 序列化/存储模块本身不创建运行占位；当前原生每 iteration 检查点已由
 `core/checkpoint_lifecycle.py` / `run_checkpoint.py` 实现，见 [run-checkpoints.md](run-checkpoints.md)，不是尚待实施的计划。
+检查点中的 wire 只保留图片引用（`omitted`，不含 base64 载荷），终态
+`message_wire_transcripts` 才保存完整载荷。
 
 职责拆分同时将超长 SessionStore 和 producer 按 schema/messages/assets/metadata/query/
 maintenance、native/delegate/browser/helpers 拆分；旧导入与 monkeypatch 门面保持兼容。

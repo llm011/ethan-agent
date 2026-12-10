@@ -5,7 +5,9 @@ import asyncio
 import logging
 import time
 
-from ethan.memory.session import SessionStore, get_session_store, retry_on_db_locked
+from ethan.memory.session import (
+    SessionStore, get_session_store, retry_on_db_locked, schedule_interrupted_retry,
+)
 from ethan.providers.base import Message
 
 from .helpers import _friendly_error
@@ -90,6 +92,9 @@ async def _mark_row_interrupted(store, progress_msg_id) -> None:
         )
     except Exception:
         logger.exception("标记进度行 interrupted 失败 row=%s", progress_msg_id)
+        # 锁住终态写入的那把锁通常几分钟后才释放；producer 已结束，
+        # 交给后台重试把行移出 running，否则前端会一直转圈、新消息只能排队。
+        schedule_interrupted_retry(store, progress_msg_id)
 
 
 async def _handle_cancelled_generation(
@@ -497,7 +502,7 @@ async def _run_generation(
             agent._checkpoint_callback = checkpoint
         except BaseException:
             if progress_msg_id is not None:
-                await asyncio.shield(store.update_message_status(progress_msg_id, "interrupted"))
+                await _mark_row_interrupted(store, progress_msg_id)
             run.emit({"error": "无法保存运行检查点，已停止执行以避免丢失副作用状态。"})
             _finish_run(run)
             raise

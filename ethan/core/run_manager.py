@@ -211,6 +211,7 @@ async def _run_watchdog(run: ChatRun, manager: "RunManager") -> None:
                 # 占位行（content 空），不处理的话刷新后该行会无限转圈。标记 interrupted。
                 # 只更新本 run 记录的 row id；按 session 批量更新会误伤随后创建的新 run。
                 n = 0
+                store = None
                 try:
                     from ethan.memory.session import get_session_store, retry_on_db_locked
 
@@ -225,6 +226,11 @@ async def _run_watchdog(run: ChatRun, manager: "RunManager") -> None:
                         n = 1 if ok else 0
                 except Exception:
                     logger.exception("[Watchdog] %s 标记 interrupted 失败", run.session_id)
+                    if store is not None and run.progress_msg_id:
+                        # 锁可能持续数分钟：脱离看门狗继续重试，别让占位行永远 running。
+                        from ethan.memory.session import schedule_interrupted_retry
+
+                        schedule_interrupted_retry(store, run.progress_msg_id)
 
                 # DB await 期间可能已被同会话新 run 替换：旧 run 只关闭自己的流，
                 # 不得 emit 到新 run，也不得安排一次会误删新 run 的延迟清理。
