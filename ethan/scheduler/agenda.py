@@ -10,6 +10,7 @@ job id 以 "agenda:" 前缀隔离；日程元数据（重复规则/状态）独�
 """
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import secrets
@@ -18,7 +19,28 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from ethan.core.config import CONFIG_DIR
+from ethan.scheduler.agenda_notifications import (
+    get_notification_channels,
+    normalize_channels,
+    normalize_tags,
+)
+from ethan.scheduler.agenda_tags import (
+    add_tags,
+    delete_tag,
+    get_default_notification_channels,
+    list_tags,
+    rename_tag,
+    set_default_notification_channels,
+)
 from ethan.scheduler.cron import AGENDA_JOB_PREFIX, get_scheduler
+
+__all__ = [
+    'AgendaError', 'AgendaStore', 'get_agenda_store', 'create_event', 'create_events',
+    'update_event', 'remove_event', 'complete_event', 'next_run_of', 'fire_agenda_event',
+    'reconcile', 'add_tags', 'delete_tag', 'rename_tag', 'list_tags',
+    'get_notification_channels', 'get_default_notification_channels',
+    'set_default_notification_channels',
+]
 
 logger = logging.getLogger("ethan.agenda")
 
@@ -58,7 +80,7 @@ class AgendaStore:
 
     def __init__(self, path: Path | None = None):
         self._path = path or DB_PATH
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._data: dict = {"events": []}
 
     def load(self) -> None:
@@ -71,6 +93,9 @@ class AgendaStore:
         try:
             data = json.loads(self._path.read_text(encoding="utf-8"))
             if isinstance(data, dict) and isinstance(data.get("events"), list):
+                for event in data['events']:
+                    event.setdefault('tags', [])
+                    event.setdefault('notification_channels', ['desktop'])
                 return data
         except (json.JSONDecodeError, OSError):
             logger.warning("agenda.json unreadable, starting empty", exc_info=True)
@@ -82,20 +107,28 @@ class AgendaStore:
         tmp.write_text(json.dumps(self._data, ensure_ascii=False, indent=2), encoding="utf-8")
         tmp.replace(self._path)
 
+    @staticmethod
+    def _event_copy(event: dict) -> dict:
+        result = copy.deepcopy(event)
+        result.setdefault('tags', [])
+        result.setdefault('notification_channels', ['desktop'])
+        return result
+
     # ── CRUD ───────────────────────────────────────────────
 
     def list_events(self) -> list[dict]:
         with self._lock:
-            return [dict(e) for e in self._data["events"]]
+            return [self._event_copy(e) for e in self._data["events"]]
 
     def get(self, event_id: str) -> dict | None:
         with self._lock:
             for e in self._data["events"]:
                 if e["id"] == event_id:
-                    return dict(e)
+                    return self._event_copy(e)
         return None
 
     def upsert(self, event: dict) -> None:
+        event = self._event_copy(event)
         with self._lock:
             for i, e in enumerate(self._data["events"]):
                 if e["id"] == event["id"]:
@@ -112,7 +145,7 @@ class AgendaStore:
                     e["status"] = status
                     e["updated_at"] = _now().isoformat()
                     self._write()
-                    return dict(e)
+                    return self._event_copy(e)
         return None
 
     def remove(self, event_id: str) -> bool:
@@ -126,25 +159,27 @@ class AgendaStore:
 
 
 _store: AgendaStore | None = None
+_store_lock = threading.Lock()
 
 
 def get_agenda_store() -> AgendaStore:
     global _store
-    if _store is None:
-        _store = AgendaStore(DB_PATH)
-        _store.load()
-    return _store
+    with _store_lock:
+        if _store is None:
+            _store = AgendaStore(DB_PATH)
+            _store.load()
+        return _store
 
 
 # ── 调度桥接 ─────────────────────────────────────────────
 
 
 def _validate_payload(title: str, when: str, repeat: str, weekdays: list[int]) -> datetime:
-    if not title.strip():
+    if not isinstance(title, str) or not title.strip():
         raise AgendaError("title 不能为空")
     try:
         dt = _parse_when(when)
-    except ValueError:
+    except (ValueError, TypeError):
         raise AgendaError(f"when 格式非法：{when!r}，应为 'YYYY-MM-DD HH:MM'")
     if repeat not in _REPEAT_VALUES:
         raise AgendaError(f"repeat 必须是 {'/'.join(_REPEAT_VALUES)}， got {repeat!r}")
@@ -186,9 +221,17 @@ def _register_job(event: dict) -> None:
     )
 
 
-def create_event(title: str, when: str, repeat: str = "none", weekdays: list[int] | None = None,
-                 note: str = "", short_title: str = "") -> dict:
-    """创建日程：写 store + 注册调度。时间过早（超出宽限窗口）直接报错。"""
+def _prepare_event(title: str, when: str, repeat: str = "none", weekdays: list[int] | None = None,
+                   note: str = "", short_title: str = "", tags: list[str] | None = None,
+                   notification_channels: list[str] | None = None) -> dict:
+    """Validate and build an event without writes or scheduling."""
+    try:
+        tags = normalize_tags(tags)
+        notification_channels = normalize_channels(notification_channels)
+    except ValueError as exc:
+        raise AgendaError(str(exc)) from exc
+    if not isinstance(note, str) or not isinstance(short_title, str):
+        raise AgendaError('note 和 short_title 必须是字符串')
     weekdays = weekdays or []
     dt = _validate_payload(title, when, repeat, weekdays)
 
@@ -201,6 +244,8 @@ def create_event(title: str, when: str, repeat: str = "none", weekdays: list[int
         "title": title.strip(),
         "short_title": short_title.strip()[:10] if short_title else "",
         "note": note or "",
+        "tags": tags,
+        "notification_channels": notification_channels,
         "when": when,
         "repeat": repeat,
         "weekdays": sorted(set(weekdays)) if repeat == "weekly" else [],
@@ -209,18 +254,73 @@ def create_event(title: str, when: str, repeat: str = "none", weekdays: list[int
         "created_at": now_iso,
         "updated_at": now_iso,
     }
-    store = get_agenda_store()
-    # 先写 store 再注册 job：若顺序相反，二者之间 job 恰好到点触发时
-    # fire_agenda_event 读 store 得 None 会静默跳过通知（概率极低但存在）
-    store.upsert(event)
-    _register_job(event)
     return event
+
+
+def create_event(title: str, when: str, repeat: str = 'none', weekdays: list[int] | None = None,
+                 note: str = '', short_title: str = '', tags: list[str] | None = None,
+                 notification_channels: list[str] | None = None) -> dict:
+    return create_events([dict(title=title, when=when, repeat=repeat, weekdays=weekdays,
+                               note=note, short_title=short_title, tags=tags,
+                               notification_channels=notification_channels)])[0]
+
+
+def create_events(events: list[dict]) -> list[dict]:
+    """Validate the entire batch first; commit data and scheduling under one lock.
+
+    Callback threads cannot observe tentative data. Registration/write failures
+    remove every attempted job and restore the previous in-memory snapshot.
+    """
+    if not isinstance(events, list) or not 1 <= len(events) <= 100:
+        raise AgendaError('events 必须包含 1-100 条日程')
+    prepared = []
+    for payload in events:
+        if not isinstance(payload, dict):
+            raise AgendaError('events 每项必须是对象')
+        try:
+            prepared.append(_prepare_event(**payload))
+        except TypeError as exc:
+            raise AgendaError(f'日程参数非法：{exc}') from exc
+    store = get_agenda_store()
+    with store._lock:
+        before = copy.deepcopy(store._data)
+        used = {e['id'] for e in before['events']}
+        for event in prepared:
+            while event['id'] in used:
+                event['id'] = f'{AGENDA_JOB_PREFIX}{secrets.token_hex(8)}'
+            used.add(event['id'])
+        try:
+            store._data['events'].extend(copy.deepcopy(prepared))
+            for event in prepared:
+                _register_job(event)
+            store._write()
+        except Exception as exc:
+            store._data = before
+            for event in prepared:
+                try:
+                    get_scheduler().remove(event['id'])
+                except Exception:
+                    logger.exception('[Agenda] failed to remove rolled-back job %s', event['id'])
+            raise AgendaError(f'批量创建失败，已回滚：{exc}') from exc
+    return copy.deepcopy(prepared)
 
 
 def update_event(event_id: str, title: str | None = None, when: str | None = None,
                  repeat: str | None = None, weekdays: list[int] | None = None,
                  note: str | None = None, short_title: str | None = None,
-                 completion: str | None = None) -> dict:
+                 completion: str | None = None, tags: list[str] | None = None,
+                 notification_channels: list[str] | None = None) -> dict:
+    store = get_agenda_store()
+    with store._lock:
+        return _update_event(event_id, title, when, repeat, weekdays, note, short_title,
+                             completion, tags, notification_channels)
+
+
+def _update_event(event_id: str, title: str | None = None, when: str | None = None,
+                 repeat: str | None = None, weekdays: list[int] | None = None,
+                 note: str | None = None, short_title: str | None = None,
+                 completion: str | None = None, tags: list[str] | None = None,
+                 notification_channels: list[str] | None = None) -> dict:
     """修改日程。时间/重复规则变化时重建调度 job；已终结（fired/missed/done）
     的事件改时间会重新激活为 pending。"""
     store = get_agenda_store()
@@ -241,8 +341,20 @@ def update_event(event_id: str, title: str | None = None, when: str | None = Non
     if rescheduled and new_repeat == "none" and dt < _now() - timedelta(seconds=MISFIRE_GRACE_SECONDS):
         raise AgendaError(f"时间 {new_when} 已过去超过 {MISFIRE_GRACE_SECONDS // 60} 分钟")
 
+    try:
+        new_tags = normalize_tags(tags) if tags is not None else ev.get('tags', [])
+        previous_channels = ev.get('notification_channels', ['desktop'])
+        new_channels = (normalize_channels(notification_channels, check_available=False)
+                        if notification_channels is not None else previous_channels)
+        # 已有渠道暂时不可用时仍可编辑描述，只有新增渠道需要可用性校验。
+        added_channels = [channel for channel in new_channels if channel not in previous_channels]
+        if added_channels:
+            normalize_channels(added_channels)
+    except ValueError as exc:
+        raise AgendaError(str(exc)) from exc
     updated = dict(ev)
     updated.update({
+        'tags': new_tags, 'notification_channels': new_channels,
         "title": new_title.strip(), "note": new_note, "when": new_when,
         "repeat": new_repeat,
         "short_title": new_short_title.strip()[:10] if new_short_title else "",
@@ -257,10 +369,26 @@ def update_event(event_id: str, title: str | None = None, when: str | None = Non
         if completion not in _COMPLETION_VALUES:
             raise AgendaError(f"completion 必须是 {'/'.join(_COMPLETION_VALUES)}")
         updated["completion"] = completion
-    store.upsert(updated)
-    if rescheduled:
-        _register_job(updated)  # replace_existing 原子替换
-    return updated
+    before = copy.deepcopy(store._data)
+    try:
+        for i, old in enumerate(store._data['events']):
+            if old['id'] == event_id:
+                store._data['events'][i] = updated
+                break
+        if rescheduled:
+            _register_job(updated)
+        store._write()
+    except Exception as exc:
+        store._data = before
+        if rescheduled:
+            get_scheduler().remove(event_id)
+            if ev['status'] == 'pending':
+                try:
+                    _register_job(ev)
+                except Exception:
+                    logger.exception('[Agenda] unable to restore previous job %s', event_id)
+        raise AgendaError(f'更新失败，已回滚：{exc}') from exc
+    return copy.deepcopy(updated)
 
 
 def remove_event(event_id: str) -> bool:
@@ -313,27 +441,12 @@ def _dispatch_notification(ev: dict) -> None:
     """把提醒派发到所有通知通道（当前：桌面端 WS；未来：app push 等）。"""
     import asyncio
 
+    from ethan.scheduler.agenda_notifications import send_notification
     from ethan.tools.builtin.schedule import get_server_loop
-
-    async def _send() -> None:
-        from ethan.desktop.hub import get_desktop_hub
-        hub = get_desktop_hub()
-        sent = await hub.notify("notification", {
-            "title": "日程提醒",
-            "body": ev["title"],
-        })
-        if sent == 0:
-            logger.warning("[Agenda] 日程 '%s' 触发但无桌面端在线，通知未送达", ev["title"])
-        else:
-            # Auto-start countdown with short_title label
-            label = ev.get("short_title") or ev["title"][:10]
-            await hub.notify("countdown", {"action": "start", "minutes": 25, "label": label})
-        # 让打开着的日程页自动刷新（fired 状态/今日列表）
-        await hub.notify("agenda_changed", {"event_id": ev["id"]})
 
     loop = get_server_loop()
     if loop and loop.is_running():
-        asyncio.run_coroutine_threadsafe(_send(), loop)
+        asyncio.run_coroutine_threadsafe(send_notification(copy.deepcopy(ev)), loop)
     else:
         logger.info("[Agenda] no server loop, notification for '%s' skipped", ev["title"])
 
@@ -377,7 +490,8 @@ def reconcile() -> dict:
             scheduler.remove(ev["id"])
             stats["missed"] += 1
             logger.info("[Agenda] event '%s' missed (was due %s)", ev["title"], ev["when"])
-            _dispatch_notification({**ev, "title": f"【已错过】{ev['title']}（{ev['when']}）"})
+            if ev.get('completion', 'not_started') not in ('done', 'abandoned'):
+                _dispatch_notification({**ev, "title": f"【已错过】{ev['title']}（{ev['when']}）"})
             continue
         if scheduler._scheduler.get_job(ev["id"]) is not None:
             continue

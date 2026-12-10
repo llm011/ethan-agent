@@ -147,6 +147,10 @@ Desktop 替换地址用 `navigate(path, { replace: true })`，不要直接 `wind
 
 上传文件在当前 profile 的 `uploads/<session_id>/`；未建会话时在 `_pending/`，落库前由 `adopt_uploads()` 认领。消息 `files` 只存 `name/path/rel_path/size/media_type` 元数据，不存全文。附件读取走 `/api/assets/uploads/...`；删除会话清理其上传目录，启动清理 7 天前未认领文件。旧正文上传前缀只在前端回填不可点击的展示信息，不改库。
 
+### Agenda 日程
+
+Web/Desktop 的 `/agenda` 同步提供多标签筛选、按首标签区分背景、通知渠道选择和可预览修改的批量添加；「未分类」仅是无标签筛选。桌面通知通过 Desktop WebSocket 派发，Web 页面本身不是系统通知接收端。详见 [日程管理](agenda.md)。
+
 ### 特定 UI 契约
 
 - [当前对话内查找](conversation-find.md)：开启后补全历史并扩大 DOM 搜索范围，不新增后端搜索接口。

@@ -36,6 +36,10 @@
 
 保持原有 `coalesce=True`、任务默认 `misfire_grace_time=300` 和各任务自身的覆盖值：过期任务按既有策略跳过或合并，不强制补跑；暂停任务不会恢复。此后端修复同时适用于 Web/Desktop 以及其他渠道，无需前端改动。
 
+## Agenda 日程
+
+Agenda 复用调度器，但到点只发送选定渠道的通知，不执行 Agent。它支持多标签、按首标签区分项目背景、标签筛选及批量添加；详情见 [日程管理](agenda.md)。日程的通知状态与事情完成状态独立，不能把「已提醒」等同于「已完成」。
+
 ## 调度模式
 
 Cron/Interval 是 `schedule_create` 工具与 `POST /api/schedule` 的入口。底层 Scheduler 另有 `add_date(run_date)` 一次性触发，供日程/时间线等调用；工具 schema 未提供 `run_date`，不可把它当成 `schedule_create` 参数。时区使用 `defaults.timezone`，留空探测系统时区；旧 cron trigger 启动时按当前时区迁移。
