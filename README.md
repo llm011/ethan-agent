@@ -2,7 +2,7 @@
 
 A personal AI agent for persistent use on your own hardware: native or external execution kernels, tools and skills, local memory and knowledge, scheduled work, and Web/Desktop/mobile/chat interfaces.
 
-Local knowledge_search defaults to keyword retrieval; title fields and bounded adjacent-evidence reranking improve lexical navigation. See [recall evaluation and limits](docs/knowledge-recall.md).
+Local knowledge_search defaults to keyword retrieval; title fields and bounded adjacent-evidence reranking improve lexical navigation. See [recall evaluation and limits](docs/knowledge-recall.md). Cold-query optimization adds lightweight covering indexes and a path/ordinal index so metadata scans and adjacent evidence reads avoid repeatedly touching large document/chunk rows. Existing databases pay a one-time index build; see [cold-query experiments](docs/knowledge-cold-search.md).
 
 [![PyPI](https://img.shields.io/pypi/v/ethan-agent)](https://pypi.org/project/ethan-agent/)
 [![Python](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/)
