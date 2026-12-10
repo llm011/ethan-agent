@@ -106,15 +106,20 @@ class KnowledgeIndex:
                     hash TEXT NOT NULL,mtime INTEGER,size INTEGER,ctime INTEGER,
                     identity TEXT,url TEXT,date TEXT,source_type TEXT,item TEXT);
                 CREATE INDEX IF NOT EXISTS docs_id ON docs(doc_id);
+                CREATE INDEX IF NOT EXISTS docs_scan ON docs(path,doc_id,copy_id,hash,mtime,size,ctime,identity,date,source_type);
+                CREATE INDEX IF NOT EXISTS docs_title ON docs(path,json_extract(item,'$.title'));
                 CREATE TABLE IF NOT EXISTS chunks(
                     ref TEXT PRIMARY KEY,path TEXT REFERENCES docs(path) ON DELETE CASCADE,
                     ordinal INTEGER,paragraph INTEGER,section TEXT,text TEXT,
                     embedding_text TEXT,length INTEGER);
                 CREATE INDEX IF NOT EXISTS chunks_path ON chunks(path);
+                CREATE INDEX IF NOT EXISTS chunks_metadata ON chunks(ref,path,length);
+                CREATE INDEX IF NOT EXISTS chunks_neighbors ON chunks(path,ordinal);
                 CREATE TABLE IF NOT EXISTS postings(
                     term TEXT,ref TEXT REFERENCES chunks(ref) ON DELETE CASCADE,tf INTEGER,
                     PRIMARY KEY(term,ref));
                 CREATE INDEX IF NOT EXISTS postings_ref ON postings(ref);
+                CREATE INDEX IF NOT EXISTS postings_lookup ON postings(term,ref,tf);
                 CREATE TABLE IF NOT EXISTS vectors(
                     ref TEXT PRIMARY KEY REFERENCES chunks(ref) ON DELETE CASCADE,
                     vector TEXT);
@@ -167,6 +172,7 @@ class KnowledgeIndex:
         detects edits on filesystems with insufficient timestamp granularity.
         Missing/unreadable root fails rather than purging the whole index.
         """
+        started = time.perf_counter()
         with self._lock:
             if not force and time.monotonic() - self._last_sync < self.ttl:
                 return 0
@@ -178,6 +184,7 @@ class KnowledgeIndex:
                 self._db.execute("BEGIN IMMEDIATE")
                 old = {row["path"]: row for row in self._db.execute(
                     "SELECT path,doc_id,copy_id,hash,mtime,size,ctime,identity FROM docs")}
+                scanned_started = time.perf_counter()
                 paths: set[str] = set()
                 changed = []
                 for candidate in sorted(self.root.rglob("*")):
@@ -214,6 +221,7 @@ class KnowledgeIndex:
                     identity = "id:" + str(explicit).strip() if explicit else (
                         "url:" + url if url else "")
                     changed.append((key, signature, digest, item, fm, identity, url))
+                parsed_done = time.perf_counter()
                 removed = {key: row for key, row in old.items() if key not in paths}
                 new_hashes = Counter(entry[2] for entry in changed if entry[0] not in old)
                 for key in removed:
@@ -252,8 +260,15 @@ class KnowledgeIndex:
                                              [(term, ref, tf) for term, tf in terms.items()])
                 if changed or removed:
                     self._set_meta("vector_version", str(int(self._meta("vector_version") or "0") + 1))
-                self._last_sync = time.monotonic()
-                return len(changed) + len(removed)
+            # Log only after transaction exit: COMMIT/WAL sync is part of writing.
+            finished = time.perf_counter()
+            self._last_sync = time.monotonic()
+            logging.getLogger(__name__).info(
+                "Knowledge sync files=%d changed=%d removed=%d setup=%.3fs scan_parse=%.3fs index_write=%.3fs total=%.3fs",
+                len(paths), len(changed), len(removed), scanned_started - started,
+                parsed_done - scanned_started, finished - parsed_done, finished - started,
+            )
+            return len(changed) + len(removed)
 
     def build_vectors(self, limit: int = 256) -> int:
         return build_vectors(self, limit)
