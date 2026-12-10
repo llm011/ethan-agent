@@ -190,7 +190,12 @@ def load_all_skills(user_id: str = "") -> list[Skill]:
         _load_skills_into(packaged, skills, default_names)
 
     _load_skills_into(user_skills_dir(), skills, default_names)
-    
+    # A profile's explicit deletion also overrides the packaged defaults layer.
+    from ethan.core.skill_state import tombstoned_names
+
+    for name in tombstoned_names(user_skills_dir()):
+        skills.pop(name, None)
+
     skill_list = list(skills.values())
     
     # 更新缓存

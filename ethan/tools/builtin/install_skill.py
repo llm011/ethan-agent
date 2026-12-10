@@ -201,6 +201,9 @@ class InstallSkillTool(BaseTool):
         if not skill:
             return f"⚠️ 已复制到 {dest}，但 SKILL.md 解析失败，请检查其 frontmatter 格式。"
 
+        from ethan.core.skill_state import clear_skill_tombstone
+
+        clear_skill_tombstone(skill_name, dest.parent)
         files = sorted(p.name for p in dest.iterdir())
         trigger = ", ".join(skill.trigger[:6]) if skill.trigger else "（无）"
         return (

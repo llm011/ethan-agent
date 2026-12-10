@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
+import { toast } from "@ethan/shared/components/toaster";
 import { Button } from "@ethan/shared/ui/button";
 import { Input } from "@ethan/shared/ui/input";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@ethan/shared/ui/card";
@@ -19,7 +20,6 @@ export function PluginsTab() {
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [configDialog, setConfigDialog] = useState<PluginInfo | null>(null);
   const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
-  const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   const loadPlugins = useCallback(async () => {
     try {
@@ -27,6 +27,7 @@ export function PluginsTab() {
       setPlugins(data);
     } catch (e) {
       console.error("Failed to load plugins", e);
+      toast.error("插件列表加载失败，请重试");
     } finally {
       setLoading(false);
     }
@@ -35,8 +36,7 @@ export function PluginsTab() {
   useEffect(() => { loadPlugins(); }, [loadPlugins]);
 
   const showMessage = (type: "success" | "error", text: string) => {
-    setMessage({ type, text });
-    setTimeout(() => setMessage(null), 3000);
+    toast[type](text);
   };
 
   const handleAdd = async (plugin: PluginInfo) => {
@@ -174,15 +174,7 @@ export function PluginsTab() {
         </div>
       )}
 
-      {message && (
-        <div className={`text-sm px-3 py-2 rounded-md ${
-          message.type === "success"
-            ? "bg-green-50 text-green-700 dark:bg-green-900/20 dark:text-green-300"
-            : "bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-300"
-        }`}>
-          {message.text}
-        </div>
-      )}
+
 
       <div className="grid gap-3">
         {plugins.map(plugin => (

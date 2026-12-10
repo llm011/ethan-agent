@@ -353,7 +353,7 @@ export async function fetchPlugins(): Promise<PluginInfo[]> {
   return data.plugins;
 }
 
-export async function addPlugin(name: string, values: Record<string, string> = {}): Promise<{ ok: boolean; message: string; restart_required: boolean }> {
+export async function addPlugin(name: string, values: Record<string, string> = {}): Promise<{ ok: boolean; message: string; restart_required: boolean; warning?: string }> {
   const res = await fetchWithTimeout(`${getApiUrl()}/plugins/${encodeURIComponent(name)}`, {
     method: "POST",
     headers: headers(),
