@@ -170,7 +170,8 @@ Web/Desktop 的 `/agenda` 同步提供多标签筛选、按首标签区分背景
 | `stream.py` | 去重、消息类型、命令、合并队列、分发 |
 | `agent.py` | 会话/Agent、授权、流式消费、落库与收尾 |
 | `state.py` | 运行任务、答案登记、会话映射及上下文缓存 |
-| `progress.py`、`tool_trace.py` | 原生执行卡片与共享工具明细格式 |
+| `progress.py`、`tool_trace.py` | 原生执行卡片（步骤逐条追加、后台刷新）与共享工具明细格式 |
+| `card_entity.py` | 执行卡片的 CardKit 传输层：建实体、发送、局部增删改组件 |
 | `cardkit.py` | 答案流实体、sequence、串行更新与降级 |
 | `event_handlers.py` | 已读、reaction、答案按钮回调 |
 | `send.py`、`client.py`、`fetch.py`、`render.py`、`auth.py` | 消息 IO、客户端/拉取、渲染与授权引导 |
