@@ -343,8 +343,13 @@ def _update_event(event_id: str, title: str | None = None, when: str | None = No
 
     try:
         new_tags = normalize_tags(tags) if tags is not None else ev.get('tags', [])
-        new_channels = (normalize_channels(notification_channels) if notification_channels is not None
-                        else ev.get('notification_channels', ['desktop']))
+        previous_channels = ev.get('notification_channels', ['desktop'])
+        new_channels = (normalize_channels(notification_channels, check_available=False)
+                        if notification_channels is not None else previous_channels)
+        # 已有渠道暂时不可用时仍可编辑描述，只有新增渠道需要可用性校验。
+        added_channels = [channel for channel in new_channels if channel not in previous_channels]
+        if added_channels:
+            normalize_channels(added_channels)
     except ValueError as exc:
         raise AgendaError(str(exc)) from exc
     updated = dict(ev)

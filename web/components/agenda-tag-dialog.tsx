@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 
 export function AgendaTagDialog({ mode, tags, ids, onCancel, onUpdated }: { mode: "manage" | "batch" | null; tags: string[]; ids: string[]; onCancel: () => void; onUpdated: () => Promise<void> }) {
   const [selected, setSelected] = useState<string[]>([]);
-  const [renames, setRenames] = useState<Record<string, string>>({});
+  const [renames, setRenames] = useState<Map<string, string>>(() => new Map());
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
@@ -22,8 +22,8 @@ export function AgendaTagDialog({ mode, tags, ids, onCancel, onUpdated }: { mode
     <DialogContent className="max-w-lg max-h-[80vh] overflow-y-auto" showCloseButton={!busy}>
       <DialogHeader><DialogTitle>{mode === "batch" ? `为 ${ids.length} 条日程添加标签` : "管理标签"}</DialogTitle><DialogDescription>标签按顺序保留；改名或删除标签不会删除日程。</DialogDescription></DialogHeader>
       <fieldset disabled={busy} className="space-y-3">{mode === "batch" ? <AgendaTagPicker value={selected} tags={tags} onChange={setSelected} /> : tags.length ? tags.map(tag => <div key={tag} className="flex items-center gap-2">
-        <span className="text-xs min-w-16 break-all">{tag}</span><Input aria-label={`改名 ${tag}`} value={renames[tag] ?? tag} onChange={e => setRenames(r => ({ ...r, [tag]: e.target.value }))} />
-        <Button variant="outline" disabled={!renames[tag]?.trim() || renames[tag].trim() === tag} onClick={() => run(() => renameAgendaTag(tag, renames[tag].trim()))}>改名</Button>
+        <span className="text-xs min-w-16 break-all">{tag}</span><Input aria-label={`改名 ${tag}`} value={renames.get(tag) ?? tag} onChange={e => setRenames(r => new Map(r).set(tag, e.target.value))} />
+        <Button variant="outline" disabled={!renames.get(tag)?.trim() || renames.get(tag)?.trim() === tag} onClick={() => run(() => renameAgendaTag(tag, (renames.get(tag) ?? tag).trim()))}>改名</Button>
         <Button variant="ghost" onClick={() => { if (window.confirm(`删除标签「${tag}」？日程会保留。`)) void run(() => deleteAgendaTag(tag)); }}>删除</Button>
       </div>) : <p className="text-xs text-muted-foreground">暂无标签，可在编辑日程时创建。</p>}</fieldset>
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}

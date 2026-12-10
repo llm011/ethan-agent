@@ -147,6 +147,19 @@ def test_lark_unavailable_rejected_and_defaults_persist(isolated, monkeypatch):
     assert agenda.create_event(**payload())['notification_channels'] == ['desktop']
 
 
+def test_edit_preserves_existing_lark_when_configuration_is_unavailable(isolated, monkeypatch):
+    cfg = fake_lark(monkeypatch)
+    event = agenda.create_event(**payload(notification_channels=['lark']))
+    cfg.owner_open_id = ''
+    updated = agenda.update_event(event['id'], note='更新描述', tags=['项目'],
+                                  notification_channels=['lark', 'desktop'])
+    assert updated['note'] == '更新描述'
+    assert updated['notification_channels'] == ['lark', 'desktop']
+    agenda.update_event(event['id'], notification_channels=['desktop'])
+    with pytest.raises(agenda.AgendaError, match='飞书通知不可用'):
+        agenda.update_event(event['id'], notification_channels=['desktop', 'lark'])
+
+
 @pytest.mark.parametrize('channels,desktop_fails', [(['lark'], False),
                                                     (['desktop', 'lark'], True),
                                                     (['desktop'], False)])

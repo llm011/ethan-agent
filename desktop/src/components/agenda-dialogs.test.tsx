@@ -4,6 +4,11 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { AgendaTagPicker, AgendaFields, AgendaChannels } from "@ethan/shared/components/agenda-fields";
 import { EventDialog } from "./agenda-event-dialog";
 import { AgendaBatchDialog } from "./agenda-batch-dialog";
+import { AgendaTagDialog } from "./agenda-tag-dialog";
+
+vi.mock("@/lib/api-misc", () => ({
+  addAgendaBatchTags: vi.fn(), renameAgendaTag: vi.fn(), deleteAgendaTag: vi.fn(),
+}));
 
 afterEach(cleanup);
 const props = { tags: ["工作", "个人"], channels: ["desktop"] as ("desktop" | "lark")[], onSettings: vi.fn() };
@@ -38,6 +43,14 @@ describe("Agenda fields", () => {
 });
 
 describe("Agenda dialogs", () => {
+  it("manages prototype-shaped tag names without reading object prototype properties", () => {
+    render(<AgendaTagDialog mode="manage" tags={["constructor", "toString", "__proto__"]} ids={[]} onCancel={vi.fn()} onUpdated={vi.fn()} />);
+    for (const tag of ["constructor", "toString", "__proto__"]) {
+      expect((screen.getByLabelText(`改名 ${tag}`) as HTMLInputElement).value).toBe(tag);
+    }
+    fireEvent.change(screen.getByLabelText("改名 __proto__"), { target: { value: "项目" } });
+    expect((screen.getByLabelText("改名 __proto__") as HTMLInputElement).value).toBe("项目");
+  });
   it("rejects an explicitly empty channel column before batch preview or submission", () => {
     const confirm = vi.fn();
     render(<AgendaBatchDialog open onConfirm={confirm} onCancel={vi.fn()} {...props} />);
