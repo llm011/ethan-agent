@@ -44,16 +44,18 @@ class LocalIndexMixin:
                 for index in getattr(self, "_indexes", {}).values():
                     index.invalidate()
 
+    def search_with_status(self, query: str, limit: int = 5, mode: str = "keyword", **filters):
+        from .background_sync import search_snapshot
+
+        return search_snapshot(self._get_index(), query, limit=limit, mode=mode, **filters)
+
     def search(self, query: str, limit: int = 5):
-        index = self._get_index()
-        index.sync()
-        return index.search(query, limit=limit, mode="keyword")
+        results, _ = self.search_with_status(query, limit)
+        return results
 
     async def hybrid_search(self, query: str, limit: int = 5, **filters):
         # Opening an old DB may build FK indexes; keep migration off the loop.
-        index = await asyncio.to_thread(self._get_index)
-        results = await asyncio.to_thread(index.search, query, limit=limit, mode="hybrid", **filters)
-        self._schedule_vectors(index)
+        results, _ = await asyncio.to_thread(self.search_with_status, query, limit=limit, mode="hybrid", **filters)
         return results
 
     async def semantic_search(self, query: str, limit: int = 5):

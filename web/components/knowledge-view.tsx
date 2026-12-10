@@ -10,12 +10,13 @@ import { MdEditor } from "@ethan/shared/components/md-editor";
 import {
   KnowledgeItem,
   KnowledgeSearchMode,
+  KnowledgeIndexStatus,
   readKnowledge,
   fetchKnowledge,
   addKnowledge,
   updateKnowledge,
   deleteKnowledge,
-  searchKnowledge,
+  searchKnowledgeWithStatus,
 } from "@/lib/api";
 import { ConfirmDialog } from "@ethan/shared/components/confirm-dialog";
 
@@ -82,6 +83,7 @@ export function KnowledgeView() {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [listError, setListError] = useState("");
+  const [indexStatus, setIndexStatus] = useState<KnowledgeIndexStatus>();
   const [detailError, setDetailError] = useState("");
   const [detailLoading, setDetailLoading] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -124,11 +126,15 @@ export function KnowledgeView() {
     setLoading(true);
     setListError("");
     try {
-      const data = q ? await searchKnowledge(q, 10, mode) : await fetchKnowledge();
-      if (request === listRequest.current) setItems(data);
+      const data = q ? await searchKnowledgeWithStatus(q, 10, mode) : { results: await fetchKnowledge() };
+      if (request === listRequest.current) {
+        setItems(data.results);
+        setIndexStatus(data.index_status);
+      }
     } catch (err) {
       if (request === listRequest.current) {
         setItems([]);
+        setIndexStatus(undefined);
         setListError(err instanceof Error ? err.message : "加载知识失败");
       }
     } finally {
@@ -287,6 +293,11 @@ export function KnowledgeView() {
                 ++listRequest.current;
                 setSearch(e.target.value);
               }}
+              onKeyDown={e => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing && !loading && isSearching) {
+                  void loadData(search.trim(), searchMode);
+                }
+              }}
               className="pl-8 h-8 text-xs"
             />
           </div>
@@ -305,7 +316,24 @@ export function KnowledgeView() {
           >
             {searchMode === "hybrid" ? "混合检索" : "关键词检索"}
           </button>
+          {isSearching && (
+            <Button variant="outline" size="sm" className="w-full h-7 text-xs" disabled={loading}
+              onClick={() => void loadData(search.trim(), searchMode)}>
+              再次搜索
+            </Button>
+          )}
         </div>
+
+        {isSearching && indexStatus && indexStatus.state !== "ready" && !listError && (
+          <div role={indexStatus.state === "failed" ? "alert" : "status"}
+            className={`px-3 py-2 text-xs break-words border-b border-border/40 ${indexStatus.state === "failed" ? "text-destructive" : "text-muted-foreground"}`}>
+            {indexStatus.state === "failed"
+              ? `知识索引同步失败${indexStatus.error ? `：${indexStatus.error}` : ""}。`
+              : indexStatus.state === "building" ? "知识索引首次构建中。" : "知识索引同步中。"}
+            {indexStatus.may_be_stale && "搜索结果可能不是最新。"}
+            稍后可点击“再次搜索”查看最新结果。
+          </div>
+        )}
 
         <ScrollArea className="flex-1">
           <div className="p-2 space-y-0.5">
@@ -317,7 +345,9 @@ export function KnowledgeView() {
               </div>
             ) : items.length === 0 ? (
               <div className="p-4 text-xs text-muted-foreground text-center">
-                {isSearching ? "无匹配结果" : "暂无知识条目"}
+                {isSearching && indexStatus && indexStatus.state !== "ready"
+                  ? indexStatus.state === "failed" ? "索引同步失败，暂无法确认匹配结果" : "索引尚未同步完成，请稍后再次搜索"
+                  : isSearching ? "无匹配结果" : "暂无知识条目"}
               </div>
             ) : isSearching ? (
               // 搜索态：平铺结果（跨目录），带所属目录路径提示

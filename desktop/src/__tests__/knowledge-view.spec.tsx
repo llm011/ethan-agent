@@ -1,7 +1,7 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-const api = vi.hoisted(() => ({ fetchKnowledge: vi.fn(), searchKnowledge: vi.fn(), readKnowledge: vi.fn(), addKnowledge: vi.fn(), updateKnowledge: vi.fn(), deleteKnowledge: vi.fn() }));
+const api = vi.hoisted(() => ({ fetchKnowledge: vi.fn(), searchKnowledgeWithStatus: vi.fn(), readKnowledge: vi.fn(), addKnowledge: vi.fn(), updateKnowledge: vi.fn(), deleteKnowledge: vi.fn() }));
 const routing = vi.hoisted(() => ({ params: new URLSearchParams(), replace: vi.fn(), setParams: vi.fn() }));
 vi.mock("@/lib/api", () => api);
 vi.mock("next/navigation", () => ({ useSearchParams: () => routing.params, useRouter: () => ({ replace: routing.replace }) }));
@@ -20,7 +20,7 @@ for (const [name, Component] of [["Desktop", Desktop], ["Web", Web]] as const) {
       vi.clearAllMocks();
       routing.params = new URLSearchParams();
       api.fetchKnowledge.mockResolvedValue([result]);
-      api.searchKnowledge.mockResolvedValue([result]);
+      api.searchKnowledgeWithStatus.mockResolvedValue({ results: [result] });
       api.readKnowledge.mockResolvedValue(full);
       api.updateKnowledge.mockResolvedValue(undefined);
       api.addKnowledge.mockResolvedValue(undefined);
@@ -33,10 +33,10 @@ for (const [name, Component] of [["Desktop", Desktop], ["Web", Web]] as const) {
       await screen.findByText("知识 A");
       expect(api.fetchKnowledge).toHaveBeenCalled();
       fireEvent.change(screen.getByPlaceholderText("搜索..."), { target: { value: "查询" } });
-      await waitFor(() => expect(api.searchKnowledge).toHaveBeenCalledWith("查询", 10, "hybrid"));
+      await waitFor(() => expect(api.searchKnowledgeWithStatus).toHaveBeenCalledWith("查询", 10, "hybrid"));
       await screen.findByText("搜索证据片段");
       fireEvent.click(screen.getByText("混合检索"));
-      await waitFor(() => expect(api.searchKnowledge).toHaveBeenCalledWith("查询", 10, "keyword"));
+      await waitFor(() => expect(api.searchKnowledgeWithStatus).toHaveBeenCalledWith("查询", 10, "keyword"));
       fireEvent.click(await screen.findByText("知识 A"));
       await waitFor(() => expect(screen.getByLabelText("正文")).toHaveValue(full.content));
       expect(api.readKnowledge).toHaveBeenCalledWith(result.ref);
@@ -57,6 +57,52 @@ for (const [name, Component] of [["Desktop", Desktop], ["Web", Web]] as const) {
       fireEvent.change(screen.getByLabelText("正文"), { target: { value: "新正文" } });
       fireEvent.click(screen.getByText("保存"));
       await waitFor(() => expect(api.addKnowledge).toHaveBeenCalledWith({ title: "新条目", content: "新正文", tags: [] }));
+    });
+    it.each(["refreshing", "building"] as const)("shows %s results and only refreshes manually until ready", async state => {
+      api.searchKnowledgeWithStatus.mockResolvedValue({ results: [result], index_status: { state, may_be_stale: true, error: "" } });
+      render(<Component />);
+      await screen.findByText("知识 A");
+      fireEvent.change(screen.getByPlaceholderText("搜索..."), { target: { value: "查询" } });
+      await screen.findByText(/搜索结果可能不是最新/);
+      expect(screen.getByText("搜索证据片段")).toBeInTheDocument();
+      const calls = api.searchKnowledgeWithStatus.mock.calls.length;
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 500)); });
+      expect(api.searchKnowledgeWithStatus).toHaveBeenCalledTimes(calls);
+      api.searchKnowledgeWithStatus.mockResolvedValue({ results: [result], index_status: { state: "ready", may_be_stale: false, error: "" } });
+      fireEvent.click(screen.getByText("再次搜索"));
+      await waitFor(() => expect(screen.queryByText(/搜索结果可能不是最新/)).toBeNull());
+      expect(api.searchKnowledgeWithStatus).toHaveBeenCalledTimes(calls + 1);
+    });
+    it.each(["building", "refreshing", "failed"] as const)("does not claim no matches for an empty %s index", async state => {
+      api.searchKnowledgeWithStatus.mockResolvedValue({ results: [], index_status: { state, may_be_stale: false, error: state === "failed" ? "读取失败" : "" } });
+      render(<Component />);
+      await screen.findByText("知识 A");
+      fireEvent.change(screen.getByPlaceholderText("搜索..."), { target: { value: "查询" } });
+      await screen.findByText(state === "failed" ? "索引同步失败，暂无法确认匹配结果" : "索引尚未同步完成，请稍后再次搜索");
+      expect(screen.queryByText("无匹配结果")).toBeNull();
+      expect(screen.queryByText("暂无知识条目")).toBeNull();
+      if (state === "failed") expect(screen.getByRole("alert")).toHaveTextContent("读取失败");
+    });
+    it("keeps old results on sync failure and clears status when search is cleared", async () => {
+      api.searchKnowledgeWithStatus.mockResolvedValue({ results: [result], index_status: { state: "failed", may_be_stale: true, error: "磁盘错误" } });
+      render(<Component />);
+      await screen.findByText("知识 A");
+      fireEvent.change(screen.getByPlaceholderText("搜索..."), { target: { value: "查询" } });
+      await screen.findByText(/磁盘错误/);
+      expect(screen.getByText("搜索证据片段")).toBeInTheDocument();
+      fireEvent.change(screen.getByPlaceholderText("搜索..."), { target: { value: "" } });
+      expect(screen.queryByText(/磁盘错误/)).toBeNull();
+      expect(screen.queryByText("再次搜索")).toBeNull();
+    });
+    it("supports Enter to search again and a legacy empty response", async () => {
+      api.searchKnowledgeWithStatus.mockResolvedValue({ results: [] });
+      render(<Component />);
+      await screen.findByText("知识 A");
+      fireEvent.change(screen.getByPlaceholderText("搜索..."), { target: { value: "查询" } });
+      await screen.findByText("无匹配结果");
+      const calls = api.searchKnowledgeWithStatus.mock.calls.length;
+      fireEvent.keyDown(screen.getByPlaceholderText("搜索..."), { key: "Enter" });
+      await waitFor(() => expect(api.searchKnowledgeWithStatus).toHaveBeenCalledTimes(calls + 1));
     });
     it("blocks snippet editing on detail failure and retries", async () => {
       api.readKnowledge.mockRejectedValueOnce(new Error("Not found"));
