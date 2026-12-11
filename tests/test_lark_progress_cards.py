@@ -101,6 +101,12 @@ def run(coro):
     return asyncio.run(coro)
 
 
+def test_spinner_mark_cycles_frames():
+    frames = [progress._spinner_mark(i * progress._SPINNER_FRAME_SECONDS) for i in range(4)]
+    assert len(set(frames)) == 4
+    assert progress._spinner_mark(2.0) == progress._spinner_mark(0.0)
+
+
 async def settled(p):
     """等后台刷新把当前状态写完（进度更新不阻塞 Agent 主循环，断言前需等待）。
 
@@ -471,7 +477,8 @@ def test_live_steps_append_one_row_per_call(live):
         row = dict(entity.patches)[ "s0"] if False else next(pe for eid, pe in entity.patches if eid == "s0")
         assert "color='green'" in row["content"] and "✓" in row["content"]
         head = [pe for eid, pe in entity.patches if eid == "head"][-1]
-        assert "已调用 2 次工具" in head["content"]
+        assert "次工具" not in head["content"], "总调用数只应保留在底部执行过程面板"
+        assert "执行中" in head["content"]
         await p.finish()
     run(check())
 

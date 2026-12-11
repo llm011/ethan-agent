@@ -7,7 +7,6 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from ethan.interface.channels.lark.cardkit import StreamingCard
 from ethan.interface.channels.lark.progress import ProgressCard
 from ethan.interface.channels.lark.send import (
     TypingState,
@@ -58,7 +57,9 @@ async def _handle_agent_message(
     from ethan.tools.registry import ToolRegistry
     store = await get_session_store()
     progress = None
-    answer_card = None
+    answer_msg_ids: list[str] = []
+    answer_text = ""
+    pending = ""
 
     try:
         from ethan.core.config import get_config
@@ -294,47 +295,41 @@ async def _handle_agent_message(
             from ethan.core.consent import ChannelGuardProvider, set_consent_provider
             set_consent_provider(ChannelGuardProvider(is_owner=is_owner))
 
-        # 结构化执行卡片与答案卡片分离；过程永不写入答案正文。
+        # 结构化执行卡片负责过程；最终正文在流结束后作为普通 Markdown 消息发送。
         import time as _lark_time
 
         progress = ProgressCard(chat_id, reply_to_msg_id=message_id, session_id=session_id)
-        answer_card = StreamingCard()
-        answer_msg_id: str | None = None
+        answer_msg_ids: list[str] = []
         answer_text = ""
         pending = ""
         collected_tool_steps: list[dict] = []
         lark_tool_start_times: dict[str, float] = {}
-        last_flush = _lark_time.monotonic()
-        answer_created = False
-        progress_msg_id: int | None = None
         stream_start_time = _lark_time.time()
         ttfb_time: float | None = None
-        FLUSH_INTERVAL = 0.8
-        ANSWER_BUFFER_THRESHOLD = 20
+        progress_msg_id: int | None = None
+
         await progress.start()
 
         async def _flush_answer(force: bool = False) -> None:
-            nonlocal answer_msg_id, answer_text, pending, last_flush, answer_created
-            if not pending:
-                return
-            # 首段缓冲到阈值再创建卡片，避免 "I" 这种孤立短卡片（force 时跳过该限制）
-            if not answer_created and not force and len(pending) < ANSWER_BUFFER_THRESHOLD:
-                return
-            # 已创建卡片且非 force：按 FLUSH_INTERVAL 节流流式编辑
-            if answer_created and not force and (_lark_time.monotonic() - last_flush) < FLUSH_INTERVAL:
-                return
-            answer_text += pending
-            pending = ""
-            last_flush = _lark_time.monotonic()
-            if answer_msg_id is None:
-                answer_created = True
-                # 引用回复：把答案卡片锚定到用户那条消息，飞书显示成"引用回复"，让用户清楚在答哪条
-                answer_msg_id = await answer_card.create(chat_id, answer_text, reply_to_msg_id=message_id)
-                answer_created = answer_msg_id is not None
-                # 把 THINKING 表情迁移到答案卡片（无论之前在用户消息还是工具进度消息上）
-                await ts.move_to(answer_msg_id)
-            else:
-                await answer_card.update(answer_text)
+            """把分片正文并入最终答案；不再创建/更新答案卡片。"""
+            nonlocal answer_text, pending
+            if pending:
+                answer_text += pending
+                pending = ""
+
+        async def _send_markdown_answer(text: str) -> list[str]:
+            """发送非卡片 Markdown；超长正文按既有阈值拆成多条普通消息。"""
+            from ethan.interface.channels.lark.render import _split_long_text
+
+            text = text.strip()
+            if not text:
+                return []
+            sent_ids: list[str] = []
+            for chunk in _split_long_text(text):
+                mid = await _send_reply(chat_id, chunk)
+                if mid:
+                    sent_ids.append(mid)
+            return sent_ids
 
         async def _emit_lark_cards(ui: list | None) -> None:
             """消费 ui_card 工具产出的 ui 列表，把其中的 lark_card 作为独立 interactive 卡片发出。
@@ -379,11 +374,8 @@ async def _handle_agent_message(
                         "result_preview": "",
                     })
                     # 新工具阶段前的正文是 narration，不留作最终回答。
-                    # 复用已发送答案卡片，不撤回刷屏。
                     pending = ""
-                    if answer_msg_id:
-                        answer_text = ""
-                        await answer_card.update("正在执行操作，结果将持续更新…")
+                    answer_text = ""
                 else:  # done / error
                     _lark_key = chunk.tool_call_id or chunk.tool_name
                     duration_ms = int(
@@ -437,52 +429,50 @@ async def _handle_agent_message(
 
         answer_ready = False
 
-        # 末尾加 token 统计到回答卡片
+        # 末尾加 token 统计到最终 Markdown 消息
         usage = agent.usage
         stats_parts = [f"↑{usage.input_tokens} ↓{usage.output_tokens}"]
         if usage.cache_tokens:
             stats_parts.append(f"⚡{usage.cache_tokens}")
         stats_line = "  ".join(stats_parts)
 
-        if answer_msg_id:
-            if _looks_like_tool_trace(answer_text):
-                await answer_card.finish("⚠️ 本轮未生成有效总结，工具过程已记录在执行卡片中。可重试或补充说明。")
-                extra_msg_ids: list[str] = []
-            else:
-                final_answer = (answer_text or "（没有找到相关内容）").rstrip() + f"\n\n---\n_{stats_line}_"
-                # 超长答案分段：首段写回原卡片，其余段落追加新卡片，避免 patch 超限静默失败
-                from ethan.interface.channels.lark.render import _split_long_text
-                chunks = _split_long_text(final_answer)
-                # 答案卡片不附带操作按钮（原「重新生成/复制原文」已下线），避免视觉噪音
-                answer_ready = await answer_card.finish(chunks[0], actions=[])
-                extra_msg_ids = []
-                if len(chunks) > 1:
-                    logger.info("[Lark] long answer split into %d cards chat=%s", len(chunks), chat_id)
-                    for extra_chunk in chunks[1:]:
-                        extra_id, _ = await _send_message(chat_id, extra_chunk, use_card=True)
-                        if extra_id:
-                            extra_msg_ids.append(extra_id)
-            # 登记答案上下文：历史卡片按钮回调兼容与 reaction 反馈（👍/👎）反查用。
-            # 后续分段卡片一并登记（不带按钮，但 reaction 👍/👎 可命中），
-            # 否则用户在分段卡片上点 reaction 无响应。
-            from ethan.interface.channels.lark.state import _register_answer, _update_answer_entry
-            for mid in [answer_msg_id, *extra_msg_ids]:
-                _register_answer(
-                    mid,
-                    chat_id=chat_id,
-                    session_id=session_id,
-                    question=text,
-                    question_msg_id=message_id,
-                    assistant_row_id=progress_msg_id,
-                )
-                _update_answer_entry(mid, answer_text=answer_text, assistant_row_id=progress_msg_id)
-            # 结果卡片已定稿，立刻移除打字中表情（不必等到 finally）
-            await ts.clear()
+        if _looks_like_tool_trace(answer_text):
+            final_answer = (
+                "⚠️ 本轮未生成有效总结，工具过程已记录在执行卡片中。可重试或补充说明。"
+            )
         else:
-            await _send_message(chat_id, f"（本轮没有生成总结）\n{stats_line}", use_card=False)
-            await ts.clear()
+            final_answer = (answer_text or "（没有找到相关内容）").rstrip()
+            if final_answer:
+                final_answer += f"\n\n---\n_{stats_line}_"
+            else:
+                final_answer = f"（本轮没有生成总结）\n{stats_line}"
 
-        # 确认答案定稿成功之后再提示用户查看回复卡片。
+        answer_msg_ids = await _send_markdown_answer(final_answer)
+        answer_ready = bool(answer_msg_ids)
+        if not answer_msg_ids:
+            # lark-cli Markdown 发送失败时，用直接 API 的普通 post 兜底，避免用户什么都收不到。
+            fallback_id, _ = await _send_message(
+                chat_id, final_answer, use_card=False, reply_to_msg_id=message_id
+            )
+            if fallback_id:
+                answer_msg_ids.append(fallback_id)
+                answer_ready = True
+
+        # 登记答案上下文：历史复制/反馈等兼容逻辑按 message_id 反查。
+        from ethan.interface.channels.lark.state import _register_answer, _update_answer_entry
+        for mid in answer_msg_ids:
+            _register_answer(
+                mid,
+                chat_id=chat_id,
+                session_id=session_id,
+                question=text,
+                question_msg_id=message_id,
+                assistant_row_id=progress_msg_id,
+            )
+            _update_answer_entry(mid, answer_text=answer_text, assistant_row_id=progress_msg_id)
+        await ts.clear()
+
+        # 确认最终消息定稿成功之后再提示用户查看回复消息。
         await progress.finish("done", answer_ready=bool(answer_ready))
 
         # 表情已在前面对应分支定稿时清理（ts.clear）；这里无需再手动清。
@@ -520,22 +510,22 @@ async def _handle_agent_message(
         # 回写最终 assistant 落库行 id 到答案登记表：regenerate 删行精确锚定用。
         # 纯对话（无工具进度行）时 entry 此前缺 row id，regenerate 只能兜底扫
         # 「最后一条 assistant」——点旧卡片时会误删最新一轮，这里补上精确 id。
-        if answer_msg_id:
+        if answer_msg_ids:
             from ethan.interface.channels.lark.state import _update_answer_entry as _uae
-            _uae(answer_msg_id, assistant_row_id=final_assistant_row)
+            _uae(answer_msg_ids[0], assistant_row_id=final_assistant_row)
 
     except asyncio.CancelledError:
         # 用户 /stop 主动取消：把已生成的部分内容落库并标记「已停止」，清理表情。
         logger.info("[Lark] generation stopped by user for chat %s", chat_id)
         if progress is not None:
             await progress.finish("cancelled")
-        if answer_card is not None and answer_card.message_id:
-            await answer_card.finish((answer_text + pending).strip() + "\n\n（已停止）")
+        partial = "" if _looks_like_tool_trace(answer_text) else (answer_text + pending).strip()
+        if partial and not answer_msg_ids:
+            await _send_reply(chat_id, partial + "\n\n（已停止）")
         try:
             # TypingState.clear 兜底清理可能残留的 THINKING 表情（异常路径下可能还没清）
             await ts.clear()
             # 取已生成的部分正文（不 fallback 到 tool_text——见存库处注释，防污染历史）
-            partial = "" if _looks_like_tool_trace(answer_text) else answer_text.strip()
             if partial:
                 stopped_content = partial + "\n\n（已停止）"
                 stopped_usage = {
@@ -558,8 +548,12 @@ async def _handle_agent_message(
         logger.exception("Agent error handling Lark message")
         if progress is not None:
             await progress.finish("error")
-        if answer_card is not None and answer_card.message_id:
-            await answer_card.finish((answer_text + pending).strip() + "\n\n（执行失败，请重试）")
+        if not answer_msg_ids:
+            partial = "" if _looks_like_tool_trace(answer_text) else (answer_text + pending).strip()
+            if partial:
+                await _send_reply(chat_id, partial + "\n\n（执行失败，请重试）")
+            else:
+                await _send_reply(chat_id, "（执行失败，请重试）")
         # 兜底清理 THINKING 表情（TypingState 封装了异常吞咽，不会再次抛出）
         try:
             await ts.clear()
