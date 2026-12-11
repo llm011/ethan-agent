@@ -23,6 +23,10 @@ from ethan.tools.builtin.plan import _load_plan, _session_plan_path
 
 logger = logging.getLogger(__name__)
 _HEARTBEAT_SECONDS = 10
+# CardKit 在线时用高频心跳刷新头部旋转帧；离线整卡 patch 仍保持低频，避免大卡片高频重绘。
+_SPINNER_INTERVAL_SECONDS = 0.5
+_SPINNER_FRAME_SECONDS = 0.5
+_SPINNER_FRAMES = ("◐", "◓", "◑", "◒")
 _TEXT_LIMIT = 360
 _PLAN_LIMIT = 30
 _PLAN_TOOLS = {"plan_write", "plan_read", "plan_update"}
@@ -77,6 +81,11 @@ def _duration(seconds: float) -> str:
         return f"{minutes}m {secs:02d}s"
     hours, minutes = divmod(minutes, 60)
     return f"{hours}h {minutes:02d}m"
+
+
+def _spinner_mark(now: float) -> str:
+    """飞书 Markdown 没有 CSS 动画；用四帧字符让头部 loading 看起来在转。"""
+    return _SPINNER_FRAMES[int(now / _SPINNER_FRAME_SECONDS) % len(_SPINNER_FRAMES)]
 
 
 def _panel(title: str, elements: list[dict]) -> dict:
@@ -303,7 +312,10 @@ class ProgressCard:
     async def _heartbeat(self):
         try:
             while True:
-                await asyncio.sleep(_HEARTBEAT_SECONDS)
+                async with self._lock:
+                    live = self._live
+                interval = _SPINNER_INTERVAL_SECONDS if live else _HEARTBEAT_SECONDS
+                await asyncio.sleep(interval)
                 async with self._lock:
                     if self._finished or not self._message_id:
                         return
@@ -427,15 +439,13 @@ class ProgressCard:
     def _overflow_text(self) -> str:
         return f"另有 {len(self._calls) - _MAX_STEP_ROWS} 个步骤未逐条展示"
 
-    def _counter_text(self) -> str:
-        text = f"已调用 {len(self._calls)} 次工具"
+    def _running_suffix(self) -> str:
         running = sum(1 for c in self._calls.values() if c.state == "running")
-        if running > 1:
-            text += f" · {running} 个并行进行中"
-        return _markdown(text)
+        return f" · {running} 个并行进行中" if running > 1 else ""
 
     def _head_text(self) -> str:
-        return self._status_text() + "  \n" + self._counter_text()
+        # 总调用数只在下方「执行过程 · 共 N 项操作」里出现，避免头部和折叠面板重复计数。
+        return self._status_text()
 
     def _status_text(self) -> str:
         elapsed = max(0, int((self._ended if self._ended is not None else time.monotonic())
@@ -446,11 +456,15 @@ class ProgressCard:
             color = {"done": "green", "error": "red", "cancelled": "grey", "interrupted": "orange"}.get(self._state, "grey")
             text = f"**<font color='{color}'>{_markdown(label)}</font>** · {_duration(elapsed)}"
             if self._answer_ready:
-                text += " · 详见回复卡片"
+                text += " · 详见回复消息"
             elif self._state == "done":
                 text += " · 未生成有效总结"
             return text
-        return f"**<font color='blue'>{_markdown('◉ 执行中')}</font>** · {_duration(elapsed)}"
+        mark = _spinner_mark(time.monotonic())
+        return (
+            f"**<font color='blue'>{_markdown(mark + ' 执行中')}</font>** · "
+            f"{_duration(elapsed)}{self._running_suffix()}"
+        )
 
     def _call_element(self, call: _Call, now: float) -> dict:
         elapsed = max(0, (call.ended if call.ended is not None else now) - call.started)
@@ -544,7 +558,7 @@ class ProgressCard:
         if self._plan:
             footer += f" · 步骤 {sum(s['status'] == 'done' for s in self._plan)}/{len(self._plan)}"
         if self._finished and self._answer_ready:
-            footer += " · 详见回复卡片"
+            footer += " · 详见回复消息"
         elif self._finished and self._state == "done":
             footer += " · 未生成有效总结"
         elements.extend([{"tag": "hr"}, {"tag": "markdown", "content": f"<font color='{color}'>" + footer + "</font>"}])

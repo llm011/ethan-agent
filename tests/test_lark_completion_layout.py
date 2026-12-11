@@ -58,7 +58,7 @@ def test_completion_sections(monkeypatch, state, statuses, expected_color):
         assert elements[-2]["tag"] == "hr"
         assert f"<font color='{expected_color}'>" in elements[-1]["content"]
         assert "font_color" not in elements[-1]
-        assert "详见回复卡片" in elements[-1]["content"]
+        assert "详见回复消息" in elements[-1]["content"]
         if expected_color == "orange":
             assert "本轮执行已完成" not in elements[-1]["content"]
             assert "全部完成" not in plan["columns"][0]["elements"][0]["content"]
@@ -79,5 +79,5 @@ def test_no_answer_does_not_point_to_nonexistent_card(monkeypatch):
         await p.finish()
         footer = p._card()["body"]["elements"][-1]["content"]
         assert "未生成有效总结" in footer
-        assert "详见回复卡片" not in footer
+        assert "详见回复消息" not in footer
     asyncio.run(check())

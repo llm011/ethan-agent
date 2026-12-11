@@ -17,21 +17,13 @@ def test_handler_progress_lifecycle(outcome):
         load=AsyncMock(return_value=SimpleNamespace(messages=[], mode="")),
         save_message=AsyncMock(return_value=42), update_message=AsyncMock(), touch=AsyncMock(),
     )
-    emitted_updates = []
     progress = SimpleNamespace(start=AsyncMock(), tool_event=AsyncMock(), finish=AsyncMock())
-    card = SimpleNamespace(message_id=None, update=AsyncMock(), finish=AsyncMock(return_value=True))
-
-    async def create(*args, **kwargs):
-        card.message_id = "om_answer"
-        return card.message_id
-
-    card.create = AsyncMock(side_effect=create)
+    send_markdown = AsyncMock(return_value="om_markdown")
 
     async def events(_):
         yield ToolEvent(tool_name="shell", tool_call_id="a", args_summary="true", state="start")
         yield ToolEvent(tool_name="shell", tool_call_id="a", args_summary="", state="done")
         yield "这是已经完成的结果，并且正在实时输出正文。" * 3
-        emitted_updates.append(card.create.await_count)
         if outcome == "cancelled":
             raise asyncio.CancelledError()
         if outcome == "error":
@@ -55,7 +47,7 @@ def test_handler_progress_lifecycle(outcome):
             patch("ethan.skills.registry.SkillRegistry"),
             patch.object(handler, "_resolve_quoted_text", AsyncMock(return_value=("", ""))),
             patch.object(handler, "ProgressCard", return_value=progress),
-            patch.object(handler, "StreamingCard", return_value=card),
+            patch.object(handler, "_send_reply", send_markdown),
             patch("ethan.interface.routers.tasks._maybe_consolidate", AsyncMock()),
         ):
             asyncio.run(handler._handle_agent_message(
@@ -63,14 +55,16 @@ def test_handler_progress_lifecycle(outcome):
                 owner_open_id="owner", is_owner=True, owner_claimed=True, btw_mode=False,
                 ts=SimpleNamespace(clear=AsyncMock(), move_to=AsyncMock()),
             ))
-        assert emitted_updates == [1], "工具之后正文也须在生成结束前发送"
         progress.start.assert_awaited_once()
         assert progress.tool_event.await_count == 2
         if outcome == "done":
             progress.finish.assert_awaited_once_with(outcome, answer_ready=True)
+            assert send_markdown.await_count >= 1
+            sent_text = send_markdown.await_args.args[1]
+            assert "这是已经完成的结果" in sent_text
         else:
             progress.finish.assert_awaited_once_with(outcome)
-        card.finish.assert_awaited_once()
+            assert send_markdown.await_count >= 1
         assert not stream._lark_running_tasks.get("oc_test")
         if outcome == "done":
             response = store.update_message.call_args.args[-1]
