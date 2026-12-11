@@ -14,8 +14,6 @@ import {
   fetchSystemSettings, updateSystemSettings, SystemSettings,
   fetchProviderSettings, updateProviderSettings, ProviderSettings, ProviderPreset,
   fetchProviderPresets, deleteProvider, renameProvider,
-  fetchChannels, patchChannel, ChannelInfo,
-  fetchAPIKeys, createAPIKey, deleteAPIKey, APIKeyInfo, APIKeyCreated,
   fetchModels, addModel, addModelsBatch, deleteModel, deleteModelsBatch, reorderModels, discoverModels, ModelEntry,
 } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@ethan/shared/ui/card";
@@ -30,6 +28,8 @@ import { FastRulesTab } from "./settings/fast-rules-tab";
 import { DataTab } from "./settings/data-tab";
 import { KernelTab } from "./settings/kernel-tab";
 import { VoiceTab } from "./settings/voice-tab";
+import { ApiKeysTab } from "./settings/api-keys-tab";
+import { ChannelsTab } from "./settings/channels-tab";
 import { PluginsTab } from "./settings/plugins-tab";
 import { ToolTiersView } from "./tool-tiers-view";
 import { ConfirmDialog } from "./confirm-dialog";
@@ -76,13 +76,6 @@ const TAB_GROUPS = [
   },
 ];
 
-const CHANNEL_FIELDS: Record<string, { key: string; label: string; secret?: boolean; placeholder?: string }[]> = {
-  lark: [
-    { key: "app_id", label: "App ID", placeholder: "cli_xxx" },
-    { key: "app_secret", label: "App Secret", secret: true, placeholder: "xxxxxxxx" },
-  ],
-};
-
 export function SettingsView({ models, initialTab = "general" }: SettingsViewProps) {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<TabId>(initialTab);
@@ -92,7 +85,6 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
   }, [router]);
   const { theme, setTheme } = useTheme();
 
-  const [channels, setChannels] = useState<ChannelInfo[]>([]);
   // 模型管理
   const [modelList, setModelList] = useState<ModelEntry[]>([]);
   const [discovered, setDiscovered] = useState<(ModelEntry & { exists?: boolean })[]>([]);
@@ -111,21 +103,6 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
   const [batchAddText, setBatchAddText] = useState("");
   const [batchAdding, setBatchAdding] = useState(false);
   const [batchDeleting, setBatchDeleting] = useState(false);
-  const [channelExpanded, setChannelExpanded] = useState<string | null>("lark");
-  const [channelForms, setChannelForms] = useState<Record<string, Record<string, string>>>({});
-  const [channelSaving, setChannelSaving] = useState<string | null>(null);
-  const [channelMessages, setChannelMessages] = useState<Record<string, { type: "success" | "error"; text: string }>>({});
-
-  const [apiKeys, setApiKeys] = useState<APIKeyInfo[]>([]);
-  const [apiKeyNewName, setApiKeyNewName] = useState("");
-  const [apiKeyCreating, setApiKeyCreating] = useState(false);
-  const [apiKeyJustCreated, setApiKeyJustCreated] = useState<APIKeyCreated | null>(null);
-
-  useEffect(() => {
-    if (activeTab === "api-keys") {
-      fetchAPIKeys().then(setApiKeys).catch(() => {});
-    }
-  }, [activeTab]);
 
   const [agentForm, setAgentForm] = useState<AgentSettings>({
     workspace: "",
@@ -167,8 +144,8 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   useEffect(() => {
-    Promise.all([fetchAgentSettings(), fetchSystemSettings(), fetchProviderSettings(), fetchChannels(), fetchModels(), fetchProviderPresets()])
-      .then(([agentData, sysData, providerData, channelData, models, presetsData]) => {
+    Promise.all([fetchAgentSettings(), fetchSystemSettings(), fetchProviderSettings(), fetchModels(), fetchProviderPresets()])
+      .then(([agentData, sysData, providerData, models, presetsData]) => {
         // 模型字段归一化为 provider/id：历史配置存的是裸 id，跨 provider 重名时裸 id
         // 有歧义（kimi-k3 同时在 buddy-proxy/cliproxy）。唯一命中补 provider，重名保留原样。
         const normModel = (v?: string | null) => normalizeModelRef(v || "", models);
@@ -184,12 +161,8 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
         });
         setSysForm(sysData);
         setProviderForm(providerData);
-        setChannels(channelData);
         setModelList(models);
         setProviderPresets(presetsData);
-        const initial: Record<string, Record<string, string>> = {};
-        for (const ch of channelData) initial[ch.id] = { ...ch.config };
-        setChannelForms(initial);
         // provider 下拉的默认值跟随已配置的第一个 provider（newModel.provider 初始是占位 openai_compat）
         const firstProvider = Object.keys(providerData || {})[0];
         if (firstProvider) setNewModel((prev) => ({ ...prev, provider: firstProvider }));
@@ -197,21 +170,6 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
       .catch(() => setMessage({ type: "error", text: "加载设置失败" }))
       .finally(() => setLoading(false));
   }, []);
-
-  const handleChannelSave = async (channelId: string) => {
-    setChannelSaving(channelId);
-    try {
-      await patchChannel(channelId, channelForms[channelId] || {});
-      const updated = await fetchChannels();
-      setChannels(updated);
-      setChannelMessages(prev => ({ ...prev, [channelId]: { type: "success", text: "已保存" } }));
-      setTimeout(() => setChannelMessages(prev => { const n = { ...prev }; delete n[channelId]; return n; }), 3000);
-    } catch {
-      setChannelMessages(prev => ({ ...prev, [channelId]: { type: "error", text: "保存失败" } }));
-    } finally {
-      setChannelSaving(null);
-    }
-  };
 
   const showProviderMsg = (type: "success" | "error", text: string) => {
     setProviderMsg({ type, text });
@@ -989,77 +947,8 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
               </div>
             )}
 
-            {activeTab === "channels" && (
-              <div className="space-y-4">
-                <h3 className="text-lg font-medium">渠道配置</h3>
-                {channels.map(ch => {
-                  const fields = CHANNEL_FIELDS[ch.id] || [];
-                  const isOpen = channelExpanded === ch.id;
-                  return (
-                    <Card key={ch.id} className="border-border/60">
-                      <CardHeader
-                        className="cursor-pointer select-none"
-                        onClick={() => setChannelExpanded(isOpen ? null : ch.id)}
-                      >
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-3">
-                            {isOpen ? <ChevronDown className="h-4 w-4 text-muted-foreground" /> : <ChevronRight className="h-4 w-4 text-muted-foreground" />}
-                            <CardTitle className="text-base">{ch.name}</CardTitle>
-                            <Badge variant={ch.enabled ? "default" : "secondary"} className="text-[10px]">
-                              {ch.enabled ? "已连接" : "未配置"}
-                            </Badge>
-                          </div>
-                        </div>
-                        <CardDescription className="ml-7 text-xs">
-                          {ch.id === "lark" ? "通过 WebSocket 长连接接收飞书消息，无需公网 IP" : ""}
-                        </CardDescription>
-                      </CardHeader>
-                      {isOpen && (
-                        <CardContent className="pt-0 ml-7">
-                          <div className="space-y-3">
-                            {fields.map(f => (
-                              <div key={f.key} className="grid gap-1.5">
-                                <label className="text-xs font-medium text-muted-foreground">{f.label}</label>
-                                <Input
-                                  type={f.secret ? "password" : "text"}
-                                  placeholder={f.placeholder}
-                                  value={channelForms[ch.id]?.[f.key] || ""}
-                                  onChange={e => setChannelForms(prev => ({
-                                    ...prev,
-                                    [ch.id]: { ...prev[ch.id], [f.key]: e.target.value }
-                                  }))}
-                                />
-                              </div>
-                            ))}
-                            <div className="flex items-center justify-between pt-2">
-                              <span className="text-xs text-muted-foreground">
-                                {channelMessages[ch.id] && (
-                                  <span className={channelMessages[ch.id].type === "success" ? "text-green-500" : "text-red-500"}>
-                                    {channelMessages[ch.id].text}
-                                  </span>
-                                )}
-                              </span>
-                              <Button size="sm" onClick={() => handleChannelSave(ch.id)} disabled={channelSaving === ch.id}>
-                                {channelSaving === ch.id ? "保存中..." : "保存"}
-                              </Button>
-                            </div>
-                          </div>
-                        </CardContent>
-                      )}
-                    </Card>
-                  );
-                })}
-                <Card className="border-dashed border-border/40 bg-muted/10">
-                  <CardHeader>
-                    <div className="flex items-center gap-3">
-                      <ChevronRight className="h-4 w-4 text-muted-foreground/40" />
-                      <CardTitle className="text-base text-muted-foreground/50">更多渠道即将支持...</CardTitle>
-                    </div>
-                    <CardDescription className="ml-7 text-xs text-muted-foreground/40">WeChat、Telegram、Slack 等</CardDescription>
-                  </CardHeader>
-                </Card>
-              </div>
-            )}
+            {activeTab === "channels" && <ChannelsTab />}
+
 
             {activeTab === "identity" && (
               <div className="h-full flex flex-col min-h-[500px]">
@@ -1150,102 +1039,7 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
             {activeTab === "voice" && <VoiceTab />}
             {activeTab === "plugins" && <PluginsTab />}
 
-            {activeTab === "api-keys" && (
-              <div className="space-y-6">
-                <div>
-                  <h3 className="text-sm font-semibold mb-1">API Keys</h3>
-                  <p className="text-xs text-muted-foreground mb-4">
-                    用于 <code className="bg-muted px-1 rounded">/v1/chat/completions</code> 接口。
-                    Key 以 <code className="bg-muted px-1 rounded">sk-ethan-</code> 开头，创建后只显示一次。
-                  </p>
-
-                  {/* Create new key */}
-                  <div className="flex gap-2 mb-6">
-                    <Input
-                      placeholder="Key 名称（如 my-app）"
-                      value={apiKeyNewName}
-                      onChange={e => setApiKeyNewName(e.target.value)}
-                      className="max-w-xs"
-                    />
-                    <Button
-                      size="sm"
-                      disabled={apiKeyCreating || !apiKeyNewName.trim()}
-                      onClick={async () => {
-                        setApiKeyCreating(true);
-                        try {
-                          const created = await createAPIKey(apiKeyNewName.trim());
-                          setApiKeyJustCreated(created);
-                          setApiKeyNewName("");
-                          fetchAPIKeys().then(setApiKeys).catch(() => {});
-                        } catch {
-                          // ignore
-                        } finally {
-                          setApiKeyCreating(false);
-                        }
-                      }}
-                    >
-                      {apiKeyCreating ? "创建中..." : "创建"}
-                    </Button>
-                  </div>
-
-                  {/* Show full key once after creation */}
-                  {apiKeyJustCreated && (
-                    <div className="mb-4 p-3 rounded-md bg-green-500/10 border border-green-500/30 text-sm">
-                      <p className="font-medium text-green-600 mb-1">Key 已创建，请立即复制，之后无法再查看完整 Key：</p>
-                      <code className="font-mono text-xs break-all select-all">{apiKeyJustCreated.key}</code>
-                      <Button variant="ghost" size="sm" className="ml-2 text-xs" onClick={() => setApiKeyJustCreated(null)}>
-                        我已复制
-                      </Button>
-                    </div>
-                  )}
-
-                  {/* Keys list */}
-                  {apiKeys.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">暂无 API Key</p>
-                  ) : (
-                    <div className="space-y-2">
-                      {apiKeys.map(k => (
-                        <div key={k.id} className="flex items-center justify-between p-3 rounded-md border border-border bg-muted/20">
-                          <div>
-                            <div className="text-sm font-medium">{k.name}</div>
-                            <div className="text-xs text-muted-foreground font-mono mt-0.5">{k.key_preview}</div>
-                            <div className="text-xs text-muted-foreground mt-0.5">
-                              创建于 {new Date(k.created_at * 1000).toLocaleString()}
-                              {k.last_used_at && ` · 最近使用 ${new Date(k.last_used_at * 1000).toLocaleString()}`}
-                            </div>
-                          </div>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="text-muted-foreground hover:text-destructive"
-                            onClick={async () => {
-                              await deleteAPIKey(k.id);
-                              setApiKeys(prev => prev.filter(x => x.id !== k.id));
-                            }}
-                          >
-                            删除
-                          </Button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  <div className="mt-6 p-3 rounded-md bg-muted/30 text-xs text-muted-foreground space-y-1">
-                    <p className="font-medium text-foreground">调用示例</p>
-                    <pre className="font-mono whitespace-pre-wrap">{`POST http://your-server:8900/v1/chat/completions
-Authorization: Bearer sk-ethan-xxxx
-Content-Type: application/json
-
-{
-  "model": "claude-sonnet-4.6",
-  "messages": [{"role": "user", "content": "你好"}],
-  "session_id": "optional-existing-session-id"
-}`}</pre>
-                    <p>返回中 <code>ethan.session_id</code> 字段可用于下次继续对话。</p>
-                  </div>
-                </div>
-              </div>
-            )}
+            {activeTab === "api-keys" && <ApiKeysTab />}
 
           </div>
         </div>
