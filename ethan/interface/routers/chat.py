@@ -15,7 +15,10 @@ from ethan.memory.session import get_session_store, retry_on_db_locked
 from ethan.providers.base import Message
 
 from . import resume as _resume
-from .resume import prepare_resume
+# 底部会把 _build_resume_summary / resume_from_message 用 chat.py 的 globals 重新绑定，
+# 它们引用的名字（调用 prepare_resume、注解 ResumeConfirmation）必须在本模块可见，
+# 否则 HTTP 路由会在 NameError / PydanticUserError 上 500。
+from .resume import ResumeConfirmation, prepare_resume
 from .deps import create_agent, verify_token
 from .helpers import (
     _friendly_error,
