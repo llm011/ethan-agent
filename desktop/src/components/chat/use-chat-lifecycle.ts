@@ -11,6 +11,7 @@ import { useCachedResource } from "@/lib/use-cached-resource";
 import { mergeSessionPageIntoCache, readSessionCache, writeSessionCache } from "@/lib/session-cache";
 
 import { MESSAGE_PAGE_SIZE, replaceTailKeepOlder } from "@ethan/shared/chat/history";
+import { normalizeModelRef, fullModelId } from "@ethan/shared/lib/model-ref";
 
 import { mapDetailMessages, pendingFileToImagePayload, toChatFiles } from "@/components/chat/chat-helpers";
 import { consumeStream } from "@/components/chat/use-chat-stream";
@@ -97,6 +98,14 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
       setBgPolling(null);
       setConsentRequest(null);
       setAskUserRequest(null);
+      // 新建会话显式回到配置的默认模型，而不是沿用上一个会话/手动选择的模型。
+      // 旧实现这里直接 return，selectedModel 保持旧值——用户改了默认模型后新建对话
+      // 仍是上一个模型。归一化裸 id（唯一命中补 provider，重名保留歧义）。
+      fetchAgentSettings().then((settings) => {
+        if (settings.default_model) {
+          setSelectedModel(normalizeModelRef(settings.default_model, models));
+        }
+      }).catch(() => {});
       return;
     }
 
@@ -280,7 +289,13 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
     if (models) {
       setModels(models);
       const def = settingsResource.data?.default_model;
-      setSelectedModel((prev) => prev || def || (models.length > 0 ? models[0].id : ""));
+      // 所有入口都归一化：裸 id 唯一命中补 provider 前缀，避免跨 provider 重名时
+      // 直接掉进 NEED_CHOICE 哨兵；默认模型缺失时兜底第一个也用全限定值。
+      setSelectedModel((prev) => {
+        if (prev) return normalizeModelRef(prev, models);
+        if (def) return normalizeModelRef(def, models);
+        return models.length > 0 ? fullModelId(models[0]) : "";
+      });
     }
   }, [modelsResource.data, settingsResource.data]);
 
@@ -294,7 +309,7 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
 
   useEffect(() => {
     if (settingsResource.data?.default_model && !activeSession) {
-      setSelectedModel((prev) => prev || settingsResource.data!.default_model);
+      setSelectedModel((prev) => prev || normalizeModelRef(settingsResource.data!.default_model, models));
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settingsResource.data, activeSession]);
