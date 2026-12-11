@@ -27,11 +27,15 @@ _VALID_PNG_B64 = (
 
 @pytest.fixture(autouse=True)
 def _reset_module_singletons(monkeypatch):
-    """每个测试前重置 computer_use 的模块级单例，避免相互污染。"""
-    monkeypatch.setattr(cu, "_computer", None, raising=False)
-    monkeypatch.setattr(cu, "_computer_lock", None, raising=False)
-    monkeypatch.setattr(cu, "_computer_init_failed", False, raising=False)
-    monkeypatch.setattr(cu, "_bridge_client", None, raising=False)
+    """每个测试前重置 computer_use 的模块级单例，避免相互污染。
+
+    拆分后单例的权威位置在 sdk / bridge 子模块；门面 re-export 的同名属性
+    只是副本，patch 必须落到子模块命名空间才能影响 tool 的调用。
+    """
+    monkeypatch.setattr(cu.sdk, "_computer", None, raising=False)
+    monkeypatch.setattr(cu.sdk, "_computer_lock", None, raising=False)
+    monkeypatch.setattr(cu.sdk, "_computer_init_failed", False, raising=False)
+    monkeypatch.setattr(cu.bridge, "_bridge_client", None, raising=False)
     yield
 
 
@@ -224,7 +228,8 @@ def _run_bridge(tool, fake, monkeypatch, **kwargs):
     async def fake_get_client():
         return fake
 
-    monkeypatch.setattr(cu, "_get_bridge_client", fake_get_client)
+    # tool 通过 bridge._get_bridge_client() 限定调用，patch 权威子模块才生效
+    monkeypatch.setattr(cu.bridge, "_get_bridge_client", fake_get_client)
     return asyncio.run(tool._run_via_bridge(**kwargs))
 
 
@@ -408,7 +413,7 @@ def test_bridge_client_init_failure_returns_error(monkeypatch):
     async def failing_get_client():
         raise RuntimeError("bridge down")
 
-    monkeypatch.setattr(cu, "_get_bridge_client", failing_get_client)
+    monkeypatch.setattr(cu.bridge, "_get_bridge_client", failing_get_client)
     res = asyncio.run(tool._run_via_bridge(action="screenshot"))
     assert res.is_error
     assert "bridge down" in res.content
