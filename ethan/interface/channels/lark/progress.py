@@ -35,7 +35,6 @@ _OVERFLOW_ID = "overflow"
 # 给骨架、计划面板和明细折叠区留出余量。
 _MAX_STEP_ROWS = 80
 _STEP_DETAIL_LIMIT = 100
-_STEP_COLOR = {"running": "blue", "done": "green", "error": "red", "cancelled": "grey", "interrupted": "orange"}
 # 状态前缀用飞书标准图标：running 用 loading_outlined（客户端渲染为旋转动画），
 # 终态用对勾/叉/警告。
 _STATE_ICON = {
@@ -433,16 +432,18 @@ class ProgressCard:
                 batch.append({"tag": "markdown", "element_id": _OVERFLOW_ID, "content": _markdown(self._overflow_text())})
                 self._overflow_sent = True
             ok = await self._entity.append(batch, "steps") and ok
-        if self._overflow_sent:
-            # 溢出数字随新调用增长，每次刷新同步一次。
+        if self._overflow_sent and rows:
+            # 溢出数字随新调用增长，有新行时才需要同步。
             ok = await self._entity.patch(_OVERFLOW_ID, {"content": _markdown(self._overflow_text())}) and ok
         for key in self._calls:
             # 刚追加的行已按当前状态渲染，无需再改写一次。
             if key in updates and key in self._row_ids and key not in rows:
                 ok = await self._entity.patch(self._row_ids[key], _step_patch(self._calls[key])) and ok
-        # 状态行、折叠条标题（计数）、底部终态行分别刷新。
+        # 状态行、底部终态行每次都刷（含耗时）；折叠条计数只在有工具事件时才变，
+        # 纯心跳（rows/updates 都为空）不刷它，省一次请求。
         ok = await self._entity.patch("head", {"content": self._head_text(), "icon": self._state_icon()}) and ok
-        ok = await self._entity.patch("steps", {"header": self._panel_header()}) and ok
+        if rows or updates:
+            ok = await self._entity.patch("steps", {"header": self._panel_header()}) and ok
         ok = await self._entity.patch("footer", {"content": self._footer_text()}) and ok
         return ok
 
