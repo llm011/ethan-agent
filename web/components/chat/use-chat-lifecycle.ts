@@ -275,9 +275,9 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
     Promise.all([fetchModels(), fetchAgentSettings()]).then(([m, settings]) => {
       setModels(m);
       // 优先级：已有选择（切会话恢复）＞ 配置的默认模型 ＞ 列表第一个。
-      // 默认模型统一归一化：裸 id 唯一命中补 provider，重名保留歧义交给选择器。
+      // 任何来源的裸 id 都归一化：唯一命中补 provider，重名保留歧义交给选择器。
       setSelectedModel((prev) => {
-        if (prev) return prev;
+        if (prev) return normalizeModelRef(prev, m);
         if (settings.default_model) return normalizeModelRef(settings.default_model, m);
         return m.length > 0 ? fullModelId(m[0]) : "";
       });
@@ -286,7 +286,9 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
       // 否则重名模型会直接进入 __need_model_choice__ 哨兵态。
       fetchModels().then((m) => {
         setModels(m);
-        if (m.length > 0) setSelectedModel((prev) => prev || fullModelId(m[0]));
+        if (m.length > 0) {
+          setSelectedModel((prev) => (prev ? normalizeModelRef(prev, m) : fullModelId(m[0])));
+        }
       }).catch(() => {});
     });
   }, []);
