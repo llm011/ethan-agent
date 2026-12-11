@@ -701,3 +701,60 @@ def test_step_overflow_is_announced_in_live_mode(live):
 
 
 _MAX = progress._MAX_STEP_ROWS
+
+
+# ── footer 局部更新 / 折叠条箭头 / 终态整卡定稿 ──────────────────────────────
+
+def test_footer_is_patched_on_events_and_finalized(live):
+    """底部状态行不能停在初始 0s：事件时 patch footer，finish 时整卡定稿。"""
+    async def check():
+        p = ProgressCard("chat")
+        await p.start()
+        entity = live[0]
+        await p.tool_event(event(id="one"))
+        await p.tool_event(event(id="one", state="done", result_preview="ok"))
+        await settled(p)
+        footer_patches = [pe for eid, pe in entity.patches if eid == "footer"]
+        assert footer_patches, "工具事件应刷新 footer"
+        assert "总耗时" in footer_patches[-1]["content"]
+        await p.finish("done")
+        assert entity.replaced is not None, "终态应整卡定稿以同步 header 颜色"
+        final_footer = next(e for e in entity.replaced["body"]["elements"] if e.get("element_id") == "footer")
+        assert "本轮执行已完成" in final_footer["content"]
+        assert entity.replaced["header"]["template"] == "green"
+    run(check())
+
+
+def test_steps_panel_has_collapse_arrow(live):
+    """步骤折叠条要有右侧箭头，和参考样式的可折叠条一致。"""
+    async def check():
+        p = ProgressCard("chat")
+        await p.start()
+        panel = p._card()["body"]["elements"][1]
+        assert panel["element_id"] == "steps" and panel["expanded"] is True
+        header = panel["header"]
+        assert header["icon"]["token"] == "right_outlined"
+        assert header["icon_position"] == "right"
+        assert header["icon_expanded_angle"] == 90
+        assert header["title"]["content"] == "执行步骤"
+    run(check())
+
+
+def test_heartbeat_does_not_patch_footer_every_frame(live):
+    """0.5s 转帧心跳只刷 head，不重复刷 footer，避免请求翻倍。"""
+    async def check():
+        p = ProgressCard("chat")
+        await p.start()
+        entity = live[0]
+        await p.tool_event(event(id="one"))
+        await settled(p)
+        before = sum(1 for eid, _ in entity.patches if eid == "footer")
+        # 模拟一次纯心跳刷新（没有新事件）
+        async with p._lock:
+            p._dirty = True
+            p._schedule_flush()
+        await settled(p)
+        after = sum(1 for eid, _ in entity.patches if eid == "footer")
+        assert after == before, "纯心跳不应 patch footer"
+        await p.finish()
+    run(check())
