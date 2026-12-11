@@ -308,6 +308,16 @@ class ProgressCard:
         async with self._lock:
             self._heartbeat_task = None
             self._flush_task = None
+            live = self._live
+        # 局部元素更新改不了卡片 header 的标题栏颜色；终态用一次整卡定稿同步颜色
+        # （同时把 footer/所有行刷成最终态）。已降级为普通整卡 patch 时无需再画。
+        if live and self._message_id:
+            try:
+                await self._entity.replace_all(self._card())
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.warning("Could not finalize Lark progress card", exc_info=True)
 
     async def _heartbeat(self):
         try:
@@ -432,9 +442,40 @@ class ProgressCard:
             # 刚追加的行已按当前状态渲染，无需再改写一次。
             if key in updates and key in self._row_ids and key not in rows:
                 ok = await self._entity.patch(self._row_ids[key], _step_patch(self._calls[key])) and ok
-        # 状态与计数合并成一个元素：每次刷新少一次网络往返。
+        # 头部状态（含旋转帧/耗时）每次刷新都更新（高频心跳靠它转帧）。
         ok = await self._entity.patch("head", {"content": self._head_text()}) and ok
+        # 底部状态行只在有工具事件/终态变化时刷新：纯心跳（rows/updates 为空）不刷，
+        # 避免 0.5s 转帧心跳多一倍请求；终态另有整卡定稿兜底。
+        if rows or updates:
+            ok = await self._entity.patch("footer", {"content": self._footer_content()}) and ok
         return ok
+
+    def _footer_color(self, failed: bool = False, incomplete: bool = False) -> str:
+        if self._state == "done":
+            return "orange" if failed or incomplete else "green"
+        return {"running": "blue", "error": "red", "cancelled": "grey",
+                "interrupted": "orange"}.get(self._state, "grey")
+
+    def _footer_content(self) -> str:
+        """底部状态行内容（带颜色包裹），供局部 patch；初始卡片与增量更新共用。"""
+        elapsed = max(0, int((self._ended if self._ended is not None else time.monotonic())
+                            - (self._started if self._started is not None else 0)))
+        failed = any(c.state not in {"running", "done"} for c in self._calls.values())
+        incomplete = any(s["status"] != "done" for s in self._plan)
+        if self._state == "done":
+            label = "⚠ 本轮执行已结束" if failed or incomplete else "✓ 本轮执行已完成"
+        else:
+            label = {"running": "◉ 执行中", "error": "✗ 本轮执行失败",
+                     "cancelled": "■ 本轮已取消", "interrupted": "⚠ 本轮已中断"}.get(self._state, "执行已结束")
+        color = self._footer_color(failed, incomplete)
+        footer = f"**{label}** · 总耗时 {_duration(elapsed)}"
+        if self._plan:
+            footer += f" · 步骤 {sum(s['status'] == 'done' for s in self._plan)}/{len(self._plan)}"
+        if self._finished and self._answer_ready:
+            footer += " · 详见回复消息"
+        elif self._finished and self._state == "done":
+            footer += " · 未生成有效总结"
+        return f"<font color='{color}'>{footer}</font>"
 
     def _overflow_text(self) -> str:
         return f"另有 {len(self._calls) - _MAX_STEP_ROWS} 个步骤未逐条展示"
@@ -477,7 +518,6 @@ class ProgressCard:
 
     def _card(self) -> dict:
         now = self._ended if self._ended is not None else time.monotonic()
-        elapsed = max(0, int(now - (self._started if self._started is not None else now)))
         calls = list(self._calls.values())
         success = sorted((c for c in calls if c.state == "done"), key=lambda c: c.ended or 0)
         failed = sorted((c for c in calls if c.state not in {"running", "done"}), key=lambda c: c.ended or 0)
@@ -493,7 +533,12 @@ class ProgressCard:
             step_rows.append({"tag": "markdown", "element_id": _OVERFLOW_ID, "content": _markdown(self._overflow_text())})
         elements.append({
             "tag": "collapsible_panel", "element_id": "steps", "expanded": True,
-            "header": {"title": {"tag": "plain_text", "content": "执行步骤"}},
+            # 右侧箭头让折叠条可点可辨：收起朝右，展开旋转 90° 朝下。
+            "header": {
+                "title": {"tag": "plain_text", "content": "执行步骤"},
+                "icon": {"tag": "standard_icon", "token": "right_outlined", "color": "grey"},
+                "icon_position": "right", "icon_expanded_angle": 90, "width": "fill",
+            },
             "elements": ([placeholder_row] if placeholder else []) + step_rows,
         })
         if self._plan:
@@ -547,21 +592,11 @@ class ProgressCard:
             elements.append(_panel(title, children))
         # Execution completion is not proof that the user's whole plan succeeded.
         incomplete = any(s["status"] != "done" for s in self._plan)
-        if self._state == "done":
-            color = "orange" if failed or incomplete else "green"
-            label = "⚠ 本轮执行已结束" if failed or incomplete else "✓ 本轮执行已完成"
-        else:
-            color = {"running": "blue", "error": "red"}.get(self._state, "grey")
-            label = {"running": "◉ 执行中", "error": "✗ 本轮执行失败", "cancelled": "■ 本轮已取消",
-                     "interrupted": "⚠ 本轮已中断"}.get(self._state, "执行已结束")
-        footer = f"**{label}** · 总耗时 {_duration(elapsed)}"
-        if self._plan:
-            footer += f" · 步骤 {sum(s['status'] == 'done' for s in self._plan)}/{len(self._plan)}"
-        if self._finished and self._answer_ready:
-            footer += " · 详见回复消息"
-        elif self._finished and self._state == "done":
-            footer += " · 未生成有效总结"
-        elements.extend([{"tag": "hr"}, {"tag": "markdown", "content": f"<font color='{color}'>" + footer + "</font>"}])
+        color = self._footer_color(failed, incomplete)
+        elements.extend([
+            {"tag": "hr"},
+            {"tag": "markdown", "element_id": "footer", "content": self._footer_content()},
+        ])
         # Fixed display budgets yield <100 elements including nested panel headers,
         # and <100KB serialized JSON even with escaped command text.
         return {

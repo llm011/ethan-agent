@@ -191,3 +191,23 @@ class CardEntity:
             except Exception:
                 logger.warning("CardKit delete failed", exc_info=True)
                 return False
+
+    async def replace_all(self, card: dict) -> bool:
+        """整卡更新（终态定稿：同步 header 颜色等局部更新改不到的区域）。"""
+        if not self.active:
+            return False
+        async with self._lock:
+            try:
+                from lark_oapi.api.cardkit.v1 import Card, UpdateCardRequest, UpdateCardRequestBody
+
+                req = UpdateCardRequest.builder().card_id(self._card_id).request_body(
+                    UpdateCardRequestBody.builder().card(
+                        Card.builder().type("card_json")
+                        .data(json.dumps(card, ensure_ascii=False)).build()
+                    ).sequence(self._next_sequence()).uuid(str(uuid4())).build()
+                ).build()
+                resp = await self._call(self._client.cardkit.v1.card.update, req)
+                return bool(resp is not None and resp.success())
+            except Exception:
+                logger.warning("CardKit full update failed", exc_info=True)
+                return False
