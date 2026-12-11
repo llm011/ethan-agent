@@ -312,8 +312,19 @@ export function useChatActions(state: ChatState) {
         activeSession,
         isSessionActive: sessionActiveChecker(activeSession),
       }, false, ac.signal);
-    } catch {
+    } catch (e) {
       _setStreaming(false);
+      // 恢复有 4 条失败路径（目标不存在 / 需人工确认 / 会话已有运行中任务 / 排队失败），
+      // 后端返回的 detail 里就是原因。原先这里空 catch 把它整个吞掉，用户只看到
+      // 「点了没反应」——409「在途工具可能已有副作用」这类必须让人看见的决定被吞了。
+      // 用户自己 abort（换会话 / 点停止）不是错误，不弹提示。
+      if (ac.signal.aborted || !sessionActiveChecker(activeSession)()) return;
+      const reason = e instanceof Error ? e.message : "未知错误";
+      setMessages(prev => [...prev, {
+        role: "assistant",
+        content: `⚠️ 继续执行失败：${reason}`,
+        created_at: Date.now() / 1000,
+      }]);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSession, messages, selectedModel]);
