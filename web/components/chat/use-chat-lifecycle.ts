@@ -6,6 +6,7 @@ import { ChatMessage, fetchModels, fetchModes, fetchSession, fetchSessionPage, f
 import { isScheduledSession } from "@/lib/api-sessions";
 import { mergeSessionPageIntoCache, readSessionDetail } from "@/lib/session-db";
 import { MESSAGE_PAGE_SIZE, replaceTailKeepOlder } from "@ethan/shared/chat/history";
+import { normalizeModelRef, fullModelId } from "@ethan/shared/lib/model-ref";
 
 import { mapDetailMessages, historicUsageOf, pendingFileToImagePayload, toChatFiles } from "@/components/chat/chat-helpers";
 import { consumeStream } from "@/components/chat/use-chat-stream";
@@ -43,6 +44,10 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
     handleRefreshSession, handleResume, inputRef, justFinishedRef, chatRootRef,
     historyReadyRef, fullHistorySessionRef, historyGenerationRef, find,
   } = actions;
+  // models 的最新值 ref：会话加载 effect 只依赖 initialSessionId，闭包里的 models
+  // 可能是旧值/空数组；异步 settings 返回后归一化默认模型时要读最新列表。
+  const modelsRef = useRef(models);
+  useEffect(() => { modelsRef.current = models; }, [models]);
   // Load session when route param changes
   useEffect(() => {
     // 守卫：handleSend 刚创建了新会话并启动了流式响应，replaceState 触发了
@@ -98,7 +103,11 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
       setCleanupConfirm(null);
       setAskUserRequest(null);
       fetchAgentSettings().then((settings) => {
-        if (settings.default_model) setSelectedModel(settings.default_model);
+        // 新建会话显式回到默认模型（不归因于「保留上次选择」）。归一化裸 id：
+        // 唯一命中补 provider 前缀，重名则保留歧义交给选择器提示。
+        if (settings.default_model) {
+          setSelectedModel((prev) => normalizeModelRef(settings.default_model, modelsRef.current));
+        }
       }).catch(() => {});
       return;
     }
@@ -265,11 +274,21 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
   useEffect(() => {
     Promise.all([fetchModels(), fetchAgentSettings()]).then(([m, settings]) => {
       setModels(m);
-      setSelectedModel((prev) => prev || settings.default_model || (m.length > 0 ? m[0].id : ""));
+      // 优先级：已有选择（切会话恢复）＞ 配置的默认模型 ＞ 列表第一个。
+      // 任何来源的裸 id 都归一化：唯一命中补 provider，重名保留歧义交给选择器。
+      setSelectedModel((prev) => {
+        if (prev) return normalizeModelRef(prev, m);
+        if (settings.default_model) return normalizeModelRef(settings.default_model, m);
+        return m.length > 0 ? fullModelId(m[0]) : "";
+      });
     }).catch(() => {
+      // settings 失败：只在模型列表到手后兜底第一个；不要再用裸 id 静默落库，
+      // 否则重名模型会直接进入 __need_model_choice__ 哨兵态。
       fetchModels().then((m) => {
         setModels(m);
-        if (m.length > 0) setSelectedModel((prev) => prev || m[0].id);
+        if (m.length > 0) {
+          setSelectedModel((prev) => (prev ? normalizeModelRef(prev, m) : fullModelId(m[0])));
+        }
       }).catch(() => {});
     });
   }, []);

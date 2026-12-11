@@ -6,6 +6,7 @@ import { Button } from "@ethan/shared/ui/button";
 import { Input } from "@ethan/shared/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ethan/shared/ui/select";
 import { ModelSelect } from "@ethan/shared/ui/model-select";
+import { normalizeModelRef } from "@ethan/shared/lib/model-ref";
 import { Check, ChevronDown, ChevronRight, Plus, Pencil, Trash2, GripVertical } from "lucide-react";
 import { MdEditor } from "@ethan/shared/components/md-editor";
 import {
@@ -95,7 +96,6 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
   // 模型管理
   const [modelList, setModelList] = useState<ModelEntry[]>([]);
   const [discovered, setDiscovered] = useState<(ModelEntry & { exists?: boolean })[]>([]);
-  const [discoverProvider, setDiscoverProvider] = useState("");
   const [discovering, setDiscovering] = useState(false);
   const [discoverOpen, setDiscoverOpen] = useState(false); // 拉取弹窗开关
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set()); // 弹窗里勾选的 model id
@@ -169,8 +169,15 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
   useEffect(() => {
     Promise.all([fetchAgentSettings(), fetchSystemSettings(), fetchProviderSettings(), fetchChannels(), fetchModels(), fetchProviderPresets()])
       .then(([agentData, sysData, providerData, channelData, models, presetsData]) => {
+        // 模型字段归一化为 provider/id：历史配置存的是裸 id，跨 provider 重名时裸 id
+        // 有歧义（kimi-k3 同时在 buddy-proxy/cliproxy）。唯一命中补 provider，重名保留原样。
+        const normModel = (v?: string | null) => normalizeModelRef(v || "", models);
         setAgentForm({
           ...agentData,
+          default_model: normModel(agentData.default_model),
+          lite_model: normModel(agentData.lite_model),
+          heartbeat_model: normModel(agentData.heartbeat_model),
+          schedule_model: normModel(agentData.schedule_model),
           heartbeat_enabled: agentData.heartbeat_enabled ?? true,
           heartbeat_interval_minutes: agentData.heartbeat_interval_minutes ?? 10,
           model_sync: agentData.model_sync ?? true,
@@ -183,8 +190,9 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
         const initial: Record<string, Record<string, string>> = {};
         for (const ch of channelData) initial[ch.id] = { ...ch.config };
         setChannelForms(initial);
-        // 默认选中第一个 provider 做 discover
-        if (models.length > 0) setDiscoverProvider(models[0].provider);
+        // provider 下拉的默认值跟随已配置的第一个 provider（newModel.provider 初始是占位 openai_compat）
+        const firstProvider = Object.keys(providerData || {})[0];
+        if (firstProvider) setNewModel((prev) => ({ ...prev, provider: firstProvider }));
       })
       .catch(() => setMessage({ type: "error", text: "加载设置失败" }))
       .finally(() => setLoading(false));
@@ -279,6 +287,39 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
       }
     } finally {
       setBatchDeleting(false);
+    }
+  };
+
+  // 手工添加单个模型（回车 / 添加按钮共用）
+  const handleQuickAdd = async () => {
+    const id = newModel.id.trim();
+    if (!id) return;
+    const r = await addModel({ ...newModel, id });
+    if (r.ok) {
+      setModelList(await fetchModels());
+      setNewModel({ ...newModel, id: "" });
+    } else {
+      setMessage({ type: "error", text: r.error || "添加失败" });
+    }
+  };
+
+  // 从当前选中的 provider 拉取候选模型
+  const handleDiscover = async () => {
+    const provider = newModel.provider;
+    if (!provider) return;
+    setDiscovering(true);
+    setDiscoverSearch("");
+    setSelectedIds(new Set());
+    try {
+      const r = await discoverModels(provider);
+      if (r.ok && r.models) {
+        setDiscovered(r.models);
+        setDiscoverOpen(true);
+      } else {
+        setMessage({ type: "error", text: r.error || "拉取失败" });
+      }
+    } finally {
+      setDiscovering(false);
     }
   };
 
@@ -455,7 +496,7 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                         models={modelList}
                         value={agentForm.default_model ?? ""}
                         onValueChange={(val) => setAgentForm({ ...agentForm, default_model: val })}
-                        valueMode="id"
+                        valueMode="fullId"
                         placeholder="选择模型"
                       />
                     </div>
@@ -466,7 +507,7 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                         models={modelList}
                         value={agentForm.lite_model ?? ""}
                         onValueChange={(val) => setAgentForm({ ...agentForm, lite_model: val || "" })}
-                        valueMode="id"
+                        valueMode="fullId"
                         allowEmpty
                         emptyLabel="留空（自动推断）"
                         placeholder="留空则按主模型推断"
@@ -573,19 +614,25 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                         )}
                       </div>
 
-                      {/* 手工添加 */}
+                      {/* 添加模型：provider 只选一次，手工添加 / 拉取候选 / 批量添加共用 */}
                       <div className="flex flex-wrap items-center gap-2 pt-1">
                         <Input
-                          className="flex-1 min-w-[120px]"
-                          placeholder="model id（如 gemini-3-flash）"
+                          className="flex-1 min-w-[140px]"
+                          placeholder="model id（如 gemini-3-flash），回车添加"
                           value={newModel.id}
                           onChange={(e) => setNewModel({ ...newModel, id: e.target.value })}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && newModel.id.trim() && !discovering) {
+                              e.preventDefault();
+                              void handleQuickAdd();
+                            }
+                          }}
                         />
                         <Select
                           value={newModel.provider}
                           onValueChange={(v) => setNewModel({ ...newModel, provider: v || "" })}
                         >
-                          <SelectTrigger className="w-[140px]"><SelectValue /></SelectTrigger>
+                          <SelectTrigger className="w-[160px]"><SelectValue placeholder="选择 provider" /></SelectTrigger>
                           <SelectContent>
                             {Object.keys(providerForm).map((p) => (
                               <SelectItem key={p} value={p}>{p}</SelectItem>
@@ -595,11 +642,7 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                         <Button
                           variant="outline"
                           disabled={!newModel.id.trim()}
-                          onClick={async () => {
-                            const r = await addModel({ ...newModel, id: newModel.id.trim() });
-                            if (r.ok) { setModelList(await fetchModels()); setNewModel({ ...newModel, id: "" }); }
-                            else setMessage({ type: "error", text: r.error || "添加失败" });
-                          }}
+                          onClick={handleQuickAdd}
                         >添加</Button>
                         <Button
                           variant="ghost"
@@ -609,53 +652,36 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                             setNewProvider({ key: "", type: "openai_compat", base_url: "", api_key: "", disable_prompt_cache: false });
                             setAddProviderOpen(true);
                           }}
-                        ><Plus className="h-3.5 w-3.5" /> Provider</Button>
+                        ><Plus className="h-3.5 w-3.5" /> 新建 Provider</Button>
                       </div>
 
-                      {/* provider 模型发现 */}
-                      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-border/40">
-                        <Select value={discoverProvider} onValueChange={(v) => setDiscoverProvider(v || "")}>
-                          <SelectTrigger className="w-[160px]"><SelectValue placeholder="选 provider" /></SelectTrigger>
-                          <SelectContent>
-                            {Object.keys(providerForm).map((p) => (
-                              <SelectItem key={p} value={p}>{p}</SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                      {/* 批量入口：都作用于上面选中的 provider，不再单独放一个 provider 下拉 */}
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
                         <Button
-                          variant="outline"
-                          disabled={!discoverProvider || discovering}
-                          onClick={async () => {
-                            if (!discoverProvider) return;
-                            setDiscovering(true);
-                            setDiscoverSearch("");
-                            setSelectedIds(new Set());
-                            try {
-                              const r = await discoverModels(discoverProvider);
-                              if (r.ok && r.models) {
-                                setDiscovered(r.models);
-                                setDiscoverOpen(true);
-                              } else {
-                                setMessage({ type: "error", text: r.error || "拉取失败" });
-                              }
-                            } finally { setDiscovering(false); }
-                          }}
-                        >{discovering ? "拉取中…" : "从 provider 拉取候选"}</Button>
+                          variant="ghost"
+                          size="sm"
+                          className="text-muted-foreground"
+                          disabled={!newModel.provider || discovering}
+                          onClick={handleDiscover}
+                        >{discovering ? "拉取中…" : "从该 provider 拉取候选"}</Button>
                         <Button
-                          variant="outline"
+                          variant="ghost"
+                          size="sm"
+                          className="text-muted-foreground"
+                          disabled={!newModel.provider}
                           onClick={() => {
-                            setBatchAddProvider(discoverProvider || Object.keys(providerForm)[0] || "");
+                            setBatchAddProvider(newModel.provider || Object.keys(providerForm)[0] || "");
                             setBatchAddText("");
                             setBatchAddOpen(true);
                           }}
-                        >批量添加</Button>
+                        >批量添加（每行一个 id）</Button>
                       </div>
 
                       {/* 拉取结果弹窗：搜索 + 勾选 + 批量加入 */}
                       <Dialog open={discoverOpen} onOpenChange={setDiscoverOpen}>
                         <DialogContent className="max-w-lg">
                           <DialogHeader>
-                            <DialogTitle>从 {discoverProvider} 拉取的模型</DialogTitle>
+                            <DialogTitle>从 {newModel.provider} 拉取的模型</DialogTitle>
                             <DialogDescription>
                               勾选要加入的模型，点「确认加入」。{discovered.length} 个候选。
                             </DialogDescription>
@@ -777,7 +803,7 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                         models={modelList}
                         value={agentForm.heartbeat_model ?? ""}
                         onValueChange={(val) => setAgentForm({ ...agentForm, heartbeat_model: val || "" })}
-                        valueMode="id"
+                        valueMode="fullId"
                         allowEmpty
                         disabled={agentForm.model_sync ?? true}
                         emptyLabel="留空（跟随默认模型）"
@@ -815,7 +841,7 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                         models={modelList}
                         value={agentForm.schedule_model ?? ""}
                         onValueChange={(val) => setAgentForm({ ...agentForm, schedule_model: val || "" })}
-                        valueMode="id"
+                        valueMode="fullId"
                         allowEmpty
                         disabled={agentForm.model_sync ?? true}
                         emptyLabel="留空（跟随默认模型）"

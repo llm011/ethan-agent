@@ -62,7 +62,11 @@ function SelectContent({
   sideOffset = 4,
   align = "center",
   alignOffset = 0,
-  alignItemWithTrigger = true,
+  // 默认关闭「选中项与触发框对齐」：开启时 base-ui 会把整个弹窗平移，让选中项对齐
+  // trigger——模型列表有 30+ 项且当前项靠后时，弹窗会被整体顶到视口顶部（实测 trigger
+  // 底边 y=891、弹窗顶边 y=10），看起来像「弹窗跑上面去了」。关闭后弹窗贴 trigger 展开，
+  // 空间不足由 collisionAvoidance 自动翻转/限高内部滚动；选中项仍会滚动到可见位置。
+  alignItemWithTrigger = false,
   ...props
 }: SelectPrimitive.Popup.Props &
   Pick<
