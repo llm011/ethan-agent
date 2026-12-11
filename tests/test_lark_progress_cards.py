@@ -136,9 +136,11 @@ def test_start_immediate_and_parallel_id_pairing(transport):
         assert p._calls["three"].state == "running"
         assert p._calls["two"].result == "second result"
         card = p._card()
-        # 并行信息并入计数行；运行中的调用由步骤列表里的蓝色 ◉ 行标出
-        assert "2 个并行进行中" in serialized(card)
-        assert serialized(card).count("<font color='blue'>◉</font>") == 2
+        # 并行信息并入折叠条标题；运行中的调用由步骤行的 loading 图标标出
+        panel = next(e for e in card["body"]["elements"] if e.get("element_id") == "steps")
+        assert "2 个并行进行中" in panel["header"]["title"]["content"]
+        running_rows = [e for e in panel["elements"] if e.get("icon", {}).get("token") == "loading_outlined"]
+        assert len(running_rows) == 2
         # 步骤面板默认展开（过程逐条可见）；明细面板默认收起。
         step_panel, *detail_panels = panels(card)
         assert step_panel["element_id"] == "steps" and step_panel["expanded"] is True
@@ -389,11 +391,14 @@ def test_bounds_recent_success_running_errors_and_plan(transport):
         assert "省略 4 个失败" in raw
         assert "省略 70 个计划步骤" in raw
         assert "recent64" in raw and "recent0 " not in raw
-        def count(value):
+        def count(value, key=""):
             if isinstance(value, dict):
-                return int("tag" in value) + sum(count(v) for v in value.values())
+                # icon 是组件的内嵌属性（standard_icon 描述符），不是独立组件，不计入 200 上限
+                return int("tag" in value and key != "icon") + sum(
+                    count(v, k) for k, v in value.items()
+                )
             if isinstance(value, list):
-                return sum(count(v) for v in value)
+                return sum(count(v, key) for v in value)
             return 0
         assert count(card) <= 200
         assert len(raw) < 100_000
@@ -460,7 +465,8 @@ def test_live_steps_append_one_row_per_call(live):
         first, second = (e[0] for _, e in entity.appends)
         assert first["element_id"] == "s0" and second["element_id"] == "s1"
         assert "terminal" in first["content"] and "查天气" in second["content"]
-        assert "color='blue'" in first["content"]  # running
+        assert first["icon"]["token"] == "loading_outlined"  # running 旋转图标
+        assert first["icon"]["color"] == "blue"
 
         await p.tool_event(event(id="one", state="done", result_preview="ok"))
         await settled(p)
@@ -468,10 +474,15 @@ def test_live_steps_append_one_row_per_call(live):
         assert len(entity.appends) == 2
         patched = [eid for eid, _ in entity.patches]
         assert "s0" in patched
-        row = dict(entity.patches)[ "s0"] if False else next(pe for eid, pe in entity.patches if eid == "s0")
-        assert "color='green'" in row["content"] and "✓" in row["content"]
+        row = next(pe for eid, pe in entity.patches if eid == "s0")
+        assert row["icon"]["token"] == "done_outlined" and row["icon"]["color"] == "green"
         head = [pe for eid, pe in entity.patches if eid == "head"][-1]
-        assert "已调用 2 次工具" in head["content"]
+        assert "执行中" in head["content"]
+        panel = [pe for eid, pe in entity.patches if eid == "steps"][-1]
+        assert "已调用 2 次工具" in panel["header"]["title"]["content"]
+        assert panel["header"]["icon"]["token"] == "right_outlined"
+        footer = [pe for eid, pe in entity.patches if eid == "footer"][-1]
+        assert "总耗时" in footer["content"]
         await p.finish()
     run(check())
 
@@ -506,11 +517,15 @@ def test_live_finish_patches_terminal_state(live):
         await p.tool_event(event(id="one"))
         await settled(p)  # 先让「进行中」上屏，再取消
         await p.finish("cancelled")
-        assert progress._edit_interactive_card.await_count == 0, "收尾仍走局部更新，不整卡重绘"
+        assert progress._edit_interactive_card.await_count == 0, "终态定稿不走普通整卡 patch"
+        assert entity.replaced is not None, "终态用 CardKit 整卡定稿同步 header 颜色"
         head = [pe for eid, pe in entity.patches if eid == "head"][-1]
         assert "已取消" in head["content"]
+        footer = [pe for eid, pe in entity.patches if eid == "footer"][-1]
+        assert "已取消" in footer["content"]
         row = [pe for eid, pe in entity.patches if eid == "s0"][-1]
-        assert "color='grey'" in row["content"]
+        assert row["icon"]["token"] == "close_outlined" and row["icon"]["color"] == "grey"
+        assert entity.replaced["header"]["template"] == "grey"
     run(check())
 
 
@@ -653,6 +668,8 @@ def test_finish_waits_for_terminal_state_even_if_flush_was_running(live):
         await asyncio.wait_for(finish_task, timeout=2)
         head = [pe for eid, pe in entity.patches if eid == "head"][-1]
         assert "已取消" in head["content"]
+        footer = [pe for eid, pe in entity.patches if eid == "footer"][-1]
+        assert "已取消" in footer["content"]
         assert p._flush_task is None
     run(check())
 

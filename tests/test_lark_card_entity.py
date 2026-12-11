@@ -26,7 +26,7 @@ def sdk(monkeypatch):
             return response(**data)
         return Mock(side_effect=invoke)
 
-    card = SimpleNamespace(create=method("create", card_id="card1"))
+    card = SimpleNamespace(create=method("create", card_id="card1"), update=method("full"))
     element = SimpleNamespace(create=method("append"), patch=method("patch"), delete=method("delete"))
     message = SimpleNamespace(create=method("send", message_id="om1"),
                               reply=method("reply", message_id="om1"))
@@ -213,4 +213,16 @@ def test_ambiguous_send_marks_unknown_but_definite_failure_does_not(sdk):
         e3 = CardEntity()
         assert await e3.create({"schema": "2.0"}, "oc1") is None
         assert e3.send_unknown
+    run(check())
+
+
+def test_replace_all_uses_full_card_update(sdk):
+    async def check():
+        card = {"schema": "2.0", "header": {"template": "green"}, "body": {"elements": []}}
+        e = CardEntity()
+        await e.create({"schema": "2.0"}, "oc1")
+        assert await e.replace_all(card)
+        req = sdk.calls[-1][1]
+        assert sdk.calls[-1][0] == "full"
+        assert json.loads(req.request_body.card.data) == card
     run(check())
