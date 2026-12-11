@@ -308,6 +308,6 @@ except Exception as e:
 | `deploy/cua-bridge/cua-bridge.py` | TCP→UDS 转发与宿主机本地方法 |
 | `deploy/cua-bridge/install.sh` | 一键安装脚本（curl 管道友好） |
 | `deploy/cua-bridge/com.ethan.cua-bridge.plist` | launchd plist 模板（install.sh 会生成实际文件） |
-| `ethan/tools/builtin/computer_use.py` | 工具实现（含 bridge 客户端 + SDK 双模式） |
-| `ethan/interface/commands/setup.py` | `computer-use` 插件及环境相关安装提示 |
+| `ethan/tools/builtin/computer_use/` | 工具实现包：`tool.py` 动作分发、`bridge.py` bridge 客户端、`sdk.py` SDK 直连、`image.py` 压缩 |
+| `ethan/interface/commands/setup.py` | `computer-use` 插件及环境相关安装提示（TUI 控件在 `setup_tui.py`） |
 | `deploy/docker-compose.yml` | 容器编排（预置 `CUA_BRIDGE_HOST` 环境变量） |
