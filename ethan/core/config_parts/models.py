@@ -176,6 +176,8 @@ class RoutingConfig(BaseModel):
         "shell", "file_read", "file_write", "skill_read", "skill_list", "find_tools",
         "schedule_create", "schedule_list", "schedule_remove", "schedule_pause",
         "decide",  # Adaptive Planning 的决策出口（虚拟工具，agent loop 拦截不执行）
+        "progress_note",  # 长任务中途用一句话汇报进展（两档都常驻）
+        "note_gap",  # 信息缺口跨轮保留
         "ui_card",
         # doc_save/doc_list 与 ui_card 同理：<documents_protocol> 在两个档位都注入，
         # 提示词引用的工具就必须在上下文里，否则模型只能退回 file_write 写 /tmp。
@@ -204,6 +206,8 @@ class RoutingConfig(BaseModel):
         # agenda_*：默认 enabled=False 时工具不注册，白名单里的名字无匹配 → 零开销；
         # 日程页开关打开后工具注册即广播进提示词（full 档）。
         "decide",  # Adaptive Planning 的决策出口（虚拟工具，agent loop 拦截不执行）
+        "progress_note",  # 长任务中途用一句话汇报进展
+        "note_gap",  # 信息缺口跨轮保留
         "set_secret", "get_secret", "list_secrets",
         "skill_create", "install_skill",
         "browser_session", "browser_tab", "browser_page", "browser_client",

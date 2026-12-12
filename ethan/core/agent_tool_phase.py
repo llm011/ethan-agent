@@ -64,6 +64,17 @@ class StreamToolPhase:
                         _ask_result = await _aio.wait_for(_ask_fut, timeout=timeout + 5)
                     except _aio.TimeoutError:
                         _ask_result = default
+                        # 没人回应不等于问题消失：记成阻塞缺口，随检查点留到下一轮，
+                        # 否则模型会以为「用户已选默认」而把没问到的信息当成已知。
+                        _checkpoint = getattr(agent, "_checkpoint_callback", None)
+                        if _checkpoint is not None:
+                            try:
+                                await _checkpoint({
+                                    "kind": "gap", "question": question, "blocking": True,
+                                    "why": "ask_user 弹窗超时，用户没回应", "tried": "ask_user",
+                                })
+                            except Exception:
+                                pass
                 finally:
                     # aclose/取消可能停在 yield，await 阶段的异常分支无法覆盖。
                     _ask_provider.cancel(_ask_event.request_id)

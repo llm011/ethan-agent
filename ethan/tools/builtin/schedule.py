@@ -1,6 +1,7 @@
 """Schedule Tool — 让 agent 通过 tool call 创建和管理定时任务。"""
 import asyncio
 import json
+import logging
 import os
 import threading
 import time
@@ -9,6 +10,14 @@ from contextvars import ContextVar
 import httpx
 
 from ethan.tools.base import BaseTool
+
+logger = logging.getLogger(__name__)
+
+# 中途进展推送（飞书/微信）：一次执行最多几条、两条之间至少隔多久，
+# 以及模型没主动调 progress_note 时每完成多少步自动推一条兜底。
+_PROGRESS_PUSH_LIMIT = 3
+_PROGRESS_PUSH_GAP = 60.0
+_PROGRESS_AUTO_EVERY = 5
 
 # 存储当前请求的飞书 chat_id，在 lark webhook 里设置，ScheduleCreateTool 里读取
 lark_chat_id_var: ContextVar[str] = ContextVar("lark_chat_id", default="")
@@ -48,6 +57,29 @@ def _http_client(**kwargs) -> httpx.AsyncClient:
     """创建 httpx 客户端，强制不读代理环境变量（避免容器内 HTTP_PROXY 导致本机回环 502）。"""
     kwargs.setdefault("trust_env", False)
     return httpx.AsyncClient(**kwargs)
+
+
+async def _related_jobs_note(job_id: str, title: str, prompt: str, cron: str,
+                             interval_minutes: int, scene: str, tags: list[str] | None) -> str:
+    """创建前看邻居：命中相关任务时返回一段先后 / 合并建议，不阻止创建。
+
+    只看得到当前用户的任务（/api/schedule 按 user_id 过滤），timeline 生成的
+    user_id="" 任务在具名用户下不可见；查失败由调用方吞掉，不影响创建。
+    """
+    from ethan.core.config import get_config
+    from ethan.scheduler.related import find_related, format_hint
+
+    token = get_config().network.auth_token
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    async with _http_client() as client:
+        res = await client.get(f"{_base_url()}/api/schedule", headers=headers)
+        res.raise_for_status()
+        jobs = res.json().get("jobs", [])
+    new = {
+        "job_id": job_id, "title": title, "prompt": prompt, "cron": cron,
+        "interval_minutes": interval_minutes, "scene": scene, "tags": tags or [],
+    }
+    return format_hint(new, find_related(new, jobs if isinstance(jobs, list) else []))
 
 
 def _make_fallback_title(prompt: str) -> str:
@@ -224,6 +256,46 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
                 return s
             return await get_session_store()
 
+        display_title = title or _make_fallback_title(prompt)
+
+        async def _push(text: str) -> None:
+            """把一条消息推到创建任务时的来源渠道；web 渠道不推（结果只在会话里）。"""
+            if channel == "lark":
+                chat_id = json.loads(channel_context).get("chat_id", "")
+                if chat_id:
+                    from ethan.interface.channels.lark.send import send_lark_notification
+                    await send_lark_notification(chat_id, text)
+            elif channel == "wechat":
+                to_user_id = json.loads(channel_context).get("to_user_id", "")
+                if not to_user_id:
+                    return
+                from ethan.interface.channels.wechat.ilink import load_credentials, send_text
+                creds = load_credentials()
+                if creds:
+                    async with _http_client() as client:
+                        await send_text(client, creds, to_user_id, "", text)
+
+        progress_pushes = 0
+        last_push_at = 0.0
+        finished_tools = 0
+
+        async def _push_progress(text: str) -> None:
+            """中途进展：节流后推一条，避免长任务在结束前完全静默。"""
+            nonlocal progress_pushes, last_push_at
+            if not text or channel not in ("lark", "wechat"):
+                return
+            if progress_pushes >= _PROGRESS_PUSH_LIMIT:
+                return
+            now = time.time()
+            if now - last_push_at < _PROGRESS_PUSH_GAP:
+                return
+            progress_pushes += 1
+            last_push_at = now
+            try:
+                await _push(f"【定时任务】{display_title} · 进展\n{text}")
+            except Exception:
+                _logger.warning("定时任务进展推送失败 session=%s", session_id, exc_info=True)
+
         # 构造 runtime_context
         if channel in ("lark", "wechat"):
             channel_hint = "飞书对话" if channel == "lark" else "微信"
@@ -300,14 +372,39 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
                     a.runtime_context = schedule_ctx
                 return a
 
-            agent = _build_agent()
-
             # 加载历史上下文（让重复执行的任务能看到之前的结果）
             from ethan.memory.working import WorkingMemory
             session_obj = await store.load(session_id)
             history = session_obj.messages if session_obj else []
             memory = WorkingMemory.from_history(history, hot_size=10)
             messages = memory.build_context() + [Message(role="user", content=prompt)]
+
+            # 上一轮留下的信息缺口：带进本轮 runtime_context，让多轮执行接着补，
+            # 而不是每轮都从同一条 prompt 重新开始。
+            # 只看最近一个带检查点的 assistant 消息：如果它的缺口已经清空，说明上一轮已经把
+            # 问题解决完了，此时不该回头去翻更早的检查点，否则旧轮的 stale gaps 会被反复重灌。
+            try:
+                last_ckpt = None
+                for msg in [m for m in history if m.role == "assistant"][-3:]:
+                    ckpt = await store.load_run_checkpoint(msg.id)
+                    if ckpt:
+                        last_ckpt = ckpt
+                gaps = [g for g in ((last_ckpt or {}).get("open_questions") or []) if not g.get("resolved")]
+                if gaps:
+                    lines = [
+                        f"- {g['question']}" + ("（阻塞）" if g.get("blocking") else "")
+                        + (f"；已试过：{g['tried']}" if g.get("tried") else "")
+                        for g in gaps
+                    ]
+                    schedule_ctx += (
+                        "\n\n【上一轮留下的待解问题】\n" + "\n".join(lines)
+                        + "\n本轮优先尝试解决它们；解决不了就说明为什么，不要假装已经解决。"
+                    )
+            except Exception:
+                _logger.debug("读取上一轮待解问题失败 session=%s", session_id, exc_info=True)
+
+            # agent 在缺口拼进 schedule_ctx 之后再建，否则 runtime_context 拿不到。
+            agent = _build_agent()
 
             # 定时任务无人值守，自动批准所有工具
             consent = AutoConsentProvider(session_id=session_id)
@@ -331,6 +428,14 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
                                     )
                                 except Exception:
                                     _logger.exception("定时任务实时保存工具进度失败 session=%s", session_id)
+                                finished_tools += 1
+                                if item.tool_name == "progress_note":
+                                    await _push_progress(item.result_preview)
+                                elif finished_tools % _PROGRESS_AUTO_EVERY == 0:
+                                    last = (collector.tool_steps or [{}])[-1]
+                                    await _push_progress(
+                                        f"已完成 {finished_tools} 步，最近：{item.intent or last.get('intent') or item.tool_name}"
+                                    )
                         else:
                             collector.feed(item)
                     break
@@ -429,32 +534,11 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
             result_text = ""
 
         if result_text:
-            display_title = title or _make_fallback_title(prompt)
             formatted = f"【定时任务】{display_title}\n{result_text}"
-
-            if channel == "lark":
-                try:
-                    ctx = json.loads(channel_context)
-                    chat_id = ctx.get("chat_id", "")
-                    if chat_id:
-                        from ethan.interface.channels.lark.send import send_lark_notification
-                        await send_lark_notification(chat_id, formatted)
-                except Exception as e3:
-                    _logger.error("Schedule lark reply error: %s", e3)
-
-            elif channel == "wechat":
-                try:
-                    ctx = json.loads(channel_context)
-                    to_user_id = ctx.get("to_user_id", "")
-                    if to_user_id:
-
-                        from ethan.interface.channels.wechat.ilink import load_credentials, send_text
-                        creds = load_credentials()
-                        if creds:
-                            async with _http_client() as client:
-                                await send_text(client, creds, to_user_id, "", formatted)
-                except Exception as e4:
-                    _logger.error("Schedule wechat reply error: %s", e4)
+            try:
+                await _push(formatted)
+            except Exception as e3:
+                _logger.error("Schedule %s reply error: %s", channel, e3)
 
     loop = _server_loop
     if loop and loop.is_running():
@@ -477,7 +561,15 @@ class ScheduleCreateTool(BaseTool):
     fast_path = False
     side_effect = True
     name = "schedule_create"
-    description = "Create a scheduled task. Use for reminders, recurring checks, or timed automations. Cron expressions are interpreted in the user's local timezone."
+    description = (
+        "Create a scheduled task. Use for reminders, recurring checks, or timed automations. "
+        "Cron expressions are interpreted in the user's local timezone. "
+        "Before creating, call schedule_list to check existing tasks: merge related ones, and when order "
+        "matters put the later task after the earlier one with some margin. If the result lists related "
+        "tasks, adjust the timing or tell the user about the ordering. When the user gives a hard "
+        "constraint (must be done before X, someone arrives at X), split it into ordered tasks and state "
+        "each deadline instead of piling everything on one time."
+    )
     parameters = {
         "type": "object",
         "properties": {
@@ -527,6 +619,13 @@ class ScheduleCreateTool(BaseTool):
         if end_date and not any(_try_strptime(end_date, fmt) for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d")):
             return f"Error: invalid end_date '{end_date}'. Use YYYY-MM-DD or YYYY-MM-DD HH:MM format."
 
+        # 创建前看邻居：命中相关任务时在返回值里附一段建议，让模型同一轮就能调整或告知用户。
+        related_note = ""
+        try:
+            related_note = await _related_jobs_note(job_id, title, prompt, cron, interval_minutes, scene, tags)
+        except Exception:
+            logger.debug("检查相关定时任务失败 job=%s", job_id, exc_info=True)
+
         # 读取当前请求上下文中的渠道信息
         chat_id = lark_chat_id_var.get("")
         wechat_id = wechat_chat_id_var.get("")
@@ -574,7 +673,7 @@ class ScheduleCreateTool(BaseTool):
                 if end_date:
                     msg += f" Auto-expires on {end_date}."
                 execution_id = res.json().get("session_id") or session.id
-                return msg + f" (Session: {execution_id})"
+                return msg + f" (Session: {execution_id})" + related_note
         except Exception as e:
             # 失败时清理刚刚创建的孤儿会话（没写入任何消息），
             # 避免会话列表里出现空的 [定时] 项。

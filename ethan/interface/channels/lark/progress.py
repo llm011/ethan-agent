@@ -192,6 +192,9 @@ class ProgressCard:
                 # Missing IDs cannot be safely paired, even when names happen to match.
                 self._anonymous += 1
                 key = f"anonymous:{self._anonymous}"
+            is_note = event.tool_name == "progress_note"
+            if is_note and event.state != "done":
+                return  # 进展汇报只在完成时上屏一次，行内容就是那句话
             call = self._calls.get(key)
             if event.state == "start":
                 if call is None:
@@ -203,7 +206,7 @@ class ProgressCard:
             else:
                 if call is None:
                     call = _Call(_safe(event.tool_name, limit=80), _safe(event.args_summary),
-                                 _safe(event.intent), now)
+                                 _safe(event.result_preview) if is_note else _safe(event.intent), now)
                     self._calls[key] = call
                     self._pending_rows.add(key)
                 # Late duplicate start/done cannot resurrect or change a terminal call.

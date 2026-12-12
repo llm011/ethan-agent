@@ -112,6 +112,12 @@ schedule_create(
 
 回调创建原生 Agent（`channel="schedule"`），默认不走外部 coding kernel。无人值守使用 `AutoConsentProvider`：普通授权自动批准，`consent_always=True` 的高危调用拒绝；创建任务不等于获得高危执行许可。
 
+**创建时先看邻居**：`schedule_create` 先查当前用户的已有任务（`ethan/scheduler/related.py`，纯启发式），同 scene 下标题或正文有实词重合、或有共同标签时，在工具返回值里附「相关任务 + 先后/合并建议」，不阻止创建；同 `job_id` 的覆盖更新不提示，查询失败不影响创建。先剔除「每天 / 提醒 / 任务」这类高频词再比对，避免跨词边界的假重合。可见的只有当前用户的任务，timeline 生成的 `user_id=""` 任务在具名用户下看不到。
+
+**执行中的中途反馈**：`progress_note` 的 done 事件节流后推到来源渠道（最多 3 条、间隔 ≥60 秒）；模型没主动汇报时每完成 5 步自动推一条「已完成 N 步，最近：…」。最终结果仍只在结束时推一次。Web 渠道不推中途进展，只落在执行会话的 `tool_steps` 里。
+
+**下一轮带着缺口跑**：上一轮检查点里未解决的 `open_questions`（`note_gap` 记下）会拼进本轮 runtime_context，要求优先尝试补齐；见 [运行检查点](run-checkpoints.md)。
+
 **从代码直接推送飞书通知（适合定时任务回调）：**
 
 ```python

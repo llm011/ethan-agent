@@ -74,6 +74,8 @@ def test_tool_returns_actual_api_session_id(tmp_path, monkeypatch):
         client = AsyncMock()
         client.__aenter__.return_value = client
         client.post.return_value = response
+        # 创建前会先查一次已有任务（相关性提示）；没有相关任务时不附加任何内容。
+        client.get.return_value = SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"jobs": []})
         monkeypatch.setattr(tools, "_http_client", lambda: client)
         try:
             result = await tools.ScheduleCreateTool().run(job_id="test", prompt="test", cron="0 0 * * *")

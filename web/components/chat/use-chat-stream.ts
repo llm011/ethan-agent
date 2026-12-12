@@ -337,12 +337,27 @@ export async function consumeStream(
       writeActive(() => setPendingInjected(prev => prev.filter(p => !consumed.has(p.content))));
       return false;
     }
+    if (chunk.thinking && !assistantContent.trim() && !chunk.content && !chunk.tool) {
+      // 后端只下发「在思考」这个标志（没有增量文本）。正文还空时给一句瞬时状态，
+      // 下一次 content/tool 事件会把它顶掉。
+      flushAssistant({ content: "_💭 思考中…_" });
+      return false;
+    }
+    if (chunk.bg_polling !== undefined && !chunk.content && !chunk.tool) {
+      // 模型重试状态（连接失败退避等）。之前前端没处理，用户看不到「为什么卡着」。
+      setBgPolling(chunk.bg_polling ? (chunk.polling_message || "⏳ 模型重试中…") : null);
+      return false;
+    }
     if (chunk.heartbeat) {
       const elapsed = chunk.elapsed || 0;
       const mins = Math.floor(elapsed / 60);
       const secs = elapsed % 60;
       const timeStr = mins > 0 ? `${mins} 分 ${secs} 秒` : `${secs} 秒`;
-      const statusNote = `_⏳ 任务仍在运行中，已用时 ${timeStr}，请稍候…_`;
+      // 心跳只说「还在跑」很容易被当成卡死；带上当前步骤，用户能判断它是在推进还是在等。
+      const running = [...currentToolSteps].reverse().find(s => s.state === "running")
+        ?? currentToolSteps[currentToolSteps.length - 1];
+      const stepText = running ? `，当前步骤：${running.intent || running.tool}` : "";
+      const statusNote = `_⏳ 任务仍在运行中，已用时 ${timeStr}${stepText}，请稍候…_`;
       flushAssistant({ content: assistantContent || statusNote });
       return false;
     }
@@ -371,6 +386,8 @@ export async function consumeStream(
         entity_id: chunk.entity_id || undefined,
         injected: chunk.injected || undefined,
         gen_ms: chunk.gen_ms ?? undefined,
+        // running 态显示已用时用；done 后由 duration_ms 接手。
+        started_at: Date.now() / 1000,
       });
       cancelScheduledFlush();
       flushAssistant();

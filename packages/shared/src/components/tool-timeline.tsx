@@ -37,6 +37,9 @@ export interface ToolStep {
   gen_ms?: number;
   /** 工具执行完成时刻（epoch 秒）。done/error 后才有，前端显示「完成于 hh:mm」。 */
   ended_at?: number;
+  /** 前端收到 start 事件时记下的本地时刻（epoch 秒）。只用于 running 态显示已用时，
+   *  后端不落库：刷新后正在跑的工具拿不到它，就退回只显示转圈。 */
+  started_at?: number;
   result_preview?: string;
   result_detail?: string;
   thought?: string;
@@ -106,6 +109,15 @@ function CancelButton({ onClick }: { onClick: (e: React.MouseEvent) => void }) {
 function formatDuration(ms?: number) {
   if (ms === undefined) return "";
   return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`;
+}
+
+/** 运行中已用时：超过一分钟用「1m 05s」，免得长工具显示成 612.4s。 */
+function formatElapsed(ms: number) {
+  if (ms < 1000) return `${ms}ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+  const mins = Math.floor(ms / 60_000);
+  const secs = Math.round((ms % 60_000) / 1000);
+  return secs === 60 ? `${mins + 1}m 00s` : `${mins}m ${String(secs).padStart(2, "0")}s`;
 }
 
 /** 工具完成时刻：当天只显示 hh:mm，跨天带月日，省地方又不会误导。
@@ -427,7 +439,7 @@ function ArgsPopover({ text, maxW = "max-w-[800px]", onFetchFull }: { text: stri
   );
 }
 
-function StepRow({ step, isLast, highlight, fallbackCards, onCancelTool, sessionId, messageId, stepIndex, fetchToolRaw }: { step: ToolStep; isLast: boolean; highlight: boolean; fallbackCards?: SearchResultCard[]; onCancelTool?: (toolCallId: string) => void; sessionId?: string; messageId?: number | string; stepIndex: number; fetchToolRaw?: (sessionId: string, messageId: number, index: number, field: "args" | "result" | "both", toolCallId?: string) => Promise<{ args?: string; result?: string }> }) {
+function StepRow({ step, isLast, highlight, fallbackCards, onCancelTool, sessionId, messageId, stepIndex, fetchToolRaw, now }: { step: ToolStep; isLast: boolean; highlight: boolean; fallbackCards?: SearchResultCard[]; onCancelTool?: (toolCallId: string) => void; sessionId?: string; messageId?: number | string; stepIndex: number; fetchToolRaw?: (sessionId: string, messageId: number, index: number, field: "args" | "result" | "both", toolCallId?: string) => Promise<{ args?: string; result?: string }>; now: number }) {
   const finding = useConversationFindActive();
   const hasSubs = step.sub_steps && step.sub_steps.length > 0;
   const [subOpen, setSubOpen] = useState(false);
@@ -548,8 +560,15 @@ function StepRow({ step, isLast, highlight, fallbackCards, onCancelTool, session
               详情
             </button>
           )}
-          {(step.gen_ms != null || (step.duration_ms != null && step.state !== "running") || (endedAt && step.state !== "running")) && (
+          {(step.gen_ms != null || (step.state === "running" && step.started_at != null) || (step.duration_ms != null && step.state !== "running") || (endedAt && step.state !== "running")) && (
             <span className="ml-auto text-xs text-muted-foreground/60 flex items-center gap-2 shrink-0">
+              {/* ⏱ 运行中已用时：start 事件到达时记下本地时刻，done 后由 duration_ms 接手 */}
+              {step.state === "running" && step.started_at != null && (
+                <span className="flex items-center gap-0.5 tabular-nums">
+                  <Clock className="h-2.5 w-2.5" />
+                  {formatElapsed(Math.max(0, Math.round((now - step.started_at) * 1000)))}
+                </span>
+              )}
               {/* ✨ 模型生成耗时：start 事件即下发，running 态也显示 */}
               {step.gen_ms != null && (
                 <Tooltip>
@@ -672,6 +691,28 @@ function StepRow({ step, isLast, highlight, fallbackCards, onCancelTool, session
   );
 }
 
+/** 进展汇报（progress_note）单独成行：只显示那句话，不显示工具名/参数/取消按钮。 */
+function noteText(step: ToolStep): string {
+  if (step.state !== "running" && step.result_preview) return step.result_preview;
+  // running 态只有参数摘要 `text=…`（工具结果还没回来），粗取一段即可。
+  const match = /^text=(.*)$/.exec(step.args || "");
+  return match ? match[1] : (step.args || "");
+}
+
+function NoteRow({ step }: { step: ToolStep }) {
+  const text = noteText(step);
+  return (
+    <div className="flex gap-2 pt-2">
+      <div className="flex flex-col items-center mt-0.5">
+        <StateIcon state={step.state} />
+      </div>
+      <div className="flex-1 min-w-0 pb-1 text-sm text-foreground/75 break-words">
+        {text || "汇报进展…"}
+      </div>
+    </div>
+  );
+}
+
 export function ToolTimeline({ steps: rawSteps, defaultExpanded = false, highlightIndex, messageCards, onCancelTool, sessionId, messageId, fetchToolRaw }: ToolTimelineProps) {
   const steps = useMemo(() => {
     if (onCancelTool || !rawSteps.some(s => s.state === "running")) return rawSteps;
@@ -684,8 +725,17 @@ export function ToolTimeline({ steps: rawSteps, defaultExpanded = false, highlig
   const finding = useConversationFindActive();
   const [expandedState, setExpanded] = useState(defaultExpanded || hasHighlight);
   const expanded = finding || expandedState;
-  const hasRunning = steps.some(s => s.state === "running");
-  const doneCount = steps.filter(s => s.state !== "running").length;
+  // 进展汇报不是「动作」，不计入步数。
+  const actionSteps = steps.filter(s => s.tool !== "progress_note");
+  const hasRunning = actionSteps.some(s => s.state === "running");
+  const doneCount = actionSteps.filter(s => s.state !== "running").length;
+  // 运行中的步骤要显示已用时：每秒推进一次，全部结束后停掉定时器。
+  const [now, setNow] = useState(() => Date.now() / 1000);
+  useEffect(() => {
+    if (!hasRunning) return;
+    const id = setInterval(() => setNow(Date.now() / 1000), 1000);
+    return () => clearInterval(id);
+  }, [hasRunning]);
   const summaryNames = [...new Set(steps.map(s => s.tool))].join(", ");
   // messageCards 是整条消息合并后的搜索结果，无法按 step 拆分归属。
   // 仅当消息里恰好只有一个 web_search step 时才用它兜底（归属唯一）；
@@ -715,7 +765,7 @@ export function ToolTimeline({ steps: rawSteps, defaultExpanded = false, highlig
           ? <ChevronDown className="h-3 w-3 shrink-0" />
           : <ChevronRight className="h-3 w-3 shrink-0" />}
         <span className="font-medium shrink-0 whitespace-nowrap">
-          {hasRunning ? "Running" : `${doneCount} action${doneCount !== 1 ? "s" : ""}`}
+          {hasRunning ? `Running · ${doneCount}/${actionSteps.length} done` : `${doneCount} action${doneCount !== 1 ? "s" : ""}`}
         </span>
         <span className="truncate opacity-60">{summaryNames}</span>
         {hasRunning && <Loader2 className="h-3 w-3 animate-spin ml-auto shrink-0 text-blue-400" />}
@@ -724,7 +774,9 @@ export function ToolTimeline({ steps: rawSteps, defaultExpanded = false, highlig
       {expanded && (
         <div className="px-3 pb-1 space-y-0">
           {steps.map((step, i) => (
-            <StepRow key={i} step={step} isLast={i === steps.length - 1} highlight={i === highlightIndex} fallbackCards={fallbackCards} onCancelTool={onCancelTool} sessionId={sessionId} messageId={messageId} stepIndex={i} fetchToolRaw={fetchToolRaw} />
+            step.tool === "progress_note"
+              ? <NoteRow key={i} step={step} />
+              : <StepRow key={i} step={step} isLast={i === steps.length - 1} highlight={i === highlightIndex} fallbackCards={fallbackCards} onCancelTool={onCancelTool} sessionId={sessionId} messageId={messageId} stepIndex={i} fetchToolRaw={fetchToolRaw} now={now} />
           ))}
           {/* 收起入口弱化：不占整行、无背景，悬停才略微加深 */}
           <div className="flex justify-center">

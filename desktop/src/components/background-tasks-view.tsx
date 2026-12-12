@@ -128,6 +128,9 @@ export function BackgroundTasksView() {
                     <CardDescription className="mt-2 text-xs">
                       已运行 {fmtElapsed(task.elapsed_seconds)}
                     </CardDescription>
+                    {task.last_note && (
+                      <p className="mt-1 text-xs text-foreground/80 line-clamp-2">📣 {task.last_note}</p>
+                    )}
                   </CardHeader>
 
                   <CardContent className="pt-4 pb-2 flex-1">
