@@ -257,7 +257,8 @@ def test_get_document_broken_definition(creds, monkeypatch):
 
 # ── 写入 ──
 
-def test_append_node_pushes_full_tree(creds, monkeypatch):
+def test_append_node_uses_create_action(creds, monkeypatch):
+    """写入必须用 create action；早期按参考实现发整棵树的 update，服务端不落盘。"""
     captured: list = []
     definition = {"nodes": [{"id": "n0", "text": "旧节点", "children": []}]}
     _mock_urlopen(monkeypatch, {
@@ -267,16 +268,22 @@ def test_append_node_pushes_full_tree(creds, monkeypatch):
     version = api.append_node("doc-1", "新节点", note="备注")
     assert version == 3  # latestVersion 缺失时回落到 baseVersion
 
-    # 第二次请求才是 colla/events
     body = json.loads(captured[1].data.decode("utf-8"))
     assert body["documentId"] == "doc-1"
     assert body["type"] == "CHANGE"
     assert body["version"] == 3
     assert body["memberId"] == "u-1"
-    nodes = body["events"][0]["updated"][0]["updated"]["children"]
-    assert len(nodes) == 2
-    assert nodes[1]["text"] == "新节点"
-    assert nodes[1]["note"] == "备注"
+    events = body["events"]
+    assert len(events) == 1 and events[0]["name"] == "create"
+    created = events[0]["created"]
+    assert len(created) == 1
+    assert created[0]["index"] == 1  # 顶层已有 1 个节点 → 追加到下标 1
+    assert created[0]["parentId"] is None  # None = 挂根节点下
+    assert created[0]["path"] == [1]
+    node = created[0]["node"]
+    assert node["text"] == "<p>新节点</p>"  # 服务端按 HTML 存
+    assert node["note"] == "<p>备注</p>"
+    assert node["taskStatus"] == 0
     _h = {k.lower(): v for k, v in captured[1].headers.items()}
     assert _h["x-reg-entrance"].endswith("/doc-1")
 
@@ -289,46 +296,70 @@ def test_append_children_under_matched_parent(creds, monkeypatch):
         "data": {"name": "D", "definition": json.dumps(definition), "baseVersion": 1},
     }, captured)
     api.append_children("doc-1", "父节点", ["子一", "子二"])
-    body = json.loads(captured[1].data.decode("utf-8"))
-    nodes = body["events"][0]["updated"][0]["updated"]["children"]
-    assert [c["text"] for c in nodes[0]["children"]] == ["子一", "子二"]
+    created = json.loads(captured[1].data.decode("utf-8"))["events"][0]["created"]
+    assert [c["node"]["text"] for c in created] == ["<p>子一</p>", "<p>子二</p>"]
+    assert all(c["parentId"] == "n0" for c in created)
+    # path = [父节点下标, 子节点下标]；父节点已有 0 个子节点 → 从 0 起
+    assert [c["path"] for c in created] == [[0, 0], [0, 1]]
+    assert [c["index"] for c in created] == [0, 1]
+
+
+def test_append_children_appends_after_existing(creds, monkeypatch):
+    captured: list = []
+    definition = {"nodes": [{
+        "id": "n0", "text": "父节点",
+        "children": [{"id": "c0", "text": "已有", "children": []}],
+    }]}
+    _mock_urlopen(monkeypatch, {
+        "code": 0,
+        "data": {"name": "D", "definition": json.dumps(definition), "baseVersion": 1},
+    }, captured)
+    api.append_children("doc-1", "父节点", ["新的"])
+    created = json.loads(captured[1].data.decode("utf-8"))["events"][0]["created"]
+    assert created[0]["index"] == 1 and created[0]["path"] == [0, 1]
 
 
 def test_append_children_creates_parent_when_missing(creds, monkeypatch):
+    """找不到父节点时，末尾新建一个父节点并把子节点挂进去（一个事件搞定）。"""
     captured: list = []
     _mock_urlopen(monkeypatch, {
         "code": 0,
         "data": {"name": "D", "definition": json.dumps({"nodes": []}), "baseVersion": 1},
     }, captured)
     api.append_children("doc-1", "不存在的父", ["子一"])
-    body = json.loads(captured[1].data.decode("utf-8"))
-    nodes = body["events"][0]["updated"][0]["updated"]["children"]
-    assert len(nodes) == 1
-    assert nodes[0]["text"] == "不存在的父"
-    assert nodes[0]["children"][0]["text"] == "子一"
+    created = json.loads(captured[1].data.decode("utf-8"))["events"][0]["created"]
+    assert len(created) == 1
+    assert created[0]["parentId"] is None
+    assert created[0]["path"] == [0]
+    node = created[0]["node"]
+    assert node["text"] == "<p>不存在的父</p>"
+    assert [c["text"] for c in node["children"]] == ["<p>子一</p>"]
 
 
-def test_push_nodes_without_userid_raises(monkeypatch):
+def test_push_create_events_without_userid_raises(monkeypatch):
     api.save_credentials("tok", user_id="", user_name="")
     with pytest.raises(api.MubuAuthError):
-        api._push_nodes("doc-1", [], 0)
+        api._push_create_events("doc-1", [], 0)
 
 
 # ── 列表 / 搜索 ──
 
 def test_list_docs_flattens(creds, monkeypatch):
+    """实测三个目录接口统一用 folders + documents，时间字段是毫秒 updateTime。"""
     _mock_urlopen(monkeypatch, {
         "code": 0,
         "data": {
-            "folders": [{"id": "f1", "name": "文件夹"}],
-            "docs": [{"id": "d1", "name": "文档", "updatedAt": "2026-12-12"}],
+            "folders": [{"id": "f1", "name": "文件夹", "updateTime": 1700000000000}],
+            "documents": [{"id": "d1", "name": "文档", "updateTime": 1700000001000,
+                           "folderId": "f1", "encrypted": 0}],
         },
     })
     items = api.list_docs()
-    assert items == [
-        {"type": "folder", "id": "f1", "name": "文件夹"},
-        {"type": "doc", "id": "d1", "name": "文档", "updated_at": "2026-12-12"},
-    ]
+    assert items[0]["type"] == "folder" and items[0]["id"] == "f1"
+    assert items[1]["type"] == "doc" and items[1]["id"] == "d1"
+    assert items[1]["updated_at"] == 1700000001000
+    assert items[1]["folder_id"] == "f1"
+    assert items[1]["encrypted"] is False
 
 
 def test_list_docs_sends_folder_id(creds, monkeypatch):
@@ -338,23 +369,59 @@ def test_list_docs_sends_folder_id(creds, monkeypatch):
     assert json.loads(captured[0].data.decode("utf-8")) == {"folderId": "f9"}
 
 
-def test_search_docs(creds, monkeypatch):
+def test_search_docs_uses_keywords_param(creds, monkeypatch):
+    """实测参数名是 keywords（复数）；传 keyword 幕布回 code=1 system error。"""
+    captured: list = []
     _mock_urlopen(monkeypatch, {
         "code": 0,
-        "data": {"docs": [{"id": "d1", "name": "周报"}]},
-    })
+        "data": {"documents": [{"id": "d1", "name": "周报", "updateTime": 1700000000000}]},
+    }, captured)
     items = api.search_docs("周报")
+    assert json.loads(captured[0].data.decode("utf-8")) == {"keywords": "周报"}
     assert items[0]["id"] == "d1"
+    assert items[0]["updated_at"] == 1700000000000
 
 
-def test_recent_docs(creds, monkeypatch):
+def test_recent_docs_sorts_by_update_time(creds, monkeypatch):
+    """实测该接口不认 page/pageSize（page=1 和 2 返回相同全量），只能客户端排序截断。"""
     captured: list = []
-    _mock_urlopen(monkeypatch, {"code": 0, "data": {"list": [{"id": "d2"}]}}, captured)
-    assert api.recent_docs(2, 5) == [{"id": "d2"}]
-    assert json.loads(captured[0].data.decode("utf-8")) == {"page": 2, "pageSize": 5}
+    _mock_urlopen(monkeypatch, {"code": 0, "data": {
+        "folders": [{"id": "f1", "name": "文件夹", "updateTime": 1}],
+        "documents": [
+            {"id": "old", "name": "旧", "updateTime": 1000},
+            {"id": "new", "name": "新", "updateTime": 3000},
+            {"id": "mid", "name": "中", "updateTime": 2000},
+        ],
+    }}, captured)
+    items = api.recent_docs(limit=2)
+    assert json.loads(captured[0].data.decode("utf-8")) == {}
+    assert [i["id"] for i in items] == ["new", "mid"]  # 文件夹不参与、倒序、截断
+
+
+def test_recent_docs_defaults_to_20(creds, monkeypatch):
+    docs = [{"id": f"d{i}", "name": str(i), "updateTime": i} for i in range(30)]
+    _mock_urlopen(monkeypatch, {"code": 0, "data": {"documents": docs}})
+    assert len(api.recent_docs()) == 20
 
 
 # ── 工具层 ──
+
+@pytest.mark.anyio
+async def test_tool_list_marks_encrypted_and_formats_time(creds, monkeypatch):
+    from ethan.tools.builtin.mubu import MubuListDocsTool
+
+    _mock_urlopen(monkeypatch, {
+        "code": 0,
+        "data": {"documents": [
+            {"id": "d1", "name": "明文", "updateTime": 1700000000000},
+            {"id": "d2", "name": "加密", "updateTime": 1700000000000, "encrypted": 1},
+        ]},
+    })
+    out = await MubuListDocsTool().run()
+    assert "id=d1" in out and "🔒" not in out.split("id=d1")[0]
+    assert "加密 🔒" in out
+    assert "(2023-11-15)" in out  # 毫秒时间戳转成了日期
+
 
 @pytest.mark.anyio
 async def test_tool_list_docs_formats_ids(creds, monkeypatch):

@@ -262,9 +262,19 @@ tools:
   `mubu_append_node` / `mubu_append_children`。输出含 doc_id / folder_id 等要回填的
   标识符，所以全部 `no_compress=True`；`mubu_delete` 是 `consent_always=True`。
   没有 `mubu_login` 工具 —— 账号密码不经过模型。
+- 写入走协作通道 `POST /v3/api/colla/events`，body 是 create action：
+  `events:[{name:"create", created:[{index, parentId, node, path}]}]`，`parentId` 为 null
+  表示挂根节点下，`path` 是从根到该节点的子节点下标路径。
+  ⚠️ 参考实现里那种「提交整棵节点树」的 update 写法服务端会返回 latestVersion 但**不落盘**，
+  读回来节点数不变 —— 已按桌面端 `postChangeset` 的真实格式重写。
 - 数据格式：`mubu_get_doc` 默认把节点树渲染成 Markdown（`## 顶层` / `- 子节点` /
   `[x]` `[ ]` / `> 备注`），**会丢掉节点 id 和 HTML 富文本**；要原样结构传 `raw=true`，
   返回带节点 id / `done` / `task` / `children` 的原始节点树 JSON。
+- 实测修正（2026-12-13，真实账号跑通）：搜索参数名是 `keywords`（复数，传 `keyword`
+  会回 code=1 system error）；`list/get_all_documents_page` 不认 page/pageSize，
+  返回的是全量 {folders, documents}（167 篇 + 47 个文件夹），所以「最近编辑」是
+  拉全量后按 updateTime 倒序截断；三个目录接口统一用 `folders` + `documents` 键，
+  时间字段是毫秒 `updateTime`。
 - 风险：这是逆向幕布内部接口，接口可能随版本变化；账号密码交给本机程序换取 JWT，
   JWT 落本地明文（与 `.secrets` 其它凭据同等待遇，不是加密保险箱）。
   加密文档不可读；加密文件夹与今日速记文件夹不出现在目录列表（服务端限制，与走哪条路无关）。
