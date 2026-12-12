@@ -207,6 +207,42 @@ Token 在 flomo 网页版 设置 → MCP / API → 添加其他应用 → Token 
 要一次拿全量笔记时仍可走 skill（私有 API 单次能拿全量，但属逆向接口，可能失效）。
 如果 `tools.mcp.servers` 里已经手写了一个 `name: flomo` 的 server，插件提供的那份会被跳过。
 
+**幕布插件（官方 MCP，OAuth 授权）**:
+设置页 → 插件 → 幕布 MCP 卡片，一个开关 + 「去授权 / 断开授权」。幕布的 MCP 只支持
+OAuth 2.1 网页授权（公共客户端 + PKCE S256 + 动态客户端注册，**没有 client_secret**），
+所以不能用静态 `bearer_token`，需要 `auth: "oauth"`：
+
+```yaml
+tools:
+  mcp:
+    servers:
+      - name: "mubu"
+        url: "https://mubu.com/mcp/server"
+        auth: "oauth"      # 令牌从 ~/.ethan/.secrets/mcp-oauth/mubu.json 读，不写这里
+        enabled: true
+```
+
+授权流程（前端点「去授权」触发，不需要重启服务）：
+
+1. `POST /api/mcp-oauth/mubu/start` — 幂等动态注册 client（`https://mubu.com/mcp/register`），
+   生成 PKCE + 一次性 `state` 落本地 pending（15 分钟 TTL），返回授权页 URL；
+2. 浏览器打开 `https://mubu.com/mcp/authorize`，登录幕布并同意；
+3. 幕布回跳 `GET /api/mcp-oauth/mubu/callback?code=...&state=...` —— 这个端点**不验 Ethan 的
+   Bearer**（浏览器重定向带不上），安全性靠一次性 32 字节 `state` 校验；
+4. 后端用 `code` 去 `https://mubu.com/mcp/token` 换 access_token / refresh_token，
+   落 `~/.ethan/.secrets/mcp-oauth/mubu.json`（0700 目录 / 0600 文件），302 回插件页；
+5. 前端轮询 `GET /api/mcp-oauth/mubu/status`，`authorized` 变 true 后卡片显示已连接。
+
+连接 MCP 时每次都重新取 token：过期且有 `refresh_token` 时自动 refresh 并回写
+（服务端不轮换时保留旧 refresh_token）。`POST /api/mcp-oauth/mubu/disconnect` 撤销远端令牌
+并清本地存储（远端失败也照清）。
+
+开关切换与授权变化都会 `disconnect_all()` + 清 ToolRegistry 缓存，**下一条消息即生效**，
+不需要重启服务。
+
+限制（2026-12-12 实测）：需要幕布**领航员（Max）会员**——OAuth 流程本身不校验会员，
+校验发生在调用工具时；加密文档不可读；加密文件夹与今日速记文件夹不出现在目录列表。
+
 ---
 
 ## 自定义工具

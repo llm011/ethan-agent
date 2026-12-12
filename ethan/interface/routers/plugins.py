@@ -22,6 +22,22 @@ def _reset_mcp_manager() -> None:
         get_mcp_manager().disconnect_all()
     except Exception:  # noqa: BLE001 — 复位失败不该让开关本身报错
         pass
+    # ToolRegistry 也是按 (toolset, channel, mode) 缓存的：只断 MCP 不清它，
+    # 下一条消息仍会拿到旧的 registry（工具表里还挂着已停用的 mubu_*）。
+    try:
+        from ethan.core.agent_factory import invalidate_tool_cache
+
+        invalidate_tool_cache()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+# ── 幕布 MCP ──────────────────────────────────────────────────────
+# 不走通用 PLUGIN_REGISTRY：_PluginDef 的 config_path 是点分路径，tools.mcp 只
+# 解析到 MCPConfig（没有 enabled 字段），_apply_plugin_config 靠 hasattr 静默
+# 跳过，开了等于没开。mubu 的开关语义是「往 tools.mcp.servers 增删一条 server」，
+# 所以在 add_plugin / remove_plugin 里特判（与 tavily/searxng 同风格），
+# 真正逻辑在 mcp_oauth.set_enabled。
 
 
 # ── 类型定义 ──────────────────────────────────────────────────────
@@ -138,12 +154,25 @@ async def list_plugins():
         ).model_dump()
     )
 
+    # 幕布 MCP 不进这个列表：它有专属卡片（开关 + 授权按钮），自己调
+    # /api/mcp-oauth/mubu/*；在这里再 append 一张通用只读卡片只会重复显示。
+
     return {"plugins": plugins}
 
 
 @router.post("/plugins/{name}", dependencies=[Depends(verify_token)])
 async def add_plugin(name: str, req: AddPluginRequest) -> PluginActionResponse:
     """启用/安装插件。"""
+    if name == "mubu":
+        from ethan.interface.routers.mcp_oauth import set_enabled
+
+        set_enabled(True)
+        return PluginActionResponse(
+            ok=True,
+            message="幕布 MCP 已启用",
+            restart_required=False,  # 连接与工具缓存都已就地复位，不需要重启
+        )
+
     from ethan.interface.commands.plugin import (
         PLUGIN_REGISTRY,
         _apply_plugin_config,
@@ -214,6 +243,15 @@ async def add_plugin(name: str, req: AddPluginRequest) -> PluginActionResponse:
 @router.delete("/plugins/{name}", dependencies=[Depends(verify_token)])
 async def remove_plugin(name: str) -> PluginActionResponse:
     """禁用/移除插件。"""
+    if name == "mubu":
+        from ethan.interface.routers.mcp_oauth import set_enabled
+
+        # 只关开关、不动授权：重新打开时不用再走一遍 OAuth。
+        set_enabled(False)
+        return PluginActionResponse(
+            ok=True, message="幕布 MCP 已关闭", restart_required=False
+        )
+
     from ethan.interface.commands.plugin import (
         PLUGIN_REGISTRY,
         _clear_plugin_config,

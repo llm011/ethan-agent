@@ -107,15 +107,26 @@ def _get_cached_skill_registry(user_id: str) -> SkillRegistry:
 def _get_cached_tool_registry(toolset: str = "full", channel: str = "web", mode: str = "") -> ToolRegistry:
     """获取缓存的 ToolRegistry，避免重复构建。"""
     cache_key = (toolset, channel, mode)
-    
+
     monitor = get_perf_monitor()
     with monitor.section("ToolRegistry.build"):
         if cache_key in _TOOL_CACHE:
             return _TOOL_CACHE[cache_key]
-        
+
         registry = build_tool_registry(user_id="", toolset=toolset, channel=channel, mode=mode)
         _TOOL_CACHE[cache_key] = registry
         return registry
+
+
+def invalidate_tool_cache() -> None:
+    """清空 ToolRegistry 缓存，让插件开关对之后新建的 agent 立即生效。
+
+    插件开关（flomo / 幕布 MCP 等）改的是「注册哪些工具」，而 registry 是按
+    (toolset, channel, mode) 缓存的 —— 不清缓存的话开关要等进程重启才生效。
+    配合 get_mcp_manager().disconnect_all() 一起调用：先断开 MCP 连接，再让
+    下一条消息重建 registry 时重新握手。
+    """
+    _TOOL_CACHE.clear()
 
 
 def build_tool_registry(user_id: str = "", toolset: str = "full", channel: str = "web", mode: str = "") -> ToolRegistry:

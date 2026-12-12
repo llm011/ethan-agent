@@ -32,6 +32,7 @@ from ethan.interface.routers import (
     images,
     knowledge,
     logs,
+    mcp_oauth,
     memory,
     models,
     plugins,
@@ -277,6 +278,7 @@ app.include_router(agenda.router, prefix="/api")
 app.include_router(knowledge.router, prefix="/api")
 app.include_router(skills.router, prefix="/api")
 app.include_router(plugins.router, prefix="/api")
+app.include_router(mcp_oauth.router, prefix="/api")  # /api/mcp-oauth/mubu/* — 幕布 OAuth
 app.include_router(docs.router, prefix="/api")
 app.include_router(documents.router, prefix="/api")  # /api/documents — 文档库（Agent 产出的文档）
 app.include_router(completions.router)  # /v1 OpenAI-compat, no /api prefix

@@ -84,3 +84,54 @@ def test_every_tab_id_has_a_render_branch():
     rendered = set(re.findall(r'activeTab\s*===\s*"([a-z0-9-]+)"', src))
     missing = sorted(declared - rendered)
     assert not missing, f"这些 Tab 没有渲染分支（点进去会空白）：{missing}"
+
+
+# ── Web / Desktop 双端同步 ─────────────────────────────────────────
+#
+# 项目约定：任何新功能必须同时在 web 与 desktop 实现（见 CLAUDE.md）。这个坑
+# 靠 review 盯不住，写成测试让它在 CI 里响。
+
+WEB_CARD = ROOT / "web/components/settings/mcp-mubu-card.tsx"
+DESKTOP_CARD = ROOT / "desktop/src/components/settings/mcp-mubu-card.tsx"
+WEB_PLUGINS_TAB = ROOT / "web/components/settings/plugins-tab.tsx"
+DESKTOP_PLUGINS_TAB = ROOT / "desktop/src/components/settings/plugins-tab.tsx"
+
+
+def test_mubu_card_exists_on_both_ends():
+    """幕布 MCP 卡片必须两端都有。"""
+    assert WEB_CARD.exists(), "web 缺 components/settings/mcp-mubu-card.tsx"
+    assert DESKTOP_CARD.exists(), "desktop 缺 components/settings/mcp-mubu-card.tsx"
+
+
+def test_web_mubu_card_is_a_client_component():
+    """Web 卡片用了 useState/useEffect，首行必须是 "use client"。
+
+    漏了它 Next.js 会把组件当 Server Component 渲染，hook 直接报错。
+    """
+    first_line = _read(WEB_CARD).splitlines()[0].strip()
+    assert first_line == '"use client";', f'web 卡片首行应为 "use client";，实际是 {first_line!r}'
+
+
+def test_mubu_card_rendered_on_both_plugins_tabs():
+    """两端插件页都要真的把卡片渲染出来（只建文件不 import 等于没做）。"""
+    for path in (WEB_PLUGINS_TAB, DESKTOP_PLUGINS_TAB):
+        src = _read(path)
+        assert "MubuMcpCard" in src, f"{path} 里没有引用 MubuMcpCard"
+        assert "<MubuMcpCard" in src, f"{path} 里没有渲染 <MubuMcpCard />"
+
+
+def test_desktop_mubu_card_opens_auth_url_externally():
+    """Desktop 的授权链接必须走 openUrl（系统浏览器）。
+
+    桌面端 webview 里直接 window.open 幕布授权页会把 webview 顶走、用户无法返回，
+    而且授权页通常还要先登录幕布。
+    """
+    src = _read(DESKTOP_CARD)
+    assert "openUrl" in src, "desktop 卡片没有用 openUrl 外开授权页"
+    assert "window.open" not in src, "desktop 卡片不该直接 window.open（会顶走 webview）"
+
+
+def test_web_mubu_card_opens_auth_url_in_new_tab():
+    """Web 端没有 openUrl，授权页用 window.open 新标签打开。"""
+    src = _read(WEB_CARD)
+    assert "window.open" in src, "web 卡片没有用 window.open 打开授权页"
