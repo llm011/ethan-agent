@@ -59,12 +59,14 @@ def _mask_phone(phone: str | None) -> str:
     """手机号脱敏：只留前 3 后 4，中间打星。
 
     模型和对话记录都不需要拿到明文手机号——用户认得出是哪个号就够了。
-    非 11 位的号码（座机/海外号/异常值）一律整串打星，避免按固定位置切出明文。
+    非 11 位**纯 ASCII 数字**的号码（座机/海外号/异常值）一律整串打星，避免按固定位置
+    切出明文。`isdigit()` 对全角数字也返回 True，而全角手机号正好也是 11 位，所以必须
+    先 `isascii()`，否则 `１３８１２３４５６７８` 会漏出前 3 后 4。
     """
     s = (phone or "").strip()
     if not s:
         return "(未返回)"
-    if len(s) != 11 or not s.isdigit():
+    if len(s) != 11 or not (s.isascii() and s.isdigit()):
         return "*" * len(s)
     return f"{s[:3]}****{s[-4:]}"
 

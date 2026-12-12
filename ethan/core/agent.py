@@ -206,8 +206,14 @@ class Agent:
         from ethan.core.system_prompt import build_previous_run_summary
         return build_previous_run_summary(messages)
 
-    def _build_system(self, messages: list[Message], fast: bool = False, fast_rule=None) -> str:
-        """构建 system prompt。委托给 system_prompt 模块。"""
+    def _build_system(self, messages: list[Message], fast: bool = False, fast_rule=None,
+                      broadcast_tools: list | None = None) -> str:
+        """构建 system prompt。委托给 system_prompt 模块。
+
+        broadcast_tools：本轮真正会广播给模型的工具（_select_route 传入）。提示词里
+        「用哪个工具」的规则必须按它写，不能按完整 registry——fast 档只广播子集，
+        按 registry 写会教模型去调一个不在上下文里的工具。None 时退回 registry 全量。
+        """
         from ethan.core.system_prompt import build_system_prompt
         return build_system_prompt(
             messages=messages,
@@ -223,6 +229,7 @@ class Agent:
             is_owner=self.is_owner,
             runtime_context=self.runtime_context,
             last_matched_skills_out=self.last_matched_skills,
+            broadcast_tools=broadcast_tools,
         )
 
 
@@ -269,11 +276,11 @@ class Agent:
             rule = _match_fast_rule(last_user, routing)
             wanted = set(routing.fast_base_tools) | (set(rule.tools) if rule else set())
             tools_list = [t for t in self._registry.all() if t.name in wanted]
-            system = self._build_system(working, fast=True, fast_rule=rule)
+            system = self._build_system(working, fast=True, fast_rule=rule, broadcast_tools=tools_list)
         else:
-            system = self._build_system(working, fast=False)
             wanted = set(routing.base_tools) if routing.base_tools else None
             tools_list = [t for t in self._registry.all() if t.name in wanted] if wanted else self._registry.all()
+            system = self._build_system(working, fast=False, broadcast_tools=tools_list)
         # recall_memory / deliver_file：仅 owner 可用，按需调用（不在 config base_tools 里，
         # 避免非 owner 广播）。deliver_file 会把 home 下任意文件推成对外文件卡片，且
         # side_effect=False（ChannelGuardProvider 拦不住），无条件广播会让飞书非主人会话

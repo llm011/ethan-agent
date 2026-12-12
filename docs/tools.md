@@ -280,9 +280,13 @@ tools:
   `fast_base_tools`（fast 档，只放 4 个只读工具）里，否则工具注册进了 registry 却不在
   广播集里，模型看不见就会去 `rg_search` / `shell` 满盘 grep 本地文件（实测踩过）。
 - 「思维导图 / 大纲」默认落幕布：`system_prompt.py` 的 `_mindmap_protocol()` 只在
-  `registry` 里真的有 `mubu_*` 时注入（判据是 registry 而非现读凭据——工具表按
-  `(toolset, channel, mode)` 缓存，凭据实时读会和它不同步）。
-- `mubu_whoami` 输出的手机号**脱敏**（`138****5678`；非 11 位纯数字一律整串打星）——
+  本轮**真正广播**了 `mubu_*` 时注入（`agent._select_route` 把 `tools_list` 传进来，
+  判据不是完整 registry——fast 档只广播 4 个只读工具，按 registry 写会教模型去调
+  `mubu_create_doc` 这类本轮不在上下文里的工具；也不是现读凭据——工具表按
+  `(toolset, channel, mode)` 缓存，凭据实时读会和它不同步）。fast 档没有写工具时，
+  协议会明说「先用 `find_tools` 激活写工具」而不是点名不存在的工具。
+- `mubu_whoami` 输出的手机号**脱敏**（`138****5678`；非 11 位纯 ASCII 数字一律整串打星，
+  全角数字也算——`isdigit()` 对全角返回 True，只判它会漏出前 3 后 4）——
   模型和对话记录都不需要明文手机号。
 - 工具：`mubu_whoami` / `mubu_list_docs` / `mubu_search_docs` / `mubu_recent_docs` /
   `mubu_get_doc` / `mubu_create_doc` / `mubu_create_folder` / `mubu_rename` / `mubu_delete` /
