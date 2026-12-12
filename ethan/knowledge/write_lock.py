@@ -7,6 +7,7 @@ participate; add additionally uses exclusive creation to avoid overwriting them.
 import threading
 from functools import wraps
 from pathlib import Path
+from typing import Callable
 
 _LOCKS: dict[Path, threading.RLock] = {}
 _GUARD = threading.Lock()
@@ -38,3 +39,23 @@ def create_note(directory: Path, slug: str, text: str) -> Path:
         with stream:
             stream.write(text)
         return path
+
+
+def create_or_merge(directory: Path, slug: str, text: str,
+                    merge: "Callable[[Path], None]") -> Path:
+    """Create ``<slug>.md``; when it already exists, hand it to ``merge`` instead.
+
+    Repeated runs that reuse one title (a daily sync, a re-import) must grow the
+    same note, not scatter ``<slug>-1.md`` / ``<slug>-2.md`` copies. The exclusive
+    open keeps creation atomic, so a concurrent writer that wins the race becomes
+    the merge target rather than producing a numbered duplicate.
+    """
+    path = directory / f"{slug}.md"
+    try:
+        stream = path.open("x", encoding="utf-8")
+    except FileExistsError:
+        merge(path)
+        return path
+    with stream:
+        stream.write(text)
+    return path

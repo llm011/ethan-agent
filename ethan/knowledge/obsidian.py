@@ -5,7 +5,7 @@ from pathlib import Path
 from ._helpers import _safe_subpath, _strip_redundant_title_line
 from .contracts import KnowledgeBase, KnowledgeItem
 from .local import LocalIndexMixin
-from .write_lock import create_note, local_write
+from .write_lock import create_or_merge, local_write
 
 
 class ObsidianKnowledgeBase(LocalIndexMixin, KnowledgeBase):
@@ -179,7 +179,18 @@ class ObsidianKnowledgeBase(LocalIndexMixin, KnowledgeBase):
             target_dir = self._dir / subpath
             target_dir.mkdir(parents=True, exist_ok=True)
         text = self._build_file_content(title, content, tags, frontmatter=frontmatter)
-        path = create_note(target_dir, slug, text)
+
+        def merge(path: Path) -> None:
+            # 同名条目已存在：追加正文而不是新建 <slug>-1.md 副本，
+            # 让每天重跑的同步任务继续长在同一条笔记上。
+            existing = self._parse_obsidian_file(path)
+            if existing is None:
+                return
+            merged = (existing.content.rstrip() + "\n\n"
+                      + _strip_redundant_title_line(title, content)).strip()
+            self.update(str(path), title, merged, tags=tags, frontmatter=frontmatter)
+
+        path = create_or_merge(target_dir, slug, text, merge)
         self._invalidate_index()
         return str(path)
 
