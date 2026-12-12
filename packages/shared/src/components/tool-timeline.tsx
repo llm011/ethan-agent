@@ -691,6 +691,28 @@ function StepRow({ step, isLast, highlight, fallbackCards, onCancelTool, session
   );
 }
 
+/** 进展汇报（progress_note）单独成行：只显示那句话，不显示工具名/参数/取消按钮。 */
+function noteText(step: ToolStep): string {
+  if (step.state !== "running" && step.result_preview) return step.result_preview;
+  // running 态只有参数摘要 `text=…`（工具结果还没回来），粗取一段即可。
+  const match = /^text=(.*)$/.exec(step.args || "");
+  return match ? match[1] : (step.args || "");
+}
+
+function NoteRow({ step }: { step: ToolStep }) {
+  const text = noteText(step);
+  return (
+    <div className="flex gap-2 pt-2">
+      <div className="flex flex-col items-center mt-0.5">
+        <StateIcon state={step.state} />
+      </div>
+      <div className="flex-1 min-w-0 pb-1 text-sm text-foreground/75 break-words">
+        {text || "汇报进展…"}
+      </div>
+    </div>
+  );
+}
+
 export function ToolTimeline({ steps: rawSteps, defaultExpanded = false, highlightIndex, messageCards, onCancelTool, sessionId, messageId, fetchToolRaw }: ToolTimelineProps) {
   const steps = useMemo(() => {
     if (onCancelTool || !rawSteps.some(s => s.state === "running")) return rawSteps;
@@ -703,8 +725,10 @@ export function ToolTimeline({ steps: rawSteps, defaultExpanded = false, highlig
   const finding = useConversationFindActive();
   const [expandedState, setExpanded] = useState(defaultExpanded || hasHighlight);
   const expanded = finding || expandedState;
-  const hasRunning = steps.some(s => s.state === "running");
-  const doneCount = steps.filter(s => s.state !== "running").length;
+  // 进展汇报不是「动作」，不计入步数。
+  const actionSteps = steps.filter(s => s.tool !== "progress_note");
+  const hasRunning = actionSteps.some(s => s.state === "running");
+  const doneCount = actionSteps.filter(s => s.state !== "running").length;
   // 运行中的步骤要显示已用时：每秒推进一次，全部结束后停掉定时器。
   const [now, setNow] = useState(() => Date.now() / 1000);
   useEffect(() => {
@@ -741,7 +765,7 @@ export function ToolTimeline({ steps: rawSteps, defaultExpanded = false, highlig
           ? <ChevronDown className="h-3 w-3 shrink-0" />
           : <ChevronRight className="h-3 w-3 shrink-0" />}
         <span className="font-medium shrink-0 whitespace-nowrap">
-          {hasRunning ? `Running · ${doneCount}/${steps.length} done` : `${doneCount} action${doneCount !== 1 ? "s" : ""}`}
+          {hasRunning ? `Running · ${doneCount}/${actionSteps.length} done` : `${doneCount} action${doneCount !== 1 ? "s" : ""}`}
         </span>
         <span className="truncate opacity-60">{summaryNames}</span>
         {hasRunning && <Loader2 className="h-3 w-3 animate-spin ml-auto shrink-0 text-blue-400" />}
@@ -750,7 +774,9 @@ export function ToolTimeline({ steps: rawSteps, defaultExpanded = false, highlig
       {expanded && (
         <div className="px-3 pb-1 space-y-0">
           {steps.map((step, i) => (
-            <StepRow key={i} step={step} isLast={i === steps.length - 1} highlight={i === highlightIndex} fallbackCards={fallbackCards} onCancelTool={onCancelTool} sessionId={sessionId} messageId={messageId} stepIndex={i} fetchToolRaw={fetchToolRaw} now={now} />
+            step.tool === "progress_note"
+              ? <NoteRow key={i} step={step} />
+              : <StepRow key={i} step={step} isLast={i === steps.length - 1} highlight={i === highlightIndex} fallbackCards={fallbackCards} onCancelTool={onCancelTool} sessionId={sessionId} messageId={messageId} stepIndex={i} fetchToolRaw={fetchToolRaw} now={now} />
           ))}
           {/* 收起入口弱化：不占整行、无背景，悬停才略微加深 */}
           <div className="flex justify-center">

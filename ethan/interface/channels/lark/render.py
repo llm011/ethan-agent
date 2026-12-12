@@ -119,7 +119,7 @@ def _build_tool_elements(tool_text: str) -> list:
         # 工具名行：**icon label**，其后可选「 · _intent_ (args)」或「 · args 兜底文本」。
         # group1=工具名, group2=intent(斜体), group3=args跟在intent后, group4=无intent时兜底args
         m = re.match(r'\*\*(.+?)\*\*(?:\s*·\s*_(.+?)_(?:\s*\(([^)]*)\))?)?(?:\s*·\s*(.+))?$', line)
-        if m and any(emoji in m.group(1) for emoji in ("📖","💻","🔍","🌐","📁","✏️","🧠","💾","⏰","📋","✨","👤","📝","🔧")):
+        if m and any(emoji in m.group(1) for emoji in ("📖","💻","🔍","🌐","📁","✏️","🧠","💾","⏰","📋","✨","👤","📝","🔧","📣")):
             row = [{"tag": "text", "text": m.group(1), "style": ["bold"]}]
             if m.group(2):  # intent（斜体）
                 row.append({"tag": "text", "text": " · "})

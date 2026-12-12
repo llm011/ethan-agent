@@ -15,7 +15,7 @@ LEGACY_DISPLAY = {
     "profile_update": "👤 profile_update", "skill_create": "✨ skill_create",
     "skill_read": "📖 skill_read", "skill_list": "📋 skill_list",
     "schedule_create": "⏰ schedule_create", "schedule_list": "⏰ schedule_list",
-    "schedule_remove": "⏰ schedule_remove",
+    "schedule_remove": "⏰ schedule_remove", "progress_note": "📣 进展",
 }
 
 

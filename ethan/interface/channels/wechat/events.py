@@ -267,7 +267,17 @@ async def _handle_message(msg: dict[str, Any], creds: Any) -> None:
     try:
         async for chunk in agent.stream_chat(context_messages):
             if isinstance(chunk, ToolEvent):
-                if chunk.state == "start":
+                if chunk.tool_name == "progress_note":
+                    # 进展汇报：只发那句话本身（工具结果），不发「工具名 · 参数」。
+                    if chunk.state == "done":
+                        note = sanitize_result_preview(chunk.result_preview or "")
+                        if note:
+                            async with httpx.AsyncClient(trust_env=False) as client:
+                                try:
+                                    await send_text(client, creds, reply_to, context_token, f"📣 {note[:300]}")
+                                except Exception:
+                                    pass
+                elif chunk.state == "start":
                     icon = _tool_icon(chunk.tool_name)
                     args = sanitize_args_summary(chunk.args_summary or "")
                     intent = chunk.intent or ""
