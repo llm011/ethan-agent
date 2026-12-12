@@ -15,6 +15,8 @@ export interface BackgroundTaskItem {
   title: string;
   status: "running" | "done" | "error" | "stopped";
   elapsed_seconds: number;
+  /** 最近一条中途进展（progress_note 或自动小结）；没有就不显示。 */
+  last_note?: string;
 }
 
 const ICONS: Record<BackgroundTaskItem["status"], React.ReactNode> = {
@@ -52,11 +54,14 @@ export function BackgroundTaskBar({ tasks, onOpen, onOpenCenter }: BackgroundTas
             <button
               key={t.id}
               onClick={() => onOpen(t.id)}
-              title={`${t.title}（${fmtBgElapsed(t.elapsed_seconds)}）`}
+              title={`${t.title}（${fmtBgElapsed(t.elapsed_seconds)}）${t.last_note ? ` · ${t.last_note}` : ""}`}
               className="shrink-0 max-w-[220px] flex items-center gap-1.5 rounded-full border border-border/60 bg-background/60 px-2.5 py-1 text-xs text-foreground/90 hover:bg-accent transition-colors"
             >
               {ICONS[t.status]}
               <span className="truncate">{t.title}</span>
+              {t.last_note && (
+                <span className="truncate text-muted-foreground max-w-[260px]">· {t.last_note}</span>
+              )}
               <span className="text-muted-foreground tabular-nums">{fmtBgElapsed(t.elapsed_seconds)}</span>
             </button>
           ))}

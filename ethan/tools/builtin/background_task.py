@@ -32,6 +32,11 @@ from ethan.tools.base import BaseTool
 # 发起任务时记录的飞书 chat_id（lark webhook 设置），用于完成后把结果推回原 chat。
 lark_chat_id_var: ContextVar[str] = ContextVar("bg_lark_chat_id", default="")
 
+# 中途进展：最多推几条、两条之间至少隔多久、模型没主动汇报时每几步自动推一条。
+_NOTE_PUSH_LIMIT = 3
+_NOTE_PUSH_GAP = 60.0
+_NOTE_AUTO_EVERY = 5
+
 
 def _base_url() -> str:
     """后台任务回调本机 server 的 base url。端口从 run_server 设置的环境变量读取，
@@ -52,6 +57,7 @@ class _BgTask:
     channel_context: str = "{}"
     user_id: str = ""
     result: str = ""
+    last_note: str = ""  # 最近一条中途进展（progress_note 或自动小结），供任务条/任务中心展示
 
 
 # session_id → _BgTask（本进程内的活跃/历史后台任务）
@@ -124,6 +130,7 @@ def load_persisted_tasks() -> list[dict]:
                 "started_at": r[4],
                 # 已结束任务用 ended_at 算时长，否则「已运行 N 分钟」会随刷新持续增长
                 "elapsed_seconds": int((r[5] or now) - (r[4] or now)),
+                "last_note": "",  # 进展只在进程内存里，重启后没有
             }
             for r in rows
         ]
@@ -151,6 +158,7 @@ def list_tasks() -> list[dict]:
             "channel": t.channel,
             "started_at": t.started_at,
             "elapsed_seconds": int(now - t.started_at),
+            "last_note": t.last_note,
         }
     result = list(items.values())
     result.sort(key=lambda x: x["started_at"] or 0, reverse=True)
@@ -207,6 +215,36 @@ def _run_background(task: _BgTask, prompt: str, channel: str, channel_context: s
 
     pending_high_risk: list[str] = []  # 后台中被拒的高危操作描述，回灌时提示用户
     result_text = ""
+    note_pushes = 0
+    last_note_push = 0.0
+    finished_tools = 0
+    intents: dict[str, str] = {}  # tool_call_id → start 事件里的 intent（done 事件不带）
+
+    def _record_note(note: str) -> None:
+        """记下最近一条进展；飞书渠道再节流推一条，免得长任务全程静默。"""
+        nonlocal note_pushes, last_note_push
+        if not note:
+            return
+        task.last_note = note
+        if channel != "lark" or note_pushes >= _NOTE_PUSH_LIMIT:
+            return
+        now = time.time()
+        if now - last_note_push < _NOTE_PUSH_GAP:
+            return
+        note_pushes += 1
+        last_note_push = now
+        try:
+            chat_id = json.loads(channel_context).get("chat_id", "")
+            if not chat_id:
+                return
+            from ethan.interface.channels.lark.webhook import _get_lark_client, _send_lark_reply
+
+            client = _get_lark_client()
+            if client:
+                asyncio.run(_send_lark_reply(client, chat_id, f"【后台任务】{task.title} · 进展\n{note}"))
+        except Exception:
+            pass
+
     try:
         body = {
             "messages": [{"role": "user", "content": prompt}],
@@ -235,6 +273,17 @@ def _run_background(task: _BgTask, prompt: str, channel: str, channel_context: s
                             threading.Thread(target=_deny, args=(rid,), daemon=True).start()
                         else:
                             threading.Thread(target=_approve, args=(rid,), daemon=True).start()
+                elif evt.get("tool") and evt.get("state") == "start":
+                    if evt.get("id"):
+                        intents[evt["id"]] = evt.get("intent") or ""
+                elif evt.get("tool") and evt.get("state") == "done":
+                    finished_tools += 1
+                    if evt.get("tool") == "progress_note":
+                        _record_note(evt.get("result_preview") or "")
+                    elif finished_tools % _NOTE_AUTO_EVERY == 0:
+                        # done 事件不带 intent，用 start 时记下的；没有就退回工具名。
+                        intent = intents.get(evt.get("id") or "", "") or evt.get("tool")
+                        _record_note(f"已完成 {finished_tools} 步，最近：{intent}")
                 elif "content" in evt:
                     result_text += evt["content"]
                 elif evt.get("stopped"):

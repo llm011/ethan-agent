@@ -298,6 +298,7 @@ export interface BackgroundTask {
   channel: string;
   started_at: number;
   elapsed_seconds: number;
+  last_note?: string;
 }
 
 export async function fetchBackgroundTasks(): Promise<BackgroundTask[]> {

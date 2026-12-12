@@ -13,6 +13,12 @@ from ethan.tools.base import BaseTool
 
 logger = logging.getLogger(__name__)
 
+# 中途进展推送（飞书/微信）：一次执行最多几条、两条之间至少隔多久，
+# 以及模型没主动调 progress_note 时每完成多少步自动推一条兜底。
+_PROGRESS_PUSH_LIMIT = 3
+_PROGRESS_PUSH_GAP = 60.0
+_PROGRESS_AUTO_EVERY = 5
+
 # 存储当前请求的飞书 chat_id，在 lark webhook 里设置，ScheduleCreateTool 里读取
 lark_chat_id_var: ContextVar[str] = ContextVar("lark_chat_id", default="")
 wechat_chat_id_var: ContextVar[str] = ContextVar("wechat_chat_id", default="")
@@ -250,6 +256,46 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
                 return s
             return await get_session_store()
 
+        display_title = title or _make_fallback_title(prompt)
+
+        async def _push(text: str) -> None:
+            """把一条消息推到创建任务时的来源渠道；web 渠道不推（结果只在会话里）。"""
+            if channel == "lark":
+                chat_id = json.loads(channel_context).get("chat_id", "")
+                if chat_id:
+                    from ethan.interface.channels.lark.send import send_lark_notification
+                    await send_lark_notification(chat_id, text)
+            elif channel == "wechat":
+                to_user_id = json.loads(channel_context).get("to_user_id", "")
+                if not to_user_id:
+                    return
+                from ethan.interface.channels.wechat.ilink import load_credentials, send_text
+                creds = load_credentials()
+                if creds:
+                    async with _http_client() as client:
+                        await send_text(client, creds, to_user_id, "", text)
+
+        progress_pushes = 0
+        last_push_at = 0.0
+        finished_tools = 0
+
+        async def _push_progress(text: str) -> None:
+            """中途进展：节流后推一条，避免长任务在结束前完全静默。"""
+            nonlocal progress_pushes, last_push_at
+            if not text or channel not in ("lark", "wechat"):
+                return
+            if progress_pushes >= _PROGRESS_PUSH_LIMIT:
+                return
+            now = time.time()
+            if now - last_push_at < _PROGRESS_PUSH_GAP:
+                return
+            progress_pushes += 1
+            last_push_at = now
+            try:
+                await _push(f"【定时任务】{display_title} · 进展\n{text}")
+            except Exception:
+                _logger.warning("定时任务进展推送失败 session=%s", session_id, exc_info=True)
+
         # 构造 runtime_context
         if channel in ("lark", "wechat"):
             channel_hint = "飞书对话" if channel == "lark" else "微信"
@@ -357,6 +403,14 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
                                     )
                                 except Exception:
                                     _logger.exception("定时任务实时保存工具进度失败 session=%s", session_id)
+                                finished_tools += 1
+                                if item.tool_name == "progress_note":
+                                    await _push_progress(item.result_preview)
+                                elif finished_tools % _PROGRESS_AUTO_EVERY == 0:
+                                    last = (collector.tool_steps or [{}])[-1]
+                                    await _push_progress(
+                                        f"已完成 {finished_tools} 步，最近：{item.intent or last.get('intent') or item.tool_name}"
+                                    )
                         else:
                             collector.feed(item)
                     break
@@ -455,32 +509,11 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
             result_text = ""
 
         if result_text:
-            display_title = title or _make_fallback_title(prompt)
             formatted = f"【定时任务】{display_title}\n{result_text}"
-
-            if channel == "lark":
-                try:
-                    ctx = json.loads(channel_context)
-                    chat_id = ctx.get("chat_id", "")
-                    if chat_id:
-                        from ethan.interface.channels.lark.send import send_lark_notification
-                        await send_lark_notification(chat_id, formatted)
-                except Exception as e3:
-                    _logger.error("Schedule lark reply error: %s", e3)
-
-            elif channel == "wechat":
-                try:
-                    ctx = json.loads(channel_context)
-                    to_user_id = ctx.get("to_user_id", "")
-                    if to_user_id:
-
-                        from ethan.interface.channels.wechat.ilink import load_credentials, send_text
-                        creds = load_credentials()
-                        if creds:
-                            async with _http_client() as client:
-                                await send_text(client, creds, to_user_id, "", formatted)
-                except Exception as e4:
-                    _logger.error("Schedule wechat reply error: %s", e4)
+            try:
+                await _push(formatted)
+            except Exception as e3:
+                _logger.error("Schedule %s reply error: %s", channel, e3)
 
     loop = _server_loop
     if loop and loop.is_running():
