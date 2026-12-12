@@ -1,6 +1,7 @@
 """Schedule Tool — 让 agent 通过 tool call 创建和管理定时任务。"""
 import asyncio
 import json
+import logging
 import os
 import threading
 import time
@@ -9,6 +10,8 @@ from contextvars import ContextVar
 import httpx
 
 from ethan.tools.base import BaseTool
+
+logger = logging.getLogger(__name__)
 
 # 存储当前请求的飞书 chat_id，在 lark webhook 里设置，ScheduleCreateTool 里读取
 lark_chat_id_var: ContextVar[str] = ContextVar("lark_chat_id", default="")
@@ -48,6 +51,29 @@ def _http_client(**kwargs) -> httpx.AsyncClient:
     """创建 httpx 客户端，强制不读代理环境变量（避免容器内 HTTP_PROXY 导致本机回环 502）。"""
     kwargs.setdefault("trust_env", False)
     return httpx.AsyncClient(**kwargs)
+
+
+async def _related_jobs_note(job_id: str, title: str, prompt: str, cron: str,
+                             interval_minutes: int, scene: str, tags: list[str] | None) -> str:
+    """创建前看邻居：命中相关任务时返回一段先后 / 合并建议，不阻止创建。
+
+    只看得到当前用户的任务（/api/schedule 按 user_id 过滤），timeline 生成的
+    user_id="" 任务在具名用户下不可见；查失败由调用方吞掉，不影响创建。
+    """
+    from ethan.core.config import get_config
+    from ethan.scheduler.related import find_related, format_hint
+
+    token = get_config().network.auth_token
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    async with _http_client() as client:
+        res = await client.get(f"{_base_url()}/api/schedule", headers=headers)
+        res.raise_for_status()
+        jobs = res.json().get("jobs", [])
+    new = {
+        "job_id": job_id, "title": title, "prompt": prompt, "cron": cron,
+        "interval_minutes": interval_minutes, "scene": scene, "tags": tags or [],
+    }
+    return format_hint(new, find_related(new, jobs if isinstance(jobs, list) else []))
 
 
 def _make_fallback_title(prompt: str) -> str:
@@ -527,6 +553,13 @@ class ScheduleCreateTool(BaseTool):
         if end_date and not any(_try_strptime(end_date, fmt) for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d")):
             return f"Error: invalid end_date '{end_date}'. Use YYYY-MM-DD or YYYY-MM-DD HH:MM format."
 
+        # 创建前看邻居：命中相关任务时在返回值里附一段建议，让模型同一轮就能调整或告知用户。
+        related_note = ""
+        try:
+            related_note = await _related_jobs_note(job_id, title, prompt, cron, interval_minutes, scene, tags)
+        except Exception:
+            logger.debug("检查相关定时任务失败 job=%s", job_id, exc_info=True)
+
         # 读取当前请求上下文中的渠道信息
         chat_id = lark_chat_id_var.get("")
         wechat_id = wechat_chat_id_var.get("")
@@ -574,7 +607,7 @@ class ScheduleCreateTool(BaseTool):
                 if end_date:
                     msg += f" Auto-expires on {end_date}."
                 execution_id = res.json().get("session_id") or session.id
-                return msg + f" (Session: {execution_id})"
+                return msg + f" (Session: {execution_id})" + related_note
         except Exception as e:
             # 失败时清理刚刚创建的孤儿会话（没写入任何消息），
             # 避免会话列表里出现空的 [定时] 项。
