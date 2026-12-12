@@ -529,3 +529,40 @@ async def test_tool_calls_do_not_block_event_loop(creds, monkeypatch):
     monkeypatch.setattr(api.urllib.request, "urlopen", fake)
     await MubuListDocsTool().run()
     assert seen and all(t != main_thread.name for t in seen), seen
+
+
+# ── 手机号脱敏 ──
+
+def test_mask_phone_keeps_head_and_tail():
+    from ethan.tools.builtin.mubu import _mask_phone
+
+    assert _mask_phone("13812345678") == "138****5678"
+
+
+@pytest.mark.parametrize("raw", ["", None, "  "])
+def test_mask_phone_empty(raw):
+    from ethan.tools.builtin.mubu import _mask_phone
+
+    assert _mask_phone(raw) == "(未返回)"
+
+
+@pytest.mark.parametrize("raw", ["12345", "138123456789", "+8613812345678", "138-1234-5678"])
+def test_mask_phone_non_11_digits_is_fully_masked(raw):
+    """非 11 位纯数字一律整串打星——按固定位置切会漏出明文。"""
+    from ethan.tools.builtin.mubu import _mask_phone
+
+    out = _mask_phone(raw)
+    assert out == "*" * len(raw)
+    assert not any(ch.isdigit() for ch in out)
+
+
+@pytest.mark.anyio
+async def test_tool_whoami_masks_phone(monkeypatch):
+    from ethan.tools.builtin import mubu as mubu_tools
+
+    monkeypatch.setattr(mubu_tools.api, "whoami", lambda: {
+        "name": "张三", "id": "u1", "phone": "13812345678",
+    })
+    out = await mubu_tools.MubuWhoamiTool().run()
+    assert "138****5678" in out
+    assert "13812345678" not in out

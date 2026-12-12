@@ -48,6 +48,42 @@ def _ocr_available() -> bool:
         return False
 
 
+def _mubu_available(registry) -> bool:
+    """幕布工具是否真的注册在本次要广播的 registry 里。
+
+    只在工具真的存在时才注入路由规则——否则会教模型去用一个不存在的工具。
+
+    判据用 registry 而不是现读 config/凭据：工具表按 (toolset, channel, mode) 缓存，
+    而凭据可能在服务运行期间变化，两边各自实时算会不同步（表现为「提示词教模型用
+    幕布，工具表里却没有」或反之）。以 registry 为准，两者永远一致。
+    """
+    try:
+        return any(t.name.startswith("mubu_") for t in registry.all())
+    except Exception:
+        return False
+
+
+def _mindmap_protocol() -> str:
+    """「思维导图 / 大纲」默认落到幕布（只在幕布工具真的注册时注入）。
+
+    为什么写进 system prompt：模型不知道用户的「思维导图」指的是哪个产品——
+    没有这条规则时它会去 grep 本地文件、找 markdown、甚至现画一张图。
+    用户要的是「一说到思维导图就默认用幕布」，所以把默认指向写死。
+    """
+    return (
+        "<mindmap_protocol>\n"
+        "**思维导图 / 大纲 / 幕布的默认归属（必须遵守）**：\n"
+        "1. 用户提到「思维导图」「导图」「大纲」「幕布」时，**默认指他的幕布账号**——"
+        "直接用 `mubu_*` 工具读写（`mubu_search_docs` 找、`mubu_get_doc` 读、"
+        "`mubu_create_doc` / `mubu_append_node` / `mubu_append_children` 写）。\n"
+        "2. **不要**去 grep 本地文件、翻知识库或用 shell 满盘找同名内容来代替幕布。\n"
+        "3. 幕布文档天然就是大纲结构：写「思维导图」= 用父子节点组织内容"
+        "（`mubu_append_children` 在某个节点下挂子节点）。\n"
+        "4. 只有用户明确说了别的工具（如 XMind、本地 md 文件）才不用幕布。\n"
+        "</mindmap_protocol>"
+    )
+
+
 def _image_priority_protocol() -> str:
     """图片处理的优先级约定（只在 OCR 工具可用时注入）。
 
@@ -338,6 +374,8 @@ def build_system_prompt(
         parts.append(_documents_protocol())
         if _ocr_available():
             parts.append(_image_priority_protocol())
+        if _mubu_available(registry):
+            parts.append(_mindmap_protocol())
         parts.append(_INTENT_SYSTEM_INSTRUCTION)
         if is_owner:
             parts.append(
@@ -460,6 +498,9 @@ def build_system_prompt(
     # 图片处理优先级：只在 OCR 工具真的注册时注入（否则会教模型用不存在的工具）。
     if _ocr_available():
         parts.append(_image_priority_protocol())
+    # 思维导图 → 幕布：同理，只在幕布工具真的注册时注入。
+    if _mubu_available(registry):
+        parts.append(_mindmap_protocol())
 
     if skills:
         # 技能索引全放在同一个 <available_skills> 块里，且位于「Current time:」之前——

@@ -14,6 +14,13 @@ from tests.bench_prompt_size import BUDGETS, TOTAL_BUDGET, check, measure_prompt
 
 @pytest.fixture(scope="module")
 def measured():
+    # 先清 ToolRegistry 缓存：本文件里 measure_prompt()（channel=repl）与预览端点
+    # （默认 web）会拿到不同 channel 的 registry，而缓存是按 (toolset, channel, mode)
+    # 建的，别的测试在「幕布凭据不可用」的时刻预热过就会留下缺 mubu_* 的旧表，
+    # 导致同一份代码量出两种 prompt。护栏测试比的是体积，必须先让两侧都重建。
+    from ethan.core.agent_factory import invalidate_tool_cache
+
+    invalidate_tool_cache()
     return measure_prompt()
 
 
@@ -47,19 +54,27 @@ def test_no_duplicate_xml_blocks(measured):
     assert not dupes, f"system prompt 出现重复块：{dupes}"
 
 
-def test_preview_matches_real_prompt(measured):
+def test_preview_matches_real_prompt():
     """预览页的 system prompt 必须与真实典型一轮一致，不能自己多注入内容。
 
     曾用 dummy message "(preview)"，它命中技能匹配多注入一块 <relevant_skills>
     （约 3.2K 字符），导致预览比真实对话还长。
+
+    这里不能用模块级的 `measured`：那个 fixture 在函数级的 `_isolate_config_file`
+    生效**之前**构建，读得到真实配置/凭据；而本测试运行时配置目录已被隔离，两者
+    注册到的工具表不同（例如 mubu_* 只在一侧存在），量出来的 prompt 自然不等。
+    所以在测试内部、同一环境下重新量一次基线再比。
     """
     import asyncio
 
+    from ethan.core.agent_factory import invalidate_tool_cache
     from ethan.interface.routers.settings import system_prompt_preview
 
+    invalidate_tool_cache()
+    baseline = measure_prompt()
     data = asyncio.run(system_prompt_preview())
-    assert data["chars"] == measured["total"], (
-        f"预览 {data['chars']} 字符 ≠ 真实 {measured['total']} 字符"
+    assert data["chars"] == baseline["total"], (
+        f"预览 {data['chars']} 字符 ≠ 真实 {baseline['total']} 字符"
     )
     assert "<relevant_skills>" not in data["system_prompt"]
 

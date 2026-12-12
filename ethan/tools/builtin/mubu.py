@@ -55,6 +55,20 @@ def _fmt_items(items: list[dict[str, Any]], empty: str = "（空）") -> str:
     return "\n".join(lines)
 
 
+def _mask_phone(phone: str | None) -> str:
+    """手机号脱敏：只留前 3 后 4，中间打星。
+
+    模型和对话记录都不需要拿到明文手机号——用户认得出是哪个号就够了。
+    非 11 位的号码（座机/海外号/异常值）一律整串打星，避免按固定位置切出明文。
+    """
+    s = (phone or "").strip()
+    if not s:
+        return "(未返回)"
+    if len(s) != 11 or not s.isdigit():
+        return "*" * len(s)
+    return f"{s[:3]}****{s[-4:]}"
+
+
 class MubuWhoamiTool(BaseTool):
     """查看当前登录的幕布账号（顺带验证 token 有效性）。"""
 
@@ -74,7 +88,7 @@ class MubuWhoamiTool(BaseTool):
             f"✓ 幕布账号\n"
             f"  用户: {info.get('name') or '(未知)'}\n"
             f"  id: {info.get('id') or '(未知)'}\n"
-            f"  手机号: {info.get('phone') or '(未返回)'}"
+            f"  手机号: {_mask_phone(info.get('phone'))}"
         )
 
 

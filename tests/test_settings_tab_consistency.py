@@ -135,3 +135,34 @@ def test_web_mubu_card_opens_auth_url_in_new_tab():
     """Web 端没有 openUrl，授权页用 window.open 新标签打开。"""
     src = _read(WEB_CARD)
     assert "window.open" in src, "web 卡片没有用 window.open 打开授权页"
+
+
+def test_mubu_card_is_a_single_three_state_selector():
+    """两张都叫「幕布」的卡片必须合成一张三选一。
+
+    原来通用插件卡（内建接口）与专属卡（官方 MCP）并存，只有描述小字能区分，
+    而两条路在 agent_factory 里互斥——用户看到两个开关却只能生效一个。
+    """
+    for path in (WEB_CARD, DESKTOP_CARD):
+        src = _read(path)
+        for value in ('"off"', '"internal"', '"mcp"'):
+            assert value in src, f"{path} 缺 {value} 这个连接方式"
+        assert 'type="radio"' in src, f"{path} 没做单选（两条路互斥，不能多选）"
+
+
+def test_mubu_card_no_longer_uses_plugin_switch():
+    """卡片不该再调 addPlugin/removePlugin——那条路绕开了互斥约束。"""
+    for path in (WEB_CARD, DESKTOP_CARD):
+        src = _read(path)
+        assert "addPlugin" not in src and "removePlugin" not in src, (
+            f"{path} 还在用通用插件开关；统一卡片应改调 /api/mubu/mode"
+        )
+        assert "setMubuMode" in src, f"{path} 没有调 setMubuMode"
+
+
+def test_plugins_list_hides_generic_mubu_card():
+    """通用插件列表不能再冒出第二张「幕布」卡片。"""
+    src = _read(ROOT / "ethan/interface/routers/plugins.py")
+    assert 'if name == "mubu-internal":' in src and "continue" in src, (
+        "list_plugins 没有跳过 mubu-internal，插件页会同时出现两张幕布卡片"
+    )
