@@ -125,6 +125,8 @@ ETHAN_NO_WATCHDOG=1 .venv/bin/ethan serve --host 127.0.0.1 --port "$PORT"
 
 工具事件按 tool_call_id 配对。`gen_ms` 是模型产出该批工具调用的耗时；`duration_ms` 是工具执行耗时，不含授权等待。各工具/传输/内核承担自己的 timeout；运行看门狗不因长时间无新 SSE 而自动取消正在执行的任务。
 
+工具时间轴（`packages/shared/src/components/tool-timeline.tsx`）运行中标题显示「Running · 3/7 done」；running 的步骤按 start 事件到达的本地时刻显示已用时（刷新后拿不到起点就只显示转圈，done 后由 `duration_ms` 接手）。`progress_note` 单独成行、只显示那句话，不计入步数。`thinking` 只有标志没有增量，正文还空时显示「思考中…」；`bg_polling`（模型重试状态）与 `background_polling` 一样显示为横幅。心跳文案带上当前步骤的意图。后台任务条与任务中心显示 `last_note`（最近一条中途进展）。
+
 非流式没有 SSE 授权弹窗消费端，普通 WebConsentProvider 下需授权操作会快速拒绝。`auto_consent` 仅本地/私有网段来源可生效，公网来源降级；破坏性操作仍需确认，不能把超级权限当成无条件全放行。
 
 ## Web / Desktop 同步与缓存

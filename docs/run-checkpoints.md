@@ -14,6 +14,8 @@ commit 后才消费。若进程恰在 checkpoint terminal 与渠道 final 保存
 只恢复完整 assistant/tool-call-id/result 配对，未知结果不能编造 tool message。
 `plan_write`/`plan_update` 跟踪任务状态，成功文件产物留作只读复核线索。
 
+`note_gap` 工具记下的信息缺口存在检查点 `open_questions`（最多 5 条，阻塞优先、同优先级留最新；`resolved` 消掉）。`resume_context` 带出未解决缺口，续跑先补齐；定时任务下一轮把它拼进 runtime_context。`ask_user` 超时也记一条阻塞缺口——没人回应不等于问题消失。缺口只描述「还缺什么」，不构成自动重放或自动授权。
+
 Web `POST /api/chat/{session_id}/resume/{message_id}` 经认证、SessionStore 当前 profile 查找与 `interrupted → completed` CAS 认领，准备失败/取消时回退 interrupted（`interface/routers/resume.py`），读取结构化
 检查点后走常规 chat。完成部分可供下一请求参考，外部 CLI 内部工具和已有进程不会重连；
 没有已知结果时先核验，无法核验应报告未知。进程内任务中心注册表不等于持久执行队列。
