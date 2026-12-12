@@ -92,6 +92,7 @@ class MemoryQueryMixin:
         scope_type: str | None = None, scope_id: str | None = None,
         memory_domain: str | None = None, status: str | list[str] | None = None,
         memory_role: str | None = None,
+        created_after: float | None = None, created_before: float | None = None,
     ) -> tuple[str, list[Any]]:
         """把过滤参数拼成 `(where_sql, params)`。
 
@@ -102,6 +103,11 @@ class MemoryQueryMixin:
         `status in (active, superseded)`，Web 的「决定与约定」tab 要
         `type in (decision, relationship)`，都是多值。空列表视为「不限制」而不是
         「匹配不到任何东西」—— 否则前端传空数组会把列表清空。
+
+        `created_after` / `created_before` 是**时间轴召回**的时间窗（左闭右开）：
+        「上周那个决定」解析出窗口后，只召回 created_at 落在窗内的记忆。锚点是
+        created_at 而不是 valid_from —— 实测库里 active 记忆的 valid_from 全是
+        NULL，拿它当时间轴等于空转。不传即不加窗，行为与改造前逐位一致。
         """
         clauses: list[str] = []
         params: list[Any] = []
@@ -122,6 +128,12 @@ class MemoryQueryMixin:
             else:
                 clauses.append(f"{column}=?")
                 params.append(value)
+        if created_after is not None:
+            clauses.append("created_at >= ?")
+            params.append(float(created_after))
+        if created_before is not None:
+            clauses.append("created_at < ?")
+            params.append(float(created_before))
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         return where, params
 
@@ -130,12 +142,14 @@ class MemoryQueryMixin:
         scope_type: str | None = None, scope_id: str | None = None,
         memory_domain: str | None = None, status: str | list[str] | None = None,
         memory_role: str | None = None,
+        created_after: float | None = None, created_before: float | None = None,
         limit: int = 100, offset: int = 0,
     ) -> list[MemoryRecord]:
         where, params = self._list_filters(
             memory_type=memory_type, dimension=dimension, scope_type=scope_type,
             scope_id=scope_id, memory_domain=memory_domain, status=status,
             memory_role=memory_role,
+            created_after=created_after, created_before=created_before,
         )
         params.extend([limit, offset])
         rows = self._get_conn().execute(
@@ -148,6 +162,7 @@ class MemoryQueryMixin:
         scope_type: str | None = None, scope_id: str | None = None,
         memory_domain: str | None = None, status: str | list[str] | None = None,
         memory_role: str | None = None,
+        created_after: float | None = None, created_before: float | None = None,
     ) -> int:
         """计数（过滤参数与 `list_memories` 完全一致）。
 
@@ -158,6 +173,7 @@ class MemoryQueryMixin:
             memory_type=memory_type, dimension=dimension, scope_type=scope_type,
             scope_id=scope_id, memory_domain=memory_domain, status=status,
             memory_role=memory_role,
+            created_after=created_after, created_before=created_before,
         )
         row = self._get_conn().execute(
             f"SELECT COUNT(*) FROM memories {where}", params
@@ -250,6 +266,7 @@ class MemoryQueryMixin:
         memory_domain: str | None = None, statuses: list[str] | None = None,
         scope_pairs: list[tuple[str, str]] | None = None, limit: int = 20,
         memory_role: str | None = None,
+        created_after: float | None = None, created_before: float | None = None,
     ) -> list[MemoryRecord]:
         conn = self._get_conn()
         clauses: list[str] = []
@@ -266,6 +283,12 @@ class MemoryQueryMixin:
         if memory_role is not None:
             clauses.append("m.memory_role=?")
             params.append(memory_role)
+        if created_after is not None:
+            clauses.append("m.created_at >= ?")
+            params.append(float(created_after))
+        if created_before is not None:
+            clauses.append("m.created_at < ?")
+            params.append(float(created_before))
         if scope_pairs:
             pieces = []
             for scope_type, scope_id in scope_pairs:
