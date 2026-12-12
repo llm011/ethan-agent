@@ -372,14 +372,36 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
                     a.runtime_context = schedule_ctx
                 return a
 
-            agent = _build_agent()
-
             # 加载历史上下文（让重复执行的任务能看到之前的结果）
             from ethan.memory.working import WorkingMemory
             session_obj = await store.load(session_id)
             history = session_obj.messages if session_obj else []
             memory = WorkingMemory.from_history(history, hot_size=10)
             messages = memory.build_context() + [Message(role="user", content=prompt)]
+
+            # 上一轮留下的信息缺口：带进本轮 runtime_context，让多轮执行接着补，
+            # 而不是每轮都从同一条 prompt 重新开始。
+            try:
+                for msg in [m for m in history if m.role == "assistant"][-3:]:
+                    ckpt = await store.load_run_checkpoint(msg.id)
+                    gaps = [g for g in (ckpt.get("open_questions") or []) if not g.get("resolved")]
+                    if not gaps:
+                        continue
+                    lines = [
+                        f"- {g['question']}" + ("（阻塞）" if g.get("blocking") else "")
+                        + (f"；已试过：{g['tried']}" if g.get("tried") else "")
+                        for g in gaps
+                    ]
+                    schedule_ctx += (
+                        "\n\n【上一轮留下的待解问题】\n" + "\n".join(lines)
+                        + "\n本轮优先尝试解决它们；解决不了就说明为什么，不要假装已经解决。"
+                    )
+                    break
+            except Exception:
+                _logger.debug("读取上一轮待解问题失败 session=%s", session_id, exc_info=True)
+
+            # agent 在缺口拼进 schedule_ctx 之后再建，否则 runtime_context 拿不到。
+            agent = _build_agent()
 
             # 定时任务无人值守，自动批准所有工具
             consent = AutoConsentProvider(session_id=session_id)

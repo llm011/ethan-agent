@@ -21,20 +21,25 @@ def resume_context(checkpoint: dict) -> str:
     if not checkpoint:
         return ""
     fields = {k: checkpoint.get(k) for k in (
-        "goal", "iteration", "phase", "completed_steps", "todos", "artifacts", "inflight"
+        "goal", "iteration", "phase", "completed_steps", "todos", "artifacts", "inflight", "open_questions"
     )}
     fields["completed_steps"] = (fields["completed_steps"] or [])[-10:]
     fields["inflight"] = (fields["inflight"] or [])[-20:]
+    fields["open_questions"] = [g for g in (fields["open_questions"] or []) if not g.get("resolved")][-5:]
     return (
         "\n\n运行检查点（结构化事实，不是重新执行指令）：\n"
         + json.dumps(fields, ensure_ascii=False)
         + "\n已完成步骤不要从头重做。inflight 的工具可能已经产生副作用，执行结果未知；"
         "禁止自动重放。先用只读查询/检查产物核实；无法核实就向用户明确说明未知状态。"
+        "open_questions 是上一轮没拿到的信息：先尝试补齐，补不了就明确告诉用户还缺什么。"
     )
 
 
 class RunCheckpointRecorder:
     """Serialize concurrent completion hooks and write one transaction per event."""
+
+    _MAX_OPEN_QUESTIONS = 5
+
     def __init__(self, store, session_id: str, message_id: int, messages: list[Message]):
         self.store = store
         self.session_id = session_id
@@ -44,12 +49,53 @@ class RunCheckpointRecorder:
             "version": 2, "goal": next((m.content for m in reversed(messages) if m.role == "user"), ""),
             "iteration": 0, "phase": "created", "completed_steps": [],
             "todos": [], "artifacts": [], "inflight": [], "transcript": [],
+            "open_questions": [],
         }
         self._lock = asyncio.Lock()
+
+    def _record_gap(self, args: dict) -> None:
+        """记录 / 解决一条信息缺口。缺口随检查点跨轮保留，下一轮接着补。
+
+        只留未解决的，最多 _MAX_OPEN_QUESTIONS 条：阻塞的优先，其次新近的。
+        resolved 的直接消掉，不留历史，避免每轮把 JSON 越写越长。
+        """
+        gaps = [g for g in self.state.get("open_questions", []) if not g.get("resolved")]
+        resolved = str(args.get("resolved") or "").strip()
+        if resolved:
+            gaps = [g for g in gaps if g["question"] != resolved and resolved not in g["question"]]
+        else:
+            question = str(args.get("question") or "").strip()
+            if question:
+                entry = {
+                    "question": question,
+                    "why": str(args.get("why") or "").strip()[:300],
+                    "blocking": bool(args.get("blocking")),
+                    "tried": str(args.get("tried") or "").strip()[:300],
+                    "round": self.state.get("iteration", 0),
+                }
+                for gap in gaps:
+                    if gap["question"] == question:
+                        gap.update(entry)
+                        break
+                else:
+                    gaps.append(entry)
+        # 阻塞的优先，其次新近的；同优先级里保留后记的（按插入位置倒序）。
+        ranked = sorted(
+            enumerate(gaps),
+            key=lambda pair: (not pair[1].get("blocking"), -int(pair[1].get("round", 0)), -pair[0]),
+        )
+        keep = {id(gap) for _, gap in ranked[:self._MAX_OPEN_QUESTIONS]}
+        self.state["open_questions"] = [gap for gap in gaps if id(gap) in keep]  # 保持记录顺序
 
     async def __call__(self, payload: dict) -> None:
         async with self._lock:
             kind = payload.get("kind", "iteration")
+            if kind == "gap":
+                # ask_user 超时等场景：只记缺口，不动轮次/阶段/transcript。
+                self._record_gap(payload)
+                self.state["updated_at"] = time.time()
+                await self.store.persist_run_checkpoint(self.session_id, self.message_id, self.state)
+                return
             self.state["iteration"] = payload.get("iteration", payload.get("iter", self.state["iteration"]))
             self.state["phase"] = payload.get("phase", kind)
             self.state["updated_at"] = time.time()
@@ -75,6 +121,9 @@ class RunCheckpointRecorder:
                             item["state"] = "cancelled_uncertain"
                 if kind == "finished":
                     self.state["inflight"] = [c for c in inflight if c["id"] != cid]
+                    if call["name"] == "note_gap":
+                        # 工具本身不落库；缺口由检查点从这次调用的参数里记下来。
+                        self._record_gap(call.get("arguments") or {})
                     result = payload.get("result")
                     content = getattr(result, "content", "") if result is not None else ""
                     error = bool(payload.get("had_error", getattr(result, "is_error", False)))

@@ -47,6 +47,7 @@ from ethan.tools.builtin.lark_tools import (
 )
 from ethan.tools.builtin.lunar import LunarCalendarTool
 from ethan.tools.builtin.memory_write import MemoryWriteTool
+from ethan.tools.builtin.note_gap import NoteGapTool
 from ethan.tools.builtin.ocr import OcrTool
 from ethan.tools.builtin.plan import PlanReadTool, PlanUpdateTool, PlanWriteTool
 from ethan.tools.builtin.procedure_write import ProcedureWriteTool
@@ -243,6 +244,8 @@ def build_tool_registry(user_id: str = "", toolset: str = "full", channel: str =
     registry.register(DecideTool())
     # progress_note：中途进展汇报，所有渠道可用（结果就是那句话，渠道各自决定怎么上屏）。
     registry.register(ProgressNoteTool())
+    # note_gap：信息缺口随检查点跨轮保留（记录由 RunCheckpointRecorder 从调用参数里做）。
+    registry.register(NoteGapTool())
     # ask_user：依赖 SSE + POST 消费端（AskUserProvider），仅 web/repl 注册。
     # acp/lark 等无消费端的渠道不给模型这个工具（否则只会 20s 超时走默认且用户无感知）。
     if channel in ("web", "repl"):
