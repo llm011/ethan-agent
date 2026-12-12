@@ -118,7 +118,7 @@ async def list_plugins():
         plugins.append(
             PluginOut(
                 name=name,
-                label=plugin.name,
+                label=getattr(plugin, "label", "") or plugin.name,
                 description=plugin.description,
                 category="config",
                 status="enabled" if enabled else "disabled",
@@ -196,6 +196,13 @@ async def add_plugin(name: str, req: AddPluginRequest) -> PluginActionResponse:
         save_config(config)
         if name == "dida" and values.get("enabled", "").lower() in ("1", "true", "yes", "on"):
             asyncio.get_event_loop().run_in_executor(None, _install_dida_cli)
+        if name == "mubu-internal":
+            # 内建工具的开关改的是「注册哪些工具」，ToolRegistry 是按
+            # (toolset, channel, mode) 缓存的，不清的话要等重启才生效。
+            _reset_mcp_manager()
+            return PluginActionResponse(
+                ok=True, message=f"插件 {name} 已启用", restart_required=False
+            )
         if name == "flomo":
             # MCP 连接是缓存的：不断开的话开关要等重启才生效。
             _reset_mcp_manager()
@@ -290,6 +297,12 @@ async def remove_plugin(name: str) -> PluginActionResponse:
         if ws.provider == name:
             ws.provider = "duckduckgo"
     save_config(config)
+    if name == "mubu-internal":
+        # 同上：清 ToolRegistry 缓存，让 mubu_* 工具立刻从下一轮对话消失。
+        _reset_mcp_manager()
+        return PluginActionResponse(
+            ok=True, message=f"插件 {name} 已移除", restart_required=False
+        )
     if name == "flomo":
         # 同上：断开缓存的 MCP 连接，让 flomo_* 工具立刻从新 agent 的工具表里消失。
         _reset_mcp_manager()

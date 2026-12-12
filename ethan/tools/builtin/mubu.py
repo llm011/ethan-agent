@@ -1,0 +1,404 @@
+"""幕布（mubu.com）内建工具 —— 走内部 API，普通会员即可用。
+
+与「幕布官方 MCP」（需领航员会员，走 OAuth）是两条并存的路：
+- 官方 MCP：`ethan/tools/mcp_client.py` 的 mubu server，工具名同样带 `mubu_` 前缀，
+  但需要 Max 会员；
+- 本模块：内部 API + 手机号密码登录，普通会员可用，工具名用 `mubu_` 前缀但走内建注册。
+
+两者不同时注册（配置里二选一），避免工具名撞车。
+
+工具输出里含 doc_id / folder_id 等需要模型回填的标识符，故一律 no_compress=True；
+文档内容可能很长，由调用方决定是否进一步摘要。
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import Any
+
+from ethan.tools.base import BaseTool
+from ethan.tools.builtin import mubu_api as api
+
+
+def _err(e: Exception) -> str:
+    return f"✗ {e}"
+
+
+async def _call(fn, *args, **kwargs):
+    """接口层是同步 urllib（会阻塞），包一层 to_thread 避免堵住事件循环。
+
+    一次 read-modify-write（append_node / append_children）会连发两次请求，
+    慢网络下不放到线程里会让整个服务跟着卡。
+    """
+    return await asyncio.to_thread(fn, *args, **kwargs)
+
+
+def _fmt_items(items: list[dict[str, Any]], empty: str = "（空）") -> str:
+    if not items:
+        return empty
+    lines = []
+    for it in items:
+        kind = "📁" if it.get("type") == "folder" else "📄"
+        extra = f"  ({it['updated_at']})" if it.get("updated_at") else ""
+        lines.append(f"{kind} {it.get('name', '')}  id={it.get('id', '')}{extra}")
+    return "\n".join(lines)
+
+
+class MubuWhoamiTool(BaseTool):
+    """查看当前登录的幕布账号（顺带验证 token 有效性）。"""
+
+    cacheable = False
+    no_compress = True
+
+    name = "mubu_whoami"
+    description = "Show the currently logged-in Mubu account. Also verifies the stored token is still valid."
+    parameters = {"type": "object", "properties": {}}
+
+    async def run(self) -> str:
+        try:
+            info = await _call(api.whoami)
+        except Exception as e:  # noqa: BLE001
+            return _err(e)
+        return (
+            f"✓ 幕布账号\n"
+            f"  用户: {info.get('name') or '(未知)'}\n"
+            f"  id: {info.get('id') or '(未知)'}\n"
+            f"  手机号: {info.get('phone') or '(未返回)'}"
+        )
+
+
+class MubuListDocsTool(BaseTool):
+    """列目录 / 根目录。"""
+
+    cacheable = False
+    no_compress = True
+
+    name = "mubu_list_docs"
+    description = (
+        "List documents and folders in a Mubu folder. "
+        "Omit folder_id for the root folder. Returns ids for use with other mubu_* tools."
+    )
+    parameters = {
+        "type": "object",
+        "properties": {
+            "folder_id": {"type": "string", "description": "Folder id; omit for root."},
+        },
+    }
+
+    async def run(self, folder_id: str = "") -> str:
+        try:
+            items = await _call(api.list_docs, folder_id.strip())
+        except Exception as e:  # noqa: BLE001
+            return _err(e)
+        return _fmt_items(items, "（这个目录是空的）")
+
+
+class MubuSearchDocsTool(BaseTool):
+    """按关键词搜索。"""
+
+    cacheable = False
+    no_compress = True
+
+    name = "mubu_search_docs"
+    description = "Search Mubu documents by keyword. Returns doc ids and names."
+    parameters = {
+        "type": "object",
+        "properties": {"keyword": {"type": "string", "description": "Search keyword."}},
+        "required": ["keyword"],
+    }
+
+    async def run(self, keyword: str) -> str:
+        if not keyword.strip():
+            return "✗ 关键词不能为空。"
+        try:
+            items = await _call(api.search_docs, keyword.strip())
+        except Exception as e:  # noqa: BLE001
+            return _err(e)
+        return _fmt_items(items, f"（没搜到含「{keyword}」的文档）")
+
+
+class MubuRecentDocsTool(BaseTool):
+    """最近编辑的文档。"""
+
+    cacheable = False
+    no_compress = True
+
+    name = "mubu_recent_docs"
+    description = "List recently edited Mubu documents."
+    parameters = {
+        "type": "object",
+        "properties": {
+            "page": {"type": "integer", "description": "Page number, default 1."},
+            "page_size": {"type": "integer", "description": "Items per page, default 20."},
+        },
+    }
+
+    async def run(self, page: int = 1, page_size: int = 20) -> str:
+        try:
+            items = await _call(api.recent_docs, max(1, page), max(1, min(page_size, 100)))
+        except Exception as e:  # noqa: BLE001
+            return _err(e)
+        return _fmt_items(items, "（没有最近编辑的文档）")
+
+
+class MubuGetDocTool(BaseTool):
+    """读一篇文档，默认返回 Markdown；raw=true 返回带节点 id 的原始节点树。"""
+
+    cacheable = False
+    no_compress = True
+
+    name = "mubu_get_doc"
+    description = (
+        "Read a Mubu document by id. Default returns Markdown (headings + nested bullet lists). "
+        "Set raw=true to get the original node tree JSON instead — it keeps every node id, "
+        "done/task flags and the HTML text/note, which Markdown loses. "
+        "Encrypted documents cannot be read."
+    )
+    parameters = {
+        "type": "object",
+        "properties": {
+            "doc_id": {"type": "string", "description": "Document id."},
+            "raw": {
+                "type": "boolean",
+                "description": (
+                    "false (default) → Markdown for reading; "
+                    "true → original node tree JSON (with node ids) for further editing."
+                ),
+            },
+        },
+        "required": ["doc_id"],
+    }
+
+    async def run(self, doc_id: str, raw: bool = False) -> str:
+        try:
+            doc = await _call(api.get_document, doc_id.strip())
+        except Exception as e:  # noqa: BLE001
+            return _err(e)
+        if not raw:
+            return doc["markdown"]
+        return json.dumps(
+            {
+                "id": doc["id"],
+                "name": doc["name"],
+                "base_version": doc["base_version"],
+                "nodes": doc["nodes"],
+            },
+            ensure_ascii=False,
+        )
+
+
+class MubuCreateDocTool(BaseTool):
+    """新建文档。"""
+
+    cacheable = False
+    side_effect = True
+    no_compress = True
+
+    name = "mubu_create_doc"
+    description = "Create a new Mubu document (optionally inside a folder)."
+    parameters = {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string", "description": "Document title."},
+            "folder_id": {"type": "string", "description": "Parent folder id; omit for root."},
+            "content": {"type": "string", "description": "Initial body text (plain text)."},
+        },
+        "required": ["name"],
+    }
+
+    async def run(self, name: str, folder_id: str = "", content: str = "") -> str:
+        try:
+            data = await _call(api.api_post, "/v3/api/list/create_doc", {
+                "folderId": folder_id.strip(), "name": name, "content": content,
+            }) or {}
+        except Exception as e:  # noqa: BLE001
+            return _err(e)
+        doc_id = data.get("id") or data.get("documentId") or ""
+        return f"✓ 文档已创建\n  标题: {name}\n  doc_id: {doc_id or '(未返回)'}"
+
+
+class MubuCreateFolderTool(BaseTool):
+    """新建文件夹。"""
+
+    cacheable = False
+    side_effect = True
+    no_compress = True
+
+    name = "mubu_create_folder"
+    description = "Create a new folder in Mubu."
+    parameters = {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string", "description": "Folder name."},
+            "folder_id": {"type": "string", "description": "Parent folder id; omit for root."},
+        },
+        "required": ["name"],
+    }
+
+    async def run(self, name: str, folder_id: str = "") -> str:
+        try:
+            data = await _call(api.api_post, "/v3/api/list/create_folder", {
+                "folderId": folder_id.strip(), "name": name,
+            }) or {}
+        except Exception as e:  # noqa: BLE001
+            return _err(e)
+        return f"✓ 文件夹已创建\n  名称: {name}\n  folder_id: {data.get('id') or '(未返回)'}"
+
+
+class MubuRenameTool(BaseTool):
+    """重命名文档或文件夹。"""
+
+    cacheable = False
+    side_effect = True
+    no_compress = True
+
+    name = "mubu_rename"
+    description = "Rename a Mubu document or folder."
+    parameters = {
+        "type": "object",
+        "properties": {
+            "id": {"type": "string", "description": "Document or folder id."},
+            "name": {"type": "string", "description": "New name."},
+            "kind": {
+                "type": "string",
+                "enum": ["doc", "folder"],
+                "description": "Whether id refers to a document or a folder.",
+            },
+        },
+        "required": ["id", "name", "kind"],
+    }
+
+    async def run(self, id: str, name: str, kind: str = "doc") -> str:
+        try:
+            if kind == "folder":
+                await _call(api.api_post, "/v3/api/list/rename_folder",
+                            {"id": id, "folderId": "", "name": name})
+            else:
+                await _call(api.api_post, "/v3/api/list/rename_doc",
+                            {"documentId": id, "name": name})
+        except Exception as e:  # noqa: BLE001
+            return _err(e)
+        return f"✓ 已重命名为「{name}」"
+
+
+class MubuDeleteTool(BaseTool):
+    """删除文档或文件夹（不可恢复）。"""
+
+    cacheable = False
+    side_effect = True
+    no_compress = True
+
+    name = "mubu_delete"
+    description = (
+        "Delete a Mubu document or folder. This cannot be undone — "
+        "confirm with the user before calling."
+    )
+    parameters = {
+        "type": "object",
+        "properties": {
+            "id": {"type": "string", "description": "Document or folder id."},
+            "kind": {
+                "type": "string",
+                "enum": ["doc", "folder"],
+                "description": "Whether id refers to a document or a folder.",
+            },
+        },
+        "required": ["id", "kind"],
+    }
+
+    def consent_always(self, **kwargs) -> bool:
+        return True
+
+    async def run(self, id: str, kind: str = "doc") -> str:
+        try:
+            if kind == "folder":
+                await _call(api.api_post, "/v3/api/list/delete_folder", {"id": id})
+            else:
+                await _call(api.api_post, "/v3/api/list/delete_doc", {"id": id})
+        except Exception as e:  # noqa: BLE001
+            return _err(e)
+        return "✓ 已删除"
+
+
+class MubuAppendNodeTool(BaseTool):
+    """往文档末尾追加一个顶层节点。"""
+
+    cacheable = False
+    side_effect = True
+    no_compress = True
+
+    name = "mubu_append_node"
+    description = (
+        "Append one top-level node to a Mubu document. "
+        "Use this for adding notes/paragraphs; the node text is plain text."
+    )
+    parameters = {
+        "type": "object",
+        "properties": {
+            "doc_id": {"type": "string", "description": "Document id."},
+            "text": {"type": "string", "description": "Node text."},
+            "note": {"type": "string", "description": "Optional note attached to the node."},
+        },
+        "required": ["doc_id", "text"],
+    }
+
+    async def run(self, doc_id: str, text: str, note: str = "") -> str:
+        if not text.strip():
+            return "✗ 节点内容不能为空。"
+        try:
+            version = await _call(api.append_node, doc_id.strip(), text, note)
+        except Exception as e:  # noqa: BLE001
+            return _err(e)
+        return f"✓ 已追加节点（版本 {version}）"
+
+
+class MubuAppendChildrenTool(BaseTool):
+    """在某个节点下追加子节点。"""
+
+    cacheable = False
+    side_effect = True
+    no_compress = True
+
+    name = "mubu_append_children"
+    description = (
+        "Append child nodes under a node whose text matches parent_text. "
+        "If no node matches, a new top-level node with that title is created instead."
+    )
+    parameters = {
+        "type": "object",
+        "properties": {
+            "doc_id": {"type": "string", "description": "Document id."},
+            "parent_text": {"type": "string", "description": "Exact text of the parent node."},
+            "items": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Child node texts to append.",
+            },
+        },
+        "required": ["doc_id", "parent_text", "items"],
+    }
+
+    async def run(self, doc_id: str, parent_text: str, items: list[str]) -> str:
+        items = [i for i in items if i.strip()]
+        if not items:
+            return "✗ 子节点内容不能为空。"
+        try:
+            version = await _call(api.append_children, doc_id.strip(), parent_text, items)
+        except Exception as e:  # noqa: BLE001
+            return _err(e)
+        return f"✓ 已追加 {len(items)} 个子节点（版本 {version}）"
+
+
+MUBU_TOOLS: list[type[BaseTool]] = [
+    MubuWhoamiTool,
+    MubuListDocsTool,
+    MubuSearchDocsTool,
+    MubuRecentDocsTool,
+    MubuGetDocTool,
+    MubuCreateDocTool,
+    MubuCreateFolderTool,
+    MubuRenameTool,
+    MubuDeleteTool,
+    MubuAppendNodeTool,
+    MubuAppendChildrenTool,
+]
