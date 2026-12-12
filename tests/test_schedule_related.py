@@ -120,3 +120,12 @@ def test_create_without_related_jobs_has_no_note(tmp_path, monkeypatch):
 def test_list_failure_does_not_block_creation(tmp_path, monkeypatch):
     result = _run_tool(tmp_path, monkeypatch, [], get_error=RuntimeError("schedule API down"))
     assert result.endswith("(Session: allocated)")
+
+
+def test_agent_md_tells_model_to_check_existing_tasks():
+    """提示词层规则：创建前先看邻居；有硬约束时先拆成有先后的任务。"""
+    from pathlib import Path
+
+    text = (Path(__file__).resolve().parents[1] / "ethan/defaults/system/agent.md").read_text(encoding="utf-8")
+    assert "创建定时任务前先 `schedule_list` 看已有任务" in text
+    assert "硬约束" in text
