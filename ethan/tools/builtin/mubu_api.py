@@ -321,12 +321,35 @@ def _new_node_id() -> str:
     return "n" + format(int(time.time() * 1000), "x") + os.urandom(2).hex()
 
 
-def _push_nodes(doc_id: str, nodes: list[dict[str, Any]], base_version: int) -> int:
-    """通过协作通道提交整棵节点树，返回最新版本号。"""
+def _html_node(text: str, note: str = "") -> dict[str, Any]:
+    """构造一个幕布节点。text / note 必须是 HTML（服务端按 HTML 存）。"""
+    node: dict[str, Any] = {
+        "id": _new_node_id(),
+        "taskStatus": 0,
+        "text": f"<p>{text}</p>" if text else "",
+        "modified": int(time.time() * 1000),
+        "children": [],
+    }
+    if note:
+        node["note"] = f"<p>{note}</p>"
+    return node
+
+
+def _push_create_events(doc_id: str, items: list[dict[str, Any]], base_version: int) -> int:
+    """提交一批 create 事件，返回最新版本号。
+
+    body 格式（逆向自幕布桌面端 postChangeset）：
+        {memberId, type:"CHANGE", version, documentId,
+         events:[{name:"create", created:[{index, parentId, node, path}]}]}
+
+    `path` 是从根到该节点的「子节点下标」路径，根节点本身不在路径里；
+    `parentId` 为 None 表示挂在根节点下。
+    早期版本按参考实现发 `{name:"update", updated:[{updated: root}]}` 整棵树，
+    服务端会返回 latestVersion 但**不落盘**（读回来节点数不变），不要用那种写法。
+    """
     member_id = (load_credentials().get("user_id") or "").strip()
     if not member_id:
         raise MubuAuthError("没找到 userId，请重新登录幕布。")
-    root = {"id": doc_id, "children": nodes, "modified": int(time.time() * 1000)}
     resp = api_post(
         "/v3/api/colla/events",
         {
@@ -334,7 +357,7 @@ def _push_nodes(doc_id: str, nodes: list[dict[str, Any]], base_version: int) -> 
             "type": "CHANGE",
             "version": base_version,
             "documentId": doc_id,
-            "events": [{"name": "update", "updated": [{"updated": root, "original": root}]}],
+            "events": [{"name": "create", "created": items}],
         },
         extra_headers={"x-reg-entrance": f"https://mubu.com/app/edit/home/{doc_id}"},
     ) or {}
@@ -344,31 +367,54 @@ def _push_nodes(doc_id: str, nodes: list[dict[str, Any]], base_version: int) -> 
 def append_node(doc_id: str, text: str, note: str = "") -> int:
     """在文档末尾追加一个顶层节点，返回最新版本号。"""
     doc = get_document(doc_id)
-    node: dict[str, Any] = {"id": _new_node_id(), "text": text, "children": []}
-    if note:
-        node["note"] = note
-    nodes = list(doc["nodes"])
-    nodes.append(node)
-    return _push_nodes(doc_id, nodes, doc["base_version"])
+    index = len(doc["nodes"])
+    node = _html_node(text, note)
+    return _push_create_events(
+        doc_id,
+        [{"index": index, "parentId": None, "node": node, "path": [index]}],
+        doc["base_version"],
+    )
 
 
 def append_children(doc_id: str, parent_text: str, items: list[str]) -> int:
-    """在标题匹配 parent_text 的节点下追加若干子节点；找不到就追加到末尾。"""
+    """在标题匹配 parent_text 的顶层节点下追加子节点；找不到就在末尾新建一个父节点。"""
     doc = get_document(doc_id)
-    nodes = list(doc["nodes"])
-    target: dict[str, Any] | None = None
-    for node in nodes:
-        if html_to_text(node.get("text")).strip() == parent_text.strip():
-            target = node
-            break
-    children = [
-        {"id": _new_node_id(), "text": item, "children": []} for item in items
-    ]
-    if target is None:
-        nodes.append({"id": _new_node_id(), "text": parent_text, "children": children})
+    nodes = doc["nodes"]
+    created: list[dict[str, Any]] = []
+    target_index = next(
+        (i for i, n in enumerate(nodes)
+         if html_to_text(n.get("text")).strip() == parent_text.strip()),
+        None,
+    )
+    if target_index is None:
+        # 没有匹配的父节点：末尾新建父节点，子节点各发一个 create 事件挂进去。
+        # 父节点本身不带 children 数组 —— 和命中分支走同一条路（扁平 create 事件），
+        # 不依赖服务端对「嵌套 children」的解析。
+        parent_index = len(nodes)
+        parent_id = _new_node_id()
+        parent = _html_node(parent_text)
+        parent["id"] = parent_id
+        created.append({"index": parent_index, "parentId": None, "node": parent,
+                        "path": [parent_index]})
+        for offset, child in enumerate(_html_node(t) for t in items):
+            created.append({
+                "index": offset,
+                "parentId": parent_id,
+                "node": child,
+                "path": [parent_index, offset],
+            })
     else:
-        target["children"] = list(target.get("children") or []) + children
-    return _push_nodes(doc_id, nodes, doc["base_version"])
+        parent_id = nodes[target_index].get("id")
+        existing = len(nodes[target_index].get("children") or [])
+        for offset, child in enumerate(_html_node(t) for t in items):
+            index = existing + offset
+            created.append({
+                "index": index,
+                "parentId": parent_id,
+                "node": child,
+                "path": [target_index, index],
+            })
+    return _push_create_events(doc_id, created, doc["base_version"])
 
 
 # ── 目录 / 文档列表 ──
@@ -383,7 +429,11 @@ def list_docs(folder_id: str = "") -> list[dict[str, Any]]:
 
 
 def _flatten_listing(data: Any) -> list[dict[str, Any]]:
-    """把目录接口返回的 folders/docs 拍平成统一结构。"""
+    """把目录接口返回的 folders/documents 拍平成统一结构。
+
+    实测三个接口（list/get、list/search、list/get_all_documents_page）用的都是
+    `folders` + `documents` 两个键，时间字段是毫秒时间戳 `updateTime`。
+    """
     out: list[dict[str, Any]] = []
     if not isinstance(data, dict):
         return out
@@ -392,30 +442,41 @@ def _flatten_listing(data: Any) -> list[dict[str, Any]]:
             "type": "folder",
             "id": folder.get("id") or folder.get("folderId") or "",
             "name": folder.get("name") or folder.get("title") or "",
+            "updated_at": folder.get("updateTime") or 0,
+            "encrypted": bool(folder.get("encrypted")),
         })
-    for doc in data.get("docs") or data.get("documents") or []:
+    for doc in data.get("documents") or data.get("docs") or []:
         out.append({
             "type": "doc",
             "id": doc.get("id") or doc.get("documentId") or "",
             "name": doc.get("name") or doc.get("title") or "",
-            "updated_at": doc.get("updatedAt") or doc.get("updateTime") or "",
+            "updated_at": doc.get("updateTime") or doc.get("updatedAt") or 0,
+            "encrypted": bool(doc.get("encrypted")),
+            "folder_id": doc.get("folderId") or "",
         })
     return out
 
 
 def search_docs(keyword: str) -> list[dict[str, Any]]:
-    """按关键词搜索文档。"""
-    data = api_post("/v3/api/list/search", {"keyword": keyword}) or {}
-    if isinstance(data, list):
-        return data
-    return _flatten_listing(data) or list(data.get("list") or [])
+    """按关键词搜索文档。
+
+    参数名是 `keywords`（复数）—— 传 `keyword` 幕布直接回 code=1 system error。
+    返回 {folders, documents}；documents 里带 nodes / paths / total（命中节点数）。
+    """
+    data = api_post("/v3/api/list/search", {"keywords": keyword}) or {}
+    return _flatten_listing(data)
 
 
-def recent_docs(page: int = 1, page_size: int = 20) -> list[dict[str, Any]]:
-    """最近编辑的文档（分页）。"""
-    data = api_post(
-        "/v3/api/list/get_all_documents_page", {"page": page, "pageSize": page_size}
-    ) or {}
-    if isinstance(data, list):
-        return data
-    return list(data.get("list") or data.get("docs") or [])
+def recent_docs(limit: int = 20) -> list[dict[str, Any]]:
+    """最近编辑的文档。
+
+    `/v3/api/list/get_all_documents_page` 实测**不认 page / pageSize / folderId**：
+    这三个参数怎么传都返回完全相同的全量 {folders, documents}（167 篇 + 47 个文件夹）。
+    所以这里拉全量后按 updateTime 倒序取前 limit 条 —— 实测整包约 114 KB / 0.26s，
+    且调用频率低，暂时不值得为它加缓存；文档量再涨一个量级再说。
+    """
+    data = api_post("/v3/api/list/get_all_documents_page", {}) or {}
+    items = _flatten_listing(data)
+    docs = [it for it in items if it["type"] == "doc"]
+    docs.sort(key=lambda d: d.get("updated_at") or 0, reverse=True)
+    return docs[: max(1, limit)]

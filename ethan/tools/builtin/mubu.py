@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import datetime
 from typing import Any
 
 from ethan.tools.base import BaseTool
@@ -33,14 +34,24 @@ async def _call(fn, *args, **kwargs):
     return await asyncio.to_thread(fn, *args, **kwargs)
 
 
+def _fmt_ts(value: Any) -> str:
+    """毫秒时间戳 → YYYY-MM-DD；不是数字就原样返回。"""
+    try:
+        return datetime.fromtimestamp(int(value) / 1000).strftime("%Y-%m-%d")
+    except (TypeError, ValueError, OSError):
+        return str(value) if value else ""
+
+
 def _fmt_items(items: list[dict[str, Any]], empty: str = "（空）") -> str:
     if not items:
         return empty
     lines = []
     for it in items:
         kind = "📁" if it.get("type") == "folder" else "📄"
-        extra = f"  ({it['updated_at']})" if it.get("updated_at") else ""
-        lines.append(f"{kind} {it.get('name', '')}  id={it.get('id', '')}{extra}")
+        ts = _fmt_ts(it.get("updated_at"))
+        extra = f"  ({ts})" if ts else ""
+        lock = " 🔒" if it.get("encrypted") else ""
+        lines.append(f"{kind} {it.get('name', '')}{lock}  id={it.get('id', '')}{extra}")
     return "\n".join(lines)
 
 
@@ -124,18 +135,17 @@ class MubuRecentDocsTool(BaseTool):
     no_compress = True
 
     name = "mubu_recent_docs"
-    description = "List recently edited Mubu documents."
+    description = "List recently edited Mubu documents (most recently updated first)."
     parameters = {
         "type": "object",
         "properties": {
-            "page": {"type": "integer", "description": "Page number, default 1."},
-            "page_size": {"type": "integer", "description": "Items per page, default 20."},
+            "limit": {"type": "integer", "description": "How many documents to return, default 20."},
         },
     }
 
-    async def run(self, page: int = 1, page_size: int = 20) -> str:
+    async def run(self, limit: int = 20) -> str:
         try:
-            items = await _call(api.recent_docs, max(1, page), max(1, min(page_size, 100)))
+            items = await _call(api.recent_docs, max(1, min(limit, 200)))
         except Exception as e:  # noqa: BLE001
             return _err(e)
         return _fmt_items(items, "（没有最近编辑的文档）")
