@@ -297,6 +297,16 @@ class MCPManager:
                 self._connected = True
             return list(self._tools)
 
+    def cached_tool_names(self, prefix: str = "") -> list[str]:
+        """只读已建立的连接里的工具名，**不触发任何握手**。
+
+        给「状态查询」类接口用（设置页轮询授权状态等）：get_tools() 内部是同步
+        阻塞的 _run()，在 async 路由里调用会把事件循环卡住，还会顺手把配置里
+        所有 MCP server 都连一遍。这里不加锁、只读缓存，快照语义足够。
+        """
+        names = [t.name for t in self._tools]
+        return sorted(n for n in names if n.startswith(prefix)) if prefix else sorted(names)
+
     def disconnect_all(self) -> None:
         """断开全部连接并复位（配置变更后调用 re-get 会重新连接）。"""
         with self._lock:

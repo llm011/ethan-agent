@@ -321,3 +321,31 @@ def test_static_bearer_token_still_works():
 
     client = MCPClient(name="dida365", url="http://127.0.0.1:1/mcp", bearer_token="static")
     assert _asyncio.run(client._resolve_token()) == "static"
+
+
+def test_cached_tool_names_does_not_connect(http_server):
+    """cached_tool_names 只读缓存，绝不能触发握手。
+
+    状态接口（/api/mcp-oauth/mubu/status）在 async 路由里调用，get_tools() 内部是
+    同步阻塞的 _run()，会把事件循环卡住并顺手连一遍所有 server —— 前端授权后
+    每 2s 轮询一次，那样会把服务打挂。
+    """
+    _server, base = http_server
+    captured_headers.pop("auth", None)
+    cfg = MCPServerConfig(name="mubu", url=base, bearer_token="tk")
+    mgr = MCPManager()
+    mgr._configured_servers = lambda: [cfg]  # noqa: E731
+    try:
+        # 从没连过：直接空，不发任何请求
+        assert mgr.cached_tool_names("mubu_") == []
+        assert captured_headers.get("auth") is None
+
+        mgr.get_tools()
+        assert mgr.cached_tool_names("mubu_") == ["mubu_add_task", "mubu_get_tasks"]
+        # 不带前缀时返回全部
+        assert mgr.cached_tool_names() == ["mubu_add_task", "mubu_get_tasks"]
+        # 前缀不匹配时为空
+        assert mgr.cached_tool_names("flomo_") == []
+    finally:
+        mgr.disconnect_all()
+        _stop_loop(mgr)

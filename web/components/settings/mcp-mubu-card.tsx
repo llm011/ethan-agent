@@ -23,6 +23,8 @@ export function MubuMcpCard() {
   const [authorizing, setAuthorizing] = useState(false);
   const [error, setError] = useState("");
   const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 轮询轮次 id：stopPolling() 递增它，正在 await 的旧循环醒来后自行退出
+  const pollRun = useRef(0);
 
   const load = useCallback(async () => {
     try {
@@ -38,6 +40,7 @@ export function MubuMcpCard() {
 
   // 组件卸载时停掉轮询
   useEffect(() => () => {
+    pollRun.current += 1;
     if (pollTimer.current) clearTimeout(pollTimer.current);
   }, []);
 
@@ -60,34 +63,45 @@ export function MubuMcpCard() {
     void load();
   }, [load]);
 
-  const stopPolling = () => {
+  const stopPolling = useCallback(() => {
+    // 递增 run id：正在 await 的轮询循环醒来后自己退出（clearTimeout 只能取消
+    // 还没到的那一次，已经在 fetch 里的那次挡不住）。
+    pollRun.current += 1;
     if (pollTimer.current) {
       clearTimeout(pollTimer.current);
       pollTimer.current = null;
     }
     setAuthorizing(false);
-  };
+  }, []);
 
   const pollUntilAuthorized = useCallback(async () => {
+    const run = ++pollRun.current;
     for (let i = 0; i < POLL_MAX_TRIES; i++) {
       await new Promise(r => { pollTimer.current = setTimeout(r, POLL_INTERVAL_MS); });
+      if (run !== pollRun.current) return; // 被 stopPolling / 重新发起取消
       try {
         const s = await fetchMubuMcpStatus();
+        if (run !== pollRun.current) return;
         setStatus(s);
         if (s.authorized) {
           toast.success("幕布已连接");
+          stopPolling();
           return;
         }
       } catch {
         // 轮询期间的瞬时失败忽略，继续等
       }
     }
-    setError("等待授权超时，请确认已在浏览器里完成幕布登录与同意");
-  }, []);
+    if (run === pollRun.current) {
+      setError("等待授权超时，请确认已在浏览器里完成幕布登录与同意");
+      stopPolling();
+    }
+  }, [stopPolling]);
 
   const toggle = async (next: boolean) => {
     setBusy(true);
     setError("");
+    stopPolling(); // 关开关时别让上一轮的轮询继续跑
     try {
       const res = next ? await addPlugin("mubu") : await removePlugin("mubu");
       if (!res.ok) {
@@ -108,6 +122,7 @@ export function MubuMcpCard() {
   const startAuth = async () => {
     setBusy(true);
     setError("");
+    stopPolling(); // 重复点「去授权」只保留最新一轮
     try {
       const res = await startMubuMcpAuth();
       if (!res.ok || !res.authorize_url) {
@@ -130,6 +145,7 @@ export function MubuMcpCard() {
   const disconnect = async () => {
     setBusy(true);
     setError("");
+    stopPolling();
     try {
       const res = await disconnectMubuMcp();
       toast.success(res.message);

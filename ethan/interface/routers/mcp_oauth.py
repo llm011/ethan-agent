@@ -85,7 +85,11 @@ async def status() -> MubuStatus:
     try:
         from ethan.tools.mcp_client import get_mcp_manager
 
-        tools = sorted(t.name for t in get_mcp_manager().get_tools() if t.name.startswith("mubu_"))
+        # 只读已缓存的连接，不调 get_tools()：后者内部是同步阻塞的 _run()，
+        # 在 async 路由里会把事件循环卡住，还会把配置里所有 MCP server 都握手
+        # 一遍——前端授权后每 2s 轮询一次 status，那样会把服务打挂。
+        # 这里只回答「当前有没有连上」，真正的连接由下一条消息建 registry 时触发。
+        tools = get_mcp_manager().cached_tool_names("mubu_")
     except Exception:  # noqa: BLE001 — 状态接口不该因连接失败而报错
         logger.debug("[mcp-oauth] 读取已连接工具失败", exc_info=True)
 
