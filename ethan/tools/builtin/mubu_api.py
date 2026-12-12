@@ -387,20 +387,26 @@ def append_children(doc_id: str, parent_text: str, items: list[str]) -> int:
         None,
     )
     if target_index is None:
-        # 没有匹配的父节点：末尾建一个父节点，子节点直接挂在它下面
+        # 没有匹配的父节点：末尾新建父节点，子节点各发一个 create 事件挂进去。
+        # 父节点本身不带 children 数组 —— 和命中分支走同一条路（扁平 create 事件），
+        # 不依赖服务端对「嵌套 children」的解析。
         parent_index = len(nodes)
         parent_id = _new_node_id()
-        children = [_html_node(t) for t in items]
         parent = _html_node(parent_text)
         parent["id"] = parent_id
-        parent["children"] = children
         created.append({"index": parent_index, "parentId": None, "node": parent,
                         "path": [parent_index]})
+        for offset, child in enumerate(_html_node(t) for t in items):
+            created.append({
+                "index": offset,
+                "parentId": parent_id,
+                "node": child,
+                "path": [parent_index, offset],
+            })
     else:
         parent_id = nodes[target_index].get("id")
         existing = len(nodes[target_index].get("children") or [])
-        children = [_html_node(t) for t in items]
-        for offset, child in enumerate(children):
+        for offset, child in enumerate(_html_node(t) for t in items):
             index = existing + offset
             created.append({
                 "index": index,
@@ -464,9 +470,10 @@ def search_docs(keyword: str) -> list[dict[str, Any]]:
 def recent_docs(limit: int = 20) -> list[dict[str, Any]]:
     """最近编辑的文档。
 
-    `/v3/api/list/get_all_documents_page` 实测**不认 page / pageSize**：page=1 和
-    page=2 返回完全相同的全量 {folders, documents}（167 篇 + 47 个文件夹）。
-    所以这里拉全量后按 updateTime 倒序取前 limit 条。
+    `/v3/api/list/get_all_documents_page` 实测**不认 page / pageSize / folderId**：
+    这三个参数怎么传都返回完全相同的全量 {folders, documents}（167 篇 + 47 个文件夹）。
+    所以这里拉全量后按 updateTime 倒序取前 limit 条 —— 实测整包约 114 KB / 0.26s，
+    且调用频率低，暂时不值得为它加缓存；文档量再涨一个量级再说。
     """
     data = api_post("/v3/api/list/get_all_documents_page", {}) or {}
     items = _flatten_listing(data)

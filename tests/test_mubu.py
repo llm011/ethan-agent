@@ -320,20 +320,23 @@ def test_append_children_appends_after_existing(creds, monkeypatch):
 
 
 def test_append_children_creates_parent_when_missing(creds, monkeypatch):
-    """找不到父节点时，末尾新建一个父节点并把子节点挂进去（一个事件搞定）。"""
+    """找不到父节点时，末尾新建父节点，子节点各发一个 create 事件（与命中分支同构）。"""
     captured: list = []
     _mock_urlopen(monkeypatch, {
         "code": 0,
         "data": {"name": "D", "definition": json.dumps({"nodes": []}), "baseVersion": 1},
     }, captured)
-    api.append_children("doc-1", "不存在的父", ["子一"])
+    api.append_children("doc-1", "不存在的父", ["子一", "子二"])
     created = json.loads(captured[1].data.decode("utf-8"))["events"][0]["created"]
-    assert len(created) == 1
-    assert created[0]["parentId"] is None
-    assert created[0]["path"] == [0]
-    node = created[0]["node"]
-    assert node["text"] == "<p>不存在的父</p>"
-    assert [c["text"] for c in node["children"]] == ["<p>子一</p>"]
+    # 父节点 + 每个子节点各一个事件；父节点不带 children 数组
+    assert len(created) == 3
+    assert created[0]["parentId"] is None and created[0]["path"] == [0]
+    assert created[0]["node"]["text"] == "<p>不存在的父</p>"
+    assert not created[0]["node"].get("children")
+    parent_id = created[0]["node"]["id"]
+    assert all(c["parentId"] == parent_id for c in created[1:])
+    assert [c["path"] for c in created[1:]] == [[0, 0], [0, 1]]
+    assert [c["node"]["text"] for c in created[1:]] == ["<p>子一</p>", "<p>子二</p>"]
 
 
 def test_push_create_events_without_userid_raises(monkeypatch):
