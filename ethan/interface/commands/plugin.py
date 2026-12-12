@@ -38,11 +38,12 @@ class _PluginField:
 
 class _PluginDef:
     """插件定义。"""
-    def __init__(self, name: str, description: str, fields: list[_PluginField], config_path: str):
+    def __init__(self, name: str, description: str, fields: list[_PluginField], config_path: str, label: str = ""):
         self.name = name
         self.description = description
         self.fields = fields
         self.config_path = config_path  # 点分路径前缀，如 "tools.web_search"
+        self.label = label or name      # 插件页卡片标题；空则用 name
 
 
 PLUGIN_REGISTRY: dict[str, _PluginDef] = {
@@ -74,6 +75,28 @@ PLUGIN_REGISTRY: dict[str, _PluginDef] = {
             _PluginField("base_url", "SearXNG Base URL", hint="http://localhost:8888"),
         ],
         config_path="tools.web_search",
+    ),
+    "mubu-internal": _PluginDef(
+        name="mubu-internal",
+        label="幕布",
+        description=(
+            "幕布（mubu.com）大纲文档 — 读写/搜索你的幕布文档。"
+            "走幕布内部接口，普通会员即可用（官方 MCP 需要领航员会员）。"
+        ),
+        fields=[
+            _PluginField(
+                "enabled", "启用幕布插件",
+                boolean=True,
+                default="true",
+                hint=(
+                    "账号密码不要填在这里：写进 ~/.ethan/.secrets/mubu.env 的 "
+                    "MUBU_PHONE=... 和 MUBU_PASSWORD=...（或同名环境变量），"
+                    "首次调用工具时用它换 JWT 并落 ~/.ethan/.secrets/mubu.json。"
+                    "加密文档不可读，加密文件夹与今日速记文件夹不出现在目录列表。"
+                ),
+            ),
+        ],
+        config_path="tools.mubu",
     ),
     "flomo": _PluginDef(
         name="flomo",

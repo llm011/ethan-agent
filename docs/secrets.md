@@ -17,6 +17,14 @@
 实现见 `ethan/core/services/mcp_oauth_store.py`。令牌**绝不写进 `config.yaml`**——config 会被
 备份、分享、截图，落进去等于把账号交出去。这些文件同样是本地明文，不是加密保险箱。
 
+### 幕布内建工具凭据
+
+幕布内建工具（内部 API，普通会员可用）把账号密码放在 `~/.ethan/.secrets/mubu.env`
+（`MUBU_PHONE` / `MUBU_PASSWORD`），换来的 JWT、`userId`、`userName` 存在
+`~/.ethan/.secrets/mubu.json`（0700 目录 / 0600 文件），实现见
+`ethan/tools/builtin/mubu_api.py`。两者都**不写进 `config.yaml`**，也都是本地明文。
+删掉 `mubu.json` 会触发下次调用时用 `mubu.env` 自动重新登录。
+
 ### `.env` 多值文件
 
 例如 `~/.ethan/.secrets/example.env`（全部为占位符）：

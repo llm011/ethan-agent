@@ -234,6 +234,7 @@ def build_tool_registry(user_id: str = "", toolset: str = "full", channel: str =
     # flomo 已改为技能目录下的 flomo.py 脚本，通过 shell 工具调用，不再注册为 builtin tool。
     # 详见 ethan/defaults/skills/flomo/SKILL.md 和 flomo.py。
 
+
     if toolset == "heartbeat":
         # 心跳：只读 + 执行任务 + 调度 + 知识库 + plan + skill_read，不写记忆/skill/profile
         # skill_read 让 heartbeat agent 能按需拉取 [agent:xxx] 任务的完整 SKILL.md 和 references
@@ -253,6 +254,48 @@ def build_tool_registry(user_id: str = "", toolset: str = "full", channel: str =
 
     # full / lark：全量
     registry.register(DecideTool())
+
+    # 幕布内建工具（内部 API，普通会员可用）—— 仅 tools.mubu.enabled=true 且已登录时注册。
+    # 与官方 MCP（tools.mcp.servers 里 name=mubu）互斥：官方 MCP 已启用时这里不注册，
+    # 否则两组 mubu_* 工具会撞名。
+    try:
+        from ethan.core.config import get_config as _get_cfg
+
+        _mubu_cfg = _get_cfg().tools.mubu
+        if getattr(_mubu_cfg, "enabled", False):
+            from ethan.tools.builtin.mubu import MUBU_TOOLS
+            from ethan.tools.builtin.mubu_api import load_credentials
+
+            def _mubu_ready() -> bool:
+                """已有 JWT，或 .secrets 里有账号密码可自动登录。"""
+                if (load_credentials().get("token") or "").strip():
+                    return True
+                from ethan.tools.builtin.mubu_api import _secret_env
+
+                return bool(_secret_env("MUBU_PHONE") and _secret_env("MUBU_PASSWORD"))
+
+            _has_official = any(
+                getattr(s, "name", "") == "mubu" and getattr(s, "enabled", True)
+                for s in _get_cfg().tools.mcp.servers
+            )
+            if _has_official:
+                import logging as _logging
+
+                _logging.getLogger(__name__).info(
+                    "[mubu] 官方 MCP 已启用，内建幕布工具不注册（避免工具名冲突）"
+                )
+            elif not _mubu_ready():
+                import logging as _logging
+
+                _logging.getLogger(__name__).warning(
+                    "[mubu] 插件已启用但没找到凭据，mubu_* 工具不注册"
+                    "（~/.ethan/.secrets/mubu.env 里写 MUBU_PHONE / MUBU_PASSWORD）"
+                )
+            else:
+                for _cls in MUBU_TOOLS:
+                    registry.register(_cls())
+    except Exception:
+        pass  # 配置未加载或未登录时不注册 mubu 工具
     # progress_note：中途进展汇报，所有渠道可用（结果就是那句话，渠道各自决定怎么上屏）。
     registry.register(ProgressNoteTool())
     # note_gap：信息缺口随检查点跨轮保留（记录由 RunCheckpointRecorder 从调用参数里做）。

@@ -401,6 +401,14 @@ class FlomoConfig(BaseModel):
     url: str = "https://flomoapp.com/mcp"  # 官方端点；一般不用改
 
 
+class MubuConfig(BaseModel):
+    # 幕布内建工具开关：true 时注册 mubu_* 内建工具（走内部 API，普通会员可用）。
+    # 凭据（JWT + userId）落 ~/.ethan/.secrets/mubu.json，不写 config.yaml。
+    # 与「幕布官方 MCP」（tools.mcp.servers 里 name=mubu + auth=oauth，需领航员会员）
+    # 是两条并存的路：两条都开时官方 MCP 优先，本组内建工具不注册，避免工具名撞车。
+    enabled: bool = False
+
+
 class ToolsConfig(BaseModel):
     web_search: WebSearchToolConfig = Field(default_factory=WebSearchToolConfig)
     web_fetch: WebFetchToolConfig = Field(default_factory=WebFetchToolConfig)
@@ -409,6 +417,7 @@ class ToolsConfig(BaseModel):
     dida: DidaConfig = Field(default_factory=DidaConfig)
     agenda: AgendaConfig = Field(default_factory=AgendaConfig)
     flomo: FlomoConfig = Field(default_factory=FlomoConfig)
+    mubu: MubuConfig = Field(default_factory=MubuConfig)
     # 信任目录白名单：这些目录（含子目录）内的文件写入/编辑不再弹授权提示。
     # .secrets 永不豁免。用 `ethan trust add <dir>` 管理，持久化在 config.yaml。
     trusted_dirs: list[str] = Field(default_factory=list)

@@ -243,6 +243,32 @@ tools:
 限制（2026-12-12 实测）：需要幕布**领航员（Max）会员**——OAuth 流程本身不校验会员，
 校验发生在调用工具时；加密文档不可读；加密文件夹与今日速记文件夹不出现在目录列表。
 
+**幕布插件（内建工具，内部 API，普通会员可用）**:
+官方 MCP 要领航员会员。这条路走幕布内部接口，**普通会员即可用**，形态与 flomo 插件一致：
+设置页 → 插件 → 「幕布」卡片，一个开关。
+
+- 后端：`ethan/tools/builtin/mubu_api.py`（接口层）+ `ethan/tools/builtin/mubu.py`（工具层），
+  走幕布桌面端/网页端实际使用的 `https://api2.mubu.com`，鉴权头是 `jwt-token`。
+  接口面参考 zxsos/mubu-mcp（MIT 协议），已用 Python 重写。
+- 开关：`tools.mubu.enabled`（`PLUGIN_REGISTRY` 里的 `mubu-internal`，`config_path="tools.mubu"`）。
+- 账号密码**不写 config.yaml**：放 `~/.ethan/.secrets/mubu.env` 的 `MUBU_PHONE` /
+  `MUBU_PASSWORD`（或同名环境变量）。首次调用工具时用它换 JWT，落
+  `~/.ethan/.secrets/mubu.json`（0700 目录 / 0600 文件），之后长期复用；JWT 过期后
+  工具会报错，删掉 `mubu.json` 即可自动重新登录。
+- 与官方 MCP **互斥**：两条都开着时官方 MCP 优先，内建 `mubu_*` 工具不注册（避免工具名撞车）。
+  开关切换会清 ToolRegistry 缓存，**下一条消息即生效**。
+- 工具：`mubu_whoami` / `mubu_list_docs` / `mubu_search_docs` / `mubu_recent_docs` /
+  `mubu_get_doc` / `mubu_create_doc` / `mubu_create_folder` / `mubu_rename` / `mubu_delete` /
+  `mubu_append_node` / `mubu_append_children`。输出含 doc_id / folder_id 等要回填的
+  标识符，所以全部 `no_compress=True`；`mubu_delete` 是 `consent_always=True`。
+  没有 `mubu_login` 工具 —— 账号密码不经过模型。
+- 数据格式：`mubu_get_doc` 默认把节点树渲染成 Markdown（`## 顶层` / `- 子节点` /
+  `[x]` `[ ]` / `> 备注`），**会丢掉节点 id 和 HTML 富文本**；要原样结构传 `raw=true`，
+  返回带节点 id / `done` / `task` / `children` 的原始节点树 JSON。
+- 风险：这是逆向幕布内部接口，接口可能随版本变化；账号密码交给本机程序换取 JWT，
+  JWT 落本地明文（与 `.secrets` 其它凭据同等待遇，不是加密保险箱）。
+  加密文档不可读；加密文件夹与今日速记文件夹不出现在目录列表（服务端限制，与走哪条路无关）。
+
 ---
 
 ## 自定义工具
