@@ -368,6 +368,10 @@ class MCPServerConfig(BaseModel):
     name: str = ""  # 唯一标识（如 "dida365"），工具名前缀
     url: str = ""  # MCP server 地址；streamable-http 用（如 https://mcp.dida365.com）
     bearer_token: str = ""  # 可选 Bearer Token（滴答清单 API 口令等）
+    # 认证方式：""（同 bearer，用 bearer_token）| "bearer" | "oauth"。
+    # oauth 时 bearer_token 不用填，连接前从 ~/.ethan/.secrets/mcp-oauth/<name>.json
+    # 取（必要时自动 refresh）——令牌绝不写进 config.yaml（会被备份/分享）。
+    auth: str = ""
     # 本地 stdio server：设置了 command 则优先走 stdio 子进程（url 忽略）
     command: str = ""
     args: list[str] = Field(default_factory=list)

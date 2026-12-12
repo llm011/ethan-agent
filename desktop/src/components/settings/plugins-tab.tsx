@@ -11,6 +11,7 @@ import {
   PluginInfo, PluginField,
 } from "@/lib/api";
 import { getServerUrl } from "@/lib/api-base";
+import { MubuMcpCard } from "./mcp-mubu-card";
 
 export function PluginsTab() {
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
@@ -177,6 +178,7 @@ export function PluginsTab() {
 
 
       <div className="grid gap-3">
+        <MubuMcpCard />
         {plugins.map(plugin => (
           <Card key={plugin.name}>
             <CardHeader className="pb-3">

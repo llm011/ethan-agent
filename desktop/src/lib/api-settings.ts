@@ -381,6 +381,44 @@ export async function restartServer(): Promise<{ ok: boolean; message: string }>
   return res.json();
 }
 
+// ── 幕布 MCP（OAuth 网页授权）─────────────────────────────────────
+//
+// 授权流程：POST start 拿授权页 URL → 系统浏览器外开（openUrl）→ 用户同意 →
+// 幕布回跳后端 callback（带 code+state）→ 后端换 token 落 ~/.ethan/.secrets/。
+// 前端只轮询 status。
+
+export interface MubuMcpStatus {
+  enabled: boolean;
+  authorized: boolean;
+  client_registered: boolean;
+  tools: string[];
+  server_url: string;
+}
+
+export async function fetchMubuMcpStatus(): Promise<MubuMcpStatus> {
+  const res = await fetchWithTimeout(`${getApiUrl()}/mcp-oauth/mubu/status`, { headers: headers() });
+  if (!res.ok) throw new Error("Failed to fetch mubu status");
+  return res.json();
+}
+
+export async function startMubuMcpAuth(): Promise<{ ok: boolean; authorize_url: string; message: string }> {
+  const res = await fetchWithTimeout(`${getApiUrl()}/mcp-oauth/mubu/start`, {
+    method: "POST",
+    headers: headers(),
+  });
+  if (!res.ok) throw new Error("Failed to start mubu auth");
+  return res.json();
+}
+
+export async function disconnectMubuMcp(): Promise<{ ok: boolean; message: string }> {
+  const res = await fetchWithTimeout(`${getApiUrl()}/mcp-oauth/mubu/disconnect`, {
+    method: "POST",
+    headers: headers(),
+  });
+  if (!res.ok) throw new Error("Failed to disconnect mubu");
+  return res.json();
+}
+
 // ── 多内核（Kernel）────────────────────────────────────────────────
 //
 // 语义要点：**默认不安装任何外部内核依赖**。用户选中某个内核时才触发安装

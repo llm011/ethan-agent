@@ -232,3 +232,92 @@ def test_tool_call_without_remote_name_falls_back_to_name():
     _asyncio.run(tool.run())
 
     assert seen["name"] == "plain_tool"
+
+
+# ── OAuth 模式（幕布）─────────────────────────────────────────────
+
+
+def test_oauth_server_uses_token_store(http_server, monkeypatch, tmp_path):
+    """auth="oauth" 时，Authorization 头里的 token 来自令牌存储（不是 config）。
+
+    幕布没有静态 bearer_token：connect 前必须从 ~/.ethan/.secrets/mcp-oauth/
+    取（必要时 refresh）。这里把 mcp_oauth_store 指到 tmp_path，验证
+    MCPServerConfig.auth="oauth" 的 server 真的带着令牌存储里的 token 连上去。
+    """
+    from ethan.core.services import mcp_oauth, mcp_oauth_store
+
+    _server, base = http_server
+    monkeypatch.setattr(mcp_oauth_store, "_dir", lambda: tmp_path / "mcp-oauth")
+    mcp_oauth_store.save("mubu", {
+        "client": {"client_id": "cid"},
+        "tokens": {"access_token": "oauth-token", "expires_at": 2 ** 31 - 1},
+    })
+
+    cfg = MCPServerConfig(name="mubu", url=base, auth="oauth")
+    assert cfg.bearer_token == ""  # oauth 模式不需要静态 token
+
+    mgr = MCPManager()
+    mgr._configured_servers = lambda: [cfg]  # noqa: E731
+    try:
+        tools = mgr.get_tools()
+        assert sorted(t.name for t in tools) == ["mubu_add_task", "mubu_get_tasks"]
+        assert captured_headers.get("auth") == "Bearer oauth-token"
+    finally:
+        mgr.disconnect_all()
+        _stop_loop(mgr)
+
+
+def test_oauth_server_without_token_is_skipped(http_server, monkeypatch, tmp_path):
+    """未授权的 oauth server 被跳过，同批的其它 server 照常注册。
+
+    这是「开关打开但还没点去授权」时的实际状态：不能因此让整个 MCP 挂掉。
+    """
+    from ethan.core.services import mcp_oauth_store
+
+    _server, base = http_server
+    monkeypatch.setattr(mcp_oauth_store, "_dir", lambda: tmp_path / "mcp-oauth")
+
+    unauthorized = MCPServerConfig(name="mubu", url=base, auth="oauth")
+    good = MCPServerConfig(name="dida365", url=base)
+    mgr = MCPManager()
+    mgr._configured_servers = lambda: [unauthorized, good]  # noqa: E731
+    try:
+        tools = mgr.get_tools()
+        assert sorted(t.name for t in tools) == ["dida365_add_task", "dida365_get_tasks"]
+    finally:
+        mgr.disconnect_all()
+        _stop_loop(mgr)
+
+
+def test_oauth_token_is_not_cached_on_client(monkeypatch, tmp_path):
+    """每次 connect 都重新取 token —— 过期 refresh 后不能还用旧的。
+
+    不走网络：只验证 _resolve_token 每次都问 mcp_oauth.access_token。
+    """
+    import asyncio as _asyncio
+
+    from ethan.core.services import mcp_oauth
+    from ethan.tools.mcp_client import MCPClient
+
+    calls: list[str] = []
+
+    async def _fake_access_token(name: str = "mubu") -> str:
+        calls.append(name)
+        return f"token-{len(calls)}"
+
+    monkeypatch.setattr(mcp_oauth, "access_token", _fake_access_token)
+
+    client = MCPClient(name="mubu", url="http://127.0.0.1:1/mcp", auth="oauth")
+    assert _asyncio.run(client._resolve_token()) == "token-1"
+    assert _asyncio.run(client._resolve_token()) == "token-2"
+    assert calls == ["mubu", "mubu"]
+
+
+def test_static_bearer_token_still_works():
+    """auth 缺省时保持旧行为（向后兼容滴答清单）。"""
+    import asyncio as _asyncio
+
+    from ethan.tools.mcp_client import MCPClient
+
+    client = MCPClient(name="dida365", url="http://127.0.0.1:1/mcp", bearer_token="static")
+    assert _asyncio.run(client._resolve_token()) == "static"

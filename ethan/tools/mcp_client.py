@@ -103,12 +103,15 @@ class MCPClient:
         command: str = "",
         args: list[str] | None = None,
         bearer_token: str = "",
+        auth: str = "",
     ):
         self.name = name
         self._url = url
         self._command = command
         self._args = args or []
         self._token = bearer_token or ""
+        # "" / "bearer"：用上面的静态 token；"oauth"：连接前从令牌存储取（可能刷新）。
+        self._auth = (auth or "").strip().lower()
         self.session: ClientSession | None = None
         self._read_cm = None
         self._session_cm = None
@@ -117,12 +120,25 @@ class MCPClient:
     def is_http(self) -> bool:
         return bool(self._url) and not self._command
 
+    async def _resolve_token(self) -> str:
+        """返回本次连接要用的 Bearer token。
+
+        oauth 模式下每次连接都重新取一次（access_token 可能刚好过期需要 refresh），
+        不缓存到实例上 —— MCPManager 断开重连时重新走这里即可。
+        """
+        if self._auth == "oauth":
+            from ethan.core.services import mcp_oauth
+
+            return await mcp_oauth.access_token(self.name)
+        return self._token
+
     async def connect(self) -> list[dict[str, Any]]:
         """建立连接并返回该 server 暴露的工具元数据（name/description/schema）。"""
         if self.is_http:
             headers: dict[str, str] = {}
-            if self._token:
-                headers["Authorization"] = f"Bearer {self._token}"
+            token = await self._resolve_token()
+            if token:
+                headers["Authorization"] = f"Bearer {token}"
             self._read_cm = streamablehttp_client(self._url, headers=headers)
         else:
             params = StdioServerParameters(command=self._command, args=self._args)
@@ -254,6 +270,7 @@ class MCPManager:
                     command=server.command,
                     args=server.args,
                     bearer_token=server.bearer_token,
+                    auth=getattr(server, "auth", "") or "",
                 )
                 try:
                     metas = self._run(client.connect())

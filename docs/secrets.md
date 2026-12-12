@@ -10,6 +10,13 @@
 - 目录通常在代码仓库外，但数据目录可被用户覆盖，**不能保证天然不进仓库**；不要把数据目录设在受版本控制的位置。
 - Provider API Key 也可能直接存在 `config.yaml`，渠道、外部 CLI 还可能有各自凭据文件；`.secrets/` 并不囊括全部凭据。
 
+### MCP OAuth 令牌
+
+需要浏览器授权的 MCP server（如幕布）把 `client` / `tokens`（access_token、refresh_token）/
+`pending`（授权中间态）存在 `~/.ethan/.secrets/mcp-oauth/<server>.json`（0700 目录 / 0600 文件），
+实现见 `ethan/core/services/mcp_oauth_store.py`。令牌**绝不写进 `config.yaml`**——config 会被
+备份、分享、截图，落进去等于把账号交出去。这些文件同样是本地明文，不是加密保险箱。
+
 ### `.env` 多值文件
 
 例如 `~/.ethan/.secrets/example.env`（全部为占位符）：
