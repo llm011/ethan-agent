@@ -37,7 +37,9 @@ class RecoveryConsentProvider(ConsentProvider):
         pass
 
 # Deliberately narrow: polymorphic shell/browser/file tools are NOT read-only.
-READ_ONLY_TOOLS = frozenset({"read", "file_read", "list_directory", "glob", "grep", "web_search", "web_fetch"})
+# progress_note / note_gap 无副作用；新检查点已不让它们进 inflight，这里兜住旧数据。
+READ_ONLY_TOOLS = frozenset({"read", "file_read", "list_directory", "glob", "grep", "web_search", "web_fetch",
+                             "progress_note", "note_gap"})
 TERMINAL = frozenset({"completed", "cancelled"})
 SUPPORTED_CHANNELS = frozenset({"web", "desktop"})
 MAX_ATTEMPTS = 3

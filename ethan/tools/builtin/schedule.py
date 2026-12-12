@@ -381,12 +381,16 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
 
             # 上一轮留下的信息缺口：带进本轮 runtime_context，让多轮执行接着补，
             # 而不是每轮都从同一条 prompt 重新开始。
+            # 只看最近一个带检查点的 assistant 消息：如果它的缺口已经清空，说明上一轮已经把
+            # 问题解决完了，此时不该回头去翻更早的检查点，否则旧轮的 stale gaps 会被反复重灌。
             try:
+                last_ckpt = None
                 for msg in [m for m in history if m.role == "assistant"][-3:]:
                     ckpt = await store.load_run_checkpoint(msg.id)
-                    gaps = [g for g in (ckpt.get("open_questions") or []) if not g.get("resolved")]
-                    if not gaps:
-                        continue
+                    if ckpt:
+                        last_ckpt = ckpt
+                gaps = [g for g in ((last_ckpt or {}).get("open_questions") or []) if not g.get("resolved")]
+                if gaps:
                     lines = [
                         f"- {g['question']}" + ("（阻塞）" if g.get("blocking") else "")
                         + (f"；已试过：{g['tried']}" if g.get("tried") else "")
@@ -396,7 +400,6 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
                         "\n\n【上一轮留下的待解问题】\n" + "\n".join(lines)
                         + "\n本轮优先尝试解决它们；解决不了就说明为什么，不要假装已经解决。"
                     )
-                    break
             except Exception:
                 _logger.debug("读取上一轮待解问题失败 session=%s", session_id, exc_info=True)
 

@@ -160,3 +160,69 @@ def test_schedule_next_run_carries_open_questions(tmp_path, monkeypatch):
     assert "【上一轮留下的待解问题】" in context
     assert "写真馆精修多少钱（阻塞）；已试过：打电话没人接" in context
     assert "已经解决的" not in context
+
+
+def test_schedule_does_not_reinject_gaps_from_older_run(tmp_path, monkeypatch):
+    """上一轮已经清空缺口时，不该回头把更早那轮的旧缺口再灌进来。"""
+    db = tmp_path / "s.db"
+
+    async def seed():
+        store = SessionStore(db_path=db)
+        await store.init()
+        await store.create_with_id("s_gap2", "fake", source="schedule", title="[定时] 测试任务")
+        old = await store.save_message("s_gap2", Message("assistant", "更早一轮", status="interrupted"))
+        await store.save_run_checkpoint(old, {"version": 2, "open_questions": [
+            {"question": "早就问过的问题", "blocking": True, "tried": "试过了", "resolved": False},
+        ]})
+        new = await store.save_message("s_gap2", Message("assistant", "上一轮结果", status="interrupted"))
+        await store.save_run_checkpoint(new, {"version": 2, "open_questions": []})
+        await store.close()
+    asyncio.run(seed())
+
+    monkeypatch.setenv("ETHAN_HOME", str(tmp_path))
+    monkeypatch.setattr(sched_mod, "_server_loop", None)
+    monkeypatch.setattr(sched_mod, "_next_run_ts", lambda job_id: None)
+    monkeypatch.setattr("ethan.core.paths.user_sessions_db_path", lambda: db)
+    monkeypatch.setattr("ethan.interface.routers.tasks._maybe_consolidate", lambda *a, **kw: _noop())
+    agents = []
+
+    def _create(*args, **kwargs):
+        agent = _ScriptedAgent(["任务完成"])
+        agents.append(agent)
+        return agent
+
+    monkeypatch.setattr("ethan.core.agent_factory.create_agent", _create)
+
+    class _SyncThread:
+        def __init__(self, target, daemon=None):
+            self._t = target
+
+        def start(self):
+            self._t()
+
+    monkeypatch.setattr(threading, "Thread", _SyncThread)
+    sched_mod.fire_schedule_job("s_gap2", "跑个任务", title="测试任务")
+
+    assert "【上一轮留下的待解问题】" not in agents[0].runtime_context
+    assert "早就问过的问题" not in agents[0].runtime_context
+
+
+def test_non_action_tools_stay_out_of_checkpoint_steps(tmp_path):
+    """progress_note / note_gap 没有副作用，不该占 completed_steps 与 inflight。"""
+    async def run():
+        store, _session, recorder = await _recorder(tmp_path / "s.db")
+        try:
+            await recorder({"kind": "prepared", "tool_calls": [
+                {"id": "p1", "name": "progress_note", "arguments": {"note": "开始查价"}},
+                {"id": "w1", "name": "web_search", "arguments": {"query": "写真馆"}},
+            ]})
+            assert [c["id"] for c in recorder.state["inflight"]] == ["w1"]
+
+            await recorder({"kind": "finished", "tool_call": ToolCall("p1", "progress_note", {"note": "开始查价"}),
+                            "result": Message("tool", "开始查价", tool_call_id="p1")})
+            checkpoint = await store.load_run_checkpoint(recorder.message_id)
+            assert checkpoint["completed_steps"] == []
+        finally:
+            await store.close()
+    asyncio.run(run())
+

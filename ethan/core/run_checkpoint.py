@@ -15,6 +15,9 @@ from ethan.core.wire_transcript import (
 )
 from ethan.providers.base import Message
 
+# 汇报 / 记缺口不是「动作」：它们没有副作用，不该占检查点里的步骤与在途记账。
+_NON_ACTION_TOOLS = frozenset({"progress_note", "note_gap"})
+
 
 def resume_context(checkpoint: dict) -> str:
     """Structured, bounded recovery context; unknown execution is not failure."""
@@ -113,7 +116,9 @@ class RunCheckpointRecorder:
                 call = asdict(call) if is_dataclass(call) else dict(call)
                 cid = call["id"]
                 inflight = self.state["inflight"]
-                if kind in ("prepared", "started") and not any(c["id"] == cid for c in inflight):
+                # 非动作工具不进 inflight，避免挤占 resume_context 的在途窗口。
+                non_action = call["name"] in _NON_ACTION_TOOLS
+                if kind in ("prepared", "started") and not any(c["id"] == cid for c in inflight) and not non_action:
                     inflight.append({**call, "state": "uncertain"})
                 if kind == "cancelled":
                     for item in inflight:
@@ -124,44 +129,46 @@ class RunCheckpointRecorder:
                     if call["name"] == "note_gap":
                         # 工具本身不落库；缺口由检查点从这次调用的参数里记下来。
                         self._record_gap(call.get("arguments") or {})
-                    result = payload.get("result")
-                    content = getattr(result, "content", "") if result is not None else ""
-                    error = bool(payload.get("had_error", getattr(result, "is_error", False)))
-                    self.state["completed_steps"] = [s for s in self.state["completed_steps"] if s["id"] != cid]
-                    evidence = payload.get("receipt")
-                    evidence = evidence if isinstance(evidence, dict) else None
-                    if evidence:
-                        from ethan.core.services.secrets_store import mask_text
+                    if not non_action:
+                        result = payload.get("result")
+                        content = getattr(result, "content", "") if result is not None else ""
+                        error = bool(payload.get("had_error", getattr(result, "is_error", False)))
+                        self.state["completed_steps"] = [s for s in self.state["completed_steps"] if s["id"] != cid]
+                        evidence = payload.get("receipt")
+                        evidence = evidence if isinstance(evidence, dict) else None
+                        if evidence:
+                            from ethan.core.services.secrets_store import mask_text
 
-                        evidence = json.loads(mask_text(json.dumps(evidence, ensure_ascii=False)))
-                    self.state["completed_steps"].append({
-                        "id": cid, "tool": call["name"],
-                        "args_summary": json.dumps(call.get("arguments", {}), ensure_ascii=False)[:1000],
-                        "result_summary": content[:2000], "state": evidence.get("status", "unknown") if evidence else "error" if error else "done",
-                        "receipt": evidence,
-                    })
-                    args = call.get("arguments", {})
-                    if call["name"] in ("todo_write", "update_plan") and not error:
-                        self.state["todos"] = args.get("todos", args.get("plan", []))
-                    if call["name"] == "plan_write" and not error:
-                        self.state["todos"] = [{"idx": i + 1, "desc": str(step)[:500], "status": "pending", "note": ""}
-                                               for i, step in enumerate(args.get("steps", [])[:30])]
-                    if call["name"] == "plan_update" and not error:
-                        for step in self.state["todos"]:
-                            if isinstance(step, dict) and step.get("idx") == args.get("idx"):
-                                step.update(status=args.get("status", "pending"), note=str(args.get("note", ""))[:500])
-                    if call["name"] in ("deliver_file", "file_write", "write") and not error and (not evidence or evidence.get("verified") is True):
-                        path = args.get("path", args.get("file_path"))
-                        if path and path not in self.state["artifacts"]:
-                            self.state["artifacts"].append(path)
+                            evidence = json.loads(mask_text(json.dumps(evidence, ensure_ascii=False)))
+                        self.state["completed_steps"].append({
+                            "id": cid, "tool": call["name"],
+                            "args_summary": json.dumps(call.get("arguments", {}), ensure_ascii=False)[:1000],
+                            "result_summary": content[:2000], "state": evidence.get("status", "unknown") if evidence else "error" if error else "done",
+                            "receipt": evidence,
+                        })
+                        args = call.get("arguments", {})
+                        if call["name"] in ("todo_write", "update_plan") and not error:
+                            self.state["todos"] = args.get("todos", args.get("plan", []))
+                        if call["name"] == "plan_write" and not error:
+                            self.state["todos"] = [{"idx": i + 1, "desc": str(step)[:500], "status": "pending", "note": ""}
+                                                   for i, step in enumerate(args.get("steps", [])[:30])]
+                        if call["name"] == "plan_update" and not error:
+                            for step in self.state["todos"]:
+                                if isinstance(step, dict) and step.get("idx") == args.get("idx"):
+                                    step.update(status=args.get("status", "pending"), note=str(args.get("note", ""))[:500])
+                        if call["name"] in ("deliver_file", "file_write", "write") and not error and (not evidence or evidence.get("verified") is True):
+                            path = args.get("path", args.get("file_path"))
+                            if path and path not in self.state["artifacts"]:
+                                self.state["artifacts"].append(path)
             # prepared batch includes ALL calls, including not-yet-started ones.
             if kind == "prepared":
                 for c in payload.get("tool_calls", []):
-                    if not any(item["id"] == c["id"] for item in self.state["inflight"]):
+                    # 非动作工具不进 inflight，避免挤占 resume_context 的在途窗口。
+                    if c["name"] not in _NON_ACTION_TOOLS and not any(item["id"] == c["id"] for item in self.state["inflight"]):
                         self.state["inflight"].append({**c, "state": "uncertain"})
                 for m in self.state["transcript"]:
                     for c in m.get("tool_calls", []):
-                        if not any(s["id"] == c["id"] for s in self.state["completed_steps"] + self.state["inflight"]):
+                        if c["name"] not in _NON_ACTION_TOOLS and not any(s["id"] == c["id"] for s in self.state["completed_steps"] + self.state["inflight"]):
                             self.state["inflight"].append({**c, "state": "uncertain"})
             await self.store.persist_run_checkpoint(self.session_id, self.message_id, self.state)
 
