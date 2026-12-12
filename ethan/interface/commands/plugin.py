@@ -75,6 +75,27 @@ PLUGIN_REGISTRY: dict[str, _PluginDef] = {
         ],
         config_path="tools.web_search",
     ),
+    "flomo": _PluginDef(
+        name="flomo",
+        description=(
+            "flomo 浮墨笔记官方 MCP — 搜索/读取/写入笔记、标签树与批量改名（需 flomo PRO/MAX 个人 Token）。"
+            "与 flomo skill 并存：日常读写与标签整理优先用 flomo_* 工具；"
+            "要一次拿全量笔记时仍可走 skill 的 flomo.py（私有 API）"
+        ),
+        fields=[
+            _PluginField(
+                "enabled", "启用 flomo 插件",
+                boolean=True,
+                default="true",
+                hint=(
+                    "Token 不要填在这里：写进 ~/.ethan/.secrets/flomo-mcp.env 的 "
+                    "FLOMO_MCP_TOKEN=...（或同名环境变量）。flomo 网页版 设置 → MCP / API "
+                    "→ 添加其他应用 → Token 连接 里创建。"
+                ),
+            ),
+        ],
+        config_path="tools.flomo",
+    ),
 }
 
 

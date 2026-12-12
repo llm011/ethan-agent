@@ -178,6 +178,35 @@ tools:
 - 暴露 `ask_ethan(prompt, session_id?)` 工具
 - 需要 API Key 鉴权（配置 `network.mcp_api_key`）
 
+**flomo 插件（官方 MCP）**:
+设置页 → 插件 → flomo 一键开启（或 `ethan plugin add flomo`），开启后官方端点
+`https://flomoapp.com/mcp` 的工具会以 `flomo_` 前缀注册（`flomo_memo_search`、
+`flomo_tag_tree`、`flomo_tag_rename` 等）。也可以直接改 `config.yaml`：
+
+```yaml
+tools:
+  flomo:
+    enabled: true
+    url: "https://flomoapp.com/mcp"   # 一般不用改
+```
+
+Token **不写进 config.yaml**（会被备份/分享），只从下面两处读，先到先得：
+
+1. 环境变量 `FLOMO_MCP_TOKEN`
+2. `~/.ethan/.secrets/flomo-mcp.env` 里的 `FLOMO_MCP_TOKEN=...`（推荐；同时会被脱敏）
+
+Token 在 flomo 网页版 设置 → MCP / API → 添加其他应用 → Token 连接 里创建，只显示一次。
+启用但缺 Token 时插件不注册任何工具，只记一条 warning。
+
+服务端限制（2026-12-12 实测）：`memo_search` 单次最多 50 条、`memo_batch_get` 单次最多 10 条、
+`tag_tree` 默认 200 个标签（limit 上限 1000）、`tag_rename` 默认最多改 200 条笔记（`max_memos` 可调）；
+没有删除工具；连续调用会触发 429，需要退避。
+
+**和 flomo skill 的分工**：`~/.ethan/skills/flomo` 的 `flomo.py`（私有 API + Webhook）还在，
+两条路都能读写同一批笔记。插件开启后，日常读写与标签整理优先用 `flomo_*` 工具（官方接口、稳定）；
+要一次拿全量笔记时仍可走 skill（私有 API 单次能拿全量，但属逆向接口，可能失效）。
+如果 `tools.mcp.servers` 里已经手写了一个 `name: flomo` 的 server，插件提供的那份会被跳过。
+
 ---
 
 ## 自定义工具

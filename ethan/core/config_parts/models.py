@@ -389,6 +389,14 @@ class MCPConfig(BaseModel):
     servers: list[MCPServerConfig] = Field(default_factory=list)
 
 
+class FlomoConfig(BaseModel):
+    # flomo 官方 MCP 插件开关：true 时把 https://flomoapp.com/mcp 的工具注册成 flomo_*。
+    # Token 不写在这里（config.yaml 会进备份/分享），只从 ~/.ethan/.secrets/flomo-mcp.env
+    # 的 FLOMO_MCP_TOKEN 或同名环境变量读；缺 Token 时插件保持未注册。
+    enabled: bool = False
+    url: str = "https://flomoapp.com/mcp"  # 官方端点；一般不用改
+
+
 class ToolsConfig(BaseModel):
     web_search: WebSearchToolConfig = Field(default_factory=WebSearchToolConfig)
     web_fetch: WebFetchToolConfig = Field(default_factory=WebFetchToolConfig)
@@ -396,6 +404,7 @@ class ToolsConfig(BaseModel):
     mcp: MCPConfig = Field(default_factory=MCPConfig)
     dida: DidaConfig = Field(default_factory=DidaConfig)
     agenda: AgendaConfig = Field(default_factory=AgendaConfig)
+    flomo: FlomoConfig = Field(default_factory=FlomoConfig)
     # 信任目录白名单：这些目录（含子目录）内的文件写入/编辑不再弹授权提示。
     # .secrets 永不豁免。用 `ethan trust add <dir>` 管理，持久化在 config.yaml。
     trusted_dirs: list[str] = Field(default_factory=list)

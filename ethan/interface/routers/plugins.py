@@ -14,6 +14,16 @@ from .deps import verify_token
 router = APIRouter()
 
 
+def _reset_mcp_manager() -> None:
+    """断开缓存的 MCP 连接，让插件开关对之后新建的 agent 立即生效。"""
+    try:
+        from ethan.tools.mcp_client import get_mcp_manager
+
+        get_mcp_manager().disconnect_all()
+    except Exception:  # noqa: BLE001 — 复位失败不该让开关本身报错
+        pass
+
+
 # ── 类型定义 ──────────────────────────────────────────────────────
 
 
@@ -157,6 +167,26 @@ async def add_plugin(name: str, req: AddPluginRequest) -> PluginActionResponse:
         save_config(config)
         if name == "dida" and values.get("enabled", "").lower() in ("1", "true", "yes", "on"):
             asyncio.get_event_loop().run_in_executor(None, _install_dida_cli)
+        if name == "flomo":
+            # MCP 连接是缓存的：不断开的话开关要等重启才生效。
+            _reset_mcp_manager()
+            # Token 在 .secrets 里，插件页看不到；没放就启用的话工具一个都不会注册，
+            # 只在日志里留一条 warning —— 这里把提示回给前端，插件卡片上直接显示。
+            from ethan.tools.mcp_client import _flomo_token
+
+            if not _flomo_token():
+                return PluginActionResponse(
+                    ok=True,
+                    message=f"插件 {name} 已启用",
+                    restart_required=True,
+                    warning=(
+                        "没找到 FLOMO_MCP_TOKEN，flomo 工具暂时不会注册。\n"
+                        "请在 ~/.ethan/.secrets/flomo-mcp.env 里写一行 "
+                        "FLOMO_MCP_TOKEN=<你的 token>（flomo 网页版 设置 → MCP / API "
+                        "→ 添加其他应用 → Token 连接 里创建，只显示一次），"
+                        "或设置同名环境变量，然后重启服务。"
+                    ),
+                )
         return PluginActionResponse(ok=True, message=f"插件 {name} 已启用", restart_required=True)
 
     preset = next((p for p in PRESET_PLUGINS if p["name"] == name), None)
@@ -222,6 +252,9 @@ async def remove_plugin(name: str) -> PluginActionResponse:
         if ws.provider == name:
             ws.provider = "duckduckgo"
     save_config(config)
+    if name == "flomo":
+        # 同上：断开缓存的 MCP 连接，让 flomo_* 工具立刻从新 agent 的工具表里消失。
+        _reset_mcp_manager()
     return PluginActionResponse(ok=True, message=f"插件 {name} 已移除", restart_required=True)
 
 
