@@ -17,13 +17,20 @@
 实现见 `ethan/core/services/mcp_oauth_store.py`。令牌**绝不写进 `config.yaml`**——config 会被
 备份、分享、截图，落进去等于把账号交出去。这些文件同样是本地明文，不是加密保险箱。
 
-### 幕布内建工具凭据
+### 幕布凭据（两条路各自一份）
 
-幕布内建工具（内部 API，普通会员可用）把账号密码放在 `~/.ethan/.secrets/mubu.env`
-（`MUBU_PHONE` / `MUBU_PASSWORD`），换来的 JWT、`userId`、`userName` 存在
-`~/.ethan/.secrets/mubu.json`（0700 目录 / 0600 文件），实现见
-`ethan/tools/builtin/mubu_api.py`。两者都**不写进 `config.yaml`**，也都是本地明文。
-删掉 `mubu.json` 会触发下次调用时用 `mubu.env` 自动重新登录。
+插件页的「幕布」卡片是三选一（不使用 / 内建接口 / 官方 MCP，见 `docs/tools.md`），两条路
+用到的凭据完全分开存在 `.secrets/` 下，**都不写进 `config.yaml`**：
+
+- **官方 MCP（OAuth）**：上面「MCP OAuth 令牌」那套，`~/.ethan/.secrets/mcp-oauth/mubu.json`。
+- **内建接口（内部 API）**：账号密码放 `~/.ethan/.secrets/mubu.env`（`MUBU_PHONE` /
+  `MUBU_PASSWORD`），换来的 JWT、`userId`、`userName` 存 `~/.ethan/.secrets/mubu.json`
+  （0700 目录 / 0600 文件），实现见 `ethan/tools/builtin/mubu_api.py`。删掉 `mubu.json`
+  会触发下次调用时用 `mubu.env` 自动重新登录。
+
+从官方 MCP 切到内建接口**不会**撤销 OAuth 令牌（只把 server 条目置 `enabled: false`），
+反之亦然 —— 想彻底清掉另一条路的凭据，要在卡片上点「断开授权」或手动删对应文件。
+两者都是本地明文，不是加密保险箱。
 
 ### `.env` 多值文件
 

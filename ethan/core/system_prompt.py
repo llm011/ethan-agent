@@ -48,6 +48,65 @@ def _ocr_available() -> bool:
         return False
 
 
+# 写操作是低频长尾：fast 档只广播只读的 4 个，写工具要靠 find_tools 激活。
+_MUBU_WRITE_TOOLS = ("mubu_create_doc", "mubu_append_node", "mubu_append_children")
+
+
+def _mubu_tools(registry, broadcast_tools=None) -> list[str]:
+    """本次**真正会广播给模型**的 mubu 工具名。
+
+    判据用实际广播的工具表，而不是完整 registry：registry 里躺着 11 个 mubu，
+    fast 档却只广播 fast_base_tools 里的 4 个只读工具。若按 registry 判断，提示词
+    会教模型去用 `mubu_create_doc` 这类本轮根本没广播的工具。
+
+    也不现读 config/凭据：工具表按 (toolset, channel, mode) 缓存，凭据可能在服务
+    运行期间变化，两边各自实时算会不同步。以广播表为准，提示词与工具永远一致。
+
+    broadcast_tools 为 None 时（设置页预览等老调用方）退回 registry 全量。
+    """
+    try:
+        source = registry.all() if broadcast_tools is None else broadcast_tools
+        return sorted(t.name for t in source if t.name.startswith("mubu_"))
+    except Exception:
+        return []
+
+
+def _mindmap_protocol(tools: list[str]) -> str:
+    """「思维导图 / 大纲」默认落到幕布（只在幕布工具真的广播时注入）。
+
+    为什么写进 system prompt：模型不知道用户的「思维导图」指的是哪个产品——
+    没有这条规则时它会去 grep 本地文件、找 markdown、甚至现画一张图。
+    用户要的是「一说到思维导图就默认用幕布」，所以把默认指向写死。
+
+    读写两段按本轮实际广播的工具写：fast 档没有写工具，就明说先用 find_tools 激活，
+    而不是让模型去调一个不在上下文里的工具。
+    """
+    if not tools:
+        return ""
+    writable = [t for t in tools if t in _MUBU_WRITE_TOOLS]
+    if writable:
+        how_write = (
+            "写用 " + " / ".join(f"`{t}`" for t in writable) + "；"
+            "幕布文档天然就是大纲结构：写「思维导图」= 用父子节点组织内容。\n"
+        )
+    else:
+        how_write = (
+            "写操作（新建文档、往某个节点下挂子节点）本轮不在上下文里，"
+            "先调 `find_tools` 激活 `mubu_create_doc` / `mubu_append_children` 再写；"
+            "幕布文档天然就是大纲结构：写「思维导图」= 用父子节点组织内容。\n"
+        )
+    return (
+        "<mindmap_protocol>\n"
+        "**思维导图 / 大纲 / 幕布的默认归属（必须遵守）**：\n"
+        "1. 用户提到「思维导图」「导图」「大纲」「幕布」时，**默认指他的幕布账号**——"
+        "直接用 `mubu_*` 工具（`mubu_search_docs` 找、`mubu_get_doc` 读）。\n"
+        f"2. {how_write}"
+        "3. **不要**去 grep 本地文件、翻知识库或用 shell 满盘找同名内容来代替幕布。\n"
+        "4. 只有用户明确说了别的工具（如 XMind、本地 md 文件）才不用幕布。\n"
+        "</mindmap_protocol>"
+    )
+
+
 def _image_priority_protocol() -> str:
     """图片处理的优先级约定（只在 OCR 工具可用时注入）。
 
@@ -268,6 +327,7 @@ def build_system_prompt(
     is_owner: bool,
     runtime_context: str,
     last_matched_skills_out: list[str],
+    broadcast_tools: list | None = None,
 ) -> str:
     """Build the system prompt. Returns the full prompt string.
 
@@ -338,6 +398,9 @@ def build_system_prompt(
         parts.append(_documents_protocol())
         if _ocr_available():
             parts.append(_image_priority_protocol())
+        _mindmap = _mindmap_protocol(_mubu_tools(registry, broadcast_tools))
+        if _mindmap:
+            parts.append(_mindmap)
         parts.append(_INTENT_SYSTEM_INSTRUCTION)
         if is_owner:
             parts.append(
@@ -460,6 +523,10 @@ def build_system_prompt(
     # 图片处理优先级：只在 OCR 工具真的注册时注入（否则会教模型用不存在的工具）。
     if _ocr_available():
         parts.append(_image_priority_protocol())
+    # 思维导图 → 幕布：同理，只在本轮真的广播了幕布工具时注入。
+    _mindmap = _mindmap_protocol(_mubu_tools(registry, broadcast_tools))
+    if _mindmap:
+        parts.append(_mindmap)
 
     if skills:
         # 技能索引全放在同一个 <available_skills> 块里，且位于「Current time:」之前——

@@ -7,17 +7,23 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@etha
 import { Badge } from "@ethan/shared/ui/badge";
 import { ExternalLink, Loader2, Unplug, CheckCircle2, AlertTriangle } from "lucide-react";
 import {
-  fetchMubuMcpStatus, startMubuMcpAuth, disconnectMubuMcp,
-  addPlugin, removePlugin,
-  MubuMcpStatus,
+  fetchMubuModeStatus, setMubuMode, startMubuMcpAuth, disconnectMubuMcp,
+  MubuMode, MubuModeStatus,
 } from "@/lib/api";
 
 /** 授权后轮询 status 的间隔与次数（2s × 90 = 最多等 3 分钟，够用户登录+同意）。 */
 const POLL_INTERVAL_MS = 2000;
 const POLL_MAX_TRIES = 90;
 
+/** 三条路互斥：两条都开时后端只注册官方 MCP 的工具，所以必须让用户二选一。 */
+const MODE_OPTIONS: { value: MubuMode; title: string; desc: string }[] = [
+  { value: "off", title: "不使用", desc: "不注册任何幕布工具" },
+  { value: "internal", title: "内建接口", desc: "普通会员可用；账号密码写在 .secrets/mubu.env" },
+  { value: "mcp", title: "官方 MCP", desc: "需领航员（Max）会员；OAuth 网页授权" },
+];
+
 export function MubuMcpCard() {
-  const [status, setStatus] = useState<MubuMcpStatus | null>(null);
+  const [status, setStatus] = useState<MubuModeStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [authorizing, setAuthorizing] = useState(false);
@@ -28,7 +34,7 @@ export function MubuMcpCard() {
 
   const load = useCallback(async () => {
     try {
-      setStatus(await fetchMubuMcpStatus());
+      setStatus(await fetchMubuModeStatus());
     } catch {
       // 后端没起或路由不存在：卡片照常渲染，只是显示未知
     } finally {
@@ -80,10 +86,10 @@ export function MubuMcpCard() {
       await new Promise(r => { pollTimer.current = setTimeout(r, POLL_INTERVAL_MS); });
       if (run !== pollRun.current) return; // 被 stopPolling / 重新发起取消
       try {
-        const s = await fetchMubuMcpStatus();
+        const s = await fetchMubuModeStatus();
         if (run !== pollRun.current) return;
         setStatus(s);
-        if (s.authorized) {
+        if (s.mcp_authorized) {
           toast.success("幕布已连接");
           stopPolling();
           return;
@@ -98,12 +104,13 @@ export function MubuMcpCard() {
     }
   }, [stopPolling]);
 
-  const toggle = async (next: boolean) => {
+  const changeMode = async (next: MubuMode) => {
+    if (status?.mode === next) return;
     setBusy(true);
     setError("");
-    stopPolling(); // 关开关时别让上一轮的轮询继续跑
+    stopPolling(); // 换路时别让上一轮的授权轮询继续跑
     try {
-      const res = next ? await addPlugin("mubu") : await removePlugin("mubu");
+      const res = await setMubuMode(next);
       if (!res.ok) {
         setError(res.message);
         toast.error(res.message);
@@ -112,8 +119,8 @@ export function MubuMcpCard() {
       }
       await load();
     } catch {
-      setError("操作失败");
-      toast.error("操作失败");
+      setError("切换失败");
+      toast.error("切换失败");
     } finally {
       setBusy(false);
     }
@@ -158,8 +165,18 @@ export function MubuMcpCard() {
     }
   };
 
-  const enabled = status?.enabled ?? false;
-  const authorized = status?.authorized ?? false;
+  const mode: MubuMode = status?.mode ?? "off";
+  const authorized = status?.mcp_authorized ?? false;
+
+  const badge = mode === "mcp"
+    ? (authorized
+        ? <Badge variant="default" className="bg-green-600">已连接</Badge>
+        : <Badge variant="secondary">待授权</Badge>)
+    : mode === "internal"
+      ? (status?.internal_ready
+          ? <Badge variant="default" className="bg-green-600">已就绪</Badge>
+          : <Badge variant="secondary">缺凭据</Badge>)
+      : <Badge variant="outline">未启用</Badge>;
 
   return (
     <Card>
@@ -167,54 +184,67 @@ export function MubuMcpCard() {
         <div className="flex items-center justify-between gap-3">
           <div className="space-y-1 min-w-0">
             <CardTitle className="text-base flex items-center gap-2">
-              幕布 MCP
-              {authorized && enabled ? (
-                <Badge variant="default" className="bg-green-600">已连接</Badge>
-              ) : enabled ? (
-                <Badge variant="secondary">待授权</Badge>
-              ) : (
-                <Badge variant="outline">已关闭</Badge>
-              )}
+              幕布
+              {badge}
             </CardTitle>
             <CardDescription>
-              读写/搜索你的幕布大纲文档。需幕布领航员会员；OAuth 网页授权，
-              令牌只存本机 ~/.ethan/.secrets/，不写 config.yaml。
+              读写/搜索你的幕布大纲文档。两条接入路互斥，二选一。
               加密文档不可读，加密文件夹与今日速记文件夹不出现在目录列表。
             </CardDescription>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
-            {(busy || authorizing) && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />}
-            <button
-              onClick={() => void toggle(!enabled)}
-              disabled={busy}
-              role="switch"
-              aria-checked={enabled}
-              aria-label="幕布 MCP 开关"
-              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${enabled ? "bg-primary" : "bg-muted"}`}
-            >
-              <span
-                className={`inline-block h-4 w-4 transform rounded-full bg-background transition-transform ${enabled ? "translate-x-4" : "translate-x-0.5"}`}
-              />
-            </button>
-          </div>
+          {(busy || authorizing) && (
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground shrink-0" />
+          )}
         </div>
       </CardHeader>
 
-      {enabled && (
-        <CardContent className="pt-0 pb-3 space-y-2">
-          {authorized ? (
+      <CardContent className="pt-0 pb-3 space-y-2">
+        <p className="text-xs font-medium">连接方式</p>
+        <div className="space-y-1.5" role="radiogroup" aria-label="幕布连接方式">
+          {MODE_OPTIONS.map(opt => (
+            <label
+              key={opt.value}
+              className="flex items-start gap-2 rounded-md border px-2.5 py-2 cursor-pointer hover:bg-muted/40"
+            >
+              <input
+                type="radio"
+                name="mubu-mode"
+                value={opt.value}
+                checked={mode === opt.value}
+                disabled={busy}
+                onChange={() => void changeMode(opt.value)}
+                className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-primary"
+              />
+              <span className="space-y-0.5 min-w-0">
+                <span className="block text-xs font-medium">{opt.title}</span>
+                <span className="block text-[11px] text-muted-foreground">{opt.desc}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+
+        {mode === "internal" && (
+          <p className="text-[11px] text-muted-foreground">
+            {status?.internal_ready
+              ? "凭据已就位，mubu_* 工具已注册。"
+              : `还没找到凭据，工具暂时不会注册。${status?.internal_hint ?? ""}`}
+          </p>
+        )}
+
+        {mode === "mcp" && (
+          authorized ? (
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-start gap-2 min-w-0">
                 <CheckCircle2 className="h-4 w-4 mt-0.5 text-green-600 shrink-0" />
                 <div className="space-y-1 min-w-0">
                   <p className="text-xs text-muted-foreground">
-                    已授权{status && status.tools.length > 0
-                      ? `，${status.tools.length} 个工具可用`
+                    已授权{status && status.mcp_tools.length > 0
+                      ? `，${status.mcp_tools.length} 个工具可用`
                       : "，正在连接 MCP 服务…"}
                   </p>
-                  {status && status.tools.length > 0 && (
+                  {status && status.mcp_tools.length > 0 && (
                     <p className="text-[11px] text-muted-foreground break-all">
-                      {status.tools.join("、")}
+                      {status.mcp_tools.join("、")}
                     </p>
                   )}
                 </div>
@@ -236,22 +266,20 @@ export function MubuMcpCard() {
                 {authorizing ? "等待授权…" : "去授权"}
               </Button>
             </div>
-          )}
+          )
+        )}
 
-          {error && (
-            <div className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 dark:border-amber-600 dark:bg-amber-900/20 p-2">
-              <AlertTriangle className="h-4 w-4 mt-0.5 text-amber-600 dark:text-amber-400 flex-shrink-0" />
-              <p className="text-xs text-amber-900 dark:text-amber-200">{error}</p>
-            </div>
-          )}
-        </CardContent>
-      )}
+        {error && (
+          <div className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 dark:border-amber-600 dark:bg-amber-900/20 p-2">
+            <AlertTriangle className="h-4 w-4 mt-0.5 text-amber-600 dark:text-amber-400 flex-shrink-0" />
+            <p className="text-xs text-amber-900 dark:text-amber-200">{error}</p>
+          </div>
+        )}
 
-      {loading && !status && (
-        <CardContent className="pt-0 pb-3">
+        {loading && !status && (
           <p className="text-xs text-muted-foreground">加载中…</p>
-        </CardContent>
-      )}
+        )}
+      </CardContent>
     </Card>
   );
 }

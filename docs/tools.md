@@ -207,8 +207,28 @@ Token 在 flomo 网页版 设置 → MCP / API → 添加其他应用 → Token 
 要一次拿全量笔记时仍可走 skill（私有 API 单次能拿全量，但属逆向接口，可能失效）。
 如果 `tools.mcp.servers` 里已经手写了一个 `name: flomo` 的 server，插件提供的那份会被跳过。
 
-**幕布插件（官方 MCP，OAuth 授权）**:
-设置页 → 插件 → 幕布 MCP 卡片，一个开关 + 「去授权 / 断开授权」。幕布的 MCP 只支持
+**幕布（两张卡合成一张，三选一）**:
+设置页 → 插件 → **只有一张「幕布」卡片**，用单选选连接方式：
+
+| 选项 | 说明 |
+|---|---|
+| 不使用 | 两条路都不开，`mubu_*` 工具不注册 |
+| 内建接口 | 内部 API，**普通会员可用**；账号密码写在 `~/.ethan/.secrets/mubu.env` |
+| 官方 MCP | OAuth 网页授权，**需领航员（Max）会员** |
+
+两条路**互斥**（官方 MCP 开着时内建工具不注册，否则工具名撞车），所以做成单选而不是
+两个独立开关。切换走 `POST /api/mubu/mode`（body `{mode: "off"|"internal"|"mcp"}`），
+后端**原子地同时**改 `tools.mubu.enabled` 与 `tools.mcp.servers` 里的 `mubu` 条目，
+不会出现「两条都开」这种 agent_factory 只会静默忽略一边的状态；切换后清 ToolRegistry
+缓存，**下一条消息即生效**，不用重启。从官方 MCP 切走时只置 `enabled: false`、不删条目
+也不撤销令牌，切回来不用重新走 OAuth。
+
+> 为什么不用通用插件开关：`_PluginDef` 的 `config_path` 是点分路径，`tools.mcp` 只解析到
+> `MCPConfig`（没有 `enabled` 字段），`_apply_plugin_config` 靠 `hasattr` 静默跳过，开了等于
+> 没开。所以 `mubu-internal` 仍在 `PLUGIN_REGISTRY` 里（`/api/plugins/mubu-internal` 照旧可用），
+> 但 `GET /api/plugins` 不再把它列出来——否则插件页会同时出现两张都叫「幕布」的卡片。
+
+**官方 MCP 这条路**（卡片里选「官方 MCP」后出现「去授权 / 断开授权」）。幕布的 MCP 只支持
 OAuth 2.1 网页授权（公共客户端 + PKCE S256 + 动态客户端注册，**没有 client_secret**），
 所以不能用静态 `bearer_token`，需要 `auth: "oauth"`：
 
@@ -231,7 +251,7 @@ tools:
    Bearer**（浏览器重定向带不上），安全性靠一次性 32 字节 `state` 校验；
 4. 后端用 `code` 去 `https://mubu.com/mcp/token` 换 access_token / refresh_token，
    落 `~/.ethan/.secrets/mcp-oauth/mubu.json`（0700 目录 / 0600 文件），302 回插件页；
-5. 前端轮询 `GET /api/mcp-oauth/mubu/status`，`authorized` 变 true 后卡片显示已连接。
+5. 前端轮询 `GET /api/mubu/status`，`mcp_authorized` 变 true 后卡片显示已连接。
 
 连接 MCP 时每次都重新取 token：过期且有 `refresh_token` 时自动 refresh 并回写
 （服务端不轮换时保留旧 refresh_token）。`POST /api/mcp-oauth/mubu/disconnect` 撤销远端令牌
@@ -243,20 +263,31 @@ tools:
 限制（2026-12-12 实测）：需要幕布**领航员（Max）会员**——OAuth 流程本身不校验会员，
 校验发生在调用工具时；加密文档不可读；加密文件夹与今日速记文件夹不出现在目录列表。
 
-**幕布插件（内建工具，内部 API，普通会员可用）**:
-官方 MCP 要领航员会员。这条路走幕布内部接口，**普通会员即可用**，形态与 flomo 插件一致：
-设置页 → 插件 → 「幕布」卡片，一个开关。
+**内建接口这条路**（卡片里选「内建接口」）：
+官方 MCP 要领航员会员。这条路走幕布内部接口，**普通会员即可用**。
 
 - 后端：`ethan/tools/builtin/mubu_api.py`（接口层）+ `ethan/tools/builtin/mubu.py`（工具层），
   走幕布桌面端/网页端实际使用的 `https://api2.mubu.com`，鉴权头是 `jwt-token`。
   接口面参考 zxsos/mubu-mcp（MIT 协议），已用 Python 重写。
-- 开关：`tools.mubu.enabled`（`PLUGIN_REGISTRY` 里的 `mubu-internal`，`config_path="tools.mubu"`）。
+- 开关：`tools.mubu.enabled`（统一卡片写它；旧的 `mubu-internal` 插件入口仍可用）。
 - 账号密码**不写 config.yaml**：放 `~/.ethan/.secrets/mubu.env` 的 `MUBU_PHONE` /
   `MUBU_PASSWORD`（或同名环境变量）。首次调用工具时用它换 JWT，落
   `~/.ethan/.secrets/mubu.json`（0700 目录 / 0600 文件），之后长期复用；JWT 过期后
   工具会报错，删掉 `mubu.json` 即可自动重新登录。
 - 与官方 MCP **互斥**：两条都开着时官方 MCP 优先，内建 `mubu_*` 工具不注册（避免工具名撞车）。
-  开关切换会清 ToolRegistry 缓存，**下一条消息即生效**。
+  统一卡片保证不会写进这种状态。
+- 工具注册 ≠ 广播：`mubu_*` 必须同时列在 `defaults.routing.base_tools`（full 档）与
+  `fast_base_tools`（fast 档，只放 4 个只读工具）里，否则工具注册进了 registry 却不在
+  广播集里，模型看不见就会去 `rg_search` / `shell` 满盘 grep 本地文件（实测踩过）。
+- 「思维导图 / 大纲」默认落幕布：`system_prompt.py` 的 `_mindmap_protocol()` 只在
+  本轮**真正广播**了 `mubu_*` 时注入（`agent._select_route` 把 `tools_list` 传进来，
+  判据不是完整 registry——fast 档只广播 4 个只读工具，按 registry 写会教模型去调
+  `mubu_create_doc` 这类本轮不在上下文里的工具；也不是现读凭据——工具表按
+  `(toolset, channel, mode)` 缓存，凭据实时读会和它不同步）。fast 档没有写工具时，
+  协议会明说「先用 `find_tools` 激活写工具」而不是点名不存在的工具。
+- `mubu_whoami` 输出的手机号**脱敏**（`138****5678`；非 11 位纯 ASCII 数字一律整串打星，
+  全角数字也算——`isdigit()` 对全角返回 True，只判它会漏出前 3 后 4）——
+  模型和对话记录都不需要明文手机号。
 - 工具：`mubu_whoami` / `mubu_list_docs` / `mubu_search_docs` / `mubu_recent_docs` /
   `mubu_get_doc` / `mubu_create_doc` / `mubu_create_folder` / `mubu_rename` / `mubu_delete` /
   `mubu_append_node` / `mubu_append_children`。输出含 doc_id / folder_id 等要回填的

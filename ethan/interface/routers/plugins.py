@@ -93,6 +93,11 @@ async def list_plugins():
     plugins: list[dict] = []
 
     for name, plugin in PLUGIN_REGISTRY.items():
+        # 幕布不走通用卡片：它和「官方 MCP」是互斥的两条路，插件页只渲染一张
+        # 三选一的统一卡片（见 routers/mubu.py），在这里再列一张只会让用户
+        # 面对两个都叫「幕布」的开关。开关本身仍可用 /plugins/mubu-internal 调。
+        if name == "mubu-internal":
+            continue
         enabled = _is_enabled(config, plugin)
         fields = [
             PluginFieldOut(
@@ -154,8 +159,8 @@ async def list_plugins():
         ).model_dump()
     )
 
-    # 幕布 MCP 不进这个列表：它有专属卡片（开关 + 授权按钮），自己调
-    # /api/mcp-oauth/mubu/*；在这里再 append 一张通用只读卡片只会重复显示。
+    # 幕布（内建接口 / 官方 MCP）不进这个列表：两条路互斥，插件页只有一张
+    # 三选一的统一卡片（routers/mubu.py + components/settings/mcp-mubu-card.tsx）。
 
     return {"plugins": plugins}
 

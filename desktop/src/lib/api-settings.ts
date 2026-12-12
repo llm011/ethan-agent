@@ -419,6 +419,41 @@ export async function disconnectMubuMcp(): Promise<{ ok: boolean; message: strin
   return res.json();
 }
 
+// ── 幕布统一卡片（内建接口 / 官方 MCP 三选一）─────────────────────
+//
+// 两条路互斥：官方 MCP 开着时内建工具不注册。写 mode 由后端原子地同时改
+// tools.mubu.enabled 与 tools.mcp.servers 里的 mubu 条目。
+// 授权流程仍走 /mcp-oauth/mubu/*：start 拿授权页 URL → 浏览器外开 → 幕布回跳
+// 后端 callback → 前端轮询 status。
+
+export type MubuMode = "off" | "internal" | "mcp";
+
+export interface MubuModeStatus {
+  mode: MubuMode;
+  internal_ready: boolean;
+  internal_hint: string;
+  mcp_authorized: boolean;
+  mcp_client_registered: boolean;
+  mcp_tools: string[];
+  server_url: string;
+}
+
+export async function fetchMubuModeStatus(): Promise<MubuModeStatus> {
+  const res = await fetchWithTimeout(`${getApiUrl()}/mubu/status`, { headers: headers() });
+  if (!res.ok) throw new Error("Failed to fetch mubu mode status");
+  return res.json();
+}
+
+export async function setMubuMode(mode: MubuMode): Promise<{ ok: boolean; message: string; mode: string }> {
+  const res = await fetchWithTimeout(`${getApiUrl()}/mubu/mode`, {
+    method: "POST",
+    headers: { ...headers(), "Content-Type": "application/json" },
+    body: JSON.stringify({ mode }),
+  });
+  if (!res.ok) throw new Error("Failed to set mubu mode");
+  return res.json();
+}
+
 // ── 多内核（Kernel）────────────────────────────────────────────────
 //
 // 语义要点：**默认不安装任何外部内核依赖**。用户选中某个内核时才触发安装

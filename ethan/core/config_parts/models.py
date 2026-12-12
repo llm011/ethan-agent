@@ -183,6 +183,10 @@ class RoutingConfig(BaseModel):
         # 提示词引用的工具就必须在上下文里，否则模型只能退回 file_write 写 /tmp。
         "doc_save", "doc_list",
         "browser_client",  # 多浏览器连接时的客户端选择入口，必须随浏览器工具一起广播
+        # mubu 只读工具：用户把幕布当默认的思维导图/大纲载体，短句「画个思维导图」「读下幕布」
+        # 一旦命中某条 fast_rule 走 fast 档，读不到工具就会退回 shell 满盘 grep（同 base_tools
+        # 注释里那个实测故障）。只放读类：写操作是低频长尾，交给 find_tools 激活即可。
+        "mubu_search_docs", "mubu_get_doc", "mubu_list_docs", "mubu_recent_docs",
     ])  # fast 档永远挂载的基础系统工具；find_tools 用于「规则工具不够时」兜底激活进阶工具
     # ui_card 纳入 fast 档：短的结构化请求（对比/排行/统计/时间轴等）通常走 fast 档，
     # 若不在此广播，模型连工具都不可见 → A2UI 卡片几乎不触发。纳入后两档都能渲染卡片。
@@ -213,6 +217,12 @@ class RoutingConfig(BaseModel):
         "browser_session", "browser_tab", "browser_page", "browser_client",
         "ui_card",
         "desktop_notify",  # 桌面通知：高频且明确，full 档直接可见，避免模型在 Docker/无头环境绕路用 shell
+        # mubu_*：与 agenda_* 同款——插件未启用时工具不注册，白名单里的名字无匹配 → 零开销；
+        # 启用后必须在这里，否则「只注册不广播」，模型看不见幕布就会去 grep 本地文件
+        # （实测踩过：用户问「我幕布里有个内容…」，模型调了 rg_search/shell 满盘找）。
+        "mubu_whoami", "mubu_list_docs", "mubu_search_docs", "mubu_recent_docs",
+        "mubu_get_doc", "mubu_create_doc", "mubu_create_folder", "mubu_rename",
+        "mubu_delete", "mubu_append_node", "mubu_append_children",
         # deliver_file 不进 base_tools：它会把 home 下任意文件推成聊天里的文件卡片（对外
         # 交付语义），若无条件广播，飞书非主人会话或被注入的消息就能诱导模型交付任意文件，
         # 而它 side_effect=False、ChannelGuardProvider 拦不住。改为在 agent 层「仅 owner

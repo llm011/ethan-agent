@@ -529,3 +529,97 @@ async def test_tool_calls_do_not_block_event_loop(creds, monkeypatch):
     monkeypatch.setattr(api.urllib.request, "urlopen", fake)
     await MubuListDocsTool().run()
     assert seen and all(t != main_thread.name for t in seen), seen
+
+
+# ── 手机号脱敏 ──
+
+def test_mask_phone_keeps_head_and_tail():
+    from ethan.tools.builtin.mubu import _mask_phone
+
+    assert _mask_phone("13812345678") == "138****5678"
+
+
+@pytest.mark.parametrize("raw", ["", None, "  "])
+def test_mask_phone_empty(raw):
+    from ethan.tools.builtin.mubu import _mask_phone
+
+    assert _mask_phone(raw) == "(未返回)"
+
+
+@pytest.mark.parametrize("raw", ["12345", "138123456789", "+8613812345678", "138-1234-5678"])
+def test_mask_phone_non_11_digits_is_fully_masked(raw):
+    """非 11 位纯数字一律整串打星——按固定位置切会漏出明文。"""
+    from ethan.tools.builtin.mubu import _mask_phone
+
+    out = _mask_phone(raw)
+    assert out == "*" * len(raw)
+    assert not any(ch.isdigit() for ch in out)
+
+
+def test_mask_phone_fullwidth_digits_are_fully_masked():
+    """全角数字也是 11 位、isdigit() 也为 True，但必须整串打星。
+
+    只判 isdigit() 会让 `１３８１２３４５６７８` 漏出前 3 后 4 的明文。
+    """
+    from ethan.tools.builtin.mubu import _mask_phone
+
+    raw = "１３８１２３４５６７８"
+    assert len(raw) == 11 and raw.isdigit()  # 前提：这就是会骗过 isdigit() 的输入
+    out = _mask_phone(raw)
+    assert out == "*" * len(raw)
+    assert not any(ch.isdigit() for ch in out)
+
+
+# ── 思维导图协议按「本轮实际广播的工具」生成 ──
+
+
+class _FakeTool:
+    def __init__(self, name):
+        self.name = name
+
+
+class _FakeRegistry:
+    def __init__(self, names):
+        self._tools = [_FakeTool(n) for n in names]
+
+    def all(self):
+        return self._tools
+
+
+def test_mubu_tools_prefers_broadcast_list_over_registry():
+    """fast 档只广播 4 个只读 mubu，registry 里却有 11 个——必须以广播表为准。"""
+    from ethan.core.system_prompt import _mubu_tools
+
+    registry = _FakeRegistry([
+        "mubu_search_docs", "mubu_get_doc", "mubu_create_doc", "shell",
+    ])
+    broadcast = [_FakeTool("mubu_search_docs"), _FakeTool("shell")]
+    assert _mubu_tools(registry, broadcast) == ["mubu_search_docs"]
+    # 不传广播表（设置页预览等老调用方）退回 registry 全量
+    assert _mubu_tools(registry) == ["mubu_create_doc", "mubu_get_doc", "mubu_search_docs"]
+
+
+def test_mindmap_protocol_names_only_broadcast_tools():
+    from ethan.core.system_prompt import _mindmap_protocol
+
+    # 一个 mubu 都没广播 → 不注入
+    assert _mindmap_protocol([]) == ""
+    # fast 档：有读无写 → 教模型先用 find_tools 激活写工具，不点名不存在的工具
+    fast = _mindmap_protocol(["mubu_search_docs", "mubu_get_doc"])
+    assert "mubu_create_doc" in fast and "find_tools" in fast
+    assert "写用" not in fast
+    # full 档：写工具在上下文里 → 直接点名
+    full = _mindmap_protocol(["mubu_search_docs", "mubu_create_doc", "mubu_append_children"])
+    assert "写用" in full and "find_tools" not in full
+
+
+@pytest.mark.anyio
+async def test_tool_whoami_masks_phone(monkeypatch):
+    from ethan.tools.builtin import mubu as mubu_tools
+
+    monkeypatch.setattr(mubu_tools.api, "whoami", lambda: {
+        "name": "张三", "id": "u1", "phone": "13812345678",
+    })
+    out = await mubu_tools.MubuWhoamiTool().run()
+    assert "138****5678" in out
+    assert "13812345678" not in out
