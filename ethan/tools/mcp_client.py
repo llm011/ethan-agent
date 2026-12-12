@@ -218,7 +218,18 @@ class MCPManager:
             servers.extend(s for s in get_config().tools.mcp.servers if s.enabled)
         except Exception:
             return []
-        servers.extend(_plugin_servers())
+        taken = {s.name for s in servers}
+        for plugin_server in _plugin_servers():
+            if plugin_server.name in taken:
+                # 同名会让 _clients 里的连接被覆盖、旧的再也断不掉，工具也会注册两遍。
+                import logging
+
+                logging.getLogger(__name__).warning(
+                    "[mcp] tools.mcp.servers 里已有同名 server %s，插件提供的那份跳过",
+                    plugin_server.name,
+                )
+                continue
+            servers.append(plugin_server)
         return servers
 
     # ── 工具暴露 ─────────────────────────────────────────────────

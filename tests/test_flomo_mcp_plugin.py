@@ -197,3 +197,49 @@ def test_disabled_plugin_registers_nothing(monkeypatch):
         assert mgr.get_tools() == []
     finally:
         _stop_loop(mgr)
+
+
+def test_manual_server_with_same_name_wins(monkeypatch):
+    """手写 tools.mcp.servers 里已有同名 flomo 时，插件那份必须跳过。
+
+    否则 _clients["flomo"] 被覆盖、旧的连接再也断不掉，工具还会注册两遍。
+    """
+    manual = SimpleNamespace(
+        name="flomo", url="https://manual.example/mcp", command="", args=[],
+        bearer_token="manual-token", enabled=True,
+    )
+    cfg = _fake_config(True)
+    cfg.tools.mcp.servers = [manual]
+    monkeypatch.setattr("ethan.core.config.get_config", lambda: cfg)
+    monkeypatch.setenv("FLOMO_MCP_TOKEN", "plugin-token")
+
+    mgr = MCPManager()
+    try:
+        servers = mgr._configured_servers()
+        assert len(servers) == 1
+        assert servers[0] is manual
+    finally:
+        _stop_loop(mgr)
+
+
+def test_enable_without_token_returns_warning(monkeypatch):
+    """启用但没 Token 时，插件接口要回 warning（前端会在卡片上显著提示）。"""
+    import asyncio as _asyncio
+
+    from ethan.interface.routers import plugins as plugins_router
+
+    _no_token(monkeypatch)
+    monkeypatch.setattr(plugins_router, "_reset_mcp_manager", lambda: None)
+
+    class _Cfg:
+        class tools:  # noqa: N801 — 只需要 tools.flomo 这条路径
+            class flomo:  # noqa: N801
+                enabled = False
+
+    monkeypatch.setattr("ethan.core.config.get_config", lambda: _Cfg())
+    monkeypatch.setattr("ethan.core.config.save_config", lambda cfg: None)
+
+    res = _asyncio.run(plugins_router.add_plugin("flomo", plugins_router.AddPluginRequest()))
+    assert res.ok is True
+    assert "FLOMO_MCP_TOKEN" in res.warning
+

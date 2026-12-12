@@ -202,6 +202,11 @@ Token 在 flomo 网页版 设置 → MCP / API → 添加其他应用 → Token 
 `tag_tree` 默认 200 个标签（limit 上限 1000）、`tag_rename` 默认最多改 200 条笔记（`max_memos` 可调）；
 没有删除工具；连续调用会触发 429，需要退避。
 
+**和 flomo skill 的分工**：`~/.ethan/skills/flomo` 的 `flomo.py`（私有 API + Webhook）还在，
+两条路都能读写同一批笔记。插件开启后，日常读写与标签整理优先用 `flomo_*` 工具（官方接口、稳定）；
+要一次拿全量笔记时仍可走 skill（私有 API 单次能拿全量，但属逆向接口，可能失效）。
+如果 `tools.mcp.servers` 里已经手写了一个 `name: flomo` 的 server，插件提供的那份会被跳过。
+
 ---
 
 ## 自定义工具
