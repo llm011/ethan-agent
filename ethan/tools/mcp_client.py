@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from types import SimpleNamespace
 from typing import Any, Awaitable
 
 try:
@@ -211,11 +212,14 @@ class MCPManager:
     def _configured_servers(self) -> list[Any]:
         if not _mcp_available:
             return []
+        servers: list[Any] = []
         try:
             from ethan.core.config import get_config
-            return [s for s in get_config().tools.mcp.servers if s.enabled]
+            servers.extend(s for s in get_config().tools.mcp.servers if s.enabled)
         except Exception:
             return []
+        servers.extend(_plugin_servers())
+        return servers
 
     # ── 工具暴露 ─────────────────────────────────────────────────
     def get_tools(self) -> list[MCPTool]:
@@ -276,6 +280,61 @@ class MCPManager:
             self._clients.clear()
             self._tools.clear()
             self._connected = False
+
+
+def _flomo_token() -> str:
+    """flomo 官方 MCP 的个人 Token。
+
+    只从环境变量或 ~/.ethan/.secrets/ 读，不进 config.yaml —— config 会被备份、
+    分享，Token 落进去等于泄漏。.secrets 里的值同时会被 mask_text 脱敏。
+    """
+    import os
+
+    tok = (os.environ.get("FLOMO_MCP_TOKEN") or "").strip()
+    if tok:
+        return tok
+    try:
+        from ethan.core.services.secrets_store import load_secret_env
+
+        return (load_secret_env().get("FLOMO_MCP_TOKEN") or "").strip()
+    except Exception:
+        return ""
+
+
+def _plugin_servers() -> list[Any]:
+    """配置型插件提供的 MCP server（当前只有 flomo）。
+
+    插件开关在设置页（web / desktop 的插件页）切换，Token 走 .secrets。
+    缺 Token 时不注册任何工具，只记一条 warning —— 否则 agent 会一直看到
+    一组必然 401 的工具。
+    """
+    servers: list[Any] = []
+    try:
+        from ethan.core.config import get_config
+
+        cfg = get_config().tools.flomo
+    except Exception:
+        return servers
+    if not getattr(cfg, "enabled", False):
+        return servers
+    token = _flomo_token()
+    if not token:
+        import logging
+
+        logging.getLogger(__name__).warning(
+            "[mcp] flomo 插件已启用但没找到 FLOMO_MCP_TOKEN"
+            "（~/.ethan/.secrets/flomo-mcp.env 或环境变量），跳过注册"
+        )
+        return servers
+    servers.append(SimpleNamespace(
+        name="flomo",
+        url=getattr(cfg, "url", "") or "https://flomoapp.com/mcp",
+        command="",
+        args=[],
+        bearer_token=token,
+        enabled=True,
+    ))
+    return servers
 
 
 def get_mcp_manager() -> MCPManager:
