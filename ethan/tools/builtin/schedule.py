@@ -558,7 +558,15 @@ class ScheduleCreateTool(BaseTool):
     fast_path = False
     side_effect = True
     name = "schedule_create"
-    description = "Create a scheduled task. Use for reminders, recurring checks, or timed automations. Cron expressions are interpreted in the user's local timezone."
+    description = (
+        "Create a scheduled task. Use for reminders, recurring checks, or timed automations. "
+        "Cron expressions are interpreted in the user's local timezone. "
+        "Before creating, call schedule_list to check existing tasks: merge related ones, and when order "
+        "matters put the later task after the earlier one with some margin. If the result lists related "
+        "tasks, adjust the timing or tell the user about the ordering. When the user gives a hard "
+        "constraint (must be done before X, someone arrives at X), split it into ordered tasks and state "
+        "each deadline instead of piling everything on one time."
+    )
     parameters = {
         "type": "object",
         "properties": {

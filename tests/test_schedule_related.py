@@ -122,10 +122,14 @@ def test_list_failure_does_not_block_creation(tmp_path, monkeypatch):
     assert result.endswith("(Session: allocated)")
 
 
-def test_agent_md_tells_model_to_check_existing_tasks():
-    """提示词层规则：创建前先看邻居；有硬约束时先拆成有先后的任务。"""
-    from pathlib import Path
+def test_schedule_create_description_tells_model_to_check_existing_tasks():
+    """提示词层规则：创建前先看邻居；有硬约束时先拆成有先后的任务。
 
-    text = (Path(__file__).resolve().parents[1] / "ethan/defaults/system/agent.md").read_text(encoding="utf-8")
-    assert "创建定时任务前先 `schedule_list` 看已有任务" in text
-    assert "硬约束" in text
+    写在工具描述里而不是 agent.md：agent.md 每轮全文注入且已有预算上限
+    （tests/test_prompt_budget.py），规则跟着工具走才能在 fast/full 两档都到模型眼前。
+    """
+    from ethan.tools.builtin.schedule import ScheduleCreateTool
+
+    description = ScheduleCreateTool.description
+    assert "schedule_list" in description
+    assert "hard constraint" in description
