@@ -427,3 +427,35 @@ async def test_tool_get_doc_raw_keeps_node_ids(creds, monkeypatch):
     assert payload["nodes"][0]["id"] == "n1"
     # raw 保留原始 HTML，不转纯文本
     assert payload["nodes"][0]["text"] == "<p>内容</p>"
+
+
+def test_code_2_without_auth_keyword_still_auth_error(creds, monkeypatch):
+    """code=2 是幕布统一的登录态失效码，文案里没 token/login 也该按鉴权失败处理。"""
+    _mock_urlopen(monkeypatch, {"code": 2, "msg": "会话已失效"})
+    with pytest.raises(api.MubuAuthError, match="mubu.json"):
+        api.api_post("/v3/api/list/get")
+
+
+def test_business_error_not_affected_by_code_2_fix(creds, monkeypatch):
+    _mock_urlopen(monkeypatch, {"code": 5, "msg": "Params invalid"})
+    with pytest.raises(api.MubuApiError):
+        api.api_post("/v3/api/list/get")
+
+
+@pytest.mark.anyio
+async def test_tool_calls_do_not_block_event_loop(creds, monkeypatch):
+    """接口层是同步 urllib，工具层必须包 to_thread，否则慢网络会堵住整个服务。"""
+    import threading
+
+    from ethan.tools.builtin.mubu import MubuListDocsTool
+
+    main_thread = threading.current_thread()
+    seen: list[str] = []
+
+    def fake(req, timeout=None):
+        seen.append(threading.current_thread().name)
+        return _FakeResp({"code": 0, "data": {"docs": [{"id": "d1", "name": "x"}]}})
+
+    monkeypatch.setattr(api.urllib.request, "urlopen", fake)
+    await MubuListDocsTool().run()
+    assert seen and all(t != main_thread.name for t in seen), seen

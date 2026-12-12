@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
@@ -21,6 +22,15 @@ from ethan.tools.builtin import mubu_api as api
 
 def _err(e: Exception) -> str:
     return f"✗ {e}"
+
+
+async def _call(fn, *args, **kwargs):
+    """接口层是同步 urllib（会阻塞），包一层 to_thread 避免堵住事件循环。
+
+    一次 read-modify-write（append_node / append_children）会连发两次请求，
+    慢网络下不放到线程里会让整个服务跟着卡。
+    """
+    return await asyncio.to_thread(fn, *args, **kwargs)
 
 
 def _fmt_items(items: list[dict[str, Any]], empty: str = "（空）") -> str:
@@ -46,7 +56,7 @@ class MubuWhoamiTool(BaseTool):
 
     async def run(self) -> str:
         try:
-            info = api.whoami()
+            info = await _call(api.whoami)
         except Exception as e:  # noqa: BLE001
             return _err(e)
         return (
@@ -77,7 +87,7 @@ class MubuListDocsTool(BaseTool):
 
     async def run(self, folder_id: str = "") -> str:
         try:
-            items = api.list_docs(folder_id.strip())
+            items = await _call(api.list_docs, folder_id.strip())
         except Exception as e:  # noqa: BLE001
             return _err(e)
         return _fmt_items(items, "（这个目录是空的）")
@@ -101,7 +111,7 @@ class MubuSearchDocsTool(BaseTool):
         if not keyword.strip():
             return "✗ 关键词不能为空。"
         try:
-            items = api.search_docs(keyword.strip())
+            items = await _call(api.search_docs, keyword.strip())
         except Exception as e:  # noqa: BLE001
             return _err(e)
         return _fmt_items(items, f"（没搜到含「{keyword}」的文档）")
@@ -125,7 +135,7 @@ class MubuRecentDocsTool(BaseTool):
 
     async def run(self, page: int = 1, page_size: int = 20) -> str:
         try:
-            items = api.recent_docs(max(1, page), max(1, min(page_size, 100)))
+            items = await _call(api.recent_docs, max(1, page), max(1, min(page_size, 100)))
         except Exception as e:  # noqa: BLE001
             return _err(e)
         return _fmt_items(items, "（没有最近编辑的文档）")
@@ -161,7 +171,7 @@ class MubuGetDocTool(BaseTool):
 
     async def run(self, doc_id: str, raw: bool = False) -> str:
         try:
-            doc = api.get_document(doc_id.strip())
+            doc = await _call(api.get_document, doc_id.strip())
         except Exception as e:  # noqa: BLE001
             return _err(e)
         if not raw:
@@ -198,7 +208,7 @@ class MubuCreateDocTool(BaseTool):
 
     async def run(self, name: str, folder_id: str = "", content: str = "") -> str:
         try:
-            data = api.api_post("/v3/api/list/create_doc", {
+            data = await _call(api.api_post, "/v3/api/list/create_doc", {
                 "folderId": folder_id.strip(), "name": name, "content": content,
             }) or {}
         except Exception as e:  # noqa: BLE001
@@ -227,7 +237,7 @@ class MubuCreateFolderTool(BaseTool):
 
     async def run(self, name: str, folder_id: str = "") -> str:
         try:
-            data = api.api_post("/v3/api/list/create_folder", {
+            data = await _call(api.api_post, "/v3/api/list/create_folder", {
                 "folderId": folder_id.strip(), "name": name,
             }) or {}
         except Exception as e:  # noqa: BLE001
@@ -261,10 +271,11 @@ class MubuRenameTool(BaseTool):
     async def run(self, id: str, name: str, kind: str = "doc") -> str:
         try:
             if kind == "folder":
-                api.api_post("/v3/api/list/rename_folder",
-                             {"id": id, "folderId": "", "name": name})
+                await _call(api.api_post, "/v3/api/list/rename_folder",
+                            {"id": id, "folderId": "", "name": name})
             else:
-                api.api_post("/v3/api/list/rename_doc", {"documentId": id, "name": name})
+                await _call(api.api_post, "/v3/api/list/rename_doc",
+                            {"documentId": id, "name": name})
         except Exception as e:  # noqa: BLE001
             return _err(e)
         return f"✓ 已重命名为「{name}」"
@@ -301,9 +312,9 @@ class MubuDeleteTool(BaseTool):
     async def run(self, id: str, kind: str = "doc") -> str:
         try:
             if kind == "folder":
-                api.api_post("/v3/api/list/delete_folder", {"id": id})
+                await _call(api.api_post, "/v3/api/list/delete_folder", {"id": id})
             else:
-                api.api_post("/v3/api/list/delete_doc", {"id": id})
+                await _call(api.api_post, "/v3/api/list/delete_doc", {"id": id})
         except Exception as e:  # noqa: BLE001
             return _err(e)
         return "✓ 已删除"
@@ -335,7 +346,7 @@ class MubuAppendNodeTool(BaseTool):
         if not text.strip():
             return "✗ 节点内容不能为空。"
         try:
-            version = api.append_node(doc_id.strip(), text, note)
+            version = await _call(api.append_node, doc_id.strip(), text, note)
         except Exception as e:  # noqa: BLE001
             return _err(e)
         return f"✓ 已追加节点（版本 {version}）"
@@ -372,7 +383,7 @@ class MubuAppendChildrenTool(BaseTool):
         if not items:
             return "✗ 子节点内容不能为空。"
         try:
-            version = api.append_children(doc_id.strip(), parent_text, items)
+            version = await _call(api.append_children, doc_id.strip(), parent_text, items)
         except Exception as e:  # noqa: BLE001
             return _err(e)
         return f"✓ 已追加 {len(items)} 个子节点（版本 {version}）"

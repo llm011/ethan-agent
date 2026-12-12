@@ -191,10 +191,16 @@ def _unwrap(payload: Any, path: str) -> Any:
         raise MubuApiError(f"幕布接口返回格式异常（{path}）")
     if payload.get("code") == 0:
         return payload.get("data")
+    code = payload.get("code")
     msg = payload.get("msg") or (payload.get("data") or {}).get("message") or "未知错误"
-    if _AUTH_KEYWORDS.search(str(msg)):
-        raise MubuAuthError(f"幕布鉴权失败（{msg}），凭据可能已过期，请重新登录。")
-    raise MubuApiError(f"幕布接口错误 code={payload.get('code')}：{msg}")
+    # code=2 是幕布统一的「登录态失效」码（实测返回 {"code":2,"msg":"Login Expired"}）。
+    # 只靠关键词匹配不稳：文案改了就落到通用错误里，用户不知道该重新登录。
+    if code == 2 or _AUTH_KEYWORDS.search(str(msg)):
+        raise MubuAuthError(
+            f"幕布鉴权失败（{msg}），凭据可能已过期。\n"
+            "  删掉 ~/.ethan/.secrets/mubu.json 即可用 mubu.env 里的账号密码自动重新登录。"
+        )
+    raise MubuApiError(f"幕布接口错误 code={code}：{msg}")
 
 
 def api_post(path: str, body: dict[str, Any] | None = None,

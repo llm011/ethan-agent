@@ -295,7 +295,10 @@ def build_tool_registry(user_id: str = "", toolset: str = "full", channel: str =
                 for _cls in MUBU_TOOLS:
                     registry.register(_cls())
     except Exception:
-        pass  # 配置未加载或未登录时不注册 mubu 工具
+        # 幕布是可选项，但静默失败会让人以为开关没生效 —— 留一条 debug 日志。
+        import logging as _logging
+
+        _logging.getLogger(__name__).debug("幕布工具未注册（配置读取或导入失败）", exc_info=True)
     # progress_note：中途进展汇报，所有渠道可用（结果就是那句话，渠道各自决定怎么上屏）。
     registry.register(ProgressNoteTool())
     # note_gap：信息缺口随检查点跨轮保留（记录由 RunCheckpointRecorder 从调用参数里做）。
