@@ -1575,6 +1575,45 @@ def test_append_tree_single_request_keeps_nesting(creds, monkeypatch):
     assert [c["index"] for c in created] == [0, 0, 1, 1]
 
 
+def test_append_tree_retry_recomputes_offset_from_fresh_doc(creds, monkeypatch):
+    """撞 5009 重试时要按**重读后的文档**重算父节点子节点数，不能沿用旧下标。
+
+    场景：首次读时 p1 下 0 个子节点 → 下标从 0 起；写之前别处往 p1 下加了一条
+    → 重读后是 1 个子节点，新节点下标必须从 1 起，否则会覆盖刚被加进来的那条。
+    """
+    doc_v7 = {"nodes": [{"id": "p1", "text": "<p>今天</p>", "children": []}]}
+    doc_v8 = {"nodes": [{"id": "p1", "text": "<p>今天</p>", "children": [
+        {"id": "other", "text": "<p>别处加的</p>", "children": []}]}]}
+    captured: list = []
+    docs = [doc_v7, doc_v8]
+    writes: list = []
+
+    def fake(req, timeout=None):
+        captured.append(req)
+        url = req.full_url
+        if "/document/edit/get" in url:
+            definition = docs[min(len(writes), 1)]   # 第一次读 v7，重试后读 v8
+            return _FakeResp({"code": 0, "data": {
+                "name": "D", "definition": json.dumps(definition),
+                "baseVersion": 7 + len(writes), "id": "doc-1"}})
+        if "/colla/events" in url:
+            writes.append(json.loads(req.data.decode("utf-8")))
+            if len(writes) == 1:
+                return _FakeResp({"code": 5009, "msg": "DUPLICATE_REQUEST"})
+            return _FakeResp({"code": 0, "data": {"latestVersion": 9}})
+        return _FakeResp({"code": 0, "data": {}})
+
+    monkeypatch.setattr(api.urllib.request, "urlopen", fake)
+    info = api.append_tree("doc-1", [{"text": "上午"}], parent_id="p1")
+    assert info["count"] == 1
+    assert len(writes) == 2
+    first = writes[0]["events"][0]["created"][0]
+    retry = writes[1]["events"][0]["created"][0]
+    assert first["index"] == 0          # 首次按空 children 算
+    assert retry["index"] == 1          # 重试按重读后（已有 1 条）算
+    assert retry["parentId"] == "p1"
+
+
 def test_append_tree_parent_text_top_level_only(creds, monkeypatch):
     definition = {"nodes": [
         {"id": "p1", "text": "<p>今天</p>", "children": []},

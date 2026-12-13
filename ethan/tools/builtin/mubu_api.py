@@ -586,7 +586,6 @@ def _normalize_tree_item(item: Any) -> dict[str, Any]:
 def _flatten_pointer_list(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """指针写法 → 嵌套结构：按 parent 挂树，按输入顺序排；先引用后定义也认。"""
     by_id: dict[str, dict[str, Any]] = {}
-    order: list[str] = []
     for it in items:
         node_id = it.get("id")
         if not isinstance(node_id, str) or not node_id.strip():
@@ -596,10 +595,10 @@ def _flatten_pointer_list(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         node = _normalize_tree_item({k: v for k, v in it.items() if k != "children"})
         node["children"] = []
         by_id[node_id] = node
-        order.append(node_id)
     roots: list[dict[str, Any]] = []
-    for node_id in order:
-        parent = items[order.index(node_id)].get("parent")
+    for it in items:  # 按输入顺序挂树
+        node_id = it["id"]
+        parent = it.get("parent")
         if parent in (None, "", "null"):
             roots.append(by_id[node_id])
             continue
@@ -681,10 +680,38 @@ def append_tree(doc_id: str, tree: Any, parent_id: str = "",
     parent_node_id = parent.get("id") or ""
     if not parent_node_id:
         raise MubuApiError("父节点没有 id，无法写入。")
-    existing = len(parent.get("children") or [])
-    events = _tree_events(roots, parent_node_id, parent_path, existing)
-    version = _retry_on_version_conflict(
-        lambda ver: _push_create_events(doc_id, events, ver), doc["base_version"], doc_id)
+
+    def _locate(cur_nodes: list[dict[str, Any]]) -> tuple[dict[str, Any], list[int]]:
+        if parent_id.strip():
+            found_now = _find_by_id(cur_nodes, parent_id.strip())
+            if found_now:
+                return found_now
+        else:
+            dupes = [(n, [i]) for i, n in enumerate(cur_nodes)
+                     if html_to_text(n.get("text")).strip() == parent_text.strip()]
+            if len(dupes) == 1:
+                return dupes[0]
+        raise MubuApiError("父节点在重试时不见了（可能被别处删/改名了），中止写入。")
+
+    # 事件下标按「当前 parent 子节点数」算。撞 5009 重试时**必须按重读后的文档重新展开**：
+    # 这期间 parent 下可能又被别处加了子节点，沿用旧下标会覆盖/错位。
+    # 所以不直接复用 `_retry_on_version_conflict`（它只回传版本号），自己重读 + 重算。
+    cur_doc = doc
+    for attempt in range(2):
+        p_now, p_path = _locate(cur_doc["nodes"])
+        pid = p_now.get("id") or ""
+        if not pid:
+            raise MubuApiError("父节点没有 id，无法写入。")
+        events = _tree_events(roots, pid, p_path, len(p_now.get("children") or []))
+        try:
+            version = _push_create_events(doc_id, events, cur_doc["base_version"])
+            break
+        except MubuApiError as e:
+            if attempt or not _is_version_conflict(e):
+                raise
+            cur_doc = get_document(doc_id)
+    else:  # pragma: no cover - 循环里要么 break 要么 raise
+        raise MubuApiError("写入失败：版本冲突重试后仍未成功。")
     return {
         "count": len(events),
         "version": version,
