@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -623,3 +624,301 @@ async def test_tool_whoami_masks_phone(monkeypatch):
     out = await mubu_tools.MubuWhoamiTool().run()
     assert "138****5678" in out
     assert "13812345678" not in out
+
+
+# ── 分享 ──
+
+def test_create_share_link_uses_docid_and_builds_url(monkeypatch, creds):
+    """字段名必须是 docId（传 id / documentId 幕布回 code=1 system error），URL 是 /doc/{shareId}。"""
+    captured: list = []
+
+    def fake(req, timeout=None):
+        captured.append(req)
+        if req.full_url.endswith("/v3/api/common/share_domain"):
+            return _FakeResp({"code": 0, "data": {"domain": "share.imubu.com"}})
+        return _FakeResp({"code": 0, "data": {
+            "shareId": "2458MlCiVaP", "shareValidDays": 7, "shareExpireAt": 1797696000000, "shareSave": 0,
+        }})
+
+    monkeypatch.setattr(api.urllib.request, "urlopen", fake)
+    info = api.create_share_link("doc-1")
+    assert info["url"] == "https://share.imubu.com/doc/2458MlCiVaP"
+    assert info["valid_days"] == 7
+    assert info["allow_save"] is False
+    link_body = json.loads(captured[0].data.decode("utf-8"))
+    assert link_body == {"docId": "doc-1"}, "字段名必须是 docId"
+
+
+def test_create_share_link_without_share_id_raises(monkeypatch, creds):
+    _mock_urlopen(monkeypatch, {"code": 0, "data": {}})
+    with pytest.raises(api.MubuApiError, match="shareId"):
+        api.create_share_link("doc-1")
+
+
+def test_close_share_link_posts_docid(monkeypatch, creds):
+    captured: list = []
+    _mock_urlopen(monkeypatch, {"code": 0, "data": {}}, captured)
+    api.close_share_link("doc-1")
+    assert captured[0].full_url.endswith("/v3/api/document/close_link")
+    assert json.loads(captured[0].data.decode("utf-8")) == {"docId": "doc-1"}
+
+
+# ── 导出 ──
+
+_DEFINITION = {"nodes": [{"id": "n1", "text": "<p>root</p>", "children": []}], "structure": "tidyRight"}
+
+
+def _mock_export(monkeypatch, *, definition=_DEFINITION, task=None, head_ok=True, error=""):
+    """导出链路的桩：edit/get → export/v2 → HEAD 轮询。返回被 POST 到 export/v2 的 body。"""
+    posted: dict = {}
+
+    def fake(req, timeout=None):
+        url = req if isinstance(req, str) else req.full_url
+        if url.endswith("/v3/api/document/edit/get"):
+            return _FakeResp({"code": 0, "data": {"name": "be better", "definition": json.dumps(definition)}})
+        if url.endswith("/convert/export/v2"):
+            posted.update(json.loads(req.data.decode("utf-8")))
+            return _FakeResp({"code": 0, "data": task or {
+                "taskId": "t-1", "path": "https://img.example/a.pdf",
+                "errorPath": "https://img.example/a.error.json", "state": "accepted",
+            }})
+        if not isinstance(req, str) and req.get_method() == "HEAD":
+            if not head_ok:
+                raise api.urllib.error.URLError("not ready")
+            return _FakeResp({"code": 0}, status=200)
+        if url.endswith(".error.json"):
+            return _FakeResp(error or {"code": ""})
+        raise AssertionError(f"未预期的请求: {url}")
+
+    monkeypatch.setattr(api.urllib.request, "urlopen", fake)
+    return posted
+
+
+def test_export_file_passes_definition_and_node_id(monkeypatch, creds):
+    posted = _mock_export(monkeypatch)
+    info = api.export_file("doc-1", "pdf", node_id="n1")
+    assert info["url"] == "https://img.example/a.pdf"
+    assert posted["type"] == "pdf"
+    assert posted["nodeId"] == "n1"
+    assert posted["title"] == "be better"
+    assert posted["userId"] == "u-1"
+    assert json.loads(posted["definition"]) == _DEFINITION
+
+
+def test_export_file_rejects_unsupported_type_locally(monkeypatch, creds):
+    """图片没有服务端接口，必须在本地就拒掉，别把 400 抛给用户。"""
+    monkeypatch.setattr(api.urllib.request, "urlopen", lambda *a, **k: pytest.fail("不该发请求"))
+    with pytest.raises(api.MubuApiError, match="不支持导出"):
+        api.export_file("doc-1", "image")
+
+
+def test_export_file_rejects_empty_document(monkeypatch, creds):
+    _mock_export(monkeypatch, definition={"nodes": []})
+    with pytest.raises(api.MubuApiError, match="空的"):
+        api.export_file("doc-1", "pdf")
+
+
+def test_export_file_surfaces_error_path(monkeypatch, creds):
+    _mock_export(monkeypatch, head_ok=False, error={"code": "EXPORT_FAILED", "message": "渲染失败"})
+    monkeypatch.setattr(api, "_EXPORT_TIMEOUT", 1.0)
+    monkeypatch.setattr(api, "_EXPORT_POLL_INTERVAL", 0.01)
+    with pytest.raises(api.MubuApiError):
+        api.export_file("doc-1", "pdf")
+
+
+def test_export_file_times_out(monkeypatch, creds):
+    _mock_export(monkeypatch, head_ok=False)
+    monkeypatch.setattr(api, "_EXPORT_TIMEOUT", 0.05)
+    monkeypatch.setattr(api, "_EXPORT_POLL_INTERVAL", 0.01)
+    with pytest.raises(api.MubuApiError, match="超时"):
+        api.export_file("doc-1", "pdf")
+
+
+def test_export_file_reuses_passed_definition(monkeypatch, creds):
+    """调用方已经拉过文档（load_definition）时，export_file 不该再拉一次。"""
+    posted = _mock_export(monkeypatch)
+    monkeypatch.setattr(api, "load_definition", lambda doc_id: pytest.fail("不该再拉文档"))
+    info = api.export_file("doc-1", "pdf", "n1", _DEFINITION, "be better")
+    assert info["url"] == "https://img.example/a.pdf"
+    assert posted["title"] == "be better"
+    assert posted["nodeId"] == "n1"
+
+
+def test_export_image_requires_pdftoppm(monkeypatch, creds):
+    """magick / convert 转 PDF 要 ghostscript，没 gs 必然失败 —— 没 pdftoppm 就直接报错。"""
+    import shutil
+
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    monkeypatch.setattr(api, "export_file", lambda *a, **k: pytest.fail("不该先建导出任务"))
+    with pytest.raises(api.MubuApiError, match="pdftoppm"):
+        api.export_image("doc-1")
+
+
+def test_export_image_outputs_one_png_per_page(monkeypatch, creds, tmp_path):
+    """多页 PDF 必须按页各出一张 —— 加 -singlefile 会静默只剩首页。"""
+    import shutil
+    import subprocess
+
+    src = tmp_path / "src.pdf"
+    src.write_bytes(b"%PDF-1.4")
+
+    monkeypatch.setattr(api, "export_file", lambda *a, **k: {"url": "u", "title": "t"})
+    monkeypatch.setattr(api, "_download", lambda url, suffix="": str(src))
+    monkeypatch.setattr(shutil, "which", lambda name: "/opt/homebrew/bin/pdftoppm")
+
+    def fake_run(cmd, capture_output=False, timeout=None, check=False):
+        prefix = Path(cmd[-1])
+        # 故意乱序 + 两位数：验证按页号排，而不是按文件名字典序（-10 会排到 -2 前面）
+        for n in (10, 1, 2):
+            (prefix.parent / f"{prefix.name}-{n}.png").write_bytes(b"x")
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    info = api.export_image("doc-1")
+    assert info["page_count"] == 3
+    assert [Path(p).name for p in info["paths"]] == ["src-1.png", "src-2.png", "src-10.png"]
+    assert info["path"] == info["paths"][0]
+    assert not src.exists(), "源 PDF 用完要删"
+
+
+def test_export_image_cleans_up_on_failure(monkeypatch, creds, tmp_path):
+    """转换失败时别留一堆空临时目录。"""
+    import shutil
+    import subprocess
+
+    src = tmp_path / "src.pdf"
+    src.write_bytes(b"%PDF-1.4")
+    made: list[Path] = []
+
+    monkeypatch.setattr(api, "export_file", lambda *a, **k: {"url": "u", "title": "t"})
+    monkeypatch.setattr(api, "_download", lambda url, suffix="": str(src))
+    monkeypatch.setattr(shutil, "which", lambda name: "/opt/homebrew/bin/pdftoppm")
+
+    def fake_run(cmd, capture_output=False, timeout=None, check=False):
+        made.append(Path(cmd[-1]).parent)
+        return subprocess.CompletedProcess(cmd, 1, b"", b"boom")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    with pytest.raises(api.MubuApiError, match="PDF 转 PNG 失败"):
+        api.export_image("doc-1")
+    assert made and not made[0].exists(), "失败后临时目录要清掉"
+    assert not src.exists()
+
+
+# ── 节点查找 ──
+
+def test_find_node_strips_html_and_searches_subtree():
+    nodes = [
+        {"id": "a", "text": "<p>root</p>", "children": [
+            {"id": "b", "text": "<span>good to wife</span>", "children": [{"id": "c", "text": "<p>kid</p>"}]},
+        ]},
+        {"id": "d", "text": "<p>other</p>"},
+    ]
+    assert api.find_node(nodes, "good to wife")["id"] == "b"
+    assert api.find_node(nodes, "kid")["id"] == "c"
+    assert api.find_node(nodes, "root")["id"] == "a"
+    assert api.find_node(nodes, "nope") is None
+    # 首尾空白不影响匹配
+    assert api.find_node(nodes, "  kid  ")["id"] == "c"
+
+
+# ── 工具层 ──
+
+@pytest.mark.anyio
+async def test_tool_export_resolves_node_text(monkeypatch):
+    from ethan.tools.builtin import mubu as mubu_tools
+
+    seen: dict = {}
+    definition = {"nodes": [{"id": "b", "text": "<span>good to wife</span>"}]}
+
+    async def fake_call(fn, *args, **kwargs):
+        if fn is mubu_tools.api.load_definition:
+            return definition, "be better"
+        if fn is mubu_tools.api.export_file:
+            seen["args"] = args
+            return {"url": "https://img.example/x.pdf", "file_type": "pdf", "title": "t"}
+        raise AssertionError(fn)
+
+    monkeypatch.setattr(mubu_tools, "_call", fake_call)
+    out = await mubu_tools.MubuExportTool().run("doc-1", "pdf", "good to wife")
+    # 文档只拉一次：definition / title 直接往下传，不再让 export_file 自己再拉一遍
+    assert seen["args"] == ("doc-1", "pdf", "b", definition, "be better")
+    assert "节点「good to wife」及子树" in out
+
+
+@pytest.mark.anyio
+async def test_tool_export_unknown_node_text(monkeypatch):
+    from ethan.tools.builtin import mubu as mubu_tools
+
+    async def fake_call(fn, *args, **kwargs):
+        return {"nodes": [{"id": "b", "text": "<p>别的</p>"}]}, "t"
+
+    monkeypatch.setattr(mubu_tools, "_call", fake_call)
+    out = await mubu_tools.MubuExportTool().run("doc-1", "pdf", "不存在的节点")
+    assert "没找到" in out
+
+
+@pytest.mark.anyio
+async def test_tool_export_node_without_id_refuses(monkeypatch):
+    """节点没 id 时必须报错，不能悄悄退化成「导出整篇」。"""
+    from ethan.tools.builtin import mubu as mubu_tools
+
+    async def fake_call(fn, *args, **kwargs):
+        if fn is mubu_tools.api.load_definition:
+            return {"nodes": [{"text": "<p>没 id 的节点</p>"}]}, "t"
+        raise AssertionError("不该走到导出")
+
+    monkeypatch.setattr(mubu_tools, "_call", fake_call)
+    out = await mubu_tools.MubuExportTool().run("doc-1", "pdf", "没 id 的节点")
+    assert "没有 id" in out
+
+
+@pytest.mark.anyio
+async def test_tool_export_image_lists_every_page(monkeypatch):
+    from ethan.tools.builtin import mubu as mubu_tools
+
+    async def fake_call(fn, *args, **kwargs):
+        if fn is mubu_tools.api.load_definition:
+            return {"nodes": []}, "t"
+        if fn is mubu_tools.api.export_image:
+            return {"paths": ["/tmp/a-1.png", "/tmp/a-2.png"], "path": "/tmp/a-1.png",
+                    "page_count": 2, "url": "u", "title": "t"}
+        raise AssertionError(fn)
+
+    monkeypatch.setattr(mubu_tools, "_call", fake_call)
+    out = await mubu_tools.MubuExportImageTool().run("doc-1")
+    assert "共 2 页" in out
+    assert "/tmp/a-1.png" in out and "/tmp/a-2.png" in out
+
+
+@pytest.mark.anyio
+async def test_tool_share_warns_about_public_link(monkeypatch):
+    from ethan.tools.builtin import mubu as mubu_tools
+
+    async def fake_call(fn, *args, **kwargs):
+        return {"url": "https://share.imubu.com/doc/abc", "valid_days": 7, "allow_save": False}
+
+    monkeypatch.setattr(mubu_tools, "_call", fake_call)
+    out = await mubu_tools.MubuShareTool().run("doc-1")
+    assert "都能看全文" in out
+    assert "https://share.imubu.com/doc/abc" in out
+
+
+def test_new_tools_are_registered_and_no_compress():
+    """导出/分享返回 URL、路径、doc_id —— 模型要回填，必须 no_compress。"""
+    from ethan.tools.builtin import mubu as mubu_tools
+
+    names = {t.name for t in mubu_tools.MUBU_TOOLS}
+    assert {"mubu_share", "mubu_unshare", "mubu_export", "mubu_export_image"} <= names
+    for tool in mubu_tools.MUBU_TOOLS:
+        assert tool.no_compress is True, tool.name
+
+
+def test_share_and_export_tools_are_side_effect():
+    """四个新工具都会在幕布那边留下痕迹（公开链接 / 导出任务），必须标 side_effect，
+    否则三方渠道非主人的守卫拦不住。"""
+    from ethan.tools.builtin import mubu as mubu_tools
+
+    for tool in (mubu_tools.MubuShareTool, mubu_tools.MubuUnshareTool,
+                 mubu_tools.MubuExportTool, mubu_tools.MubuExportImageTool):
+        assert tool.side_effect is True, tool.name

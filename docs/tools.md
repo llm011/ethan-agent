@@ -295,7 +295,8 @@ tools:
   模型和对话记录都不需要明文手机号。
 - 工具：`mubu_whoami` / `mubu_list_docs` / `mubu_search_docs` / `mubu_recent_docs` /
   `mubu_get_doc` / `mubu_create_doc` / `mubu_create_folder` / `mubu_rename` / `mubu_delete` /
-  `mubu_append_node` / `mubu_append_children`。输出含 doc_id / folder_id 等要回填的
+  `mubu_append_node` / `mubu_append_children` / `mubu_share` / `mubu_unshare` /
+  `mubu_export` / `mubu_export_image`。输出含 doc_id / folder_id / 导出 URL 等要回填的
   标识符，所以全部 `no_compress=True`；`mubu_delete` 是 `consent_always=True`。
   没有 `mubu_login` 工具 —— 账号密码不经过模型。
 - 写入走协作通道 `POST /v3/api/colla/events`，body 是 create action：
@@ -311,6 +312,38 @@ tools:
   返回的是全量 {folders, documents}（167 篇 + 47 个文件夹），所以「最近编辑」是
   拉全量后按 updateTime 倒序截断；三个目录接口统一用 `folders` + `documents` 键，
   时间字段是毫秒 `updateTime`。
+- 分享（2026-12-13 真实账号实测）：`POST /v3/api/document/create_link`，**字段名必须是
+  `docId`**（传 `id` / `documentId` 都回 code=1 system error）；域名取
+  `POST /v3/api/common/share_domain`（实测 `share.imubu.com`），链接格式
+  `https://share.imubu.com/doc/{shareId}`（`/{shareId}` 少一层是 404）。默认 7 天有效、
+  不允许另存（`shareSave=0`），**只生成链接、不改文档权限**；撤销用
+  `POST /v3/api/document/close_link`（同样带 `docId`，幂等）。
+  ⚠️ 分享链接是**对外可访问**的，等同于把全文公开给拿到链接的人 —— 工具描述里写明了这一点。
+  接口只有文档级，**没有「只分享某个节点及子树」的参数**；节点级请用导出（`node_text`）。
+- 导出（2026-12-13 真实账号实测）：`POST /convert/export/v2`，body
+  `{type, definition, title, userId, nodeId}` —— `definition` 是 `document/edit/get` 的文档
+  模型 JSON **原样透传**（服务端按它渲染），`nodeId` 传节点 id 即**只导出该节点及其子树**，
+  留空导出整篇（实测子树 PDF 4727 bytes vs 整篇 7185）。返回
+  `{taskId, path, errorPath, state}`，异步任务：HEAD 轮询 `path` 到 200 即下载。
+  服务端类型白名单只有 **markdown / pdf / docx / doc / html**（其他值一律 HTTP 400，
+  代码里提前本地拒掉）。
+- **导出图片没有服务端接口**：幕布的大纲图片是浏览器 canvas 渲染（bundle 里
+  `generateImage` / `elementToDataUrl` + 「您的浏览器不支持导出图片」文案），Word 也是
+  `generateDocxBlob`，全在前端跑。`mubu_export_image` 走「导出 PDF → 本机转 PNG」：
+  - 转换器**只认 `pdftoppm`**（poppler）。magick / convert 转 PDF 依赖 ghostscript，
+    没装 `gs` 的机器上必然失败（实测报 `FailedToExecuteCommand 'gs'`），所以没 pdftoppm
+    就直接报错提示改用 PDF，不去挑一个注定跑不通的。
+  - **多页按页各出一张**（`pdftoppm` 不加 `-singlefile`）：`-singlefile` 只会出第一页，
+    大文档导成图会静默只剩首页。返回 `paths`（按页号排序，不是文件名字典序）+ `page_count`，
+    工具输出会写「共 N 页」并逐页列路径。
+- 节点级导出只拉一次文档：工具层用 `api.load_definition` 取 definition 换 `node_id`，
+  再把同一份 definition/title 传给 `export_file` / `export_image`，不重复请求。
+  节点没带 `id` 时**直接报错**，不退化成「导出整篇」。
+- 四个新工具（`mubu_share` / `mubu_unshare` / `mubu_export` / `mubu_export_image`）都标
+  `side_effect=True`：前两个产生对外可访问的链接，后两个在幕布服务端建导出任务
+  （`export_image` 还会写本机临时文件）。三方渠道认主人后，非主人调这些工具会被守卫拦掉。
+  ⚠️ `/v3/api/export/image` 看着像图片接口但**不可用**：任意输入（真实 doc_id、空 body、
+  假 id）都回 `code=0` + `null.png`，完全不校验，别拿它做实现依据。
 - 风险：这是逆向幕布内部接口，接口可能随版本变化；账号密码交给本机程序换取 JWT，
   JWT 落本地明文（与 `.secrets` 其它凭据同等待遇，不是加密保险箱）。
   加密文档不可读；加密文件夹与今日速记文件夹不出现在目录列表（服务端限制，与走哪条路无关）。

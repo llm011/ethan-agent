@@ -480,3 +480,250 @@ def recent_docs(limit: int = 20) -> list[dict[str, Any]]:
     docs = [it for it in items if it["type"] == "doc"]
     docs.sort(key=lambda d: d.get("updated_at") or 0, reverse=True)
     return docs[: max(1, limit)]
+
+
+# ── 分享（生成对外可访问的链接）──
+#
+# 逆向自幕布网页端 ShareDocModalContainer / app bundle。
+# 字段名必须是 `docId` —— 实测 `id` / `documentId` 都回 `code=1 system error`。
+# create_link 只是「生成/重取链接」，不动文档权限；默认 7 天有效、不允许另存。
+# 关闭用 close_link（带同样的 docId）。
+
+def create_share_link(doc_id: str) -> dict[str, Any]:
+    """给整篇文档生成（或重取）分享链接，返回可访问的完整 URL 与有效期。
+
+    注意：分享链接是**对外可访问**的 —— 等同于把内容公开给拿到链接的人。
+    幕布默认 7 天有效（shareValidDays）且不允许另存（shareSave=0）。
+    接口只有文档级，没有「只分享某个节点及子树」的参数；节点级请用 export_file。
+    """
+    data = api_post("/v3/api/document/create_link", {"docId": doc_id}) or {}
+    share_id = data.get("shareId") or ""
+    if not share_id:
+        raise MubuApiError("幕布没返回 shareId，分享链接生成失败。")
+    return {
+        "doc_id": doc_id,
+        "share_id": share_id,
+        "url": f"https://{share_domain()}/doc/{share_id}",
+        "valid_days": data.get("shareValidDays") or 0,
+        "expire_at": data.get("shareExpireAt") or 0,
+        "allow_save": bool(data.get("shareSave")),
+    }
+
+
+def close_share_link(doc_id: str) -> None:
+    """关闭分享链接（撤掉对外可访问性）。已关闭时幂等成功。"""
+    api_post("/v3/api/document/close_link", {"docId": doc_id})
+
+
+def share_domain() -> str:
+    """分享链接用的域名。实测固定返回 share.imubu.com，留接口是为了幕布换域名时不用改代码。"""
+    data = api_post("/v3/api/common/share_domain", {}) or {}
+    return (data.get("domain") or "share.imubu.com").strip()
+
+
+# ── 导出（服务端异步任务）──
+#
+# ExportV2（POST /convert/export/v2）入参 {type, definition, title, userId, nodeId}：
+#   definition —— 文档模型 JSON（document/edit/get 的 definition 原样透传）；
+#   nodeId     —— 传节点 id 即「只导出该节点及其子树」，留空导出整篇。
+# 返回 {taskId, path, errorPath, state}，path 就绪后 HEAD 200 即可下载。
+#
+# 服务端类型白名单（实测其他值一律 400）：
+#   markdown / pdf / docx / doc / html
+# **没有图片**：大纲图片在幕布前端是 canvas 渲染（bundle 里 generateImage /
+# elementToDataUrl + 「您的浏览器不支持导出图片」文案），没有服务端接口；
+# 需要图片时用 export_image() —— 走「导出 PDF 再本地转 PNG」。
+
+_EXPORT_TYPES = ("markdown", "pdf", "docx", "doc", "html")
+_EXPORT_POLL_INTERVAL = 2.0
+_EXPORT_TIMEOUT = 120.0
+
+
+def load_definition(doc_id: str) -> tuple[dict[str, Any], str]:
+    """取导出要用的 (definition, 标题)。definition 必须原样透传，服务端按它渲染。
+
+    节点级导出需要先在这里拿 definition 换 node_id，再把同一份 definition 传给
+    export_file —— 这样整条链路只拉一次文档。
+    """
+    data = api_post(
+        "/v3/api/document/edit/get",
+        {"docId": doc_id, "password": "", "isFromDocDir": True},
+    ) or {}
+    return _parse_definition(data.get("definition")), (data.get("name") or data.get("title") or "")
+
+
+def _head_ok(url: str) -> bool:
+    try:
+        req = urllib.request.Request(url, method="HEAD")
+        with urllib.request.urlopen(req, timeout=_TIMEOUT) as resp:
+            return resp.status == 200
+    except (urllib.error.URLError, OSError):
+        return False
+
+
+def _read_error(url: str) -> str:
+    """读 errorPath；只有真报了错（带 code）才返回描述，否则返回空串。
+
+    任务排队期间 errorPath 也可能返回 200 但内容是良性的（比如 {"code": ""}），
+    不能一看到有响应就判失败。
+    """
+    if not url:
+        return ""
+    try:
+        with urllib.request.urlopen(url, timeout=_TIMEOUT) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+    except (urllib.error.URLError, OSError):
+        return ""
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError:
+        return ""
+    if not isinstance(payload, dict) or not payload.get("code"):
+        return ""
+    return str(payload.get("message") or payload.get("code"))[:300]
+
+
+def export_file(
+    doc_id: str,
+    file_type: str = "pdf",
+    node_id: str = "",
+    definition: dict[str, Any] | None = None,
+    title: str = "",
+) -> dict[str, Any]:
+    """导出文档（或某个节点及子树）为文件，返回 {"url", "file_type", "node_id", "title"}。
+
+    file_type 只支持 markdown / pdf / docx / doc / html —— 图片没有服务端接口，
+    幕布是在浏览器 canvas 里渲染的；需要图片用 export_image()。
+    node_id 留空导出整篇；传节点 id 则只导出该节点及子树。
+    definition / title 省略时自己拉一次文档；调用方已经拉过（load_definition）就传进来，省一次请求。
+    """
+    ftype = (file_type or "pdf").strip().lower()
+    if ftype not in _EXPORT_TYPES:
+        raise MubuApiError(
+            f"幕布不支持导出 {ftype!r}，可选：{', '.join(_EXPORT_TYPES)}。"
+            "（图片请用导出 PDF 后转 PNG 的方式，见 mubu_export_image）"
+        )
+    if definition is None:
+        definition, fetched_title = load_definition(doc_id)
+        title = title or fetched_title
+    if not definition.get("nodes"):
+        raise MubuApiError("文档是空的或读不到内容（加密文档读不了），没法导出。")
+
+    user_id = str(load_credentials().get("user_id") or "")
+    try:
+        task = api_post("/convert/export/v2", {
+            "type": ftype,
+            "definition": json.dumps(definition, ensure_ascii=False),
+            "title": title or "未命名",
+            "userId": user_id,
+            "nodeId": node_id or "",
+        }) or {}
+    except MubuApiError as e:
+        # 幕布对非法 type 回 HTTP 400 而非 {code,msg}，_send 会抛成通用错误；这里补上白名单提示。
+        raise MubuApiError(f"创建导出任务失败：{e}") from e
+
+    path = task.get("path") or ""
+    if not path:
+        raise MubuApiError("幕布没返回导出文件地址，任务创建失败。")
+
+    deadline = time.monotonic() + _EXPORT_TIMEOUT
+    while time.monotonic() < deadline:
+        if _head_ok(path):
+            return {"url": path, "file_type": ftype, "node_id": node_id or "", "title": title}
+        err = _read_error(task.get("errorPath") or "")
+        if err:
+            raise MubuApiError(f"幕布导出失败：{err}")
+        time.sleep(_EXPORT_POLL_INTERVAL)
+    raise MubuApiError(f"导出超时（{int(_EXPORT_TIMEOUT)}s），文件还没生成，稍后重试。")
+
+
+def export_image(
+    doc_id: str,
+    node_id: str = "",
+    definition: dict[str, Any] | None = None,
+    title: str = "",
+) -> dict[str, Any]:
+    """导出图片（PNG）。幕布没有服务端图片接口，这里走「导出 PDF → 本地转 PNG」。
+
+    返回 {"paths": [每页一张 PNG], "path": 第一张, "page_count", "url": 源 PDF 地址, "title"}。
+    多页 PDF **按页**各出一张（pdftoppm 不加 -singlefile），不做静默截断 —— 否则大文档
+    导出来只剩首页，调用方还以为是全文。
+    转换器只认 pdftoppm：magick / convert 转 PDF 依赖 ghostscript，没装 gs 时必然失败，
+    所以没有 pdftoppm 就直接报错，别先挑一个注定跑不通的。
+    """
+    import shutil
+    import subprocess
+    import tempfile
+
+    if not shutil.which("pdftoppm"):
+        raise MubuApiError(
+            "本机没有 pdftoppm（poppler），导出不了图片。可以先用 mubu_export 导出 PDF。"
+        )
+
+    result = export_file(doc_id, "pdf", node_id=node_id, definition=definition, title=title)
+    src = _download(result["url"], suffix=".pdf")
+    out_dir = Path(tempfile.mkdtemp(prefix="mubu-img-"))
+    try:
+        proc = subprocess.run(
+            ["pdftoppm", "-png", "-r", "144", src, str(out_dir / Path(src).stem)],
+            capture_output=True,
+            timeout=120,
+            check=False,
+        )
+        pages = sorted(out_dir.glob("*.png"), key=_page_number)
+        if proc.returncode != 0 or not pages:
+            raise MubuApiError(
+                f"PDF 转 PNG 失败（pdftoppm 退出码 {proc.returncode}）："
+                f"{proc.stderr.decode('utf-8', errors='replace')[:200]}"
+            )
+    except Exception:
+        Path(src).unlink(missing_ok=True)
+        shutil.rmtree(out_dir, ignore_errors=True)  # 失败不留空目录
+        raise
+    Path(src).unlink(missing_ok=True)
+    paths = [str(p) for p in pages]
+    return {
+        "paths": paths,
+        "path": paths[0],
+        "page_count": len(paths),
+        "url": result["url"],
+        "title": result["title"],
+    }
+
+
+def _page_number(png: Path) -> int:
+    """按 pdftoppm 的页号后缀排序（<stem>-2.png 要排在 <stem>-10.png 前面）。"""
+    tail = png.stem.rsplit("-", 1)[-1]
+    return int(tail) if tail.isdigit() else 0
+
+
+def _download(url: str, suffix: str = "") -> str:
+    """把 URL 下到临时文件，返回本地路径。"""
+    import tempfile
+
+    fd, path = tempfile.mkstemp(prefix="mubu-export-", suffix=suffix)
+    os.close(fd)
+    try:
+        with urllib.request.urlopen(url, timeout=_TIMEOUT * 3) as resp:
+            Path(path).write_bytes(resp.read())
+    except Exception:
+        Path(path).unlink(missing_ok=True)
+        raise
+    return path
+
+
+# ── 节点查找 ──
+
+def find_node(nodes: list[dict[str, Any]], text: str) -> dict[str, Any] | None:
+    """按节点文本（去 HTML 标签、去首尾空白）精确找节点，含子树。找不到返回 None。
+
+    导出/分享节点级操作都靠它把「用户说的那个节点」换成 node_id。
+    """
+    want = text.strip()
+    for node in nodes:
+        if html_to_text(node.get("text")).strip() == want:
+            return node
+        found = find_node(node.get("children") or [], text)
+        if found:
+            return found
+    return None
