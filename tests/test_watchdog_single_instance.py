@@ -85,6 +85,52 @@ def test_retired_watchdog_leaves_files_alone(pid_dir, monkeypatch):
     assert w._read_watchdog_port() == 8900
 
 
+def test_lock_probe_detects_foreign_holder(pid_dir):
+    """探测只读不占：别的进程持锁时返回 True，本进程自己持锁时也返回 True
+    （探测不能破坏已有持有者）。"""
+    assert w._watchdog_lock_held(8900) is False
+    assert w._acquire_watchdog_lock(8900) is True
+    assert w._watchdog_lock_held(8900) is True, "持锁者被探测挤掉了"
+    w._release_watchdog_lock()
+    assert w._watchdog_lock_held(8900) is False
+
+
+def test_ensure_reuses_when_lock_held_even_if_pid_file_missing(pid_dir, monkeypatch):
+    """pid 文件丢了/指向死进程，但锁还在 → 必须复用，不许再拉一个。
+
+    否则新拉起的 watchdog 抢不到锁立刻退出，pid 文件还是没有，下一轮 heartbeat
+    又拉一个——变成每 tick 造一个注定失败的进程。
+    """
+    assert w._acquire_watchdog_lock(8900) is True
+    spawned = []
+    monkeypatch.setattr(w.subprocess, "Popen", lambda *a, **kw: spawned.append(a))
+    killed = []
+    monkeypatch.setattr(w, "_stop_watchdog", lambda pid: killed.append(pid))
+
+    w.ensure_watchdog_running(port=8900)
+
+    assert spawned == [], "锁被占时不该再拉起 watchdog"
+    assert killed == [], "锁被占时不该去 kill"
+    w._release_watchdog_lock()
+
+
+def test_ensure_spawns_when_no_lock_and_no_pid(pid_dir, monkeypatch):
+    spawned = []
+    monkeypatch.setattr(w.subprocess, "Popen", lambda *a, **kw: spawned.append(a) or type(
+        "P", (), {"pid": 4242})())
+    w.ensure_watchdog_running(port=8900)
+    assert len(spawned) == 1
+
+
+def test_check_health_does_not_spawn_when_lock_held(pid_dir, monkeypatch):
+    assert w._acquire_watchdog_lock(8900) is True
+    spawned = []
+    monkeypatch.setattr(w.subprocess, "Popen", lambda *a, **kw: spawned.append(a))
+    w.check_watchdog_health(port=8900)
+    assert spawned == []
+    w._release_watchdog_lock()
+
+
 def test_project_root_alive_detects_deleted_worktree(monkeypatch, tmp_path):
     """worktree 被删后，已跑起来的进程仍握着模块，但目录不在了。"""
     gone = tmp_path / "deleted-worktree"
@@ -216,11 +262,12 @@ def test_start_server_refuses_launchd_managed_port(monkeypatch):
     assert popped == []
 
 
-def test_start_server_marks_child_no_watchdog(pid_dir, monkeypatch):
-    """watchdog 拉起的子 server 必须带 ETHAN_NO_WATCHDOG=1。
+def test_start_server_marks_child_with_narrow_flag(pid_dir, monkeypatch):
+    """watchdog 拉起的子 server 必须带 ETHAN_WATCHDOG_CHILD=1。
 
-    否则子进程会再拉一个 watchdog（多 watchdog 的来源之一），并且 serve_lock 的
-    锁名会与 launchd 实例分裂成两把，互不互斥。
+    它只关「写 server.pid / 再拉一个 watchdog」这一件事。**不能**用
+    ETHAN_NO_WATCHDOG=1：那个开关还门控「同 sessions.db 冲突」守卫与 lark 事件
+    总线收尾，关掉它等于把 #374 修过的双写问题放回来。
     """
     captured = {}
 
@@ -236,7 +283,9 @@ def test_start_server_marks_child_no_watchdog(pid_dir, monkeypatch):
     with pytest.raises(RuntimeError):
         w._start_server(8900)
 
-    assert captured["env"]["ETHAN_NO_WATCHDOG"] == "1"
+    assert captured["env"]["ETHAN_WATCHDOG_CHILD"] == "1"
+    assert captured["env"].get("ETHAN_NO_WATCHDOG") != "1", \
+        "子 server 仍需保留 DB 冲突守卫与 lark 收尾"
 
 
 def test_listener_pids_parses_lsof(monkeypatch):

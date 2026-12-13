@@ -159,6 +159,36 @@ def _release_watchdog_lock() -> None:
             pass
 
 
+def _watchdog_lock_held(port: int) -> bool:
+    """该端口的 watchdog 锁是否**已被别的进程持有**（探测，不长期占）。
+
+    ``ensure_watchdog_running`` 原本只看 ``watchdog.pid``，而 pid 文件可能与锁
+    不一致（被 /tmp 清理、SIGKILL 后没机会跑 ``_cleanup``）。此时拉起的新
+    watchdog 会因抢不到锁立刻退出，pid 文件仍然没有——下一次 heartbeat 又拉一个，
+    变成「每 tick 造一个注定失败的进程」。锁才是唯一真源。
+
+    探测本身是「拿一下立刻放」：极短窗口内若有 watchdog 正好在启动，它的非阻塞
+    加锁会失败并退出，由下一轮 heartbeat 重试，代价远小于无限造进程。
+    """
+    try:
+        import fcntl
+    except ImportError:  # pragma: no cover - 仅 Windows
+        return False
+    path = _PID_DIR / f"watchdog-{port}.lock"
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return True
+    else:
+        return False
+    finally:
+        os.close(fd)
+
+
 def _project_root() -> Path:
     """watchdog 所属的仓库根（与 ``_start_server`` 用的是同一个推导）。"""
     return Path(__file__).parent.parent
@@ -269,7 +299,16 @@ def ensure_watchdog_running(port: int = DEFAULT_PORT) -> None:
     端口可配之后，「已有 watchdog」不再等于「盯的是对的端口」——把端口改到
     8981 时，之前为 8900 拉起的 watchdog 还活着，直接复用会让它继续 ping 8900。
     因此复用前要比对端口，不一致就把旧的换掉。
+
+    **锁优先于 pid 文件**：pid 文件可能与锁不一致（被 /tmp 清理、SIGKILL 后没
+    机会跑 ``_cleanup``），而锁是内核维护的真源。锁被占就一律视为「已有 watchdog
+    在盯这个端口」，直接复用——不再按 pid 文件去 kill 它，否则会把一个正在正常
+    工作的 watchdog 杀掉、然后拉起一个抢不到锁立刻退出的新进程。
     """
+    if _watchdog_lock_held(port):
+        logger.info("[Watchdog] 端口 %d 已有 watchdog 持有锁，复用", port)
+        return
+
     existing_pid = _read_pid(WATCHDOG_PID_FILE)
     if existing_pid:
         watched_port = _read_watchdog_port()
@@ -321,9 +360,14 @@ def ensure_watchdog_running(port: int = DEFAULT_PORT) -> None:
 
 
 def check_watchdog_health(port: int = DEFAULT_PORT) -> None:
-    """Server 的 heartbeat 里调用：检查 watchdog 是否存活，不在就重新拉起。"""
-    existing_pid = _read_pid(WATCHDOG_PID_FILE)
-    if existing_pid:
+    """Server 的 heartbeat 里调用：检查 watchdog 是否存活，不在就重新拉起。
+
+    同样锁优先：pid 文件可能与锁不一致（被 /tmp 清理、SIGKILL 后没机会清理），
+    只看 pid 文件会每 tick 拉一个抢不到锁、立刻退出的进程。
+    """
+    if _watchdog_lock_held(port):
+        return
+    if _read_pid(WATCHDOG_PID_FILE):
         return
     logger.warning("[Watchdog] Watchdog process not found, restarting...")
     ensure_watchdog_running(port=port)
@@ -513,9 +557,11 @@ def _start_server(port: int = DEFAULT_PORT) -> bool:
     env = os.environ.copy()
     # watchdog 自己就是保姆：子 server 不许再写 server.pid / 再拉一个 watchdog
     # （原来 env 是原样继承，子进程会拉出第二个 watchdog，正是多 watchdog 的来源之一）。
-    # 顺带让 serve_lock 的锁名与 launchd 实例一致（同为按数据目录分桶），
-    # 两边才真的互斥，而不是各拿一把锁一起跑到 bind 才撞 Errno 48。
-    env["ETHAN_NO_WATCHDOG"] = "1"
+    #
+    # 刻意**不**设 ETHAN_NO_WATCHDOG=1：那个开关还门控「同 sessions.db 冲突」守卫
+    # 与 lark 事件总线收尾（api.py / bus_lifecycle.py），关掉它等于把 #374 修过的
+    # 双写问题放回来。用一个只关「拉 watchdog」这一件事的窄标记。
+    env["ETHAN_WATCHDOG_CHILD"] = "1"
     # 确保子进程能找到系统命令
     extra_paths = [
         str(Path.home() / ".local" / "bin"),
