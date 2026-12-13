@@ -347,6 +347,75 @@ def test_push_create_events_without_userid_raises(monkeypatch):
         api._push_create_events("doc-1", [], 0)
 
 
+# ── 删节点 ──
+
+def test_delete_nodes_sends_id_and_node(creds, monkeypatch):
+    """实测结论：`deleted` 的元素必须有 `node` 字段（哪怕只有 id），否则 code=5002。"""
+    captured: list = []
+    definition = {"nodes": [
+        {"id": "n0", "text": "<p>keep</p>", "children": []},
+        {"id": "n1", "text": "<p>target</p>", "children": []},
+    ]}
+    _mock_urlopen(monkeypatch, {
+        "code": 0,
+        "data": {"name": "D", "definition": json.dumps(definition), "baseVersion": 7},
+    }, captured)
+    info = api.delete_nodes("doc-1", ["n1"])
+    assert info == {"deleted": 1, "missing": [], "duplicates": 0}
+
+    body = json.loads(captured[1].data.decode("utf-8"))
+    assert body["version"] == 7 and body["type"] == "CHANGE"
+    events = body["events"]
+    assert len(events) == 1 and events[0]["name"] == "delete"
+    assert events[0]["deleted"] == [{"id": "n1", "node": {"id": "n1"}}]
+
+
+def test_delete_nodes_batches_and_dedups(creds, monkeypatch):
+    captured: list = []
+    definition = {"nodes": [
+        {"id": f"n{i}", "text": f"<p>{i}</p>", "children": []} for i in range(4)
+    ]}
+    _mock_urlopen(monkeypatch, {
+        "code": 0,
+        "data": {"name": "D", "definition": json.dumps(definition), "baseVersion": 1},
+    }, captured)
+    info = api.delete_nodes("doc-1", ["n1", "n2", "n1", "ghost"])
+    assert info["deleted"] == 2
+    assert info["missing"] == ["ghost"]
+    assert info["duplicates"] == 1  # n1 传了两次
+    deleted = json.loads(captured[1].data.decode("utf-8"))["events"][0]["deleted"]
+    assert [d["id"] for d in deleted] == ["n1", "n2"]
+
+
+def test_delete_nodes_nothing_found_makes_no_write(creds, monkeypatch):
+    """全都找不到就不发写请求——否则版本号白涨一格。"""
+    definition = {"nodes": [{"id": "n0", "text": "<p>keep</p>", "children": []}]}
+    _mock_urlopen(monkeypatch, {
+        "code": 0,
+        "data": {"name": "D", "definition": json.dumps(definition), "baseVersion": 1},
+    }, None)  # 不捕获 → 第二次请求会进 default 分支
+    info = api.delete_nodes("doc-1", ["ghost"])
+    assert info == {"deleted": 0, "missing": ["ghost"], "duplicates": 0}
+
+
+def test_delete_nodes_rejects_empty(creds):
+    with pytest.raises(api.MubuApiError):
+        api.delete_nodes("doc-1", [])
+    with pytest.raises(api.MubuApiError):
+        api.delete_nodes("doc-1", ["", "  "])
+
+
+def test_delete_nodes_without_userid_raises(monkeypatch):
+    definition = {"nodes": [{"id": "n0", "text": "<p>x</p>", "children": []}]}
+    _mock_urlopen(monkeypatch, {
+        "code": 0,
+        "data": {"name": "D", "definition": json.dumps(definition), "baseVersion": 1},
+    }, None)
+    api.save_credentials("tok", user_id="", user_name="")
+    with pytest.raises(api.MubuAuthError):
+        api.delete_nodes("doc-1", ["n0"])
+
+
 # ── 列表 / 搜索 ──
 
 def test_list_docs_flattens(creds, monkeypatch):
@@ -471,6 +540,41 @@ async def test_tool_delete_requires_consent():
     from ethan.tools.builtin.mubu import MubuDeleteTool
 
     assert MubuDeleteTool().consent_always(id="x", kind="doc") is True
+
+
+@pytest.mark.anyio
+async def test_tool_delete_nodes_requires_consent():
+    from ethan.tools.builtin.mubu import MubuDeleteNodesTool
+
+    assert MubuDeleteNodesTool().consent_always(doc_id="d", node_ids=["n"]) is True
+
+
+@pytest.mark.anyio
+async def test_tool_delete_nodes_reports_missing_and_duplicates(creds, monkeypatch):
+    from ethan.tools.builtin.mubu import MubuDeleteNodesTool
+
+    definition = {"nodes": [{"id": "n0", "text": "<p>keep</p>", "children": []}]}
+    _mock_urlopen(monkeypatch, {
+        "code": 0,
+        "data": {"name": "D", "definition": json.dumps(definition), "baseVersion": 1},
+    }, None)
+    out = await MubuDeleteNodesTool().run(doc_id="doc-1", node_ids=["ghost", "ghost"])
+    assert "没找到" in out and "ghost" in out
+    assert "重复" in out
+
+
+@pytest.mark.anyio
+async def test_tool_delete_nodes_explains_version_conflict(creds, monkeypatch):
+    """5009 DUPLICATE_REQUEST 是版本被别处改了，不该原样把报错丢给模型不明所以。"""
+    from ethan.tools.builtin.mubu import MubuDeleteNodesTool
+
+    def boom(*a, **k):
+        raise api.MubuApiError("幕布接口错误 code=5009：DUPLICATE_REQUEST")
+
+    monkeypatch.setattr(api, "delete_nodes", boom)
+    out = await MubuDeleteNodesTool().run(doc_id="doc-1", node_ids=["n0"])
+    assert out.startswith("✗")
+    assert "版本冲突" in out and "再试一次" in out
 
 
 def test_all_tools_are_no_compress():

@@ -224,7 +224,9 @@ class RoutingConfig(BaseModel):
         # （实测踩过：用户问「我幕布里有个内容…」，模型调了 rg_search/shell 满盘找）。
         "mubu_whoami", "mubu_list_docs", "mubu_search_docs", "mubu_recent_docs",
         "mubu_get_doc", "mubu_create_doc", "mubu_create_folder", "mubu_rename",
-        "mubu_delete", "mubu_append_node", "mubu_append_children",
+        "mubu_delete", "mubu_delete_nodes", "mubu_append_node", "mubu_append_children",
+        # mubu_delete_nodes 删单篇文档里的节点（带子树），和 mubu_delete 同级不可恢复；
+        # 不广播的话模型会被迫「新建一篇代替」，实测已经把日程写成重复两套（2026-12-13）。
         # 导出也必须广播：#577 加了 mubu_export 却只注册没进名单，模型看不见就转头用
         # browser_session 去开幕布网页（实测踩过）。
         "mubu_export",
