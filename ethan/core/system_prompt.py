@@ -55,7 +55,7 @@ _MUBU_WRITE_TOOLS = ("mubu_create_doc", "mubu_append_node", "mubu_append_childre
 def _mubu_tools(registry, broadcast_tools=None) -> list[str]:
     """本次**真正会广播给模型**的 mubu 工具名。
 
-    判据用实际广播的工具表，而不是完整 registry：registry 里躺着 15 个 mubu，
+    判据用实际广播的工具表，而不是完整 registry：registry 里躺着 14 个 mubu，
     fast 档却只广播 fast_base_tools 里的 4 个只读工具。若按 registry 判断，提示词
     会教模型去用 `mubu_create_doc` 这类本轮根本没广播的工具。
 
@@ -78,8 +78,8 @@ def _mindmap_protocol(tools: list[str]) -> str:
     没有这条规则时它会去 grep 本地文件、找 markdown、甚至现画一张图。
     用户要的是「一说到思维导图就默认用幕布」，所以把默认指向写死。
 
-    读写两段按本轮实际广播的工具写：fast 档没有写工具，就明说先用 find_tools 激活，
-    而不是让模型去调一个不在上下文里的工具。
+    读写和导出三段都按本轮实际广播的工具写：fast 档没有写工具也没有导出工具，就明说先用
+    find_tools 激活，而不是让模型去调一个不在上下文里的工具（#579 踩过这个坑）。
     """
     if not tools:
         return ""
@@ -95,11 +95,12 @@ def _mindmap_protocol(tools: list[str]) -> str:
             "先调 `find_tools` 激活 `mubu_create_doc` / `mubu_append_children` 再写；"
             "幕布文档天然就是大纲结构：写「思维导图」= 用父子节点组织内容。\n"
         )
-    if "mubu_export_image" in tools:
-        how_image = "要图片/导出图用 `mubu_export_image`（幕布自己的导图渲染，主题默认脉搏）"
+    # 导出工具同理：fast 档不广播 mubu_export，就别点名让模型去调一个不在上下文里的工具。
+    if "mubu_export" in tools:
+        how_file = "能导出的只有 `mubu_export` 的文件（markdown/pdf/docx/doc/html）"
     else:
-        how_image = (
-            "要图片/导出图时本轮上下文里没有导出工具，先调 `find_tools` 激活 `mubu_export_image`"
+        how_file = (
+            "文件导出（markdown/pdf/docx/doc/html）本轮不在上下文里，要的话先调 `find_tools` 激活 `mubu_export`"
         )
     return (
         "<mindmap_protocol>\n"
@@ -109,9 +110,9 @@ def _mindmap_protocol(tools: list[str]) -> str:
         f"2. {how_write}"
         "3. **不要**去 grep 本地文件、翻知识库或用 shell 满盘找同名内容来代替幕布。\n"
         "4. 只有用户明确说了别的工具（如 XMind、本地 md 文件）才不用幕布。\n"
-        f"5. {how_image}；**不要**用 `browser_*` 去开幕布网页再截图，也**不要**自己画图。"
-        "导出图片只支持**整篇文档**，不支持只导某个节点——用户只要某个节点的图时如实说明，"
-        "别把整篇的图当成子树交差。\n"
+        "5. 幕布**没有图片导出能力**（服务端不提供图片导出）："
+        "用户要脑图/导图图片时如实说明导不了，**不要**用 `browser_*` 去开幕布网页再截图，"
+        f"也**不要**自己画图交差；{how_file}。\n"
         "</mindmap_protocol>"
     )
 

@@ -19,7 +19,6 @@ from typing import Any
 
 from ethan.tools.base import BaseTool
 from ethan.tools.builtin import mubu_api as api
-from ethan.tools.builtin import mubu_minder as minder
 
 
 def _err(e: Exception) -> str:
@@ -515,7 +514,7 @@ class MubuExportTool(BaseTool):
     description = (
         "Export a Mubu document to a file and return its download URL. "
         "Supported types: markdown, pdf, docx, doc, html (images are not supported "
-        "server-side — use mubu_export_image for a mind-map PNG). "
+        "server-side). "
         "Pass node_text to export only that node and its subtree; omit for the whole document."
     )
     parameters = {
@@ -550,64 +549,6 @@ class MubuExportTool(BaseTool):
         return f"✓ 已导出{scope}（{info['file_type']}）\n  下载: {info['url']}"
 
 
-class MubuExportImageTool(BaseTool):
-    """导出思维导图（脑图）PNG —— 用幕布自己的导图渲染，不是本机另画的图。"""
-
-    cacheable = False
-    # 会在本机起 headless Chrome、写图片文件，并短暂把文档切到脑图视图再切回来。
-    side_effect = True
-    no_compress = True
-
-    name = "mubu_export_image"
-    description = (
-        "Export a Mubu document as a mind-map PNG using Mubu's own mind-map renderer "
-        "(the same image you get from the editor's own export) and return the local file "
-        "path. Requires Google Chrome/Chromium on this machine. "
-        "theme defaults to 脉搏; pass another Mubu theme name or handleKey to change it. "
-        "This is the tool to use whenever the user asks for a 思维导图 / 脑图 / mind map picture "
-        "— never draw the diagram yourself."
-    )
-    parameters = {
-        "type": "object",
-        "properties": {
-            "doc_id": {"type": "string", "description": "Document id."},
-            "theme": {
-                "type": "string",
-                "description": "Mubu theme name (default 脉搏) or its handleKey, e.g. 纯境-C1.",
-            },
-            "watermark": {
-                "type": "boolean",
-                "description": "Draw Mubu's watermark on the image. Defaults to false.",
-            },
-            "output_dir": {
-                "type": "string",
-                "description": "Directory for the PNG. Omit to use a fresh temp directory.",
-            },
-        },
-        "required": ["doc_id"],
-    }
-
-    async def run(
-        self,
-        doc_id: str,
-        theme: str = "",
-        watermark: bool = False,
-        output_dir: str = "",
-    ) -> str:
-        doc_id = doc_id.strip()
-        try:
-            info = await _call(
-                minder.export_minder_image, doc_id, theme, bool(watermark), output_dir
-            )
-        except Exception as e:  # noqa: BLE001
-            return _err(e)
-        size = f"{info['width']}×{info['height']}" if info.get("width") else "尺寸未知"
-        head = f"✓ 已导出思维导图（主题 {info['theme']}，{size}）"
-        if not info.get("restored", True):
-            head += "\n  ⚠ 文档视图没能恢复成原来的样子，麻烦在幕布里看一眼视图类型。"
-        return f"{head}\n  本地路径: {info['path']}"
-
-
 MUBU_TOOLS: list[type[BaseTool]] = [
     MubuWhoamiTool,
     MubuListDocsTool,
@@ -623,5 +564,4 @@ MUBU_TOOLS: list[type[BaseTool]] = [
     MubuShareTool,
     MubuUnshareTool,
     MubuExportTool,
-    MubuExportImageTool,
 ]

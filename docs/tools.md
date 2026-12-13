@@ -284,9 +284,8 @@ tools:
 - 工具注册 ≠ 广播：`mubu_*` 必须同时列在 `defaults.routing.base_tools`（full 档）与
   `fast_base_tools`（fast 档，只放 4 个只读工具）里，否则工具注册进了 registry 却不在
   广播集里，模型看不见就会去 `rg_search` / `shell` 满盘 grep 本地文件（实测踩过）。
-  ⚠️ **新增 mubu 工具时必须同步加进 `base_tools`**：`mubu_export` / `mubu_export_image`
-  加的时候漏了，用户说「导出节点图片」时模型看不见 `mubu_export_image`，转头用
-  `browser_session` 去开幕布网页（实测踩过）。
+  ⚠️ **新增 mubu 工具时必须同步加进 `base_tools`**：`mubu_export` 加的时候漏了，
+  模型看不见就转头用 `browser_session` 去开幕布网页（实测踩过）。
   `tests/test_mubu.py::test_every_mubu_tool_is_broadcast_in_full_path` 现在锁着这条。
   **唯一刻意不广播的是 `mubu_share` / `mubu_unshare`**：分享链接对外可访问，而
   「非主人不许跑 side_effect 工具」的硬守卫（`ChannelGuardProvider`）只在飞书渠道装了，
@@ -297,16 +296,17 @@ tools:
   判据不是完整 registry——fast 档只广播 4 个只读工具，按 registry 写会教模型去调
   `mubu_create_doc` 这类本轮不在上下文里的工具；也不是现读凭据——工具表按
   `(toolset, channel, mode)` 缓存，凭据实时读会和它不同步）。fast 档没有写工具时，
-  协议会明说「先用 `find_tools` 激活写工具」而不是点名不存在的工具。
-  协议里还有一条**图片**规则：要图片/导出图用 `mubu_export_image`，**不要**用 `browser_*`
-  开幕布网页截图、也不要自己画图；并且写明导出图片只支持整篇文档、不支持单个节点。
+  协议会明说「先用 `find_tools` 激活写工具」而不是点名不存在的工具；文件导出（`mubu_export`）
+  同理——fast 档也不广播它，同样是「先 `find_tools` 激活」，full 档才直接点名。
+  协议里还有一条**图片**规则：幕布没有图片导出能力（服务端不提供图片导出），用户要图时
+  如实说明导不了，**不要**用 `browser_*` 开幕布网页截图、也不要自己画图交差。
 - `mubu_whoami` 输出的手机号**脱敏**（`138****5678`；非 11 位纯 ASCII 数字一律整串打星，
   全角数字也算——`isdigit()` 对全角返回 True，只判它会漏出前 3 后 4）——
   模型和对话记录都不需要明文手机号。
 - 工具：`mubu_whoami` / `mubu_list_docs` / `mubu_search_docs` / `mubu_recent_docs` /
   `mubu_get_doc` / `mubu_create_doc` / `mubu_create_folder` / `mubu_rename` / `mubu_delete` /
   `mubu_append_node` / `mubu_append_children` / `mubu_share` / `mubu_unshare` /
-  `mubu_export` / `mubu_export_image`。输出含 doc_id / folder_id / 导出 URL 等要回填的
+  `mubu_export`。输出含 doc_id / folder_id / 导出 URL 等要回填的
   标识符，所以全部 `no_compress=True`；`mubu_delete` 是 `consent_always=True`。
   没有 `mubu_login` 工具 —— 账号密码不经过模型。
 - 写入走协作通道 `POST /v3/api/colla/events`，body 是 create action：
@@ -337,33 +337,18 @@ tools:
   `{taskId, path, errorPath, state}`，异步任务：HEAD 轮询 `path` 到 200 即下载。
   服务端类型白名单只有 **markdown / pdf / docx / doc / html**（其他值一律 HTTP 400，
   代码里提前本地拒掉）。
-- **导出图片没有服务端接口**：导图是前端 minder 组件在浏览器里渲染的（bundle 里
-  `generateMinderImage` / `generateMinderSvg` / `generateMinderPngFromSvg`），大纲图片、
-  Word（`generateDocxBlob`）同理，全在前端跑。所以 `mubu_export_image` **不是自己画图**，
-  而是起一个无头 Chrome 用 CDP 打开真实的幕布网页编辑器、走它自己的渲染管线出图 ——
-  跟你手动点「导出图片」拿到的是同一张图，配色也是幕布自己的主题
-  （`ethan/tools/builtin/mubu_minder.py`）：
-  - 链路：注入登录态（cookie `Jwt-Token` / `jwt-token` + localStorage `jwtToken`）→
-    打开 `https://mubu.com/app/edit/home/{doc_id}`（**必须带 `/home/`**，否则 docId
-    会被当成 tab）→ 从 React fiber 的 `memoizedProps.store` 里捞 redux store →
-    `dispatch(setViewType('MINDMAP'))` → 拿 `store.getState().doc.minder` →
-    `generateMinderImage(minder, {...})` 拿 PNG data URI。
-  - 主题参数 `theme` 默认「脉搏」（handleKey `脉搏-C1`，另有 `纯境-C1`；表外的值原样透传，
-    幕布自己 fallback）。**换主题刻意直接改 model**（`model.setColorScheme(...)`）而**不走**
-    `Command.execute('setColorScheme', ...)` —— 后者会产生协同 action 把主题同步回幕布
-    服务端，等于改了你的文档；直接改 model 只影响本次渲染。
-  - `viewType` 没有这个便利：它必须走 redux dispatch，**会同步到幕布服务端**。所以 finally
-    里必须还原原 viewType 并等约 8s 让同步落地；恢复失败时工具输出会提示你去幕布看一眼。
-  - 需要本机有 Chrome/Chromium（找不到时报错，可用 `CHROME_PATH` 指定任意 Chromium 内核
-    浏览器）；用独立临时 profile，**不会碰你本机正在跑的幕布桌面端登录态**，用完即删。
-  - 目前只支持**整篇文档**导出图片；节点级只对 `mubu_export`（文件导出）有效。
+- **没有图片导出**：导图是前端 minder 组件在浏览器里渲染的（bundle 里 `generateMinderImage` /
+  `generateMinderSvg` / `generateMinderPngFromSvg`），大纲图片、Word（`generateDocxBlob`）
+  同理，全在前端跑，**没有服务端接口**。曾经做过一个 `mubu_export_image`（起无头 Chrome
+  用 CDP 打开真实编辑器、走幕布自己的渲染管线出图），因为要拖一个浏览器进链路、依赖本机
+  Chrome、还得临时切文档视图再还原，**已整条移除**，图片导出不再支持 —— 用户要图时如实
+  说明导不了，别用 `browser_*` 开幕布网页截图，也别自己画图交差。
 - 节点级导出只拉一次文档：工具层用 `api.load_definition` 取 definition 换 `node_id`，
   再把同一份 definition/title 传给 `export_file`，不重复请求。
   节点没带 `id` 时**直接报错**，不退化成「导出整篇」。
-- 四个新工具（`mubu_share` / `mubu_unshare` / `mubu_export` / `mubu_export_image`）都标
-  `side_effect=True`：前两个产生对外可访问的链接，`mubu_export` 在幕布服务端建导出任务，
-  `mubu_export_image` 会起一个本机无头 Chrome 并写 PNG 到本地。三方渠道认主人后，非主人
-  调这些工具会被守卫拦掉。
+- 分享/导出（`mubu_share` / `mubu_unshare` / `mubu_export`）都标 `side_effect=True`：
+  前两个产生对外可访问的链接，`mubu_export` 在幕布服务端建导出任务。三方渠道认主人后，
+  非主人调这些工具会被守卫拦掉。
   ⚠️ `/v3/api/export/image` 看着像图片接口但**不可用**：任意输入（真实 doc_id、空 body、
   假 id）都回 `code=0` + `null.png`，完全不校验，别拿它做实现依据。
 - 风险：这是逆向幕布内部接口，接口可能随版本变化；账号密码交给本机程序换取 JWT，

@@ -530,8 +530,7 @@ def share_domain() -> str:
 #
 # 服务端类型白名单（实测其他值一律 400）：
 #   markdown / pdf / docx / doc / html
-# **没有图片**：导图是幕布前端 minder 组件在浏览器里渲染的（bundle 里 generateMinderImage），
-# 没有服务端接口；要图片用 mubu_minder.export_minder_image()（无头 Chrome 驱动真实编辑器出图）。
+# **没有图片**：导图是幕布前端 minder 组件在浏览器里渲染的，没有服务端接口，所以这里导不出图片。
 
 _EXPORT_TYPES = ("markdown", "pdf", "docx", "doc", "html")
 _EXPORT_POLL_INTERVAL = 2.0
@@ -591,8 +590,7 @@ def export_file(
 ) -> dict[str, Any]:
     """导出文档（或某个节点及子树）为文件，返回 {"url", "file_type", "node_id", "title"}。
 
-    file_type 只支持 markdown / pdf / docx / doc / html —— 图片没有服务端接口，
-    导图是幕布前端渲染的；要图片用 mubu_minder.export_minder_image()。
+    file_type 只支持 markdown / pdf / docx / doc / html —— 图片没有服务端接口，导图是幕布前端渲染的。
     node_id 留空导出整篇；传节点 id 则只导出该节点及子树。
     definition / title 省略时自己拉一次文档；调用方已经拉过（load_definition）就传进来，省一次请求。
     """
@@ -600,7 +598,7 @@ def export_file(
     if ftype not in _EXPORT_TYPES:
         raise MubuApiError(
             f"幕布不支持导出 {ftype!r}，可选：{', '.join(_EXPORT_TYPES)}。"
-            "（要图片请用 mubu_export_image，它走幕布自己的导图渲染。）"
+            "（幕布没有服务端的图片导出接口，导不出图片。）"
         )
     if definition is None:
         definition, fetched_title = load_definition(doc_id)
