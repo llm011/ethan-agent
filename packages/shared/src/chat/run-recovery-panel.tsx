@@ -21,7 +21,10 @@ export function RunRecoveryPanel({ sessionId, deps }: { sessionId: string | null
         {offline && <p role="status">连接中断，状态可能已过期（保留上次记录）；连接恢复后自动更新。</p>}
         {runs.map(run => {
           const busy = pending.includes(run.message_id);
-          const terminal = isRecoveryTerminal(run.status);
+          // `failed` is an intermediate state (the recoverer retries when due), so it
+          // must NOT auto-expire — but leaving it with no control at all read as
+          // "stuck". A manual dismiss only hides the row; retries are unaffected.
+          const dismissible = isRecoveryTerminal(run.status) || run.status === "failed";
           // An offline poll says nothing about a row's state; rewriting the label
           // made a cancelled run look like it was still waiting on the service.
           const statusText = labels[run.status] + (offline && isRecoveryPending(run.status) ? "（状态可能已过期）" : "");
@@ -37,7 +40,7 @@ export function RunRecoveryPanel({ sessionId, deps }: { sessionId: string | null
               <div className="flex shrink-0 gap-2">
                 {run.status === "needs_confirmation" && <button type="button" disabled={busy || offline} className="text-primary disabled:opacity-50" onClick={() => void resume(run.message_id)}>确认继续</button>}
                 {isRecoveryPending(run.status) && <button type="button" disabled={busy || offline} className="text-muted-foreground hover:text-foreground disabled:opacity-50" onClick={() => void cancel(run.message_id)}>取消自动恢复</button>}
-                {terminal && <button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => dismiss(run.message_id)}>知道了</button>}
+                {dismissible && <button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => dismiss(run.message_id)}>知道了</button>}
               </div>
             </div>
           );
