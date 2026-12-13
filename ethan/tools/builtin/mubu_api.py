@@ -728,20 +728,30 @@ def ensure_daily_note(doc_id: str, date: datetime.date | None = None,
 
 
 def read_daily_note(doc_id: str, date: datetime.date | None = None) -> dict[str, Any]:
-    """读某天的速记日节点，返回 {"exists", "date", "node_id", "markdown"}。
+    """读某天的速记日节点，返回 {"exists", "date", "node_id", "markdown", "duplicates"}。
 
     不存在就 exists=False，不做任何写入。
+    duplicates：同一天还有几个**重复**的日节点（用户手点过 / 历史残留）——只读第一个，
+    但要报出来，否则另一个里的内容会被悄悄漏掉。
     """
     dt = datetime.datetime.combine(date or datetime.date.today(), datetime.time())
     doc = get_document(doc_id)
-    node = find_daily_node(doc["nodes"], _local_midnight_ms(dt), DAILY_NOTE_TYPE_DAY)
-    if not node:
-        return {"exists": False, "date": dt.strftime("%Y-%m-%d"), "node_id": "", "markdown": ""}
+    day_ms = _local_midnight_ms(dt)
+    matches = [
+        n for n in _iter_nodes(doc["nodes"])
+        if n.get("dailyNoteDateType") == DAILY_NOTE_TYPE_DAY
+        and n.get("dailyNoteDate") == day_ms
+    ]
+    if not matches:
+        return {"exists": False, "date": dt.strftime("%Y-%m-%d"), "node_id": "",
+                "markdown": "", "duplicates": 0}
+    node = matches[0]
     return {
         "exists": True,
         "date": dt.strftime("%Y-%m-%d"),
         "node_id": node.get("id") or "",
         "markdown": node_to_markdown(node).rstrip(),
+        "duplicates": len(matches) - 1,
     }
 
 

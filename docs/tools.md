@@ -365,8 +365,13 @@ tools:
   - 写入仍是 `colla/events` create，但**月节点和日节点必须分两批提交** —— 塞同一批实测
     `code=5007 unknown error`；空文档 `base_version` 必须原样带 `0`（发 `1` 也报 5007）。
   - 工具：`mubu_daily_notes`（列速记笔记）/ `mubu_read_daily_note`（读某天 Markdown）/
-    `mubu_daily_note`（幂等建某天节点，`side_effect=True`）。不传 `doc_id` 时按年份自动挑
-    `YYYY年` 那篇；跨年时幕布还没建新一篇，会明说「先在幕布里点一次」。
+    `mubu_daily_note`（幂等建某天节点，`side_effect=True`）。不传 `doc_id` 时按年份**精确匹配**
+    `YYYY年` 那篇；找不到时提示先 `mubu_daily_notes` 列一下传 id（笔记被改名时「去幕布里点一次」
+    不会新建，别把用户卡在那句提示上）。
+  - 幂等命中时 `children` 会被丢弃（节点已存在就一行都不动），返回里会明说「children 没有写入」，
+    要写内容得用 `mubu_append_children(parent_id=...)`。
+  - 同一天出现多个日节点（手点过 / 残留）时，`mubu_read_daily_note` 只读第一个，
+    但会在返回里提示「还有 N 个重复节点」。
   - 模板读不到：偏好接口 `GET /v4/api/user/preferences/settings` 能拿到
     `daily_note_template.template_id`，但那篇模板文档走常规接口读是 `code=16`，
     所以工具**无法自动灌模板**，只能靠调用方传 `children`。

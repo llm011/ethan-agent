@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import date as _date
 from datetime import datetime
 from typing import Any
 
@@ -42,7 +43,7 @@ def _fmt_ts(value: Any) -> str:
         return str(value) if value else ""
 
 
-def _parse_date(value: str) -> tuple[Any, str]:
+def _parse_date(value: str) -> tuple[_date | None, str]:
     """'YYYY-MM-DD' → date；留空 → 今天。解析不了就返回 (None, 报错文案)。"""
     s = (value or "").strip()
     if not s:
@@ -51,6 +52,17 @@ def _parse_date(value: str) -> tuple[Any, str]:
         return datetime.strptime(s, "%Y-%m-%d").date(), ""
     except ValueError:
         return None, f"✗ 日期格式不对：{s!r}，要 YYYY-MM-DD。"
+
+
+def _no_year_doc(year: int) -> str:
+    """按年份找不到速记大笔记时的提示。
+
+    别只说「去幕布里点一次」：笔记被改名（比如「2026」而不是「2026年」）时点多少次都不会
+    新建，用户会卡住。先让它把现有的列出来传 id 才是稳的。
+    """
+    return (f"✗ 没找到名字正好是「{year}年」的速记笔记（按名字精确匹配）。\n"
+            "  先用 mubu_daily_notes 列一下现有的速记笔记，把 doc_id 传进来；\n"
+            f"  如果是 {year} 年还没建过，才需要先在幕布「今日速记」里点一次。")
 
 
 def _fmt_items(items: list[dict[str, Any]], empty: str = "（空）") -> str:
@@ -637,15 +649,18 @@ class MubuReadDailyNoteTool(BaseTool):
             if not target:
                 doc = await _call(api.find_daily_doc, day.year)
                 if not doc:
-                    return (f"✗ 幕布里还没有 {day.year}年 的速记笔记，"
-                            "先在幕布「今日速记」里点一次，或直接给 doc_id。")
+                    return _no_year_doc(day.year)
                 target = doc["id"]
             info = await _call(api.read_daily_note, target, day)
         except Exception as e:  # noqa: BLE001
             return _err(e)
         if not info["exists"]:
             return f"（{info['date']} 还没有速记节点，doc_id={target}）"
-        return f"# {info['date']} 速记  node_id={info['node_id']}\n\n{info['markdown']}"
+        head = f"# {info['date']} 速记  node_id={info['node_id']}"
+        if info.get("duplicates"):
+            head += (f"\n⚠️ 同一天还有 {info['duplicates']} 个重复的日节点，"
+                     "这里只读到了第一个，另一个的内容没显示。")
+        return f"{head}\n\n{info['markdown']}"
 
 
 class MubuDailyNoteTool(BaseTool):
@@ -689,14 +704,20 @@ class MubuDailyNoteTool(BaseTool):
             if not target:
                 doc = await _call(api.find_daily_doc, day.year)
                 if not doc:
-                    return (f"✗ 幕布里还没有 {day.year}年 的速记笔记，"
-                            "先在幕布「今日速记」里点一次，或直接给 doc_id。")
+                    return _no_year_doc(day.year)
                 target = doc["id"]
             info = await _call(api.ensure_daily_note, target, day, children or [])
         except Exception as e:  # noqa: BLE001
             return _err(e)
         if not info["created"]:
-            return f"· {info['date']} 的速记节点已存在，没动它  node_id={info['node_id']}"
+            # 幂等：已存在就一行都不动。children 也就跟着丢了，必须明说，
+            # 否则模型会以为模板行已经写进去、不再补写。
+            dropped = [t for t in (children or []) if t.strip()]
+            tail = ""
+            if dropped:
+                tail = (f"\n  ⚠️ 传入的 {len(dropped)} 行 children **没有写入**——"
+                        "节点已存在就不动它，要写内容用 mubu_append_children(parent_id=...)")
+            return f"· {info['date']} 的速记节点已存在，没动它  node_id={info['node_id']}{tail}"
         return (f"✓ 已创建 {info['date']} 的速记节点\n"
                 f"  doc_id: {target}\n"
                 f"  node_id: {info['node_id']}")

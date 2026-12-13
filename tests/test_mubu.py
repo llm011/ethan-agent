@@ -1181,3 +1181,61 @@ async def test_tool_append_children_requires_a_parent():
 
     out = await MubuAppendChildrenTool().run("doc-1", ["子"])
     assert out.startswith("✗") and "parent_id" in out
+
+
+# ── review 反馈：重复日节点要报出来 / children 被丢弃要明说 / 缺年份提示别误导 ──
+
+
+def test_read_daily_note_reports_duplicates(creds, monkeypatch):
+    """同一天有两个日节点（手点过 / 残留）时只能读第一个，但必须报出来。"""
+    day = _dnode("12 月 13 日，周日", _ms(2026, 12, 13), api.DAILY_NOTE_TYPE_DAY, "day1",
+                 [{"id": "c1", "text": "<p>第一份</p>", "children": []}])
+    dup = _dnode("12 月 13 日，周日", _ms(2026, 12, 13), api.DAILY_NOTE_TYPE_DAY, "day2",
+                 [{"id": "c2", "text": "<p>第二份</p>", "children": []}])
+    nodes = [_dnode("12月", _ms(2026, 12, 1), api.DAILY_NOTE_TYPE_MONTH, "m1", [day, dup])]
+    _mock_urlopen(monkeypatch, _doc_payload(nodes, 1))
+    info = api.read_daily_note("doc-1", datetime.date(2026, 12, 13))
+    assert info["node_id"] == "day1" and info["duplicates"] == 1
+    assert "第一份" in info["markdown"] and "第二份" not in info["markdown"]
+    # 没有重复时必须是 0
+    _mock_urlopen(monkeypatch, _doc_payload(
+        [_dnode("12月", _ms(2026, 12, 1), api.DAILY_NOTE_TYPE_MONTH, "m1", [day])], 1))
+    assert api.read_daily_note("doc-1", datetime.date(2026, 12, 13))["duplicates"] == 0
+
+
+@pytest.mark.anyio
+async def test_tool_read_daily_note_warns_on_duplicates(creds, monkeypatch):
+    from ethan.tools.builtin.mubu import MubuReadDailyNoteTool
+
+    day = _dnode("12 月 13 日，周日", _ms(2026, 12, 13), api.DAILY_NOTE_TYPE_DAY, "day1")
+    dup = _dnode("12 月 13 日，周日", _ms(2026, 12, 13), api.DAILY_NOTE_TYPE_DAY, "day2")
+    nodes = [_dnode("12月", _ms(2026, 12, 1), api.DAILY_NOTE_TYPE_MONTH, "m1", [day, dup])]
+    _mock_urlopen(monkeypatch, _doc_payload(nodes, 1))
+    out = await MubuReadDailyNoteTool().run(date="2026-12-13", doc_id="doc-1")
+    assert "重复的日节点" in out
+
+
+@pytest.mark.anyio
+async def test_tool_daily_note_says_children_dropped(creds, monkeypatch):
+    """幂等命中时 children 会被丢掉 —— 必须明说，否则模型以为模板已经写进去了。"""
+    from ethan.tools.builtin.mubu import MubuDailyNoteTool
+
+    day = _dnode("12 月 13 日，周日", _ms(2026, 12, 13), api.DAILY_NOTE_TYPE_DAY, "day1")
+    nodes = [_dnode("12月", _ms(2026, 12, 1), api.DAILY_NOTE_TYPE_MONTH, "m1", [day])]
+    _mock_urlopen(monkeypatch, _doc_payload(nodes, 1))
+    out = await MubuDailyNoteTool().run(date="2026-12-13", doc_id="doc-1",
+                                        children=["模板行"])
+    assert "已存在" in out and "没有写入" in out and "mubu_append_children" in out
+    # 没传 children 就不必啰嗦
+    out2 = await MubuDailyNoteTool().run(date="2026-12-13", doc_id="doc-1")
+    assert "没有写入" not in out2
+
+
+@pytest.mark.anyio
+async def test_tool_daily_note_missing_year_points_to_list(creds, monkeypatch):
+    """笔记被改名时「去点一次」没用 —— 提示得先让模型列一下。"""
+    from ethan.tools.builtin.mubu import MubuDailyNoteTool
+
+    _mock_urlopen(monkeypatch, {"code": 0, "data": {"folderId": "f", "docs": []}})
+    out = await MubuDailyNoteTool().run(date="2099-01-01")
+    assert "mubu_daily_notes" in out and "2099年" in out
