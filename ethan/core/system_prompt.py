@@ -55,7 +55,7 @@ _MUBU_WRITE_TOOLS = ("mubu_create_doc", "mubu_append_node", "mubu_append_childre
 def _mubu_tools(registry, broadcast_tools=None) -> list[str]:
     """本次**真正会广播给模型**的 mubu 工具名。
 
-    判据用实际广播的工具表，而不是完整 registry：registry 里躺着 11 个 mubu，
+    判据用实际广播的工具表，而不是完整 registry：registry 里躺着 15 个 mubu，
     fast 档却只广播 fast_base_tools 里的 4 个只读工具。若按 registry 判断，提示词
     会教模型去用 `mubu_create_doc` 这类本轮根本没广播的工具。
 

@@ -284,10 +284,14 @@ tools:
 - 工具注册 ≠ 广播：`mubu_*` 必须同时列在 `defaults.routing.base_tools`（full 档）与
   `fast_base_tools`（fast 档，只放 4 个只读工具）里，否则工具注册进了 registry 却不在
   广播集里，模型看不见就会去 `rg_search` / `shell` 满盘 grep 本地文件（实测踩过）。
-  ⚠️ **新增 mubu 工具时必须同步加进 `base_tools`**：`mubu_share` / `mubu_unshare` /
-  `mubu_export` / `mubu_export_image` 加的时候漏了，用户说「导出节点图片」时模型看不见
-  `mubu_export_image`，转头用 `browser_session` 去开幕布网页（实测踩过）。
+  ⚠️ **新增 mubu 工具时必须同步加进 `base_tools`**：`mubu_export` / `mubu_export_image`
+  加的时候漏了，用户说「导出节点图片」时模型看不见 `mubu_export_image`，转头用
+  `browser_session` 去开幕布网页（实测踩过）。
   `tests/test_mubu.py::test_every_mubu_tool_is_broadcast_in_full_path` 现在锁着这条。
+  **唯一刻意不广播的是 `mubu_share` / `mubu_unshare`**：分享链接对外可访问，而
+  「非主人不许跑 side_effect 工具」的硬守卫（`ChannelGuardProvider`）只在飞书渠道装了，
+  微信渠道 `create_agent(channel="wechat", toolset="full")` 全程没有守卫，广播出去等于
+  群里谁都能把主人的文档公开。要用时模型仍可 `find_tools` 激活。
 - 「思维导图 / 大纲」默认落幕布：`system_prompt.py` 的 `_mindmap_protocol()` 只在
   本轮**真正广播**了 `mubu_*` 时注入（`agent._select_route` 把 `tools_list` 传进来，
   判据不是完整 registry——fast 档只广播 4 个只读工具，按 registry 写会教模型去调

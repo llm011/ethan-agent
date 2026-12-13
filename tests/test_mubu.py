@@ -625,13 +625,22 @@ def test_every_mubu_tool_is_broadcast_in_full_path():
     """#577 的教训：只注册不广播 = 模型看不见，转头就用 browser_session 去开幕布网页。
 
     （实测：用户说「导出节点图片」，工具列表里根本没有 mubu_export_image。）
+
+    例外只有分享两个：分享链接对外可访问，而「非主人不许跑 side_effect 工具」的硬守卫
+    只在飞书渠道装了，微信渠道全程没有守卫，广播出去等于群里谁都能把主人的文档公开。
+    它们仍可用 find_tools 激活。
     """
     from ethan.core.config_parts.models import RoutingConfig
     from ethan.tools.builtin.mubu import MUBU_TOOLS
 
+    not_broadcast_on_purpose = {"mubu_share", "mubu_unshare"}
     base = set(RoutingConfig().base_tools)
-    missing = sorted(t.name for t in MUBU_TOOLS if t.name not in base)
+    missing = sorted(
+        t.name for t in MUBU_TOOLS
+        if t.name not in base and t.name not in not_broadcast_on_purpose
+    )
     assert not missing, f"这些 mubu 工具注册了却没进 base_tools（模型看不见）：{missing}"
+    assert not (not_broadcast_on_purpose & base), "分享工具不该进 base_tools（见上面注释）"
 
 
 @pytest.mark.anyio

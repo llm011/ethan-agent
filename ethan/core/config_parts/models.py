@@ -223,10 +223,14 @@ class RoutingConfig(BaseModel):
         "mubu_whoami", "mubu_list_docs", "mubu_search_docs", "mubu_recent_docs",
         "mubu_get_doc", "mubu_create_doc", "mubu_create_folder", "mubu_rename",
         "mubu_delete", "mubu_append_node", "mubu_append_children",
-        # 分享/导出也必须广播：#577 加了这四个工具却只注册没进名单，用户说「导出节点图片」时
-        # 模型看不见 mubu_export_image，转头用 browser_session 去开幕布网页（实测踩过）。
-        # side_effect 的守卫不靠可见性——ChannelGuardProvider 拦的是调用，不是广播。
-        "mubu_share", "mubu_unshare", "mubu_export", "mubu_export_image",
+        # 导出也必须广播：#577 加了导出工具却只注册没进名单，用户说「导出节点图片」时模型
+        # 看不见 mubu_export_image，转头用 browser_session 去开幕布网页（实测踩过）。
+        "mubu_export", "mubu_export_image",
+        # mubu_share / mubu_unshare 刻意**不**广播：分享链接是**对外可访问**的，等于把文档
+        # 公开出去，而 ChannelGuardProvider 这条「非主人不许跑 side_effect 工具」的硬守卫
+        # 只有飞书渠道装了（lark/agent.py 里 owner_claimed 才 set_consent_provider），
+        # 微信渠道是 create_agent(channel="wechat", toolset="full") 且全程没有守卫，
+        # 群里任何人都能让它生成主人文档的公开链接。要用时模型仍可 find_tools 激活。
         # deliver_file 不进 base_tools：它会把 home 下任意文件推成聊天里的文件卡片（对外
         # 交付语义），若无条件广播，飞书非主人会话或被注入的消息就能诱导模型交付任意文件，
         # 而它 side_effect=False、ChannelGuardProvider 拦不住。改为在 agent 层「仅 owner
