@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import datetime
 import json
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -595,6 +594,129 @@ def test_api_error_carries_business_code(monkeypatch):
     with pytest.raises(api.MubuApiError) as ei:
         api._unwrap({"code": 7, "msg": "whatever"}, "/x")
     assert ei.value.code == 7 and "code=7" in str(ei.value)
+
+
+# ── 缩进已有节点（服务端没有 move 事件，只能建副本 + 删原节点）──
+
+def _mock_delete_script(monkeypatch, definition, *, fail_first_write=False):
+    """按 URL 路由的桩：读文档 → definition；写事件 → 成功（可让第一次写撞 5009）。
+
+    不按调用次数发 payload——indent_nodes 是先读、再 create、再读、再 delete，
+    请求序列一变就会错位。capture 收集所有请求，供断言按 URL 自己挑。
+    """
+    captured: list = []
+
+    def fake(req, timeout=None):
+        captured.append(req)
+        url = req.full_url
+        if "/document/edit/get" in url:
+            return _FakeResp({"code": 0, "data": {
+                "name": "D", "definition": json.dumps(definition), "baseVersion": 7,
+                "id": "doc-1"}})
+        if "/colla/events" in url:
+            writes = [r for r in captured if "/colla/events" in r.full_url]
+            if fail_first_write and len(writes) == 1:
+                return _FakeResp({"code": 5009, "msg": "DUPLICATE_REQUEST"})
+            return _FakeResp({"code": 0, "data": {"latestVersion": 8}})
+        return _FakeResp({"code": 0, "data": {}})
+
+    monkeypatch.setattr(api.urllib.request, "urlopen", fake)
+    return captured
+
+
+def test_indent_nodes_creates_copy_then_deletes(creds, monkeypatch):
+    definition = {"nodes": [
+        {"id": "p1", "text": "<p>今天</p>", "children": [
+            {"id": "m1", "text": "<p>上午</p>", "children": []},
+            {"id": "x1", "text": "<p>9:00 起床</p>", "children": [
+                {"id": "sub", "text": "<p>子项</p>", "children": []}]},
+            {"id": "x2", "text": "<p>10:00 送英孚</p>", "children": []},
+        ]},
+    ]}
+    captured = _mock_delete_script(monkeypatch, definition)
+    info = api.indent_nodes("doc-1", ["x2", "x1"], "m1")  # 故意乱序传入
+    assert info == {"moved": 2, "missing": [], "duplicates": 0}
+
+    writes = [r for r in captured if "/colla/events" in r.full_url]
+    create_body = json.loads(writes[0].data.decode("utf-8"))
+    created = create_body["events"][0]["created"]
+    # 按文档顺序（x1 在 x2 前）而不是调用顺序创建
+    assert [c["node"]["text"] for c in created] == ["<p>9:00 起床</p>", "<p>10:00 送英孚</p>"]
+    assert all(c["parentId"] == "m1" for c in created)
+    assert [c["path"] for c in created] == [[0, 0, 0], [0, 0, 1]]
+    assert [c["index"] for c in created] == [0, 1]
+    # 文本/子节点保持，id 必须换新（同一个 id 建两遍会撞）
+    assert created[0]["node"]["children"] == [
+        {"id": "sub", "text": "<p>子项</p>", "children": []}]
+    assert created[0]["node"]["id"] not in ("x1", "x2")
+
+    delete_body = json.loads(writes[1].data.decode("utf-8"))
+    assert delete_body["events"] == [{
+        "name": "delete", "deleted": [{"id": "x1", "node": {"id": "x1"}},
+                                      {"id": "x2", "node": {"id": "x2"}}]}]
+
+
+def test_indent_nodes_reports_missing_and_skips_write(creds, monkeypatch):
+    definition = {"nodes": [{"id": "p1", "text": "<p>父</p>", "children": []}]}
+    captured = _mock_delete_script(monkeypatch, definition)
+    info = api.indent_nodes("doc-1", ["ghost"], "p1")
+    assert info == {"moved": 0, "missing": ["ghost"], "duplicates": 0}
+    assert len(captured) == 1  # 只读了文档，没发写请求
+
+
+def test_indent_nodes_rejects_missing_parent_and_self(creds, monkeypatch):
+    definition = {"nodes": [{"id": "p1", "text": "<p>父</p>", "children": []}]}
+    _mock_delete_script(monkeypatch, definition)
+    with pytest.raises(api.MubuApiError):
+        api.indent_nodes("doc-1", ["p1"], "")
+    with pytest.raises(api.MubuApiError):
+        api.indent_nodes("doc-1", ["p1"], "nope")
+    with pytest.raises(api.MubuApiError):
+        api.indent_nodes("doc-1", ["p1"], "p1")
+
+
+def test_indent_nodes_dedups(creds, monkeypatch):
+    definition = {"nodes": [
+        {"id": "p1", "text": "<p>父</p>", "children": [
+            {"id": "x1", "text": "<p>a</p>", "children": []}]},
+    ]}
+    _mock_delete_script(monkeypatch, definition)
+    info = api.indent_nodes("doc-1", ["x1", "x1", " "], "p1")
+    assert info["moved"] == 1 and info["duplicates"] == 1
+
+
+def test_append_children_retries_on_version_conflict(creds, monkeypatch):
+    """读和写之间文档被别处改（5009）：重读最新版本再写一次，而不是把冲突丢给模型。"""
+    definition = {"nodes": [{"id": "n0", "text": "<p>父</p>", "children": []}]}
+    captured = _mock_delete_script(monkeypatch, definition, fail_first_write=True)
+    api.append_children("doc-1", "父", ["子"], parent_id="n0")
+    write_versions = [json.loads(r.data.decode("utf-8"))["version"]
+                      for r in captured if "/colla/events" in r.full_url]
+    assert write_versions == [7, 7]  # 第一次带读到的版本；重读后仍是 7，再写一次
+
+
+def test_is_version_conflict_matches_code_or_text():
+    assert api._is_version_conflict(api.MubuApiError("x", code=5009))
+    assert api._is_version_conflict(api.MubuApiError("幕布接口错误 code=5009：DUPLICATE_REQUEST"))
+    assert not api._is_version_conflict(api.MubuApiError("x", code=5002))
+
+
+@pytest.mark.anyio
+async def test_tool_indent_nodes_requires_consent_and_formats():
+    from ethan.tools.builtin.mubu import MubuIndentNodesTool
+
+    tool = MubuIndentNodesTool()
+    assert tool.consent_always(doc_id="d", node_ids=["n"], parent_id="p") is True
+
+
+@pytest.mark.anyio
+async def test_tool_indent_nodes_reports_missing(creds, monkeypatch):
+    from ethan.tools.builtin.mubu import MubuIndentNodesTool
+
+    monkeypatch.setattr(api, "indent_nodes", lambda *a, **k: {
+        "moved": 1, "missing": ["ghost"], "duplicates": 0})
+    out = await MubuIndentNodesTool().run(doc_id="d", node_ids=["x", "ghost"], parent_id="p")
+    assert out.startswith("✓") and "1 个节点" in out and "ghost" in out
 
 
 def test_all_tools_are_no_compress():

@@ -305,12 +305,13 @@ tools:
   模型和对话记录都不需要明文手机号。
 - 工具：`mubu_whoami` / `mubu_list_docs` / `mubu_search_docs` / `mubu_recent_docs` /
   `mubu_get_doc` / `mubu_create_doc` / `mubu_create_folder` / `mubu_rename` / `mubu_delete` /
-  `mubu_delete_nodes` / `mubu_append_node` / `mubu_append_children` / `mubu_share` /
+  `mubu_delete_nodes` / `mubu_append_node` / `mubu_append_children` / `mubu_indent_nodes` /
+  `mubu_share` /
   `mubu_unshare` / `mubu_export` / `mubu_daily_notes` / `mubu_read_daily_note` /
   `mubu_daily_note`。
   输出含 doc_id / folder_id / 导出 URL 等要回填的
-  标识符，所以全部 `no_compress=True`；`mubu_delete` / `mubu_delete_nodes` 是
-  `consent_always=True`。
+  标识符，所以全部 `no_compress=True`；`mubu_delete` / `mubu_delete_nodes` /
+  `mubu_indent_nodes` 是 `consent_always=True`。
   没有 `mubu_login` 工具 —— 账号密码不经过模型。
 - 写入走协作通道 `POST /v3/api/colla/events`，body 是 create action：
   `events:[{name:"create", created:[{index, parentId, node, path}]}]`，`parentId` 为 null
@@ -325,6 +326,16 @@ tools:
   单独报出来、且一个都没命中时直接不发写请求；版本被别处改过报 `code=5009
   DUPLICATE_REQUEST`，工具会把这句话翻译成「重读再试一次」而不是原样丢给模型。
   `mubu_delete_nodes` 和 `mubu_delete`（删整篇文档/文件夹）是两回事，别混用。
+- 缩进已有节点用 `mubu_indent_nodes`（等价于 app 里按 Tab）。服务端**只有 create / delete
+  两种事件**，`move` / `update` 实测分别报 `event name is illegal: move`、
+  `updateItem is illegal`（枚举 update/change/modify/set/changeText/edit 也都试过），
+  所以实现是「在 parent 下 create 出同名副本 → delete 原节点」。由此带来的固定副作用：
+  节点 id 会变；副本落在 parent 子节点列表**末尾**（没法插到中间）；文本和原有子节点
+  保持不变。`append_children` 本身**是支持层级的**（`parent_id` / `parent_text` 会算真实
+  `path`），坑在于「标题 + 它的内容」塞进同一个 batch create 就都成了兄弟——要先建标题，
+  再 `append_children(parent_id=标题id, ...)`，或者建完用 `mubu_indent_nodes` 补。
+  缩进和追加都走同一个 `_retry_on_version_conflict`：撞 `5009 DUPLICATE_REQUEST`
+  自动重读最新 `baseVersion` 再提交一次（只重试一轮，持续冲突就报错让调用方重来）。
 - 数据格式：`mubu_get_doc` 默认把节点树渲染成 Markdown（`## 顶层` / `- 子节点` /
   `[x]` `[ ]` / `> 备注`），**会丢掉节点 id 和 HTML 富文本**；要原样结构传 `raw=true`，
   返回带节点 id / `done` / `task` / `children` 的原始节点树 JSON。

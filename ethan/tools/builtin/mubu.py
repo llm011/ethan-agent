@@ -419,6 +419,61 @@ class MubuDeleteNodesTool(BaseTool):
         return head + tail
 
 
+class MubuIndentNodesTool(BaseTool):
+    """把已有的节点缩进成某个父节点的子节点（只能放在末尾，不能挪到中间）。"""
+
+    cacheable = False
+    side_effect = True
+    no_compress = True
+
+    name = "mubu_indent_nodes"
+    description = (
+        "Move EXISTING outline nodes under a parent node so they become children of it "
+        "(this is what Tab-indenting in the Mubu app does). Use this whenever the user "
+        "wants existing lines nested, e.g. several flat lines that belong under one "
+        "'上午'/'下午' heading. Mubu has no move API, so this recreates the nodes under the "
+        "parent and deletes the originals: node ids change and they land at the END of the "
+        "parent's children. Text and any existing children are preserved."
+    )
+    parameters = {
+        "type": "object",
+        "properties": {
+            "doc_id": {"type": "string", "description": "Document id."},
+            "node_ids": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Ids of the existing nodes to indent, in visual order.",
+            },
+            "parent_id": {
+                "type": "string",
+                "description": "Node id of the parent they should go under.",
+            },
+        },
+        "required": ["doc_id", "node_ids", "parent_id"],
+    }
+
+    def consent_always(self, **kwargs) -> bool:
+        return True
+
+    async def run(self, doc_id: str, node_ids: list[str], parent_id: str) -> str:
+        try:
+            info = await _call(api.indent_nodes, doc_id.strip(), node_ids, parent_id.strip())
+        except api.MubuApiError as e:
+            if api._is_version_conflict(e):
+                return (f"✗ {e}\n  文档在别处被改过（版本冲突），重读并再试一次即可。")
+            return _err(e)
+        except Exception as e:  # noqa: BLE001
+            return _err(e)
+        head = (f"✓ 已把 {info['moved']} 个节点缩进到父节点的子节点里"
+                f"（节点 id 已变，位置在该父节点子列表末尾）")
+        if info["missing"]:
+            head += (f"\n  ⚠️ 这 {len(info['missing'])} 个 id 在文档里没找到："
+                     f"{', '.join(info['missing'])}")
+        if info["duplicates"]:
+            head += f"\n  ⚠️ 有 {info['duplicates']} 个重复传入的 id，只处理了一次。"
+        return head
+
+
 class MubuAppendNodeTool(BaseTool):
     """往文档末尾追加一个顶层节点。"""
 
@@ -460,10 +515,12 @@ class MubuAppendChildrenTool(BaseTool):
 
     name = "mubu_append_children"
     description = (
-        "Append child nodes under a parent node. "
+        "Create NEW child nodes under a parent node. "
         "Give parent_id (preferred — searched at any depth, required for nested nodes such as "
         "a Daily Notes day node) or parent_text (exact text of a TOP-LEVEL node). "
-        "If neither matches, a new top-level node with that title is created instead."
+        "If neither matches, a new top-level node with that title is created instead. "
+        "This only CREATES new nodes; to nest nodes that already exist in the document, "
+        "use mubu_indent_nodes."
     )
     parameters = {
         "type": "object",
@@ -786,6 +843,7 @@ MUBU_TOOLS: list[type[BaseTool]] = [
     MubuDeleteNodesTool,
     MubuAppendNodeTool,
     MubuAppendChildrenTool,
+    MubuIndentNodesTool,
     MubuShareTool,
     MubuUnshareTool,
     MubuExportTool,
