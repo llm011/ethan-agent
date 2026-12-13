@@ -103,6 +103,7 @@ def resolve_theme(theme: str = "") -> str:
 
 _PAGE_LOAD_TIMEOUT = 60.0
 _MINDER_READY_TIMEOUT = 30.0
+_STATE_TIMEOUT = 15.0
 # 恢复 viewType 后要留时间让协同同步落地，否则服务端还停在我们切过的 MINDMAP 上。
 _RESTORE_SETTLE = 8.0
 _WS_TIMEOUT = 180
@@ -353,6 +354,25 @@ def _inject_login(cdp: _Cdp, token: str) -> None:
     )
 
 
+def _read_state(cdp: _Cdp) -> dict[str, Any]:
+    """读 ``doc.viewType``；读不到就再等等，**不猜**它是 OUTLINE 还是 MINDMAP。
+
+    猜错了恢复时会把文档写成另一种视图，而 viewType 是会同步到幕布服务端的。
+    """
+    deadline = time.monotonic() + _STATE_TIMEOUT
+    while time.monotonic() < deadline:
+        try:
+            state = json.loads(str(cdp.evaluate(_JS_STATE) or "{}"))
+        except (json.JSONDecodeError, MubuMinderError):
+            state = {}
+        if state.get("viewType"):
+            return state
+        time.sleep(0.5)
+    raise MubuMinderError(
+        "读不到文档的视图类型（页面可能还没加载完），为免把文档改成别的视图，这次先不导出了。"
+    )
+
+
 def _write_png(data_uri: str, doc_id: str, output_dir: str = "") -> Path:
     if not data_uri.startswith("data:image"):
         raise MubuMinderError("幕布没返回图片数据。")
@@ -401,8 +421,8 @@ def export_minder_image(
         cdp.wait_for(_JS_FIND_STORE, _PAGE_LOAD_TIMEOUT, "编辑器初始化")
         _dismiss_guides(cdp)
 
-        state = json.loads(str(cdp.evaluate(_JS_STATE) or "{}"))
-        orig_view_type = state.get("viewType") or "OUTLINE"
+        state = _read_state(cdp)
+        orig_view_type = str(state.get("viewType") or "")
         title = str(cdp.evaluate("document.title || ''") or "")
 
         if orig_view_type != "MINDMAP":
@@ -444,12 +464,20 @@ def export_minder_image(
 
 
 def _restore(cdp: _Cdp, orig_view_type: str) -> bool:
-    """把主题和视图类型还原。主题是本地改动，viewType 必须还原（它会同步到幕布服务端）。"""
+    """把主题和视图类型还原。主题是本地改动，失败无所谓；viewType 会同步到服务端，必须还原。
+
+    两段各 try 各的：主题那句在 ``window.__minder`` 还没赋值时会抛（比如等脑图渲染超时），
+    这时候视图还原绝不能被它挡住 —— 恰恰是那种情况我们已经 dispatch 过 MINDMAP 了。
+    """
     try:
         cdp.evaluate(_JS_RESTORE_THEME)
-        if orig_view_type and orig_view_type != "MINDMAP":
-            cdp.evaluate(_JS_RESTORE_VIEW % json.dumps(orig_view_type))
-            time.sleep(_RESTORE_SETTLE)
+    except Exception as e:  # noqa: BLE001 - 主题只影响本次渲染，页关掉就没了
+        logger.warning("幕布脑图导出后恢复主题失败（不影响文档）：%s", e)
+    if not orig_view_type or orig_view_type == "MINDMAP":
+        return True  # 没动过视图，不用还原
+    try:
+        cdp.evaluate(_JS_RESTORE_VIEW % json.dumps(orig_view_type))
+        time.sleep(_RESTORE_SETTLE)
         return True
     except Exception as e:  # noqa: BLE001 - 恢复失败要报出来，但不能盖掉已经导出的图
         logger.warning("幕布脑图导出后恢复视图失败：%s", e)

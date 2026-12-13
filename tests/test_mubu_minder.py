@@ -296,6 +296,50 @@ def test_export_reports_when_mubu_refuses_to_render(fake_cdp, tmp_path):
     assert fake_cdp.instances[0].closed is True, "失败也要关掉 Chrome"
 
 
+def test_restore_keeps_going_when_theme_restore_throws(fake_cdp, tmp_path):
+    """主题恢复失败（比如 minder 还没起来）不能挡住视图还原 —— 视图是会同步到服务端的。"""
+    original = _FakeCdp.evaluate
+
+    def evaluate(self, expression: str, await_promise: bool = False) -> Any:
+        if expression == mm._JS_RESTORE_THEME:
+            raise mm.MubuMinderError("页面脚本执行失败：window.__minder is not defined")
+        return original(self, expression, await_promise)
+
+    _FakeCdp.evaluate = evaluate  # type: ignore[method-assign]
+    try:
+        info = mm.export_minder_image("doc-1", output_dir=str(tmp_path))
+    finally:
+        _FakeCdp.evaluate = original  # type: ignore[method-assign]
+
+    cdp = fake_cdp.instances[0]
+    assert any("setViewType(\"OUTLINE\")" in e for e in cdp.js), "视图还是得还原回去"
+    assert info["restored"] is True
+
+
+def test_export_refuses_when_view_type_is_unknown(fake_cdp, tmp_path):
+    """读不到 viewType 就不猜、也不动文档 —— 猜错会把人家的文档改成另一种视图。"""
+    original = _FakeCdp.evaluate
+
+    def evaluate(self, expression: str, await_promise: bool = False) -> Any:
+        if expression == mm._JS_STATE:
+            return json.dumps({"viewType": "", "minder": False})
+        return original(self, expression, await_promise)
+
+    _FakeCdp.evaluate = evaluate  # type: ignore[method-assign]
+    saved_timeout = mm._STATE_TIMEOUT
+    mm._STATE_TIMEOUT = 0.2  # 别真等 15s
+    try:
+        with pytest.raises(mm.MubuMinderError, match="视图类型"):
+            mm.export_minder_image("doc-1", output_dir=str(tmp_path))
+    finally:
+        mm._STATE_TIMEOUT = saved_timeout
+        _FakeCdp.evaluate = original  # type: ignore[method-assign]
+
+    cdp = fake_cdp.instances[0]
+    assert not any("setViewType" in e for e in cdp.js), "没读到视图类型就不该动它"
+    assert cdp.closed is True
+
+
 def test_export_stops_when_login_expired(fake_cdp, tmp_path):
     original = _FakeCdp.evaluate
 
