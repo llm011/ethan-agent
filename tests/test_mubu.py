@@ -619,6 +619,9 @@ def test_mindmap_protocol_names_only_broadcast_tools():
         assert "没有图片导出能力" in text
         assert "browser_*" in text
         assert "mubu_export_image" not in text
+    # 文件导出同理：fast 档没广播 mubu_export，就只能教它 find_tools 激活，不能直接点名
+    assert "能导出的只有" not in fast and "激活 `mubu_export`" in fast
+    assert "能导出的只有" in full
 
 
 def test_every_mubu_tool_is_broadcast_in_full_path():
