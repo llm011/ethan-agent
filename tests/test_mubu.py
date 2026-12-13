@@ -626,10 +626,13 @@ def test_mindmap_protocol_names_only_broadcast_tools():
     assert "能导出的只有" in full
     # 今日速记同理：fast 档只广播只读的 mubu_read_daily_note，写要靠 find_tools 激活
     assert "先调 `mubu_daily_note`" not in fast and "激活 `mubu_daily_note`" in fast
-    assert "先 `mubu_read_daily_note` 看当天有没有" in full
+    # full 档直接点名写：mubu_daily_note 幂等，不用先读一遍探路（省一轮调用）
+    assert "直接**调 `mubu_daily_note`" in full
+    assert "不用先读一遍探路" in full
+    assert "mubu_read_daily_note` 看当天有没有" not in full
     # 一个速记工具都没广播：只教它去激活，不点名调用
     assert "激活" in _mindmap_protocol(["mubu_search_docs"])
-    assert "先 `mubu_read_daily_note` 看当天有没有" not in _mindmap_protocol(["mubu_search_docs"])
+    assert "直接**调 `mubu_daily_note`" not in _mindmap_protocol(["mubu_search_docs"])
 
 
 def test_every_mubu_tool_is_broadcast_in_full_path():
@@ -1140,3 +1143,41 @@ async def test_tool_daily_note_reports_missing_year(creds, monkeypatch):
     _mock_urlopen(monkeypatch, {"code": 0, "data": {"folderId": "f", "docs": []}})
     out = await MubuDailyNoteTool().run(date="2099-01-01")
     assert out.startswith("✗") and "2099年" in out
+
+
+# ── append_children 按 id 定位（速记日节点在月节点下，按文本搜不到）──
+
+
+def test_append_children_by_parent_id_nested(creds, monkeypatch):
+    """日节点在月节点下面：按 id 整棵树找，path 必须带上真实层级。"""
+    captured: list = []
+    definition = {"nodes": [{
+        "id": "m1", "text": "12月",
+        "children": [{"id": "d1", "text": "12 月 13 日，周日",
+                      "children": [{"id": "c0", "text": "已有", "children": []}]}],
+    }]}
+    _mock_urlopen(monkeypatch, {
+        "code": 0,
+        "data": {"name": "D", "definition": json.dumps(definition), "baseVersion": 1},
+    }, captured)
+    api.append_children("doc-1", "", ["新的一行"], parent_id="d1")
+    created = json.loads(captured[1].data.decode("utf-8"))["events"][0]["created"]
+    assert len(created) == 1
+    assert created[0]["parentId"] == "d1"
+    assert created[0]["index"] == 1 and created[0]["path"] == [0, 0, 1]
+    assert created[0]["node"]["text"] == "<p>新的一行</p>"
+
+
+def test_append_children_unknown_parent_id_raises(creds, monkeypatch):
+    """id 找不到必须报错，不能退化成「在顶层新建一个父节点」——那会污染用户的速记。"""
+    _mock_urlopen(monkeypatch, _doc_payload([], 1))
+    with pytest.raises(api.MubuApiError, match="没有 id=nope 的节点"):
+        api.append_children("doc-1", "", ["x"], parent_id="nope")
+
+
+@pytest.mark.anyio
+async def test_tool_append_children_requires_a_parent():
+    from ethan.tools.builtin.mubu import MubuAppendChildrenTool
+
+    out = await MubuAppendChildrenTool().run("doc-1", ["子"])
+    assert out.startswith("✗") and "parent_id" in out

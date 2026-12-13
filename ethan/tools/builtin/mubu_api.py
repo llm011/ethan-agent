@@ -395,43 +395,74 @@ def append_node(doc_id: str, text: str, note: str = "") -> int:
     )
 
 
-def append_children(doc_id: str, parent_text: str, items: list[str]) -> int:
-    """在标题匹配 parent_text 的顶层节点下追加子节点；找不到就在末尾新建一个父节点。"""
+def _find_by_id(nodes: list[dict[str, Any]], node_id: str) -> tuple[dict[str, Any], list[int]] | None:
+    """按节点 id 找节点，同时返回它**从根开始的下标路径**（create 事件的 path 要用）。"""
+    def walk(siblings: list[dict[str, Any]], prefix: list[int]):
+        for i, node in enumerate(siblings):
+            path = prefix + [i]
+            if node.get("id") == node_id:
+                return node, path
+            found = walk(node.get("children") or [], path)
+            if found:
+                return found
+        return None
+
+    return walk(nodes, [])
+
+
+def append_children(doc_id: str, parent_text: str, items: list[str],
+                    parent_id: str = "") -> int:
+    """在父节点下追加子节点；找不到就在末尾新建一个顶层父节点。
+
+    parent_id 优先于 parent_text：速记的日节点在月节点**下面**，按文本只能搜到顶层，
+    会误在顶层新建一个同名节点。传了 id 就整棵树找，并按真实层级算 path。
+    """
     doc = get_document(doc_id)
     nodes = doc["nodes"]
     created: list[dict[str, Any]] = []
-    target_index = next(
-        (i for i, n in enumerate(nodes)
-         if html_to_text(n.get("text")).strip() == parent_text.strip()),
-        None,
-    )
-    if target_index is None:
+    target_index = None
+    parent_node: dict[str, Any] | None = None
+    if parent_id.strip():
+        found = _find_by_id(nodes, parent_id.strip())
+        if not found:
+            raise MubuApiError(f"文档里没有 id={parent_id} 的节点。")
+        parent_node, parent_path = found
+    else:
+        target_index = next(
+            (i for i, n in enumerate(nodes)
+             if html_to_text(n.get("text")).strip() == parent_text.strip()),
+            None,
+        )
+        parent_path = [target_index] if target_index is not None else []
+        if target_index is not None:
+            parent_node = nodes[target_index]
+    if parent_node is None:
         # 没有匹配的父节点：末尾新建父节点，子节点各发一个 create 事件挂进去。
         # 父节点本身不带 children 数组 —— 和命中分支走同一条路（扁平 create 事件），
         # 不依赖服务端对「嵌套 children」的解析。
         parent_index = len(nodes)
-        parent_id = _new_node_id()
+        parent_id_new = _new_node_id()
         parent = _html_node(parent_text)
-        parent["id"] = parent_id
+        parent["id"] = parent_id_new
         created.append({"index": parent_index, "parentId": None, "node": parent,
                         "path": [parent_index]})
         for offset, child in enumerate(_html_node(t) for t in items):
             created.append({
                 "index": offset,
-                "parentId": parent_id,
+                "parentId": parent_id_new,
                 "node": child,
                 "path": [parent_index, offset],
             })
     else:
-        parent_id = nodes[target_index].get("id")
-        existing = len(nodes[target_index].get("children") or [])
+        node_id = parent_node.get("id")
+        existing = len(parent_node.get("children") or [])
         for offset, child in enumerate(_html_node(t) for t in items):
             index = existing + offset
             created.append({
                 "index": index,
-                "parentId": parent_id,
+                "parentId": node_id,
                 "node": child,
-                "path": [target_index, index],
+                "path": parent_path + [index],
             })
     return _push_create_events(doc_id, created, doc["base_version"])
 

@@ -398,29 +398,45 @@ class MubuAppendChildrenTool(BaseTool):
 
     name = "mubu_append_children"
     description = (
-        "Append child nodes under a node whose text matches parent_text. "
-        "If no node matches, a new top-level node with that title is created instead."
+        "Append child nodes under a parent node. "
+        "Give parent_id (preferred — searched at any depth, required for nested nodes such as "
+        "a Daily Notes day node) or parent_text (exact text of a TOP-LEVEL node). "
+        "If neither matches, a new top-level node with that title is created instead."
     )
     parameters = {
         "type": "object",
         "properties": {
             "doc_id": {"type": "string", "description": "Document id."},
-            "parent_text": {"type": "string", "description": "Exact text of the parent node."},
+            "parent_id": {
+                "type": "string",
+                "description": (
+                    "Node id of the parent (preferred). Works at any depth. "
+                    "Use this for Daily Notes day nodes, which are nested under a month node."
+                ),
+            },
+            "parent_text": {
+                "type": "string",
+                "description": "Exact text of a top-level parent node; ignored when parent_id is given.",
+            },
             "items": {
                 "type": "array",
                 "items": {"type": "string"},
                 "description": "Child node texts to append.",
             },
         },
-        "required": ["doc_id", "parent_text", "items"],
+        "required": ["doc_id", "items"],
     }
 
-    async def run(self, doc_id: str, parent_text: str, items: list[str]) -> str:
+    async def run(self, doc_id: str, items: list[str],
+                  parent_text: str = "", parent_id: str = "") -> str:
         items = [i for i in items if i.strip()]
         if not items:
             return "✗ 子节点内容不能为空。"
+        if not parent_id.strip() and not parent_text.strip():
+            return "✗ parent_id 和 parent_text 至少给一个。"
         try:
-            version = await _call(api.append_children, doc_id.strip(), parent_text, items)
+            version = await _call(api.append_children, doc_id.strip(),
+                                  parent_text, items, parent_id)
         except Exception as e:  # noqa: BLE001
             return _err(e)
         return f"✓ 已追加 {len(items)} 个子节点（版本 {version}）"

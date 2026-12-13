@@ -106,8 +106,8 @@ def _mindmap_protocol(tools: list[str]) -> str:
     if "mubu_daily_note" in tools:
         how_daily = (
             "用户说「记一下今天」「今天的速记」这类话时，指的是幕布的**今日速记**（按年一篇大笔记，"
-            "每天一个日期节点）：先 `mubu_read_daily_note` 看当天有没有，没有就 `mubu_daily_note` "
-            "建（幂等，已存在不会动），再用 `mubu_append_children` 往里写内容；"
+            "每天一个日期节点）：要写就**直接**调 `mubu_daily_note`（幂等，当天节点已存在时不会动它，"
+            "不用先读一遍探路），再用 `mubu_append_children` 往里写内容；"
             "**不要**自己新建一篇文档来代替。\n"
         )
     elif "mubu_read_daily_note" in tools:
