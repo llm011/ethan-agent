@@ -223,6 +223,10 @@ class RoutingConfig(BaseModel):
         "mubu_whoami", "mubu_list_docs", "mubu_search_docs", "mubu_recent_docs",
         "mubu_get_doc", "mubu_create_doc", "mubu_create_folder", "mubu_rename",
         "mubu_delete", "mubu_append_node", "mubu_append_children",
+        # 分享/导出也必须广播：#577 加了这四个工具却只注册没进名单，用户说「导出节点图片」时
+        # 模型看不见 mubu_export_image，转头用 browser_session 去开幕布网页（实测踩过）。
+        # side_effect 的守卫不靠可见性——ChannelGuardProvider 拦的是调用，不是广播。
+        "mubu_share", "mubu_unshare", "mubu_export", "mubu_export_image",
         # deliver_file 不进 base_tools：它会把 home 下任意文件推成聊天里的文件卡片（对外
         # 交付语义），若无条件广播，飞书非主人会话或被注入的消息就能诱导模型交付任意文件，
         # 而它 side_effect=False、ChannelGuardProvider 拦不住。改为在 agent 层「仅 owner

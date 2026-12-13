@@ -284,12 +284,18 @@ tools:
 - 工具注册 ≠ 广播：`mubu_*` 必须同时列在 `defaults.routing.base_tools`（full 档）与
   `fast_base_tools`（fast 档，只放 4 个只读工具）里，否则工具注册进了 registry 却不在
   广播集里，模型看不见就会去 `rg_search` / `shell` 满盘 grep 本地文件（实测踩过）。
+  ⚠️ **新增 mubu 工具时必须同步加进 `base_tools`**：`mubu_share` / `mubu_unshare` /
+  `mubu_export` / `mubu_export_image` 加的时候漏了，用户说「导出节点图片」时模型看不见
+  `mubu_export_image`，转头用 `browser_session` 去开幕布网页（实测踩过）。
+  `tests/test_mubu.py::test_every_mubu_tool_is_broadcast_in_full_path` 现在锁着这条。
 - 「思维导图 / 大纲」默认落幕布：`system_prompt.py` 的 `_mindmap_protocol()` 只在
   本轮**真正广播**了 `mubu_*` 时注入（`agent._select_route` 把 `tools_list` 传进来，
   判据不是完整 registry——fast 档只广播 4 个只读工具，按 registry 写会教模型去调
   `mubu_create_doc` 这类本轮不在上下文里的工具；也不是现读凭据——工具表按
   `(toolset, channel, mode)` 缓存，凭据实时读会和它不同步）。fast 档没有写工具时，
   协议会明说「先用 `find_tools` 激活写工具」而不是点名不存在的工具。
+  协议里还有一条**图片**规则：要图片/导出图用 `mubu_export_image`，**不要**用 `browser_*`
+  开幕布网页截图、也不要自己画图；并且写明导出图片只支持整篇文档、不支持单个节点。
 - `mubu_whoami` 输出的手机号**脱敏**（`138****5678`；非 11 位纯 ASCII 数字一律整串打星，
   全角数字也算——`isdigit()` 对全角返回 True，只判它会漏出前 3 后 4）——
   模型和对话记录都不需要明文手机号。
