@@ -1,6 +1,7 @@
 """幕布内建工具（内部 API）单测 —— 全程打桩，不打真实幕布接口。"""
 from __future__ import annotations
 
+import datetime
 import json
 from pathlib import Path
 from typing import Any
@@ -606,12 +607,13 @@ def test_mindmap_protocol_names_only_broadcast_tools():
     # 一个 mubu 都没广播 → 不注入
     assert _mindmap_protocol([]) == ""
     # fast 档：有读无写 → 教模型先用 find_tools 激活写工具，不点名不存在的工具
-    fast = _mindmap_protocol(["mubu_search_docs", "mubu_get_doc"])
+    fast = _mindmap_protocol(["mubu_search_docs", "mubu_get_doc", "mubu_read_daily_note"])
     assert "mubu_create_doc" in fast and "find_tools" in fast
     assert "写用" not in fast
     # full 档：写工具在上下文里 → 直接点名
     full = _mindmap_protocol([
         "mubu_search_docs", "mubu_create_doc", "mubu_append_children", "mubu_export",
+        "mubu_daily_note", "mubu_read_daily_note",
     ])
     assert "写用" in full and "find_tools" not in full
     # 没有图片导出工具：两档都得如实说导不出，且不许拿 browser_* 去开幕布网页
@@ -622,6 +624,15 @@ def test_mindmap_protocol_names_only_broadcast_tools():
     # 文件导出同理：fast 档没广播 mubu_export，就只能教它 find_tools 激活，不能直接点名
     assert "能导出的只有" not in fast and "激活 `mubu_export`" in fast
     assert "能导出的只有" in full
+    # 今日速记同理：fast 档只广播只读的 mubu_read_daily_note，写要靠 find_tools 激活
+    assert "先调 `mubu_daily_note`" not in fast and "激活 `mubu_daily_note`" in fast
+    # full 档直接点名写：mubu_daily_note 幂等，不用先读一遍探路（省一轮调用）
+    assert "直接**调 `mubu_daily_note`" in full
+    assert "不用先读一遍探路" in full
+    assert "mubu_read_daily_note` 看当天有没有" not in full
+    # 一个速记工具都没广播：只教它去激活，不点名调用
+    assert "激活" in _mindmap_protocol(["mubu_search_docs"])
+    assert "直接**调 `mubu_daily_note`" not in _mindmap_protocol(["mubu_search_docs"])
 
 
 def test_every_mubu_tool_is_broadcast_in_full_path():
@@ -873,3 +884,358 @@ def test_share_and_export_tools_are_side_effect():
     for tool in (mubu_tools.MubuShareTool, mubu_tools.MubuUnshareTool,
                  mubu_tools.MubuExportTool):
         assert tool.side_effect is True, tool.name
+
+
+# ── 今日速记（daily notes）──
+
+
+def _mock_urlopen_seq(monkeypatch, payloads, capture: list | None = None):
+    """按调用顺序依次吐不同响应（速记一次操作要连发读文档 + 写事件几次请求）。"""
+    seq = list(payloads)
+
+    def fake(req, timeout=None):
+        if capture is not None:
+            capture.append(req)
+        return _FakeResp(seq.pop(0) if seq else {"code": 0, "data": {}})
+
+    monkeypatch.setattr(api.urllib.request, "urlopen", fake)
+
+
+def _dnode(text: str, date_ms: int, date_type: int, node_id: str = "n",
+           children: list | None = None) -> dict:
+    """构造一个带 dailyNoteDate 的节点（和 ensure_daily_note 写出去的形状一致）。"""
+    return {
+        "id": node_id,
+        "text": f"<span>{text}</span>",
+        "heading": 3 if date_type == api.DAILY_NOTE_TYPE_DAY else 2,
+        "dailyNoteDate": date_ms,
+        "dailyNoteDateType": date_type,
+        "children": children or [],
+    }
+
+
+def _ms(year: int, month: int, day: int) -> int:
+    return api._local_midnight_ms(datetime.datetime(year, month, day))
+
+
+def _doc_payload(nodes: list, base_version: int = 0) -> dict:
+    return {"code": 0, "data": {
+        "name": "2026年", "definition": json.dumps({"nodes": nodes}),
+        "baseVersion": base_version,
+    }}
+
+
+def test_api_get_sends_query_and_jwt(creds, monkeypatch):
+    captured: list = []
+    _mock_urlopen(monkeypatch, {"code": 0, "data": {"folderId": "f", "docs": []}}, captured)
+    assert api.api_get("/v3/api/document/dailyNotes", {"action": 1}) == {"folderId": "f", "docs": []}
+    req = captured[0]
+    assert req.get_method() == "GET"
+    assert req.full_url == "https://api2.mubu.com/v3/api/document/dailyNotes?action=1"
+    assert {k.lower(): v for k, v in req.headers.items()}["jwt-token"] == "tok-123"
+
+
+def test_list_daily_notes_is_read_only_by_default(creds, monkeypatch):
+    """默认 action=1（只列）；action=0 会让幕布顺手把今天的节点建出来。"""
+    captured: list = []
+    _mock_urlopen(monkeypatch, {"code": 0, "data": {"folderId": "f1", "docs": [
+        {"id": "d1", "name": "2026年", "updateTime": 123},
+    ]}}, captured)
+    info = api.list_daily_notes()
+    assert info["folder_id"] == "f1"
+    assert info["docs"] == [{"id": "d1", "name": "2026年", "updated_at": 123}]
+    assert "action=1" in captured[0].full_url
+
+
+def test_list_daily_notes_auto_create_uses_action_0(creds, monkeypatch):
+    captured: list = []
+    _mock_urlopen(monkeypatch, {"code": 0, "data": {}}, captured)
+    api.list_daily_notes(auto_create=True)
+    assert "action=0" in captured[0].full_url
+
+
+def test_find_daily_doc_by_year(creds, monkeypatch):
+    _mock_urlopen(monkeypatch, {"code": 0, "data": {"folderId": "f", "docs": [
+        {"id": "d25", "name": "2025年"}, {"id": "d26", "name": "2026年"},
+    ]}})
+    assert api.find_daily_doc(2026)["id"] == "d26"
+    assert api.find_daily_doc(2030) is None  # 幕布还没建那年的笔记
+
+
+def test_daily_text_matches_mubu_format():
+    """文案必须和幕布自己建的一模一样，否则软匹配认不出、会在同一天重复建节点。"""
+    assert api.daily_month_text(datetime.datetime(2026, 12, 1)) == "12月"
+    assert api.daily_date_text(datetime.datetime(2026, 12, 13)) == "12 月 13 日，周日"
+    assert api.daily_date_text(datetime.datetime(2026, 12, 14)) == "12 月 14 日，周一"
+    assert api.daily_date_text(datetime.datetime(2026, 12, 19)) == "12 月 19 日，周六"
+
+
+def test_local_midnight_ms_ignores_time_of_day():
+    """dailyNoteDate 认的是本地零点：带时分秒算出来的值幕布按日期节点找不到。"""
+    assert _ms(2026, 12, 13) == api._local_midnight_ms(datetime.datetime(2026, 12, 13, 23, 59))
+    assert _ms(2026, 12, 12) < _ms(2026, 12, 13)
+
+
+def test_insert_index_keeps_dates_ascending():
+    D = api.DAILY_NOTE_TYPE_DAY
+    sib = [_dnode("a", 100, D), _dnode("b", 300, D)]
+    assert api._insert_index(sib, 50) == 0
+    assert api._insert_index(sib, 200) == 1
+    assert api._insert_index(sib, 400) == 2
+    assert api._insert_index([], 100) == 0
+    # 普通节点（用户手写的）留在原位，新节点插到第一个日期节点之前
+    assert api._insert_index([{"id": "x", "text": "手写"}, _dnode("b", 300, D)], 100) == 1
+
+
+def test_find_daily_node_and_month_lookup():
+    month = _dnode("12月", 1000, api.DAILY_NOTE_TYPE_MONTH, "m1",
+                   [_dnode("12 月 13 日，周日", 2000, api.DAILY_NOTE_TYPE_DAY, "d1")])
+    assert api.find_daily_node([month], 2000)["id"] == "d1"
+    assert api.find_daily_node([month], 9999) is None
+    assert api._find_month_node([month], 1000)["id"] == "m1"
+    # 月节点只在根下找：深层同名节点会让 path 算错
+    assert api._find_month_node(month["children"], 1000) is None
+
+
+def test_ensure_daily_note_is_idempotent(creds, monkeypatch):
+    """已存在就原样返回，一次写请求都不发。"""
+    captured: list = []
+    nodes = [_dnode("12月", _ms(2026, 12, 1), api.DAILY_NOTE_TYPE_MONTH, "m1",
+                    [_dnode("12 月 13 日，周日", _ms(2026, 12, 13),
+                            api.DAILY_NOTE_TYPE_DAY, "day1")])]
+    _mock_urlopen_seq(monkeypatch, [_doc_payload(nodes, 5)], captured)
+    out = api.ensure_daily_note("doc-1", datetime.date(2026, 12, 13))
+    assert out == {"created": False, "date": "2026-12-13", "node_id": "day1", "version": 5}
+    assert len(captured) == 1  # 只有读文档那一次
+
+
+def test_ensure_daily_note_creates_month_then_day(creds, monkeypatch):
+    """月节点和日节点必须分两批提交：塞同一批实测报 code=5007。"""
+    captured: list = []
+    _mock_urlopen_seq(monkeypatch, [
+        _doc_payload([], 0),
+        {"code": 0, "data": {"latestVersion": 1}},
+        {"code": 0, "data": {"latestVersion": 2}},
+    ], captured)
+    out = api.ensure_daily_note("doc-1", datetime.date(2026, 12, 13),
+                                children=["每日 checklist", "   ", "今天"])
+    assert out["created"] is True and out["version"] == 2
+
+    month_created = json.loads(captured[1].data.decode("utf-8"))["events"][0]["created"]
+    assert len(month_created) == 1
+    month_node = month_created[0]["node"]
+    assert month_node["text"] == "<span>12月</span>"
+    assert month_node["dailyNoteDateType"] == api.DAILY_NOTE_TYPE_MONTH
+    assert month_node["heading"] == 2
+    assert month_node["dailyNoteDate"] == _ms(2026, 12, 1)
+    assert month_created[0]["path"] == [0] and month_created[0]["parentId"] is None
+
+    day_body = json.loads(captured[2].data.decode("utf-8"))
+    assert day_body["version"] == 1  # 用上一批返回的版本号
+    day_created = day_body["events"][0]["created"]
+    # 日节点必须挂在月节点下：直接挂根上幕布不认（isDailyDateNode 要求父节点是月节点）
+    assert day_created[0]["parentId"] == month_node["id"]
+    assert day_created[0]["path"] == [0, 0]
+    day_node = day_created[0]["node"]
+    assert day_node["text"] == "<span>12 月 13 日，周日</span>"
+    assert day_node["dailyNoteDateType"] == api.DAILY_NOTE_TYPE_DAY
+    assert day_node["heading"] == 3
+    assert day_node["dailyNoteDate"] == _ms(2026, 12, 13)
+    # 空白子节点被跳过，下标保持连续
+    assert [c["node"]["text"] for c in day_created[1:]] == ["<p>每日 checklist</p>", "<p>今天</p>"]
+    assert [c["path"] for c in day_created[1:]] == [[0, 0, 0], [0, 0, 1]]
+    assert all(c["parentId"] == day_node["id"] for c in day_created[1:])
+
+
+def test_ensure_daily_note_reuses_existing_month(creds, monkeypatch):
+    """月节点已存在时只发一批，且日节点按日期升序插到已有日子之后。"""
+    captured: list = []
+    nodes = [_dnode("12月", _ms(2026, 12, 1), api.DAILY_NOTE_TYPE_MONTH, "m1",
+                    [_dnode("12 月 5 日，周六", _ms(2026, 12, 5),
+                            api.DAILY_NOTE_TYPE_DAY, "d5")])]
+    _mock_urlopen_seq(monkeypatch, [
+        _doc_payload(nodes, 3),
+        {"code": 0, "data": {"latestVersion": 4}},
+    ], captured)
+    out = api.ensure_daily_note("doc-1", datetime.date(2026, 12, 13))
+    assert out["created"] is True and out["version"] == 4
+    assert len(captured) == 2  # 读 + 一批写
+    created = json.loads(captured[1].data.decode("utf-8"))["events"][0]["created"]
+    assert len(created) == 1
+    assert created[0]["parentId"] == "m1"
+    assert created[0]["index"] == 1 and created[0]["path"] == [0, 1]
+
+
+def test_read_daily_note(creds, monkeypatch):
+    nodes = [_dnode("12月", _ms(2026, 12, 1), api.DAILY_NOTE_TYPE_MONTH, "m1",
+                    [_dnode("12 月 13 日，周日", _ms(2026, 12, 13),
+                            api.DAILY_NOTE_TYPE_DAY, "day1",
+                            [{"id": "c1", "text": "<p>今天</p>", "children": []}])])]
+    _mock_urlopen(monkeypatch, _doc_payload(nodes, 1))
+    info = api.read_daily_note("doc-1", datetime.date(2026, 12, 13))
+    assert info["exists"] is True and info["node_id"] == "day1"
+    assert "12 月 13 日，周日" in info["markdown"] and "今天" in info["markdown"]
+    missing = api.read_daily_note("doc-1", datetime.date(2026, 12, 14))
+    assert missing["exists"] is False and missing["markdown"] == ""
+
+
+def test_daily_note_template_id(creds, monkeypatch):
+    _mock_urlopen(monkeypatch, {"code": 0, "data": {
+        "daily_note_template": {"template_id": "tpl-1"}}})
+    assert api.daily_note_template_id() == "tpl-1"
+    _mock_urlopen(monkeypatch, {"code": 0, "data": {}})
+    assert api.daily_note_template_id() == ""
+
+
+def test_daily_tools_registered_and_marked():
+    from ethan.tools.builtin.mubu import (
+        MUBU_TOOLS,
+        MubuDailyNotesTool,
+        MubuDailyNoteTool,
+        MubuReadDailyNoteTool,
+    )
+
+    assert {"mubu_daily_notes", "mubu_read_daily_note", "mubu_daily_note"} <= {
+        c.name for c in MUBU_TOOLS
+    }
+    assert MubuDailyNoteTool.side_effect is True  # 会往用户速记里建节点
+    assert MubuDailyNotesTool.side_effect is False
+    assert MubuReadDailyNoteTool.side_effect is False
+
+
+def test_daily_tools_in_broadcast_lists():
+    from ethan.core.config_parts.models import RoutingConfig
+
+    routing = RoutingConfig()
+    assert {"mubu_daily_notes", "mubu_read_daily_note", "mubu_daily_note"} <= set(routing.base_tools)
+    assert "mubu_read_daily_note" in routing.fast_base_tools
+    assert "mubu_daily_note" not in routing.fast_base_tools  # 写操作不进 fast 档
+
+
+@pytest.mark.anyio
+async def test_tool_daily_note_rejects_bad_date():
+    from ethan.tools.builtin.mubu import MubuDailyNoteTool
+
+    out = await MubuDailyNoteTool().run(date="2026/12/13")
+    assert out.startswith("✗") and "YYYY-MM-DD" in out
+
+
+@pytest.mark.anyio
+async def test_tool_read_daily_note_auto_picks_year_doc(creds, monkeypatch):
+    from ethan.tools.builtin.mubu import MubuReadDailyNoteTool
+
+    captured: list = []
+    nodes = [_dnode("12月", _ms(2026, 12, 1), api.DAILY_NOTE_TYPE_MONTH, "m1",
+                    [_dnode("12 月 13 日，周日", _ms(2026, 12, 13),
+                            api.DAILY_NOTE_TYPE_DAY, "day1")])]
+    _mock_urlopen_seq(monkeypatch, [
+        {"code": 0, "data": {"folderId": "f", "docs": [{"id": "d26", "name": "2026年"}]}},
+        _doc_payload(nodes, 3),
+    ], captured)
+    out = await MubuReadDailyNoteTool().run(date="2026-12-13")
+    assert "node_id=day1" in out and "12 月 13 日，周日" in out
+
+
+@pytest.mark.anyio
+async def test_tool_daily_note_reports_missing_year(creds, monkeypatch):
+    from ethan.tools.builtin.mubu import MubuDailyNoteTool
+
+    _mock_urlopen(monkeypatch, {"code": 0, "data": {"folderId": "f", "docs": []}})
+    out = await MubuDailyNoteTool().run(date="2099-01-01")
+    assert out.startswith("✗") and "2099年" in out
+
+
+# ── append_children 按 id 定位（速记日节点在月节点下，按文本搜不到）──
+
+
+def test_append_children_by_parent_id_nested(creds, monkeypatch):
+    """日节点在月节点下面：按 id 整棵树找，path 必须带上真实层级。"""
+    captured: list = []
+    definition = {"nodes": [{
+        "id": "m1", "text": "12月",
+        "children": [{"id": "d1", "text": "12 月 13 日，周日",
+                      "children": [{"id": "c0", "text": "已有", "children": []}]}],
+    }]}
+    _mock_urlopen(monkeypatch, {
+        "code": 0,
+        "data": {"name": "D", "definition": json.dumps(definition), "baseVersion": 1},
+    }, captured)
+    api.append_children("doc-1", "", ["新的一行"], parent_id="d1")
+    created = json.loads(captured[1].data.decode("utf-8"))["events"][0]["created"]
+    assert len(created) == 1
+    assert created[0]["parentId"] == "d1"
+    assert created[0]["index"] == 1 and created[0]["path"] == [0, 0, 1]
+    assert created[0]["node"]["text"] == "<p>新的一行</p>"
+
+
+def test_append_children_unknown_parent_id_raises(creds, monkeypatch):
+    """id 找不到必须报错，不能退化成「在顶层新建一个父节点」——那会污染用户的速记。"""
+    _mock_urlopen(monkeypatch, _doc_payload([], 1))
+    with pytest.raises(api.MubuApiError, match="没有 id=nope 的节点"):
+        api.append_children("doc-1", "", ["x"], parent_id="nope")
+
+
+@pytest.mark.anyio
+async def test_tool_append_children_requires_a_parent():
+    from ethan.tools.builtin.mubu import MubuAppendChildrenTool
+
+    out = await MubuAppendChildrenTool().run("doc-1", ["子"])
+    assert out.startswith("✗") and "parent_id" in out
+
+
+# ── review 反馈：重复日节点要报出来 / children 被丢弃要明说 / 缺年份提示别误导 ──
+
+
+def test_read_daily_note_reports_duplicates(creds, monkeypatch):
+    """同一天有两个日节点（手点过 / 残留）时只能读第一个，但必须报出来。"""
+    day = _dnode("12 月 13 日，周日", _ms(2026, 12, 13), api.DAILY_NOTE_TYPE_DAY, "day1",
+                 [{"id": "c1", "text": "<p>第一份</p>", "children": []}])
+    dup = _dnode("12 月 13 日，周日", _ms(2026, 12, 13), api.DAILY_NOTE_TYPE_DAY, "day2",
+                 [{"id": "c2", "text": "<p>第二份</p>", "children": []}])
+    nodes = [_dnode("12月", _ms(2026, 12, 1), api.DAILY_NOTE_TYPE_MONTH, "m1", [day, dup])]
+    _mock_urlopen(monkeypatch, _doc_payload(nodes, 1))
+    info = api.read_daily_note("doc-1", datetime.date(2026, 12, 13))
+    assert info["node_id"] == "day1" and info["duplicates"] == 1
+    assert "第一份" in info["markdown"] and "第二份" not in info["markdown"]
+    # 没有重复时必须是 0
+    _mock_urlopen(monkeypatch, _doc_payload(
+        [_dnode("12月", _ms(2026, 12, 1), api.DAILY_NOTE_TYPE_MONTH, "m1", [day])], 1))
+    assert api.read_daily_note("doc-1", datetime.date(2026, 12, 13))["duplicates"] == 0
+
+
+@pytest.mark.anyio
+async def test_tool_read_daily_note_warns_on_duplicates(creds, monkeypatch):
+    from ethan.tools.builtin.mubu import MubuReadDailyNoteTool
+
+    day = _dnode("12 月 13 日，周日", _ms(2026, 12, 13), api.DAILY_NOTE_TYPE_DAY, "day1")
+    dup = _dnode("12 月 13 日，周日", _ms(2026, 12, 13), api.DAILY_NOTE_TYPE_DAY, "day2")
+    nodes = [_dnode("12月", _ms(2026, 12, 1), api.DAILY_NOTE_TYPE_MONTH, "m1", [day, dup])]
+    _mock_urlopen(monkeypatch, _doc_payload(nodes, 1))
+    out = await MubuReadDailyNoteTool().run(date="2026-12-13", doc_id="doc-1")
+    assert "重复的日节点" in out
+
+
+@pytest.mark.anyio
+async def test_tool_daily_note_says_children_dropped(creds, monkeypatch):
+    """幂等命中时 children 会被丢掉 —— 必须明说，否则模型以为模板已经写进去了。"""
+    from ethan.tools.builtin.mubu import MubuDailyNoteTool
+
+    day = _dnode("12 月 13 日，周日", _ms(2026, 12, 13), api.DAILY_NOTE_TYPE_DAY, "day1")
+    nodes = [_dnode("12月", _ms(2026, 12, 1), api.DAILY_NOTE_TYPE_MONTH, "m1", [day])]
+    _mock_urlopen(monkeypatch, _doc_payload(nodes, 1))
+    out = await MubuDailyNoteTool().run(date="2026-12-13", doc_id="doc-1",
+                                        children=["模板行"])
+    assert "已存在" in out and "没有写入" in out and "mubu_append_children" in out
+    # 没传 children 就不必啰嗦
+    out2 = await MubuDailyNoteTool().run(date="2026-12-13", doc_id="doc-1")
+    assert "没有写入" not in out2
+
+
+@pytest.mark.anyio
+async def test_tool_daily_note_missing_year_points_to_list(creds, monkeypatch):
+    """笔记被改名时「去点一次」没用 —— 提示得先让模型列一下。"""
+    from ethan.tools.builtin.mubu import MubuDailyNoteTool
+
+    _mock_urlopen(monkeypatch, {"code": 0, "data": {"folderId": "f", "docs": []}})
+    out = await MubuDailyNoteTool().run(date="2099-01-01")
+    assert "mubu_daily_notes" in out and "2099年" in out

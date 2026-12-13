@@ -102,6 +102,24 @@ def _mindmap_protocol(tools: list[str]) -> str:
         how_file = (
             "文件导出（markdown/pdf/docx/doc/html）本轮不在上下文里，要的话先调 `find_tools` 激活 `mubu_export`"
         )
+    # 「今日速记」同理：fast 档只广播只读的 mubu_read_daily_note，别让它去调没广播的写工具。
+    if "mubu_daily_note" in tools:
+        how_daily = (
+            "用户说「记一下今天」「今天的速记」这类话时，指的是幕布的**今日速记**（按年一篇大笔记，"
+            "每天一个日期节点）：要写就**直接**调 `mubu_daily_note`（幂等，当天节点已存在时不会动它，"
+            "不用先读一遍探路），再用 `mubu_append_children` 往里写内容；"
+            "**不要**自己新建一篇文档来代替。\n"
+        )
+    elif "mubu_read_daily_note" in tools:
+        how_daily = (
+            "用户说「今天的速记」「今天记了啥」时指幕布的**今日速记**，用 `mubu_read_daily_note` 读；"
+            "本轮没有建节点的写工具，需要写时先调 `find_tools` 激活 `mubu_daily_note`。\n"
+        )
+    else:
+        how_daily = (
+            "幕布的「今日速记」工具本轮不在上下文里，用户提到速记时先调 `find_tools` 激活 "
+            "`mubu_daily_notes` / `mubu_read_daily_note` / `mubu_daily_note`。\n"
+        )
     return (
         "<mindmap_protocol>\n"
         "**思维导图 / 大纲 / 幕布的默认归属（必须遵守）**：\n"
@@ -113,6 +131,7 @@ def _mindmap_protocol(tools: list[str]) -> str:
         "5. 幕布**没有图片导出能力**（服务端不提供图片导出）："
         "用户要脑图/导图图片时如实说明导不了，**不要**用 `browser_*` 去开幕布网页再截图，"
         f"也**不要**自己画图交差；{how_file}。\n"
+        f"6. {how_daily}"
         "</mindmap_protocol>"
     )
 
