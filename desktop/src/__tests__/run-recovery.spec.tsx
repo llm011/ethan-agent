@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RunRecoveryPanel } from "@ethan/shared/chat/run-recovery-panel";
-import { useRunRecovery, type RecoveryRun } from "@ethan/shared/chat/use-run-recovery";
+import { useRunRecovery, STALE_ON_MOUNT_MS, TERMINAL_LINGER_MS, type RecoveryRun } from "@ethan/shared/chat/use-run-recovery";
 
 const run = (status: RecoveryRun["status"] = "waiting", session_id = "a"): RecoveryRun => ({
   message_id: 42, session_id, status, attempts: 1,
@@ -115,7 +115,159 @@ describe("persistent recovery (shared by Web/Desktop)", () => {
     deps.fetchRecoveryRuns.mockResolvedValue({ runs: [run(status)] });
     render(<RunRecoveryPanel sessionId="a" deps={deps} />);
     await flush();
-    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("button", { name: /确认继续|取消自动恢复/ })).toBeNull();
     expect(deps.resumeRecoveryRun).not.toHaveBeenCalled();
+    expect(deps.cancelRecoveryRun).not.toHaveBeenCalled();
+  });
+
+  it("keeps a terminal run for a moment, then drops it even though polls still return it", async () => {
+    const deps = makeDeps();
+    deps.fetchRecoveryRuns.mockResolvedValue({ runs: [run("cancelled")] });
+    render(<RunRecoveryPanel sessionId="a" deps={deps} />);
+    await flush();
+    expect(screen.getByText("已取消自动恢复")).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(TERMINAL_LINGER_MS - 1); });
+    expect(screen.getByText("已取消自动恢复")).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(2); });
+    expect(screen.queryByText("已取消自动恢复")).toBeNull();
+    // The server never deletes terminal rows: the next poll must not resurrect it.
+    await tick();
+    expect(screen.queryByText("已取消自动恢复")).toBeNull();
+    expect(screen.queryByText(/消息 #42/)).toBeNull();
+  });
+
+  it("hides a terminal run that was already stale when the panel mounted", async () => {
+    const deps = makeDeps();
+    deps.fetchRecoveryRuns.mockResolvedValue({
+      runs: [{ ...run("completed"), updated_at: Date.now() / 1000 - STALE_ON_MOUNT_MS / 1000 - 10 }],
+    });
+    render(<RunRecoveryPanel sessionId="a" deps={deps} />);
+    await flush();
+    expect(screen.queryByText(/消息 #42/)).toBeNull();
+  });
+
+  it("dismisses a terminal run on click and never brings it back", async () => {
+    const deps = makeDeps();
+    deps.fetchRecoveryRuns.mockResolvedValue({ runs: [run("cancelled")] });
+    render(<RunRecoveryPanel sessionId="a" deps={deps} />);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "知道了" }));
+    await flush();
+    expect(screen.queryByText(/消息 #42/)).toBeNull();
+    await tick();
+    expect(screen.queryByText(/消息 #42/)).toBeNull();
+  });
+
+  it("drops a run right after cancelling it locally, without waiting for a poll", async () => {
+    const deps = makeDeps();
+    deps.fetchRecoveryRuns.mockResolvedValue({ runs: [run("needs_confirmation")] });
+    render(<RunRecoveryPanel sessionId="a" deps={deps} />);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "取消自动恢复" }));
+    await flush();
+    expect(screen.getByText("已取消自动恢复")).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(TERMINAL_LINGER_MS + 1); });
+    expect(screen.queryByText(/消息 #42/)).toBeNull();
+  });
+
+  it("keeps the real status label while offline instead of rewriting it", async () => {
+    const deps = makeDeps();
+    deps.fetchRecoveryRuns.mockResolvedValue({ runs: [run("cancelled")] });
+    render(<RunRecoveryPanel sessionId="a" deps={deps} />);
+    await flush();
+    deps.fetchRecoveryRuns.mockRejectedValueOnce(new Error("offline"));
+    await tick();
+    expect(screen.getByText("已取消自动恢复")).toBeTruthy();
+    expect(screen.queryByText("等待服务恢复")).toBeNull();
+    expect(screen.getByText(/状态可能已过期/)).toBeTruthy();
+  });
+
+  it("marks a pending run as possibly stale while offline", async () => {
+    const deps = makeDeps();
+    deps.fetchRecoveryRuns.mockResolvedValue({ runs: [run("waiting")] });
+    render(<RunRecoveryPanel sessionId="a" deps={deps} />);
+    await flush();
+    deps.fetchRecoveryRuns.mockRejectedValueOnce(new Error("offline"));
+    await tick();
+    expect(screen.getByText(/等待服务恢复（状态可能已过期）/)).toBeTruthy();
+  });
+
+  it("does not linger a run that is still pending", async () => {
+    const deps = makeDeps();
+    deps.fetchRecoveryRuns.mockResolvedValue({ runs: [run("waiting")] });
+    render(<RunRecoveryPanel sessionId="a" deps={deps} />);
+    await flush();
+    await act(async () => { await vi.advanceTimersByTimeAsync(TERMINAL_LINGER_MS * 3); });
+    expect(screen.getByText("等待服务恢复")).toBeTruthy();
+  });
+
+  it("re-arms the linger when a row turns terminal between polls", async () => {
+    // A poll can deliver "completed" after an earlier poll armed a timer for a
+    // different terminal status; the stale timer must not hide the new status early.
+    const deps = makeDeps();
+    deps.fetchRecoveryRuns.mockResolvedValue({ runs: [run("cancelled")] });
+    render(<RunRecoveryPanel sessionId="a" deps={deps} />);
+    await flush();
+    expect(screen.getByText("已取消自动恢复")).toBeTruthy();
+    deps.fetchRecoveryRuns.mockResolvedValue({ runs: [run("completed")] });
+    await tick();
+    expect(screen.getByText("恢复已完成")).toBeTruthy();
+    // The status changed, so the linger restarts from here.
+    await act(async () => { await vi.advanceTimersByTimeAsync(TERMINAL_LINGER_MS - 1); });
+    expect(screen.getByText("恢复已完成")).toBeTruthy();
+  });
+
+  it("shows a just-cancelled run even when the client clock is ahead of the server", async () => {
+    // Review finding: measuring the linger from the server's updated_at made a row
+    // vanish on sight whenever the local clock ran a few seconds fast.
+    const deps = makeDeps();
+    deps.fetchRecoveryRuns.mockResolvedValue({
+      runs: [{ ...run("cancelled"), updated_at: Date.now() / 1000 - 30 }],  // 30s: within skew, not stale
+    });
+    render(<RunRecoveryPanel sessionId="a" deps={deps} />);
+    await flush();
+    expect(screen.getByText("已取消自动恢复")).toBeTruthy();
+  });
+
+  it("shows a just-cancelled run when the server clock is ahead of the client", async () => {
+    const deps = makeDeps();
+    deps.fetchRecoveryRuns.mockResolvedValue({
+      runs: [{ ...run("cancelled"), updated_at: Date.now() / 1000 + 3600 }],
+    });
+    render(<RunRecoveryPanel sessionId="a" deps={deps} />);
+    await flush();
+    expect(screen.getByText("已取消自动恢复")).toBeTruthy();
+  });
+
+  it("lets a failed run be dismissed by hand and keeps it out of later polls", async () => {
+    // `failed` is an intermediate state the recoverer retries when due, so it must
+    // never auto-expire — but it still needs a way out.
+    const deps = makeDeps();
+    deps.fetchRecoveryRuns.mockResolvedValue({ runs: [run("failed")] });
+    render(<RunRecoveryPanel sessionId="a" deps={deps} />);
+    await flush();
+    expect(screen.getByText("恢复失败")).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(TERMINAL_LINGER_MS * 4); });
+    expect(screen.getByText("恢复失败")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "知道了" }));
+    await flush();
+    expect(screen.queryByText(/消息 #42/)).toBeNull();
+    await tick();
+    expect(screen.queryByText(/消息 #42/)).toBeNull();
+  });
+
+  it("resurfaces a dismissed failed run once the recoverer moves it on", async () => {
+    // Hiding is per status: a dismissed `failed` that gets retried into `waiting`
+    // is a new event and must not stay invisible.
+    const deps = makeDeps();
+    deps.fetchRecoveryRuns.mockResolvedValue({ runs: [run("failed")] });
+    render(<RunRecoveryPanel sessionId="a" deps={deps} />);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "知道了" }));
+    await flush();
+    expect(screen.queryByText(/消息 #42/)).toBeNull();
+    deps.fetchRecoveryRuns.mockResolvedValue({ runs: [run("waiting")] });
+    await tick();
+    expect(screen.getByText("等待服务恢复")).toBeTruthy();
   });
 });

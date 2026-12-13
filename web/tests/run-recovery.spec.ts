@@ -21,6 +21,9 @@ test("persisted recovery requires confirmation and can be cancelled", async ({ p
   await panel.getByRole("button", { name: "取消自动恢复" }).click();
   await expect(panel.getByText("已取消自动恢复", { exact: true })).toBeVisible();
   await expect(panel.getByRole("button", { name: "取消自动恢复" })).toHaveCount(0);
+  // 终态行只停留几秒（服务端永远返回终态行），之后必须自己消失；
+  // 面板收起的条件是「没有行且在线」，所以整个区域都不该再出现。
+  await expect(panel).toHaveCount(0, { timeout: 15_000 });
   await page.screenshot({ path: "/tmp/ethan-run-recovery-panel.png", fullPage: true });
   expect(errors).toEqual([]);
 });
