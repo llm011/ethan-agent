@@ -223,9 +223,9 @@ class RoutingConfig(BaseModel):
         "mubu_whoami", "mubu_list_docs", "mubu_search_docs", "mubu_recent_docs",
         "mubu_get_doc", "mubu_create_doc", "mubu_create_folder", "mubu_rename",
         "mubu_delete", "mubu_append_node", "mubu_append_children",
-        # 导出也必须广播：#577 加了导出工具却只注册没进名单，用户说「导出节点图片」时模型
-        # 看不见 mubu_export_image，转头用 browser_session 去开幕布网页（实测踩过）。
-        "mubu_export", "mubu_export_image",
+        # 导出也必须广播：#577 加了 mubu_export 却只注册没进名单，模型看不见就转头用
+        # browser_session 去开幕布网页（实测踩过）。
+        "mubu_export",
         # mubu_share / mubu_unshare 刻意**不**广播：分享链接是**对外可访问**的，等于把文档
         # 公开出去，而 ChannelGuardProvider 这条「非主人不许跑 side_effect 工具」的硬守卫
         # 只有飞书渠道装了（lark/agent.py 里 owner_claimed 才 set_consent_provider），

@@ -609,22 +609,20 @@ def test_mindmap_protocol_names_only_broadcast_tools():
     fast = _mindmap_protocol(["mubu_search_docs", "mubu_get_doc"])
     assert "mubu_create_doc" in fast and "find_tools" in fast
     assert "写用" not in fast
-    # 导出图片同理：没广播就只说怎么激活
-    assert "激活 `mubu_export_image`" in fast
-    # full 档：写工具和导出图片都在上下文里 → 直接点名
+    # full 档：写工具在上下文里 → 直接点名
     full = _mindmap_protocol([
-        "mubu_search_docs", "mubu_create_doc", "mubu_append_children", "mubu_export_image",
+        "mubu_search_docs", "mubu_create_doc", "mubu_append_children", "mubu_export",
     ])
     assert "写用" in full and "find_tools" not in full
-    assert "用 `mubu_export_image`" in full
-    # 不管哪档，都不许拿 browser_* 去开幕布网页
-    assert "browser_*" in fast and "browser_*" in full
+    # 没有图片导出工具：两档都得如实说导不出，且不许拿 browser_* 去开幕布网页
+    for text in (fast, full):
+        assert "没有图片导出能力" in text
+        assert "browser_*" in text
+        assert "mubu_export_image" not in text
 
 
 def test_every_mubu_tool_is_broadcast_in_full_path():
     """#577 的教训：只注册不广播 = 模型看不见，转头就用 browser_session 去开幕布网页。
-
-    （实测：用户说「导出节点图片」，工具列表里根本没有 mubu_export_image。）
 
     例外只有分享两个：分享链接对外可访问，而「非主人不许跑 side_effect 工具」的硬守卫
     只在飞书渠道装了，微信渠道全程没有守卫，广播出去等于群里谁都能把主人的文档公开。
@@ -842,39 +840,6 @@ async def test_tool_export_node_without_id_refuses(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_tool_export_image_uses_mubu_minder(monkeypatch):
-    """导出图片必须走幕布自己的导图渲染（mubu_minder），主题默认「脉搏」。"""
-    from ethan.tools.builtin import mubu as mubu_tools
-
-    seen: dict = {}
-
-    async def fake_call(fn, *args, **kwargs):
-        assert fn is mubu_tools.minder.export_minder_image
-        seen["args"] = args
-        return {"path": "/tmp/m.png", "theme": "脉搏-C1", "title": "t",
-                "width": 2807, "height": 1622, "restored": True}
-
-    monkeypatch.setattr(mubu_tools, "_call", fake_call)
-    out = await mubu_tools.MubuExportImageTool().run("doc-1")
-    assert seen["args"] == ("doc-1", "", False, "")
-    assert "脉搏-C1" in out and "2807×1622" in out and "/tmp/m.png" in out
-
-
-@pytest.mark.anyio
-async def test_tool_export_image_warns_when_view_not_restored(monkeypatch):
-    """viewType 恢复失败必须说出来 —— 它会同步到幕布服务端，用户得知道。"""
-    from ethan.tools.builtin import mubu as mubu_tools
-
-    async def fake_call(fn, *args, **kwargs):
-        return {"path": "/tmp/m.png", "theme": "脉搏-C1", "title": "t",
-                "width": 0, "height": 0, "restored": False}
-
-    monkeypatch.setattr(mubu_tools, "_call", fake_call)
-    out = await mubu_tools.MubuExportImageTool().run("doc-1", "纯境")
-    assert "恢复" in out
-
-
-@pytest.mark.anyio
 async def test_tool_share_warns_about_public_link(monkeypatch):
     from ethan.tools.builtin import mubu as mubu_tools
 
@@ -892,16 +857,16 @@ def test_new_tools_are_registered_and_no_compress():
     from ethan.tools.builtin import mubu as mubu_tools
 
     names = {t.name for t in mubu_tools.MUBU_TOOLS}
-    assert {"mubu_share", "mubu_unshare", "mubu_export", "mubu_export_image"} <= names
+    assert {"mubu_share", "mubu_unshare", "mubu_export"} <= names
     for tool in mubu_tools.MUBU_TOOLS:
         assert tool.no_compress is True, tool.name
 
 
 def test_share_and_export_tools_are_side_effect():
-    """四个新工具都会在幕布那边留下痕迹（公开链接 / 导出任务），必须标 side_effect，
+    """分享/导出都会在幕布那边留下痕迹（公开链接 / 导出任务），必须标 side_effect，
     否则三方渠道非主人的守卫拦不住。"""
     from ethan.tools.builtin import mubu as mubu_tools
 
     for tool in (mubu_tools.MubuShareTool, mubu_tools.MubuUnshareTool,
-                 mubu_tools.MubuExportTool, mubu_tools.MubuExportImageTool):
+                 mubu_tools.MubuExportTool):
         assert tool.side_effect is True, tool.name
