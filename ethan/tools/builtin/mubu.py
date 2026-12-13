@@ -415,6 +415,164 @@ class MubuAppendChildrenTool(BaseTool):
         return f"✓ 已追加 {len(items)} 个子节点（版本 {version}）"
 
 
+class MubuShareTool(BaseTool):
+    """生成文档的对外分享链接。"""
+
+    cacheable = False
+    side_effect = True
+    no_compress = True
+
+    name = "mubu_share"
+    description = (
+        "Create a public share link for a Mubu document and return the URL. "
+        "WARNING: anyone with the link can read the whole document — treat it as publishing. "
+        "Mubu defaults to a 7-day expiry with saving disabled. "
+        "Sharing is document-level only; to share just one node (and its subtree), "
+        "use mubu_export with node_text instead."
+    )
+    parameters = {
+        "type": "object",
+        "properties": {
+            "doc_id": {"type": "string", "description": "Document id."},
+        },
+        "required": ["doc_id"],
+    }
+
+    async def run(self, doc_id: str) -> str:
+        try:
+            info = await _call(api.create_share_link, doc_id.strip())
+        except Exception as e:  # noqa: BLE001
+            return _err(e)
+        return (
+            f"✓ 分享链接已生成（拿到链接的人都能看全文）\n"
+            f"  url: {info['url']}\n"
+            f"  有效期: {info['valid_days']} 天"
+            f"  | 允许另存: {'是' if info['allow_save'] else '否'}"
+        )
+
+
+class MubuUnshareTool(BaseTool):
+    """关闭分享链接。"""
+
+    cacheable = False
+    side_effect = True
+    no_compress = True
+
+    name = "mubu_unshare"
+    description = "Revoke a Mubu document's public share link (idempotent if already closed)."
+    parameters = {
+        "type": "object",
+        "properties": {
+            "doc_id": {"type": "string", "description": "Document id."},
+        },
+        "required": ["doc_id"],
+    }
+
+    async def run(self, doc_id: str) -> str:
+        try:
+            await _call(api.close_share_link, doc_id.strip())
+        except Exception as e:  # noqa: BLE001
+            return _err(e)
+        return f"✓ 分享链接已关闭（doc_id={doc_id.strip()}）"
+
+
+class MubuExportTool(BaseTool):
+    """把文档（或某个节点及子树）导出成文件，返回下载地址。"""
+
+    cacheable = False
+    no_compress = True
+
+    name = "mubu_export"
+    description = (
+        "Export a Mubu document to a file and return its download URL. "
+        "Supported types: markdown, pdf, docx, doc, html (images are not supported "
+        "server-side — use mubu_export_image for PNG). "
+        "Pass node_text to export only that node and its subtree; omit for the whole document."
+    )
+    parameters = {
+        "type": "object",
+        "properties": {
+            "doc_id": {"type": "string", "description": "Document id."},
+            "file_type": {
+                "type": "string",
+                "description": "One of: markdown, pdf (default), docx, doc, html.",
+            },
+            "node_text": {
+                "type": "string",
+                "description": (
+                    "Exact text of a node. When given, only that node and its subtree "
+                    "are exported. Omit to export the whole document."
+                ),
+            },
+        },
+        "required": ["doc_id"],
+    }
+
+    async def run(self, doc_id: str, file_type: str = "pdf", node_text: str = "") -> str:
+        doc_id = doc_id.strip()
+        node_id = ""
+        if node_text.strip():
+            try:
+                doc = await _call(api.get_document, doc_id)
+            except Exception as e:  # noqa: BLE001
+                return _err(e)
+            node = api.find_node(doc["nodes"], node_text)
+            if not node:
+                return f"✗ 文档里没找到文本为「{node_text}」的节点。用 mubu_get_doc 看一下节点原文。"
+            node_id = node.get("id") or ""
+        try:
+            info = await _call(api.export_file, doc_id, file_type, node_id)
+        except Exception as e:  # noqa: BLE001
+            return _err(e)
+        scope = f"节点「{node_text}」及子树" if node_id else "整篇文档"
+        return f"✓ 已导出{scope}（{info['file_type']}）\n  下载: {info['url']}"
+
+
+class MubuExportImageTool(BaseTool):
+    """导出图片（PNG）—— 幕布没有服务端图片接口，走 PDF → 本地转 PNG。"""
+
+    cacheable = False
+    no_compress = True
+
+    name = "mubu_export_image"
+    description = (
+        "Export a Mubu document (or one node and its subtree) as a PNG image and return "
+        "the local file path. Mubu renders images client-side in the browser and has no "
+        "server-side image API, so this exports a PDF first and converts it locally "
+        "(needs pdftoppm, magick or convert installed)."
+    )
+    parameters = {
+        "type": "object",
+        "properties": {
+            "doc_id": {"type": "string", "description": "Document id."},
+            "node_text": {
+                "type": "string",
+                "description": "Exact text of a node; exports only that node and its subtree.",
+            },
+        },
+        "required": ["doc_id"],
+    }
+
+    async def run(self, doc_id: str, node_text: str = "") -> str:
+        doc_id = doc_id.strip()
+        node_id = ""
+        if node_text.strip():
+            try:
+                doc = await _call(api.get_document, doc_id)
+            except Exception as e:  # noqa: BLE001
+                return _err(e)
+            node = api.find_node(doc["nodes"], node_text)
+            if not node:
+                return f"✗ 文档里没找到文本为「{node_text}」的节点。用 mubu_get_doc 看一下节点原文。"
+            node_id = node.get("id") or ""
+        try:
+            info = await _call(api.export_image, doc_id, node_id)
+        except Exception as e:  # noqa: BLE001
+            return _err(e)
+        scope = f"节点「{node_text}」及子树" if node_id else "整篇文档"
+        return f"✓ 已导出{scope}为图片\n  本地路径: {info['path']}"
+
+
 MUBU_TOOLS: list[type[BaseTool]] = [
     MubuWhoamiTool,
     MubuListDocsTool,
@@ -427,4 +585,8 @@ MUBU_TOOLS: list[type[BaseTool]] = [
     MubuDeleteTool,
     MubuAppendNodeTool,
     MubuAppendChildrenTool,
+    MubuShareTool,
+    MubuUnshareTool,
+    MubuExportTool,
+    MubuExportImageTool,
 ]
