@@ -609,9 +609,38 @@ def test_mindmap_protocol_names_only_broadcast_tools():
     fast = _mindmap_protocol(["mubu_search_docs", "mubu_get_doc"])
     assert "mubu_create_doc" in fast and "find_tools" in fast
     assert "写用" not in fast
-    # full 档：写工具在上下文里 → 直接点名
-    full = _mindmap_protocol(["mubu_search_docs", "mubu_create_doc", "mubu_append_children"])
+    # 导出图片同理：没广播就只说怎么激活
+    assert "激活 `mubu_export_image`" in fast
+    # full 档：写工具和导出图片都在上下文里 → 直接点名
+    full = _mindmap_protocol([
+        "mubu_search_docs", "mubu_create_doc", "mubu_append_children", "mubu_export_image",
+    ])
     assert "写用" in full and "find_tools" not in full
+    assert "用 `mubu_export_image`" in full
+    # 不管哪档，都不许拿 browser_* 去开幕布网页
+    assert "browser_*" in fast and "browser_*" in full
+
+
+def test_every_mubu_tool_is_broadcast_in_full_path():
+    """#577 的教训：只注册不广播 = 模型看不见，转头就用 browser_session 去开幕布网页。
+
+    （实测：用户说「导出节点图片」，工具列表里根本没有 mubu_export_image。）
+
+    例外只有分享两个：分享链接对外可访问，而「非主人不许跑 side_effect 工具」的硬守卫
+    只在飞书渠道装了，微信渠道全程没有守卫，广播出去等于群里谁都能把主人的文档公开。
+    它们仍可用 find_tools 激活。
+    """
+    from ethan.core.config_parts.models import RoutingConfig
+    from ethan.tools.builtin.mubu import MUBU_TOOLS
+
+    not_broadcast_on_purpose = {"mubu_share", "mubu_unshare"}
+    base = set(RoutingConfig().base_tools)
+    missing = sorted(
+        t.name for t in MUBU_TOOLS
+        if t.name not in base and t.name not in not_broadcast_on_purpose
+    )
+    assert not missing, f"这些 mubu 工具注册了却没进 base_tools（模型看不见）：{missing}"
+    assert not (not_broadcast_on_purpose & base), "分享工具不该进 base_tools（见上面注释）"
 
 
 @pytest.mark.anyio
