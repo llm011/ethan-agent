@@ -415,12 +415,39 @@ def _find_by_id(nodes: list[dict[str, Any]], node_id: str) -> tuple[dict[str, An
     return walk(nodes, [])
 
 
+def _is_version_conflict(exc: BaseException) -> bool:
+    """5009 DUPLICATE_REQUEST = 提交时带的 baseVersion 已经落后（别处改过文档）。"""
+    code = getattr(exc, "code", None)
+    return code == 5009 or "DUPLICATE_REQUEST" in str(exc)
+
+
+def _retry_on_version_conflict(push, base_version: int, doc_id: str) -> int:
+    """用给定版本号提交 write；撞 5009 就重读文档、按最新版本再提交一次。
+
+    连续两轮「读 + 写」之间又被别处改了就放弃，把原始错误抛给调用方（提示重试），
+    不做无上限重试——真撞上持续冲突时无限重试比报错更难查。
+    """
+    version = base_version
+    for attempt in range(2):
+        try:
+            return push(version)
+        except MubuApiError as e:
+            if attempt or not _is_version_conflict(e):
+                raise
+            version = get_document(doc_id)["base_version"]
+    return version  # pragma: no cover - 上一行必然 return / raise
+
+
 def append_children(doc_id: str, parent_text: str, items: list[str],
                     parent_id: str = "") -> int:
     """在父节点下追加子节点；找不到就在末尾新建一个顶层父节点。
 
     parent_id 优先于 parent_text：速记的日节点在月节点**下面**，按文本只能搜到顶层，
     会误在顶层新建一个同名节点。传了 id 就整棵树找，并按真实层级算 path。
+
+    **只能新建子节点，不能把已有节点挪进来**：服务端只认 create/delete 两种事件
+    （`move`、`update` 都报 `event name is illegal` / `updateItem is illegal`，
+    临时文档实测）。所以「把已有的一段挪到某个父节点下」只能用 delete + 重建子节点。
     """
     doc = get_document(doc_id)
     nodes = doc["nodes"]
@@ -469,7 +496,79 @@ def append_children(doc_id: str, parent_text: str, items: list[str],
                 "node": child,
                 "path": parent_path + [index],
             })
-    return _push_create_events(doc_id, created, doc["base_version"])
+    return _retry_on_version_conflict(
+        lambda ver: _push_create_events(doc_id, created, ver), doc["base_version"], doc_id)
+
+
+def indent_nodes(doc_id: str, node_ids: list[str], parent_id: str) -> dict[str, Any]:
+    """把**已存在**的节点缩进成 parent_id 的子节点，返回 {"moved", "missing", "duplicates"}。
+
+    服务端没有 move 事件（见 append_children 的说明），所以这里用两步实现：
+    1. 按原顺序读回这批节点的文本，在 parent 末尾 create 出同名副本；
+    2. 把原节点删掉。
+    节点 id 会变（是新节点），文本、子节点结构保持一致；父节点下的相对顺序保持。
+
+    已知副作用：新节点会落在 parent 子节点列表的**末尾**（原有子节点在前）。
+    想保留中间位置只能用同一批事件「先删后建」，而同一 batch 里的下标语义没验证过，
+    不敢拿用户的真实文档赌，所以只做「追加到末尾」。
+    """
+    wanted: list[str] = []
+    seen: set[str] = set()
+    dup = 0
+    for nid in (i.strip() for i in node_ids if i and i.strip()):
+        if nid in seen:
+            dup += 1
+            continue
+        seen.add(nid)
+        wanted.append(nid)
+    if not wanted:
+        raise MubuApiError("没有给要缩进的节点 id。")
+    if not parent_id.strip():
+        raise MubuApiError("必须给 parent_id：缩进要指定缩进到哪个节点下面。")
+
+    doc = get_document(doc_id)
+    nodes = doc["nodes"]
+    found = _find_by_id(nodes, parent_id.strip())
+    if not found:
+        raise MubuApiError(f"文档里没有 id={parent_id} 的父节点。")
+    parent, parent_path = found
+    parent_node_id = parent.get("id") or ""
+    if not parent_node_id:
+        raise MubuApiError("父节点没有 id，无法缩进。")
+
+    # 按文档里的真实顺序取节点（不是调用方给的顺序），缩进后视觉顺序才不变
+    located = {nid: _find_by_id(nodes, nid) for nid in wanted}
+    hits = [(nid, located[nid]) for nid in wanted if located[nid]]
+    hits.sort(key=lambda x: tuple(x[1][1]))  # 按文档里的真实下标排，保持视觉顺序
+    ordered = [found_node for _, found_node in hits]
+    missing = [nid for nid in wanted if not located[nid]]
+    hit_ids = {nid for nid, _ in hits}
+    if parent_node_id in hit_ids:
+        # 放在判空之前：node_ids 全传错时也会命中这里，不能当「无事发生」直接成功返回
+        raise MubuApiError("不能把节点缩进到它自己下面。")
+    if not ordered:
+        return {"moved": 0, "missing": missing, "duplicates": dup}
+
+    created: list[dict[str, Any]] = []
+    existing = len(parent.get("children") or [])
+    for offset, (node, _path) in enumerate(ordered):
+        index = existing + offset
+        clone = {k: v for k, v in node.items() if k != "id"}
+        clone["id"] = _new_node_id()
+        created.append({
+            "index": index,
+            "parentId": parent_node_id,
+            "node": clone,
+            "path": parent_path + [index],
+        })
+    _push_create_events(doc_id, created, doc["base_version"])
+    moved_ids = [node.get("id") for node, _ in ordered if node.get("id")]
+    deleted = delete_nodes(doc_id, moved_ids)
+    return {
+        "moved": len(moved_ids) - len(deleted.get("missing") or []),
+        "missing": missing + (deleted.get("missing") or []),
+        "duplicates": dup,
+    }
 
 
 def delete_nodes(doc_id: str, node_ids: list[str]) -> dict[str, Any]:
@@ -484,7 +583,7 @@ def delete_nodes(doc_id: str, node_ids: list[str]) -> dict[str, Any]:
       同样报 `deleteItem is illegal`——服务端不是按 id 找节点，是按这个结构校验。
     - 幂等：id 不存在时不报错、静默跳过（版本号照样 +1）。
     - 删父节点会连带整棵子树，不需要把子节点一并列出来。
-    - 版本冲突报 `code=5009 DUPLICATE_REQUEST`，由调用方重读后重试。
+    - 版本冲突报 `code=5009 DUPLICATE_REQUEST`，这里会重读文档按最新版本自动重试一次。
 
     找不到的 id 与**重复出现**的 id 都单独报出来：重复对 id 在 `deleted` 里出现两次
     会触发一次不受控的删除，提前去重更安全。
@@ -517,17 +616,22 @@ def delete_nodes(doc_id: str, node_ids: list[str]) -> dict[str, Any]:
     member_id = (load_credentials().get("user_id") or "").strip()
     if not member_id:
         raise MubuAuthError("没找到 userId，请重新登录幕布。")
-    api_post(
-        "/v3/api/colla/events",
-        {
-            "memberId": member_id,
-            "type": "CHANGE",
-            "version": doc["base_version"],
-            "documentId": doc_id,
-            "events": events,
-        },
-        extra_headers={"x-reg-entrance": f"https://mubu.com/app/edit/home/{doc_id}"},
-    )
+
+    def push(version: int) -> int:
+        resp = api_post(
+            "/v3/api/colla/events",
+            {
+                "memberId": member_id,
+                "type": "CHANGE",
+                "version": version,
+                "documentId": doc_id,
+                "events": events,
+            },
+            extra_headers={"x-reg-entrance": f"https://mubu.com/app/edit/home/{doc_id}"},
+        ) or {}
+        return resp.get("latestVersion") or version
+
+    _retry_on_version_conflict(push, doc["base_version"], doc_id)
     return {"deleted": len(present), "missing": missing, "duplicates": dup}
 
 
