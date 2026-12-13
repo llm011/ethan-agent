@@ -744,67 +744,6 @@ def test_export_file_reuses_passed_definition(monkeypatch, creds):
     assert posted["nodeId"] == "n1"
 
 
-def test_export_image_requires_pdftoppm(monkeypatch, creds):
-    """magick / convert 转 PDF 要 ghostscript，没 gs 必然失败 —— 没 pdftoppm 就直接报错。"""
-    import shutil
-
-    monkeypatch.setattr(shutil, "which", lambda name: None)
-    monkeypatch.setattr(api, "export_file", lambda *a, **k: pytest.fail("不该先建导出任务"))
-    with pytest.raises(api.MubuApiError, match="pdftoppm"):
-        api.export_image("doc-1")
-
-
-def test_export_image_outputs_one_png_per_page(monkeypatch, creds, tmp_path):
-    """多页 PDF 必须按页各出一张 —— 加 -singlefile 会静默只剩首页。"""
-    import shutil
-    import subprocess
-
-    src = tmp_path / "src.pdf"
-    src.write_bytes(b"%PDF-1.4")
-
-    monkeypatch.setattr(api, "export_file", lambda *a, **k: {"url": "u", "title": "t"})
-    monkeypatch.setattr(api, "_download", lambda url, suffix="": str(src))
-    monkeypatch.setattr(shutil, "which", lambda name: "/opt/homebrew/bin/pdftoppm")
-
-    def fake_run(cmd, capture_output=False, timeout=None, check=False):
-        prefix = Path(cmd[-1])
-        # 故意乱序 + 两位数：验证按页号排，而不是按文件名字典序（-10 会排到 -2 前面）
-        for n in (10, 1, 2):
-            (prefix.parent / f"{prefix.name}-{n}.png").write_bytes(b"x")
-        return subprocess.CompletedProcess(cmd, 0, b"", b"")
-
-    monkeypatch.setattr(subprocess, "run", fake_run)
-    info = api.export_image("doc-1")
-    assert info["page_count"] == 3
-    assert [Path(p).name for p in info["paths"]] == ["src-1.png", "src-2.png", "src-10.png"]
-    assert info["path"] == info["paths"][0]
-    assert not src.exists(), "源 PDF 用完要删"
-
-
-def test_export_image_cleans_up_on_failure(monkeypatch, creds, tmp_path):
-    """转换失败时别留一堆空临时目录。"""
-    import shutil
-    import subprocess
-
-    src = tmp_path / "src.pdf"
-    src.write_bytes(b"%PDF-1.4")
-    made: list[Path] = []
-
-    monkeypatch.setattr(api, "export_file", lambda *a, **k: {"url": "u", "title": "t"})
-    monkeypatch.setattr(api, "_download", lambda url, suffix="": str(src))
-    monkeypatch.setattr(shutil, "which", lambda name: "/opt/homebrew/bin/pdftoppm")
-
-    def fake_run(cmd, capture_output=False, timeout=None, check=False):
-        made.append(Path(cmd[-1]).parent)
-        return subprocess.CompletedProcess(cmd, 1, b"", b"boom")
-
-    monkeypatch.setattr(subprocess, "run", fake_run)
-    with pytest.raises(api.MubuApiError, match="PDF 转 PNG 失败"):
-        api.export_image("doc-1")
-    assert made and not made[0].exists(), "失败后临时目录要清掉"
-    assert not src.exists()
-
-
 # ── 节点查找 ──
 
 def test_find_node_strips_html_and_searches_subtree():
@@ -874,21 +813,36 @@ async def test_tool_export_node_without_id_refuses(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_tool_export_image_lists_every_page(monkeypatch):
+async def test_tool_export_image_uses_mubu_minder(monkeypatch):
+    """导出图片必须走幕布自己的导图渲染（mubu_minder），主题默认「脉搏」。"""
     from ethan.tools.builtin import mubu as mubu_tools
 
+    seen: dict = {}
+
     async def fake_call(fn, *args, **kwargs):
-        if fn is mubu_tools.api.load_definition:
-            return {"nodes": []}, "t"
-        if fn is mubu_tools.api.export_image:
-            return {"paths": ["/tmp/a-1.png", "/tmp/a-2.png"], "path": "/tmp/a-1.png",
-                    "page_count": 2, "url": "u", "title": "t"}
-        raise AssertionError(fn)
+        assert fn is mubu_tools.minder.export_minder_image
+        seen["args"] = args
+        return {"path": "/tmp/m.png", "theme": "脉搏-C1", "title": "t",
+                "width": 2807, "height": 1622, "restored": True}
 
     monkeypatch.setattr(mubu_tools, "_call", fake_call)
     out = await mubu_tools.MubuExportImageTool().run("doc-1")
-    assert "共 2 页" in out
-    assert "/tmp/a-1.png" in out and "/tmp/a-2.png" in out
+    assert seen["args"] == ("doc-1", "", False, "")
+    assert "脉搏-C1" in out and "2807×1622" in out and "/tmp/m.png" in out
+
+
+@pytest.mark.anyio
+async def test_tool_export_image_warns_when_view_not_restored(monkeypatch):
+    """viewType 恢复失败必须说出来 —— 它会同步到幕布服务端，用户得知道。"""
+    from ethan.tools.builtin import mubu as mubu_tools
+
+    async def fake_call(fn, *args, **kwargs):
+        return {"path": "/tmp/m.png", "theme": "脉搏-C1", "title": "t",
+                "width": 0, "height": 0, "restored": False}
+
+    monkeypatch.setattr(mubu_tools, "_call", fake_call)
+    out = await mubu_tools.MubuExportImageTool().run("doc-1", "纯境")
+    assert "恢复" in out
 
 
 @pytest.mark.anyio
