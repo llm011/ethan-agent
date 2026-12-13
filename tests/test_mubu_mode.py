@@ -190,3 +190,20 @@ async def test_set_mode_with_enabled_false_turns_off(reset_calls):
     res = await set_mode(ModeRequest(mode="mcp", enabled=False))
     assert res.ok is True and res.mode == "off"
 
+
+def test_legacy_off_call_does_not_reset_preference(reset_calls):
+    """老调用方式 `{"mode": "off"}` 只是「关掉」，不该把选好的方式冲回默认。
+
+    回归：apply_mode 里无条件写 preferred_mode 时，一关就把偏好重置成 internal，
+    下次打开开关会悄悄从官方 MCP 变成内建接口。
+    """
+    from ethan.interface.routers.mubu import apply_mode, current_mode, preferred_mode
+
+    apply_mode("mcp")
+    assert preferred_mode() == "mcp"
+    apply_mode("off")
+    assert current_mode() == "off"
+    assert preferred_mode() == "mcp", "mode='off' 不该重置偏好"
+    # 打开开关仍应沿用官方 MCP
+    assert apply_mode(preferred_mode(), enabled=True) == "mcp"
+

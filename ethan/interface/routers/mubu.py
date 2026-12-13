@@ -130,7 +130,10 @@ def apply_mode(mode: str, enabled: bool | None = None) -> str:
 
     config = get_config()
     mubu = config.tools.mubu
-    mubu.preferred_mode = mode if mode in ("internal", "mcp") else "internal"
+    # 只在明确选了一条路时才记偏好。mode="off"（老调用方式）只是「关掉」，
+    # 不该把用户之前选的方式冲回默认的内建接口。
+    if mode in ("internal", "mcp"):
+        mubu.preferred_mode = mode
 
     if enabled is None:
         enabled = mode != "off"
