@@ -564,17 +564,37 @@ async def test_tool_delete_nodes_reports_missing_and_duplicates(creds, monkeypat
 
 
 @pytest.mark.anyio
-async def test_tool_delete_nodes_explains_version_conflict(creds, monkeypatch):
+@pytest.mark.parametrize(
+    "exc",
+    [
+        # 主路径：_unwrap 把业务码带在 code 上
+        api.MubuApiError("幕布接口错误 code=5009：DUPLICATE_REQUEST", code=5009),
+        # 兜底：只有文案、没有 code 时按关键字认
+        api.MubuApiError("幕布接口错误 code=5009：DUPLICATE_REQUEST"),
+    ],
+)
+async def test_tool_delete_nodes_explains_version_conflict(creds, monkeypatch, exc):
     """5009 DUPLICATE_REQUEST 是版本被别处改了，不该原样把报错丢给模型不明所以。"""
     from ethan.tools.builtin.mubu import MubuDeleteNodesTool
 
     def boom(*a, **k):
-        raise api.MubuApiError("幕布接口错误 code=5009：DUPLICATE_REQUEST")
+        raise exc
 
     monkeypatch.setattr(api, "delete_nodes", boom)
     out = await MubuDeleteNodesTool().run(doc_id="doc-1", node_ids=["n0"])
     assert out.startswith("✗")
     assert "版本冲突" in out and "再试一次" in out
+
+
+def test_api_error_carries_business_code(monkeypatch):
+    """_unwrap 要把幕布的 code 带进异常，别只留在文案里。"""
+    with pytest.raises(api.MubuApiError) as ei:
+        api._unwrap({"code": 5009, "msg": "DUPLICATE_REQUEST"}, "/x")
+    assert ei.value.code == 5009
+
+    with pytest.raises(api.MubuApiError) as ei:
+        api._unwrap({"code": 7, "msg": "whatever"}, "/x")
+    assert ei.value.code == 7 and "code=7" in str(ei.value)
 
 
 def test_all_tools_are_no_compress():

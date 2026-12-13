@@ -61,6 +61,11 @@ class MubuAuthError(RuntimeError):
 class MubuApiError(RuntimeError):
     """幕布接口返回业务错误（code != 0）。"""
 
+    def __init__(self, message: str, code: int | str | None = None) -> None:
+        super().__init__(message)
+        # 幕布的 {code, msg} 业务码；本地校验失败（没给 id 之类）时为 None，靠 message 判。
+        self.code = code
+
 
 # ── 凭据存储（~/.ethan/.secrets/mubu.json）──
 
@@ -202,7 +207,7 @@ def _unwrap(payload: Any, path: str) -> Any:
             f"幕布鉴权失败（{msg}），凭据可能已过期。\n"
             "  删掉 ~/.ethan/.secrets/mubu.json 即可用 mubu.env 里的账号密码自动重新登录。"
         )
-    raise MubuApiError(f"幕布接口错误 code={code}：{msg}")
+    raise MubuApiError(f"幕布接口错误 code={code}：{msg}", code=code)
 
 
 def api_post(path: str, body: dict[str, Any] | None = None,

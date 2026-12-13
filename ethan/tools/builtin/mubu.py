@@ -403,7 +403,7 @@ class MubuDeleteNodesTool(BaseTool):
         try:
             info = await _call(api.delete_nodes, doc_id.strip(), node_ids)
         except api.MubuApiError as e:
-            if "DUPLICATE_REQUEST" in str(e) or "5009" in str(e):
+            if e.code == 5009 or "DUPLICATE_REQUEST" in str(e):
                 # 版本被别处改了：重读再删一次即可，不需要人工介入
                 return (f"✗ {e}\n  文档在别处被改过（版本冲突），重读并再试一次即可。")
             return _err(e)
