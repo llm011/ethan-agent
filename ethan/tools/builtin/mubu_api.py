@@ -696,6 +696,7 @@ def append_tree(doc_id: str, tree: Any, parent_id: str = "",
     # 事件下标按「当前 parent 子节点数」算。撞 5009 重试时**必须按重读后的文档重新展开**：
     # 这期间 parent 下可能又被别处加了子节点，沿用旧下标会覆盖/错位。
     # 所以不直接复用 `_retry_on_version_conflict`（它只回传版本号），自己重读 + 重算。
+    # 5009 = 版本校验失败、整批未落盘（实测与 indent/append_children 同），重写不会写两套。
     cur_doc = doc
     for attempt in range(2):
         p_now, p_path = _locate(cur_doc["nodes"])
