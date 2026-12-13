@@ -530,9 +530,8 @@ def share_domain() -> str:
 #
 # 服务端类型白名单（实测其他值一律 400）：
 #   markdown / pdf / docx / doc / html
-# **没有图片**：大纲图片在幕布前端是 canvas 渲染（bundle 里 generateImage /
-# elementToDataUrl + 「您的浏览器不支持导出图片」文案），没有服务端接口；
-# 需要图片时用 export_image() —— 走「导出 PDF 再本地转 PNG」。
+# **没有图片**：导图是幕布前端 minder 组件在浏览器里渲染的（bundle 里 generateMinderImage），
+# 没有服务端接口；要图片用 mubu_minder.export_minder_image()（无头 Chrome 驱动真实编辑器出图）。
 
 _EXPORT_TYPES = ("markdown", "pdf", "docx", "doc", "html")
 _EXPORT_POLL_INTERVAL = 2.0
@@ -593,7 +592,7 @@ def export_file(
     """导出文档（或某个节点及子树）为文件，返回 {"url", "file_type", "node_id", "title"}。
 
     file_type 只支持 markdown / pdf / docx / doc / html —— 图片没有服务端接口，
-    幕布是在浏览器 canvas 里渲染的；需要图片用 export_image()。
+    导图是幕布前端渲染的；要图片用 mubu_minder.export_minder_image()。
     node_id 留空导出整篇；传节点 id 则只导出该节点及子树。
     definition / title 省略时自己拉一次文档；调用方已经拉过（load_definition）就传进来，省一次请求。
     """
@@ -601,7 +600,7 @@ def export_file(
     if ftype not in _EXPORT_TYPES:
         raise MubuApiError(
             f"幕布不支持导出 {ftype!r}，可选：{', '.join(_EXPORT_TYPES)}。"
-            "（图片请用导出 PDF 后转 PNG 的方式，见 mubu_export_image）"
+            "（要图片请用 mubu_export_image，它走幕布自己的导图渲染。）"
         )
     if definition is None:
         definition, fetched_title = load_definition(doc_id)
@@ -635,81 +634,6 @@ def export_file(
             raise MubuApiError(f"幕布导出失败：{err}")
         time.sleep(_EXPORT_POLL_INTERVAL)
     raise MubuApiError(f"导出超时（{int(_EXPORT_TIMEOUT)}s），文件还没生成，稍后重试。")
-
-
-def export_image(
-    doc_id: str,
-    node_id: str = "",
-    definition: dict[str, Any] | None = None,
-    title: str = "",
-) -> dict[str, Any]:
-    """导出图片（PNG）。幕布没有服务端图片接口，这里走「导出 PDF → 本地转 PNG」。
-
-    返回 {"paths": [每页一张 PNG], "path": 第一张, "page_count", "url": 源 PDF 地址, "title"}。
-    多页 PDF **按页**各出一张（pdftoppm 不加 -singlefile），不做静默截断 —— 否则大文档
-    导出来只剩首页，调用方还以为是全文。
-    转换器只认 pdftoppm：magick / convert 转 PDF 依赖 ghostscript，没装 gs 时必然失败，
-    所以没有 pdftoppm 就直接报错，别先挑一个注定跑不通的。
-    """
-    import shutil
-    import subprocess
-    import tempfile
-
-    if not shutil.which("pdftoppm"):
-        raise MubuApiError(
-            "本机没有 pdftoppm（poppler），导出不了图片。可以先用 mubu_export 导出 PDF。"
-        )
-
-    result = export_file(doc_id, "pdf", node_id=node_id, definition=definition, title=title)
-    src = _download(result["url"], suffix=".pdf")
-    out_dir = Path(tempfile.mkdtemp(prefix="mubu-img-"))
-    try:
-        proc = subprocess.run(
-            ["pdftoppm", "-png", "-r", "144", src, str(out_dir / Path(src).stem)],
-            capture_output=True,
-            timeout=120,
-            check=False,
-        )
-        pages = sorted(out_dir.glob("*.png"), key=_page_number)
-        if proc.returncode != 0 or not pages:
-            raise MubuApiError(
-                f"PDF 转 PNG 失败（pdftoppm 退出码 {proc.returncode}）："
-                f"{proc.stderr.decode('utf-8', errors='replace')[:200]}"
-            )
-    except Exception:
-        Path(src).unlink(missing_ok=True)
-        shutil.rmtree(out_dir, ignore_errors=True)  # 失败不留空目录
-        raise
-    Path(src).unlink(missing_ok=True)
-    paths = [str(p) for p in pages]
-    return {
-        "paths": paths,
-        "path": paths[0],
-        "page_count": len(paths),
-        "url": result["url"],
-        "title": result["title"],
-    }
-
-
-def _page_number(png: Path) -> int:
-    """按 pdftoppm 的页号后缀排序（<stem>-2.png 要排在 <stem>-10.png 前面）。"""
-    tail = png.stem.rsplit("-", 1)[-1]
-    return int(tail) if tail.isdigit() else 0
-
-
-def _download(url: str, suffix: str = "") -> str:
-    """把 URL 下到临时文件，返回本地路径。"""
-    import tempfile
-
-    fd, path = tempfile.mkstemp(prefix="mubu-export-", suffix=suffix)
-    os.close(fd)
-    try:
-        with urllib.request.urlopen(url, timeout=_TIMEOUT * 3) as resp:
-            Path(path).write_bytes(resp.read())
-    except Exception:
-        Path(path).unlink(missing_ok=True)
-        raise
-    return path
 
 
 # ── 节点查找 ──

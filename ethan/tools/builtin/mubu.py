@@ -19,6 +19,7 @@ from typing import Any
 
 from ethan.tools.base import BaseTool
 from ethan.tools.builtin import mubu_api as api
+from ethan.tools.builtin import mubu_minder as minder
 
 
 def _err(e: Exception) -> str:
@@ -480,7 +481,7 @@ async def _node_scope(doc_id: str, node_text: str) -> tuple[dict[str, Any], str,
     """节点级导出共用的解析：拉一次文档 → 找节点 → 换 node_id。
 
     返回 (definition, title, node_id, 错误信息)。出错时 node_id 为空、错误信息非空。
-    definition 直接往下传给 export_file / export_image，整条链路只拉一次文档。
+    definition 直接往下传给 export_file，整条链路只拉一次文档。
     """
     try:
         definition, title = await _call(api.load_definition, doc_id)
@@ -514,7 +515,7 @@ class MubuExportTool(BaseTool):
     description = (
         "Export a Mubu document to a file and return its download URL. "
         "Supported types: markdown, pdf, docx, doc, html (images are not supported "
-        "server-side — use mubu_export_image for PNG). "
+        "server-side — use mubu_export_image for a mind-map PNG). "
         "Pass node_text to export only that node and its subtree; omit for the whole document."
     )
     parameters = {
@@ -550,48 +551,61 @@ class MubuExportTool(BaseTool):
 
 
 class MubuExportImageTool(BaseTool):
-    """导出图片（PNG）—— 幕布没有服务端图片接口，走 PDF → 本地转 PNG。"""
+    """导出思维导图（脑图）PNG —— 用幕布自己的导图渲染，不是本机另画的图。"""
 
     cacheable = False
-    # 同 mubu_export：建导出任务 + 在本机写临时文件。
+    # 会在本机起 headless Chrome、写图片文件，并短暂把文档切到脑图视图再切回来。
     side_effect = True
     no_compress = True
 
     name = "mubu_export_image"
     description = (
-        "Export a Mubu document (or one node and its subtree) as PNG image(s) and return "
-        "the local file path(s) — one PNG per PDF page. Mubu renders images client-side in "
-        "the browser and has no server-side image API, so this exports a PDF first and "
-        "converts it locally (needs pdftoppm from poppler installed)."
+        "Export a Mubu document as a mind-map PNG using Mubu's own mind-map renderer "
+        "(the same image you get from the editor's own export) and return the local file "
+        "path. Requires Google Chrome/Chromium on this machine. "
+        "theme defaults to 脉搏; pass another Mubu theme name or handleKey to change it. "
+        "This is the tool to use whenever the user asks for a 思维导图 / 脑图 / mind map picture "
+        "— never draw the diagram yourself."
     )
     parameters = {
         "type": "object",
         "properties": {
             "doc_id": {"type": "string", "description": "Document id."},
-            "node_text": {
+            "theme": {
                 "type": "string",
-                "description": "Exact text of a node; exports only that node and its subtree.",
+                "description": "Mubu theme name (default 脉搏) or its handleKey, e.g. 纯境-C1.",
+            },
+            "watermark": {
+                "type": "boolean",
+                "description": "Draw Mubu's watermark on the image. Defaults to false.",
+            },
+            "output_dir": {
+                "type": "string",
+                "description": "Directory for the PNG. Omit to use a fresh temp directory.",
             },
         },
         "required": ["doc_id"],
     }
 
-    async def run(self, doc_id: str, node_text: str = "") -> str:
+    async def run(
+        self,
+        doc_id: str,
+        theme: str = "",
+        watermark: bool = False,
+        output_dir: str = "",
+    ) -> str:
         doc_id = doc_id.strip()
-        definition, title, node_id, err = await _node_scope(doc_id, node_text)
-        if err:
-            return err
         try:
-            info = await _call(api.export_image, doc_id, node_id, definition, title)
+            info = await _call(
+                minder.export_minder_image, doc_id, theme, bool(watermark), output_dir
+            )
         except Exception as e:  # noqa: BLE001
             return _err(e)
-        scope = f"节点「{node_text}」及子树" if node_id else "整篇文档"
-        paths = info.get("paths") or [info["path"]]
-        head = f"✓ 已导出{scope}为图片（共 {len(paths)} 页）"
-        if len(paths) == 1:
-            return f"{head}\n  本地路径: {paths[0]}"
-        listed = "\n".join(f"  第 {i} 页: {p}" for i, p in enumerate(paths, 1))
-        return f"{head}\n{listed}"
+        size = f"{info['width']}×{info['height']}" if info.get("width") else "尺寸未知"
+        head = f"✓ 已导出思维导图（主题 {info['theme']}，{size}）"
+        if not info.get("restored", True):
+            head += "\n  ⚠ 文档视图没能恢复成原来的样子，麻烦在幕布里看一眼视图类型。"
+        return f"{head}\n  本地路径: {info['path']}"
 
 
 MUBU_TOOLS: list[type[BaseTool]] = [
