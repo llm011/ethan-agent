@@ -12,6 +12,8 @@
 """
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from ethan import watchdog as w
@@ -103,9 +105,36 @@ def test_ensure_unknown_port_replaces_watchdog(pid_dir, monkeypatch):
 
 
 def test_stop_watchdog_safe_for_dead_pid(pid_dir):
-    """pid 已不存在：不抛异常，并把残留的 pid/port 文件清掉。"""
+    """pid 已不存在：不抛异常。
+
+    注意这里**不再**断言「pid/port 文件被清掉」：它们是全局单份，可能属于另一个
+    活着的 watchdog（历史遗留，或正在被 ensure_watchdog_running 拉起的）。无条件
+    清掉会让那个 watchdog 在别人眼里凭空消失——2026-12-13 实测 3 个 watchdog 互相
+    覆盖、互相删除这些文件。现在只删指向被停掉那个 pid 的那一份。
+    """
     w._write_pid(w.WATCHDOG_PID_FILE)
     w._write_watchdog_port(8981)
     w._stop_watchdog(999999)
+    # 文件属于当前进程（不是 999999），必须原样留着
+    assert w.WATCHDOG_PID_FILE.exists()
+    assert w._read_watchdog_port() == 8981
+
+
+def test_stop_watchdog_removes_own_leftovers(pid_dir, monkeypatch):
+    """被停掉的 pid 自己留下的文件要清掉（它的 _cleanup 没机会跑时）。"""
+    w._write_pid(w.WATCHDOG_PID_FILE)
+    dead = w._read_pid(w.WATCHDOG_PID_FILE)
+    assert dead == os.getpid()
+    monkeypatch.setattr(w.os, "kill", lambda pid, sig: (_ for _ in ()).throw(ProcessLookupError()))
+    w._stop_watchdog(dead)
     assert not w.WATCHDOG_PID_FILE.exists()
-    assert not w.WATCHDOG_PORT_FILE.exists()
+
+
+def test_stop_watchdog_keeps_another_watchdogs_files(pid_dir, monkeypatch):
+    """文件指向别的 pid 时一个字都不能动。"""
+    w.WATCHDOG_PID_FILE.write_text("424242")
+    w._write_watchdog_port(8900)
+    monkeypatch.setattr(w.os, "kill", lambda pid, sig: (_ for _ in ()).throw(ProcessLookupError()))
+    w._stop_watchdog(999999)
+    assert w.WATCHDOG_PID_FILE.read_text() == "424242"
+    assert w._read_watchdog_port() == 8900

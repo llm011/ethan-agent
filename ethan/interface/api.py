@@ -177,7 +177,11 @@ async def lifespan(app: FastAPI):
     # worktree/开发场景设 ETHAN_NO_WATCHDOG=1 跳过，避免覆盖主 worktree 的 PID 文件被误杀
     from ethan.watchdog import ensure_watchdog_running, watchdog_disabled, write_server_pid
 
-    if not watchdog_disabled():
+    # ETHAN_WATCHDOG_CHILD=1：这是 watchdog 自己拉起来的子实例。watchdog 已经是
+    # 保姆，子实例不该再写 server.pid / 再拉一个 watchdog（多 watchdog 的来源之一）。
+    # 刻意**不**复用 ETHAN_NO_WATCHDOG：那个开关还门控「同 sessions.db 冲突」守卫
+    # 和 lark 事件总线收尾，关掉它等于把 #374 修过的双写问题放回来。
+    if not watchdog_disabled() and os.environ.get("ETHAN_WATCHDOG_CHILD") != "1":
         write_server_pid()
         # 把实际端口传给 watchdog，否则它只会盯 8900——服务跑在非默认端口时
         # 会被判"死亡"反复重启，且 _kill_server 的端口扫描会误杀别的实例。
