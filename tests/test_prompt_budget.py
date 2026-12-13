@@ -12,16 +12,17 @@ from ethan.skills.registry import SkillRegistry
 from tests.bench_prompt_size import BUDGETS, TOTAL_BUDGET, check, measure_prompt
 
 
-@pytest.fixture(scope="module")
-def measured():
+@pytest.fixture(scope="module", params=["repl", "web"])
+def measured(request):
     # 先清 ToolRegistry 缓存：本文件里 measure_prompt()（channel=repl）与预览端点
     # （默认 web）会拿到不同 channel 的 registry，而缓存是按 (toolset, channel, mode)
     # 建的，别的测试在「幕布凭据不可用」的时刻预热过就会留下缺 mubu_* 的旧表，
     # 导致同一份代码量出两种 prompt。护栏测试比的是体积，必须先让两侧都重建。
+    # 两个 channel 都量一遍：默认 web 档才是用户每轮真实吃到的 prompt。
     from ethan.core.agent_factory import invalidate_tool_cache
 
     invalidate_tool_cache()
-    return measure_prompt()
+    return measure_prompt(channel=request.param)
 
 
 def test_prompt_within_budget(measured):
