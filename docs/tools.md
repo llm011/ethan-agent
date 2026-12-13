@@ -207,21 +207,26 @@ Token 在 flomo 网页版 设置 → MCP / API → 添加其他应用 → Token 
 要一次拿全量笔记时仍可走 skill（私有 API 单次能拿全量，但属逆向接口，可能失效）。
 如果 `tools.mcp.servers` 里已经手写了一个 `name: flomo` 的 server，插件提供的那份会被跳过。
 
-**幕布（两张卡合成一张，三选一）**:
-设置页 → 插件 → **只有一张「幕布」卡片**，用单选选连接方式：
+**幕布（两张卡合成一张：一个启用开关 + 左右二选一）**:
+设置页 → 插件 → **只有一张「幕布」卡片**，两个控件各管一件事：
 
-| 选项 | 说明 |
+- 标题行右侧的**开关** = 是否启用幕布（关掉时两条路都不开，`mubu_*` 工具不注册）；
+- 下面**左右二选一** = 用哪种方式，**默认「内建接口」**：
+
+| 方式 | 说明 |
 |---|---|
-| 不使用 | 两条路都不开，`mubu_*` 工具不注册 |
-| 内建接口 | 内部 API，**普通会员可用**；账号密码写在 `~/.ethan/.secrets/mubu.env` |
+| 内建接口（默认） | 内部 API，**普通会员可用**；账号密码写在 `~/.ethan/.secrets/mubu.env` |
 | 官方 MCP | OAuth 网页授权，**需领航员（Max）会员** |
 
-两条路**互斥**（官方 MCP 开着时内建工具不注册，否则工具名撞车），所以做成单选而不是
-两个独立开关。切换走 `POST /api/mubu/mode`（body `{mode: "off"|"internal"|"mcp"}`），
+两条路**互斥**（官方 MCP 开着时内建工具不注册，否则工具名撞车），所以方式是二选一而不是
+两个独立开关。切换走 `POST /api/mubu/mode`（body `{mode: "off"|"internal"|"mcp", enabled?: bool}`），
 后端**原子地同时**改 `tools.mubu.enabled` 与 `tools.mcp.servers` 里的 `mubu` 条目，
 不会出现「两条都开」这种 agent_factory 只会静默忽略一边的状态；切换后清 ToolRegistry
 缓存，**下一条消息即生效**，不用重启。从官方 MCP 切走时只置 `enabled: false`、不删条目
 也不撤销令牌，切回来不用重新走 OAuth。
+
+关掉总开关**不会丢**选好的方式：后端把它记在 `tools.mubu.preferred_mode` 里，下次打开开关
+直接沿用，不用重选。`enabled: false` 时左右切换只改偏好、不会把工具打开。
 
 > 为什么不用通用插件开关：`_PluginDef` 的 `config_path` 是点分路径，`tools.mcp` 只解析到
 > `MCPConfig`（没有 `enabled` 字段），`_apply_plugin_config` 靠 `hasattr` 静默跳过，开了等于

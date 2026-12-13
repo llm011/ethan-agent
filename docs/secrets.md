@@ -19,7 +19,7 @@
 
 ### 幕布凭据（两条路各自一份）
 
-插件页的「幕布」卡片是三选一（不使用 / 内建接口 / 官方 MCP，见 `docs/tools.md`），两条路
+插件页的「幕布」卡片是一个启用开关 + 左右二选一的方式（内建接口 / 官方 MCP，见 `docs/tools.md`），两条路
 用到的凭据完全分开存在 `.secrets/` 下，**都不写进 `config.yaml`**：
 
 - **官方 MCP（OAuth）**：上面「MCP OAuth 令牌」那套，`~/.ethan/.secrets/mcp-oauth/mubu.json`。

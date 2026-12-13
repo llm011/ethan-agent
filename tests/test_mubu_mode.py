@@ -120,3 +120,73 @@ async def test_set_mode_warns_when_internal_has_no_credentials(monkeypatch):
     res = await set_mode(ModeRequest(mode="internal"))
     assert res.ok is True
     assert "凭据" in res.message and "MUBU_PHONE" in res.message
+
+
+# ── 总开关 + 方式，两个控件分开 ──────────────────────────────────────────
+# 前端是两个控件：左边一个「是否启用」开关，下面一个左右二选一的「用哪种方式」。
+# 所以后端必须能把「关掉总开关」和「记住偏好」分开表达：关着的时候左右切方式
+# 不该把工具打开，开回来时也不该逼用户重选。
+
+
+def test_default_preference_is_internal(reset_calls):
+    from ethan.interface.routers.mubu import preferred_mode
+
+    assert preferred_mode() == "internal"
+
+
+def test_switch_off_keeps_preference(reset_calls):
+    from ethan.interface.routers.mubu import apply_mode, current_mode, preferred_mode
+
+    apply_mode("mcp")
+    apply_mode("mcp", enabled=False)
+    assert current_mode() == "off", "总开关关掉后两条路都不该生效"
+    assert preferred_mode() == "mcp", "关掉开关不该丢掉用户选的方式"
+    cfg = _cfg()
+    assert cfg.tools.mubu.enabled is False
+    assert all(not s.enabled for s in cfg.tools.mcp.servers if s.name == "mubu")
+
+
+def test_changing_way_while_off_does_not_enable(reset_calls):
+    from ethan.interface.routers.mubu import apply_mode, current_mode, preferred_mode
+
+    apply_mode("internal", enabled=False)
+    apply_mode("mcp", enabled=False)
+    assert current_mode() == "off"
+    assert preferred_mode() == "mcp"
+    assert all(not s.enabled for s in _cfg().tools.mcp.servers if s.name == "mubu")
+
+
+def test_turning_on_reuses_preferred_way(reset_calls):
+    from ethan.interface.routers.mubu import apply_mode, current_mode, preferred_mode
+
+    apply_mode("mcp", enabled=False)
+    # 前端只知道「打开开关」，方式沿用后端记住的偏好
+    way = preferred_mode()
+    assert apply_mode(way, enabled=True) == "mcp"
+    assert current_mode() == "mcp"
+    mcp = [s for s in _cfg().tools.mcp.servers if s.name == "mubu"]
+    assert len(mcp) == 1 and mcp[0].enabled
+
+
+def test_status_reports_enabled_and_preference(reset_calls, monkeypatch):
+    import ethan.interface.routers.mubu as mubu_router
+
+    mubu_router.apply_mode("mcp", enabled=False)
+    st = mubu_router.MubuModeStatus(
+        mode=mubu_router.current_mode(),
+        enabled=mubu_router.current_mode() != "off",
+        preferred_mode=mubu_router.preferred_mode(),
+        internal_ready=False,
+        mcp_authorized=False,
+        mcp_client_registered=False,
+    )
+    assert st.mode == "off" and st.enabled is False and st.preferred_mode == "mcp"
+
+
+@pytest.mark.anyio
+async def test_set_mode_with_enabled_false_turns_off(reset_calls):
+    from ethan.interface.routers.mubu import ModeRequest, set_mode
+
+    res = await set_mode(ModeRequest(mode="mcp", enabled=False))
+    assert res.ok is True and res.mode == "off"
+

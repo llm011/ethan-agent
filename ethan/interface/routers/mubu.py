@@ -42,6 +42,8 @@ _INTERNAL_HINT = (
 
 class MubuModeStatus(BaseModel):
     mode: str  # "off" | "internal" | "mcp"
+    enabled: bool  # 总开关：off 时两条路都不注册
+    preferred_mode: str  # 总开关关着时，记住用户上次选的路；打开开关时沿用
     internal_ready: bool  # 内建这条路凭据是否就位（已有 JWT，或有账号密码可自动登录）
     internal_hint: str = _INTERNAL_HINT
     mcp_authorized: bool  # 本地是否已有 OAuth access_token
@@ -52,6 +54,8 @@ class MubuModeStatus(BaseModel):
 
 class ModeRequest(BaseModel):
     mode: str
+    # 总开关单独走一次请求：前端把它和「方式」拆成两个控件
+    enabled: bool | None = None
 
 
 class ModeResponse(BaseModel):
@@ -102,8 +106,20 @@ def current_mode() -> str:
     return "off"
 
 
-def apply_mode(mode: str) -> None:
-    """把两条路的开关一次性写成同一种状态。
+def preferred_mode() -> str:
+    """用户上次选的方式（与总开关开没开无关）。读不到就按默认的内建接口。"""
+    try:
+        mode = (get_config().tools.mubu.preferred_mode or "").strip()
+    except Exception:  # noqa: BLE001
+        return "internal"
+    return mode if mode in ("internal", "mcp") else "internal"
+
+
+def apply_mode(mode: str, enabled: bool | None = None) -> str:
+    """把两条路的开关一次性写成同一种状态，返回最终生效的 mode。
+
+    `enabled` 单独给（None=不动总开关）时，`mode` 只是「记住偏好」：
+    关掉总开关后用户仍能左右切换方式，切回打开时直接沿用，不用重选。
 
     切走官方 MCP 时只把 server 条目置 enabled=False，**不删条目、不撤销令牌**：
     用户切回来时不用重新走一遍 OAuth。
@@ -113,29 +129,29 @@ def apply_mode(mode: str) -> None:
     from ethan.interface.routers.mcp_oauth import _reset_mcp_and_tools
 
     config = get_config()
-    config.tools.mubu.enabled = mode == "internal"
+    mubu = config.tools.mubu
+    mubu.preferred_mode = mode if mode in ("internal", "mcp") else "internal"
+
+    if enabled is None:
+        enabled = mode != "off"
+    on = enabled and mode != "off"
+    mubu.enabled = on and mode == "internal"
 
     servers = config.tools.mcp.servers
     existing = next((s for s in servers if s.name == _SERVER_NAME), None)
     if mode == "mcp":
         if existing is None:
-            servers.append(
-                MCPServerConfig(
-                    name=_SERVER_NAME,
-                    url=mcp_oauth.MUBU_SERVER_URL,
-                    auth="oauth",
-                    enabled=True,
-                )
-            )
-        else:
-            existing.url = mcp_oauth.MUBU_SERVER_URL
-            existing.auth = "oauth"
-            existing.enabled = True
+            existing = MCPServerConfig(name=_SERVER_NAME)
+            servers.append(existing)
+        existing.url = mcp_oauth.MUBU_SERVER_URL
+        existing.auth = "oauth"
+        existing.enabled = on
     elif existing is not None:
         existing.enabled = False
 
     save_config(config)
     _reset_mcp_and_tools()
+    return current_mode()
 
 
 @router.get("/status", dependencies=[Depends(verify_token)])
@@ -155,6 +171,8 @@ async def status() -> MubuModeStatus:
 
     return MubuModeStatus(
         mode=current_mode(),
+        enabled=current_mode() != "off",
+        preferred_mode=preferred_mode(),
         internal_ready=_internal_ready(),
         mcp_authorized=mcp_oauth.is_authorized(_SERVER_NAME),
         mcp_client_registered=bool((data.get("client") or {}).get("client_id")),
@@ -168,15 +186,17 @@ async def set_mode(req: ModeRequest) -> ModeResponse:
     if req.mode not in _MODES:
         return ModeResponse(ok=False, message=f"未知连接方式：{req.mode}")
     try:
-        apply_mode(req.mode)
+        final = apply_mode(req.mode, req.enabled)
     except Exception as e:  # noqa: BLE001 — 写配置失败要如实报给前端
         logger.warning("[mubu] 切换连接方式失败", exc_info=True)
         return ModeResponse(ok=False, message=f"切换失败：{e}")
 
-    if req.mode == "internal" and not _internal_ready():
+    if final == "off":
+        return ModeResponse(ok=True, mode=final, message="已关闭幕布")
+    if final == "internal" and not _internal_ready():
         return ModeResponse(
             ok=True,
-            mode=req.mode,
+            mode=final,
             message=f"已选内建接口，但还没找到凭据，工具暂时不会注册。{_INTERNAL_HINT}",
         )
-    return ModeResponse(ok=True, mode=req.mode, message="已切换连接方式")
+    return ModeResponse(ok=True, mode=final, message="已切换连接方式")

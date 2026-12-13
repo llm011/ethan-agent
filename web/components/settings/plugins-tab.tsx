@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, Fragment } from "react";
 import { toast } from "@ethan/shared/components/toaster";
 import { Button } from "@ethan/shared/ui/button";
 import { Input } from "@ethan/shared/ui/input";
@@ -14,6 +14,14 @@ import {
 } from "@/lib/api";
 import { getServerUrl } from "@/lib/api-base";
 import { MubuMcpCard } from "./mcp-mubu-card";
+
+/**
+ * 幕布卡片插在哪个插件**后面**。后端列表按 `_DISPLAY_ORDER` 排序，幕布那张统一卡片
+ * 不在列表里（两条路互斥，见 routers/mubu.py），所以由这里按锚点插进去——
+ * 后端保证 flomo 排在滴答清单之前，插在 flomo 后面就落在两者之间。
+ * 列表里万一没有 flomo（正常不会发生，它在 PLUGIN_REGISTRY 里），末尾有兜底渲染。
+ */
+const MUBU_ANCHOR = "flomo";
 
 export function PluginsTab() {
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
@@ -209,12 +217,12 @@ export function PluginsTab() {
 
 
       <div className="grid gap-3">
-        <MubuMcpCard />
         {plugins.map(plugin => {
           const warning = pluginWarnings[plugin.name];
           const needsRestart = pendingRestart.has(plugin.name);
           return (
-            <Card key={plugin.name}>
+            <Fragment key={plugin.name}>
+              <Card>
               <CardHeader className="pb-3">
                 <div className="flex items-center justify-between">
                   <div className="space-y-1">
@@ -270,8 +278,12 @@ export function PluginsTab() {
                 </CardContent>
               )}
             </Card>
+              {plugin.name === MUBU_ANCHOR && <MubuMcpCard />}
+            </Fragment>
           );
         })}
+        {/* 兜底：列表里没找到锚点时仍要渲染，否则幕布卡片会凭空消失 */}
+        {!plugins.some(p => p.name === MUBU_ANCHOR) && <MubuMcpCard />}
       </div>
 
       {/* Config dialog for plugins with fields */}

@@ -59,6 +59,8 @@ PLUGIN_REGISTRY: dict[str, _PluginDef] = {
             ),
         ],
         config_path="tools.dida",
+        # 卡片标题用中文名：插件页上显示「dida」用户认不出是滴答清单
+        label="滴答清单",
     ),
     "tavily": _PluginDef(
         name="tavily",

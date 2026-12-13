@@ -422,6 +422,8 @@ export type MubuMode = "off" | "internal" | "mcp";
 
 export interface MubuModeStatus {
   mode: MubuMode;
+  enabled: boolean;
+  preferred_mode: "internal" | "mcp";
   internal_ready: boolean;
   internal_hint: string;
   mcp_authorized: boolean;
@@ -436,11 +438,15 @@ export async function fetchMubuModeStatus(): Promise<MubuModeStatus> {
   return res.json();
 }
 
-export async function setMubuMode(mode: MubuMode): Promise<{ ok: boolean; message: string; mode: string }> {
+export async function setMubuMode(
+  mode: MubuMode,
+  enabled?: boolean,
+): Promise<{ ok: boolean; message: string; mode: string }> {
   const res = await fetchWithTimeout(`${API_URL}/mubu/mode`, {
     method: "POST",
     headers: { ...headers(), "Content-Type": "application/json" },
-    body: JSON.stringify({ mode }),
+    // enabled 省略 = 后端按 mode 决定总开关；显式传 false = 只记偏好、不打开
+    body: JSON.stringify(enabled === undefined ? { mode } : { mode, enabled }),
   });
   if (!res.ok) throw new Error("Failed to set mubu mode");
   return res.json();
