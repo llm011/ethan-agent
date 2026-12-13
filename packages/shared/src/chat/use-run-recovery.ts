@@ -11,6 +11,8 @@ export interface RecoveryRun {
   next_retry_at?: number | null;
   last_error?: string | null;
   channel?: string;
+  /** Epoch seconds of the last state change; drives the terminal linger. */
+  updated_at?: number | null;
 }
 export interface RunRecoveryDeps {
   fetchRecoveryRuns: (signal?: AbortSignal) => Promise<{ runs: RecoveryRun[] }>;
@@ -20,6 +22,12 @@ export interface RunRecoveryDeps {
 }
 export const isRecoveryPending = (status: RecoveryStatus) =>
   status === "waiting" || status === "recovering" || status === "needs_confirmation";
+/** Terminal runs can never change again; the queue keeps returning them forever. */
+export const isRecoveryTerminal = (status: RecoveryStatus) =>
+  status === "completed" || status === "cancelled";
+
+/** How long a terminal run stays visible before it is dropped from the list. */
+export const TERMINAL_LINGER_MS = 5000;
 
 /** Read-only polling: recovery is owned by the server, never by mounting this hook. */
 export function useRunRecovery(sessionId: string | null, deps: RunRecoveryDeps) {
@@ -32,11 +40,53 @@ export function useRunRecovery(sessionId: string | null, deps: RunRecoveryDeps) 
   }>({ sessionId: null, runs: [], offline: false, pending: [], error: "" });
   const mutationRef = useRef(0);
   const pendingRef = useRef(new Set<number>());
+  // Terminal runs are re-returned by every poll, so they must be dropped by the
+  // client: hide them after a short linger. `hidden` (user dismissed) beats `linger`
+  // — it never expires, otherwise the panel would pop back on the next poll.
+  const hiddenRef = useRef(new Set<number>());
+  const lingerRef = useRef(new Map<number, { timer: ReturnType<typeof setTimeout>; status: RecoveryStatus }>());
+
+  const dropTerminal = useCallback((messageId: number) => {
+    hiddenRef.current.add(messageId);
+    setSnapshot(prev => ({ ...prev, runs: prev.runs.filter(run => run.message_id !== messageId) }));
+  }, []);
+
+  const applyRuns = useCallback((runs: RecoveryRun[]) => {
+    const now = Date.now();
+    const visible = runs.filter(run => !hiddenRef.current.has(run.message_id));
+    for (const run of visible) {
+      if (!isRecoveryTerminal(run.status)) continue;
+      if (lingerRef.current.has(run.message_id)) {
+        // A poll can land after a pending row turned terminal but before the action's
+        // response set the linger (or with a different status). Without a re-arm the
+        // timer left over from the old status would still hide this row on its own
+        // schedule, and "cancelled" could never appear at all.
+        const armed = lingerRef.current.get(run.message_id);
+        if (armed?.status === run.status) continue;
+        clearTimeout(armed?.timer);
+        lingerRef.current.delete(run.message_id);
+      }
+      // Backend rows carry epoch seconds; test doubles may omit the field, so fall
+      // back to "seen now" instead of hiding an already-old row immediately.
+      const updatedMs = (run.updated_at ?? now / 1000) * 1000;
+      const left = TERMINAL_LINGER_MS - (now - updatedMs);
+      if (left <= 0) { hiddenRef.current.add(run.message_id); continue; }
+      const timer = setTimeout(() => {
+        lingerRef.current.delete(run.message_id);
+        dropTerminal(run.message_id);
+      }, left);
+      lingerRef.current.set(run.message_id, { timer, status: run.status });
+    }
+    return visible.filter(run => !hiddenRef.current.has(run.message_id));
+  }, [dropTerminal]);
 
   useEffect(() => {
     const scope = {};
     scopeRef.current = scope;
     pendingRef.current = new Set();
+    hiddenRef.current = new Set();
+    for (const armed of lingerRef.current.values()) clearTimeout(armed.timer);
+    lingerRef.current.clear();
     setSnapshot({ sessionId, runs: [], offline: false, pending: [], error: "" });
     if (!sessionId) return;
     const ac = new AbortController();
@@ -48,7 +98,7 @@ export function useRunRecovery(sessionId: string | null, deps: RunRecoveryDeps) 
         if (scopeRef.current !== scope || ac.signal.aborted) return;
         // A GET started before an action must not resurrect a cancelled queue entry.
         if (version === mutationRef.current) {
-          const current = runs.filter(run => run.session_id === sessionId);
+          const current = applyRuns(runs.filter(run => run.session_id === sessionId));
           setSnapshot(prev => ({ ...prev, runs: current, offline: false }));
           // Repeated refresh also covers a terminal update while the SSE still held the list.
           if (current.length) depsRef.current.onUpdate?.();
@@ -66,8 +116,10 @@ export function useRunRecovery(sessionId: string | null, deps: RunRecoveryDeps) 
       if (scopeRef.current === scope) scopeRef.current = null;
       ac.abort();
       clearTimeout(timer);
+      for (const armed of lingerRef.current.values()) clearTimeout(armed.timer);
+      lingerRef.current.clear();
     };
-  }, [sessionId]);
+  }, [sessionId, applyRuns]);
 
   const act = useCallback(async (messageId: number, action: "cancel" | "resume") => {
     const scope = scopeRef.current;
@@ -80,7 +132,15 @@ export function useRunRecovery(sessionId: string | null, deps: RunRecoveryDeps) 
         ? await depsRef.current.cancelRecoveryRun(messageId)
         : await depsRef.current.resumeRecoveryRun(messageId, true);
       if (scopeRef.current !== scope || run.session_id !== sessionId) return;
-      setSnapshot(prev => ({ ...prev, runs: prev.runs.map(old => old.message_id === messageId ? run : old) }));
+      // An action that lands in a terminal state starts the linger right away;
+      // the next poll would otherwise restore the row with its own timestamp.
+      const runs = applyRuns([run]);
+      setSnapshot(prev => ({
+        ...prev,
+        runs: runs.length
+          ? prev.runs.map(old => old.message_id === messageId ? run : old)
+          : prev.runs.filter(old => old.message_id !== messageId),
+      }));
       depsRef.current.onUpdate?.();
     } catch (err) {
       if (scopeRef.current !== scope) return;
@@ -92,7 +152,14 @@ export function useRunRecovery(sessionId: string | null, deps: RunRecoveryDeps) 
         setSnapshot(prev => ({ ...prev, pending: [...pendingRef.current] }));
       }
     }
-  }, [sessionId]);
+  }, [sessionId, applyRuns]);
+
+  /** Drop a terminal run immediately; a later poll must not bring it back. */
+  const dismiss = useCallback((messageId: number) => {
+    const armed = lingerRef.current.get(messageId);
+    if (armed) { clearTimeout(armed.timer); lingerRef.current.delete(messageId); }
+    dropTerminal(messageId);
+  }, [dropTerminal]);
 
   return {
     runs: snapshot.sessionId === sessionId ? snapshot.runs : [],
@@ -101,5 +168,6 @@ export function useRunRecovery(sessionId: string | null, deps: RunRecoveryDeps) 
     error: snapshot.sessionId === sessionId ? snapshot.error : "",
     cancel: (id: number) => act(id, "cancel"),
     resume: (id: number) => act(id, "resume"),
+    dismiss,
   };
 }
