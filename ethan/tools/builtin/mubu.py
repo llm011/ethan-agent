@@ -42,6 +42,17 @@ def _fmt_ts(value: Any) -> str:
         return str(value) if value else ""
 
 
+def _parse_date(value: str) -> tuple[Any, str]:
+    """'YYYY-MM-DD' → date；留空 → 今天。解析不了就返回 (None, 报错文案)。"""
+    s = (value or "").strip()
+    if not s:
+        return datetime.now().date(), ""
+    try:
+        return datetime.strptime(s, "%Y-%m-%d").date(), ""
+    except ValueError:
+        return None, f"✗ 日期格式不对：{s!r}，要 YYYY-MM-DD。"
+
+
 def _fmt_items(items: list[dict[str, Any]], empty: str = "（空）") -> str:
     if not items:
         return empty
@@ -549,6 +560,132 @@ class MubuExportTool(BaseTool):
         return f"✓ 已导出{scope}（{info['file_type']}）\n  下载: {info['url']}"
 
 
+class MubuDailyNotesTool(BaseTool):
+    """列「今日速记」文件夹下的大笔记（幕布按年开一篇）。"""
+
+    cacheable = False
+    no_compress = True
+
+    name = "mubu_daily_notes"
+    description = (
+        "List the documents in Mubu's Daily Notes (今日速记) folder — one big note per year. "
+        "Read-only: it never creates today's entry. Returns doc ids for mubu_daily_note / "
+        "mubu_read_daily_note."
+    )
+    parameters = {"type": "object", "properties": {}}
+
+    async def run(self) -> str:
+        try:
+            info = await _call(api.list_daily_notes)
+        except Exception as e:  # noqa: BLE001
+            return _err(e)
+        if not info["docs"]:
+            return "（今日速记文件夹里还没有笔记）"
+        lines = [f"📁 今日速记  folder_id={info['folder_id']}"]
+        for doc in info["docs"]:
+            ts = _fmt_ts(doc.get("updated_at"))
+            extra = f"  ({ts})" if ts else ""
+            lines.append(f"📄 {doc['name']}  id={doc['id']}{extra}")
+        return "\n".join(lines)
+
+
+class MubuReadDailyNoteTool(BaseTool):
+    """读某天的速记内容（Markdown）。"""
+
+    cacheable = False
+    no_compress = True
+
+    name = "mubu_read_daily_note"
+    description = (
+        "Read one day's entry in Mubu Daily Notes (今日速记) as Markdown. "
+        "date defaults to today (YYYY-MM-DD). doc_id defaults to that year's daily note. "
+        "Read-only; says so when that day has no entry yet."
+    )
+    parameters = {
+        "type": "object",
+        "properties": {
+            "date": {"type": "string", "description": "YYYY-MM-DD; omit for today."},
+            "doc_id": {
+                "type": "string",
+                "description": "Daily note doc id; omit to pick that year's note automatically.",
+            },
+        },
+    }
+
+    async def run(self, date: str = "", doc_id: str = "") -> str:
+        day, err = _parse_date(date)
+        if err:
+            return err
+        try:
+            target = doc_id.strip()
+            if not target:
+                doc = await _call(api.find_daily_doc, day.year)
+                if not doc:
+                    return (f"✗ 幕布里还没有 {day.year}年 的速记笔记，"
+                            "先在幕布「今日速记」里点一次，或直接给 doc_id。")
+                target = doc["id"]
+            info = await _call(api.read_daily_note, target, day)
+        except Exception as e:  # noqa: BLE001
+            return _err(e)
+        if not info["exists"]:
+            return f"（{info['date']} 还没有速记节点，doc_id={target}）"
+        return f"# {info['date']} 速记  node_id={info['node_id']}\n\n{info['markdown']}"
+
+
+class MubuDailyNoteTool(BaseTool):
+    """确保某天的速记日节点存在（幂等，不会动已有内容）。"""
+
+    cacheable = False
+    side_effect = True
+    no_compress = True
+
+    name = "mubu_daily_note"
+    description = (
+        "Create a day's entry in Mubu Daily Notes (今日速记) if it does not exist yet, "
+        "using the same structure Mubu itself creates (month node → day node). "
+        "date defaults to today (YYYY-MM-DD); doc_id defaults to that year's daily note. "
+        "Idempotent: an existing day node is left untouched, so it is safe to call before "
+        "appending content with mubu_append_children. "
+        "children are optional template lines to put under the new day node."
+    )
+    parameters = {
+        "type": "object",
+        "properties": {
+            "date": {"type": "string", "description": "YYYY-MM-DD; omit for today."},
+            "doc_id": {
+                "type": "string",
+                "description": "Daily note doc id; omit to pick that year's note automatically.",
+            },
+            "children": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Optional lines to create under the new day node (e.g. template items).",
+            },
+        },
+    }
+
+    async def run(self, date: str = "", doc_id: str = "", children: list[str] | None = None) -> str:
+        day, err = _parse_date(date)
+        if err:
+            return err
+        try:
+            target = doc_id.strip()
+            if not target:
+                doc = await _call(api.find_daily_doc, day.year)
+                if not doc:
+                    return (f"✗ 幕布里还没有 {day.year}年 的速记笔记，"
+                            "先在幕布「今日速记」里点一次，或直接给 doc_id。")
+                target = doc["id"]
+            info = await _call(api.ensure_daily_note, target, day, children or [])
+        except Exception as e:  # noqa: BLE001
+            return _err(e)
+        if not info["created"]:
+            return f"· {info['date']} 的速记节点已存在，没动它  node_id={info['node_id']}"
+        return (f"✓ 已创建 {info['date']} 的速记节点\n"
+                f"  doc_id: {target}\n"
+                f"  node_id: {info['node_id']}")
+
+
 MUBU_TOOLS: list[type[BaseTool]] = [
     MubuWhoamiTool,
     MubuListDocsTool,
@@ -564,4 +701,7 @@ MUBU_TOOLS: list[type[BaseTool]] = [
     MubuShareTool,
     MubuUnshareTool,
     MubuExportTool,
+    MubuDailyNotesTool,
+    MubuReadDailyNoteTool,
+    MubuDailyNoteTool,
 ]

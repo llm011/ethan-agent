@@ -21,12 +21,14 @@
 """
 from __future__ import annotations
 
+import datetime
 import json
 import logging
 import os
 import re
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -207,6 +209,23 @@ def api_post(path: str, body: dict[str, Any] | None = None,
              extra_headers: dict[str, str] | None = None) -> Any:
     """带鉴权的 POST（绝大多数接口都走它）。"""
     return _request(path, body or {}, extra_headers)
+
+
+def api_get(path: str, params: dict[str, Any] | None = None) -> Any:
+    """带鉴权的 GET。
+
+    少数接口只提供 GET（速记的 `/v3/api/document/dailyNotes`、用户偏好
+    `/v4/api/user/preferences/settings`），参数走 query string 而不是 body。
+    """
+    token = get_token()
+    url = f"{_API_BASE}{path}"
+    if params:
+        url += "?" + urllib.parse.urlencode(params)
+    req = urllib.request.Request(url, method="GET", headers={
+        "jwt-token": token,
+        "Jwt-Token": token,
+    })
+    return _unwrap(_send(req), path)
 
 
 # ── 登录（无需鉴权）──
@@ -480,6 +499,232 @@ def recent_docs(limit: int = 20) -> list[dict[str, Any]]:
     docs = [it for it in items if it["type"] == "doc"]
     docs.sort(key=lambda d: d.get("updated_at") or 0, reverse=True)
     return docs[: max(1, limit)]
+
+
+# ── 今日速记（daily notes）──
+#
+# 逆向自幕布网页端 app bundle：
+#   GetDailyNotesList = GET /v3/api/document/dailyNotes?action=0|1
+#     action=0 AUTO_CREATE（会顺手把今天的日节点建出来）、action=1 NO_AUTO_CREATE（只列）。
+#     返回 {folderId, docs:[{id, name, ...}]}。
+#   节点结构靠两个**非通用**字段被幕布识别成日期节点（没有它们就只是普通节点）：
+#     dailyNoteDate     本地零点毫秒时间戳（实测 1797091200000 = 本地 2026-12-13 00:00）
+#     dailyNoteDateType 1 = 日节点 / 2 = 月节点
+#   文案格式（bundle 里的 formatMonthText / formatDateText）：
+#     月 "12月"、日 "12 月 13 日，周日"；heading 月=2、日=3；层级是 根→月→日。
+# 幕布自己的判定（isDailyDateNode）还要求「父节点是月节点」+ dailyNoteDateType===Day，
+# 所以日节点必须挂在月节点下，直接挂根上幕布不认。
+
+_DAILY_WEEKDAYS = ("周日", "周一", "周二", "周三", "周四", "周五", "周六")
+DAILY_NOTE_TYPE_DAY = 1
+DAILY_NOTE_TYPE_MONTH = 2
+
+
+def list_daily_notes(auto_create: bool = False) -> dict[str, Any]:
+    """列「今日速记」文件夹下的大笔记（按年一篇）。
+
+    auto_create=False → 只读列表（action=1）；True → 让幕布顺手创建今天的日节点（action=0），
+    **会往用户笔记里写东西**，默认别开。
+    """
+    data = api_get(
+        "/v3/api/document/dailyNotes",
+        {"action": 0 if auto_create else 1},
+    ) or {}
+    return {
+        "folder_id": data.get("folderId") or "",
+        "docs": [
+            {"id": d.get("id") or "", "name": d.get("name") or "",
+             "updated_at": d.get("updateTime") or 0}
+            for d in (data.get("docs") or [])
+        ],
+    }
+
+
+def find_daily_doc(year: int) -> dict[str, Any] | None:
+    """按年份找速记大笔记（幕布按年开一篇，名字形如「2026年」）。
+
+    找不到返回 None —— 跨年时幕布还没建新一年的笔记，得让用户先在幕布里点一次。
+    """
+    want = f"{year}年"
+    for doc in list_daily_notes()["docs"]:
+        if doc["name"].strip() == want:
+            return doc
+    return None
+
+
+def _local_midnight_ms(dt: datetime.datetime) -> int:
+    """把日期截到本地零点再转毫秒 —— dailyNoteDate 认的就是本地零点。
+
+    不能用 `dt.timestamp()*1000` 直接算：那样带上了当前时分秒，幕布按日期节点找不到它，
+    会在同一天里重复建节点。
+    """
+    return int(datetime.datetime(dt.year, dt.month, dt.day).timestamp() * 1000)
+
+
+def daily_month_text(dt: datetime.datetime) -> str:
+    return f"{dt.month}月"
+
+
+def daily_date_text(dt: datetime.datetime) -> str:
+    # datetime.weekday() 周一=0，幕布文案按周日打头，+1 再取模对齐
+    return f"{dt.month} 月 {dt.day} 日，{_DAILY_WEEKDAYS[(dt.weekday() + 1) % 7]}"
+
+
+def _daily_node(text: str, date_ms: int, date_type: int) -> dict[str, Any]:
+    """构造一个带 dailyNoteDate 的节点。
+
+    text 用 `<span>` 包（和幕布自己建的节点一致），heading 按类型固定。
+    """
+    return {
+        "id": _new_node_id(),
+        "text": f"<span>{text}</span>",
+        "heading": 3 if date_type == DAILY_NOTE_TYPE_DAY else 2,
+        "dailyNoteDate": date_ms,
+        "dailyNoteDateType": date_type,
+        "modified": int(time.time() * 1000),
+        "children": [],
+    }
+
+
+def _iter_nodes(nodes: list[dict[str, Any]]):
+    """深度优先遍历节点（含自己），用于按 dailyNoteDate 找月/日节点。"""
+    for node in nodes:
+        yield node
+        yield from _iter_nodes(node.get("children") or [])
+
+
+def _is_date_node(node: dict[str, Any]) -> bool:
+    return node.get("dailyNoteDateType") in (DAILY_NOTE_TYPE_DAY, DAILY_NOTE_TYPE_MONTH)
+
+
+def _insert_index(siblings: list[dict[str, Any]], date_ms: int) -> int:
+    """新日期节点该插在 siblings 的第几位：保持 dailyNoteDate 升序。
+
+    插在「最后一个日期更小的日期节点」之后；一个都没有就插在第一个日期节点之前；
+    全是普通节点（用户自己手写的）就追加到末尾。
+    """
+    after = -1
+    first_date: int | None = None
+    for i, node in enumerate(siblings):
+        if not _is_date_node(node):
+            continue
+        if first_date is None:
+            first_date = i
+        if (node.get("dailyNoteDate") or 0) < date_ms:
+            after = i
+    if after >= 0:
+        return after + 1
+    return first_date if first_date is not None else len(siblings)
+
+
+def find_daily_node(nodes: list[dict[str, Any]], date_ms: int,
+                    date_type: int = DAILY_NOTE_TYPE_DAY) -> dict[str, Any] | None:
+    """按 dailyNoteDate + 类型找已存在的日期节点（整棵树深度优先）。"""
+    for node in _iter_nodes(nodes):
+        if node.get("dailyNoteDateType") == date_type and node.get("dailyNoteDate") == date_ms:
+            return node
+    return None
+
+
+def _find_month_node(nodes: list[dict[str, Any]], month_ms: int) -> dict[str, Any] | None:
+    """只在根下找月节点 —— 月节点按约定就是顶层，跑到深层去找 path 会算错。"""
+    for node in nodes:
+        if (node.get("dailyNoteDateType") == DAILY_NOTE_TYPE_MONTH
+                and node.get("dailyNoteDate") == month_ms):
+            return node
+    return None
+
+
+def ensure_daily_note(doc_id: str, date: datetime.date | None = None,
+                      children: list[str] | None = None) -> dict[str, Any]:
+    """确保某天的速记日节点存在，返回 {"created", "date", "node_id", "version"}。
+
+    已存在就原样返回（created=False），**不会**动里面的内容 —— 幂等。
+    月节点同理：只在缺失时建。层级固定 根 → 月 → 日，写入走 colla create 事件。
+    children 是日节点下要带的模板子节点（文本列表），可为空。
+    """
+    dt = datetime.datetime.combine(date or datetime.date.today(), datetime.time())
+    day_ms = _local_midnight_ms(dt)
+    month_start = datetime.datetime(dt.year, dt.month, 1)
+    month_ms = _local_midnight_ms(month_start)
+
+    doc = get_document(doc_id)
+    nodes = doc["nodes"]
+    version = doc["base_version"]
+
+    day_node = find_daily_node(nodes, day_ms, DAILY_NOTE_TYPE_DAY)
+    if day_node:
+        return {"created": False, "date": dt.strftime("%Y-%m-%d"),
+                "node_id": day_node.get("id") or "", "version": version}
+
+    month_node = _find_month_node(nodes, month_ms)
+    if month_node:
+        month_id = month_node.get("id") or ""
+        month_index = nodes.index(month_node)
+        # 日节点按 dailyNoteDate 升序插到月节点下，别 append 到末尾——否则时间线会乱。
+        day_index = _insert_index(month_node.get("children") or [], day_ms)
+    else:
+        # 月节点必须**单独**提交：月+日两个 create 事件塞同一批实测报 code=5007，
+        # 拿到新版本号后再提日节点就没问题。
+        month_index = _insert_index(nodes, month_ms)
+        new_month = _daily_node(daily_month_text(month_start), month_ms, DAILY_NOTE_TYPE_MONTH)
+        version = _push_create_events(
+            doc_id,
+            [{"index": month_index, "parentId": None, "node": new_month,
+              "path": [month_index]}],
+            version,
+        )
+        month_id = new_month["id"]
+        day_index = 0
+
+    new_day = _daily_node(daily_date_text(dt), day_ms, DAILY_NOTE_TYPE_DAY)
+    created: list[dict[str, Any]] = [
+        {"index": day_index, "parentId": month_id, "node": new_day,
+         "path": [month_index, day_index]},
+    ]
+    # 模板子节点：扁平 create 事件挂到日节点下（和 append_children 同一套写法）
+    for offset, text in enumerate(t for t in (children or []) if t.strip()):
+        created.append({
+            "index": offset,
+            "parentId": new_day["id"],
+            "node": _html_node(text),
+            "path": [month_index, day_index, offset],
+        })
+
+    version = _push_create_events(doc_id, created, version)
+    return {"created": True, "date": dt.strftime("%Y-%m-%d"),
+            "node_id": new_day["id"], "version": version}
+
+
+def read_daily_note(doc_id: str, date: datetime.date | None = None) -> dict[str, Any]:
+    """读某天的速记日节点，返回 {"exists", "date", "node_id", "markdown"}。
+
+    不存在就 exists=False，不做任何写入。
+    """
+    dt = datetime.datetime.combine(date or datetime.date.today(), datetime.time())
+    doc = get_document(doc_id)
+    node = find_daily_node(doc["nodes"], _local_midnight_ms(dt), DAILY_NOTE_TYPE_DAY)
+    if not node:
+        return {"exists": False, "date": dt.strftime("%Y-%m-%d"), "node_id": "", "markdown": ""}
+    return {
+        "exists": True,
+        "date": dt.strftime("%Y-%m-%d"),
+        "node_id": node.get("id") or "",
+        "markdown": node_to_markdown(node).rstrip(),
+    }
+
+
+def daily_note_template_id() -> str:
+    """读用户偏好里的速记模板 id（`daily_note_template.template_id`）。
+
+    只是 id：模板文档本体走常规接口读不到（实测 code=16），所以拿不到模板内容，
+    调用方只能自己带 children。
+    """
+    data = api_get("/v4/api/user/preferences/settings") or {}
+    tpl = data.get("daily_note_template") or {}
+    if not isinstance(tpl, dict):
+        return ""
+    return tpl.get("template_id") or ""
 
 
 # ── 分享（生成对外可访问的链接）──

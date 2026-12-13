@@ -187,6 +187,8 @@ class RoutingConfig(BaseModel):
         # 一旦命中某条 fast_rule 走 fast 档，读不到工具就会退回 shell 满盘 grep（同 base_tools
         # 注释里那个实测故障）。只放读类：写操作是低频长尾，交给 find_tools 激活即可。
         "mubu_search_docs", "mubu_get_doc", "mubu_list_docs", "mubu_recent_docs",
+        # 速记读取也是只读高频（「今天记了啥」），写速记（mubu_daily_note）留在 full 档。
+        "mubu_read_daily_note",
     ])  # fast 档永远挂载的基础系统工具；find_tools 用于「规则工具不够时」兜底激活进阶工具
     # ui_card 纳入 fast 档：短的结构化请求（对比/排行/统计/时间轴等）通常走 fast 档，
     # 若不在此广播，模型连工具都不可见 → A2UI 卡片几乎不触发。纳入后两档都能渲染卡片。
@@ -226,6 +228,10 @@ class RoutingConfig(BaseModel):
         # 导出也必须广播：#577 加了 mubu_export 却只注册没进名单，模型看不见就转头用
         # browser_session 去开幕布网页（实测踩过）。
         "mubu_export",
+        # 今日速记：读写都广播——用户说「记一下今天」「今天速记里有啥」时模型得知道有这组工具。
+        # mubu_daily_note 虽然是写操作，但幂等且只在自己的速记里建日期节点（不删、不外发），
+        # 风险远低于 share/delete，所以和 mubu_delete 同款直接进初始集。
+        "mubu_daily_notes", "mubu_read_daily_note", "mubu_daily_note",
         # mubu_share / mubu_unshare 刻意**不**广播：分享链接是**对外可访问**的，等于把文档
         # 公开出去，而 ChannelGuardProvider 这条「非主人不许跑 side_effect 工具」的硬守卫
         # 只有飞书渠道装了（lark/agent.py 里 owner_claimed 才 set_consent_provider），

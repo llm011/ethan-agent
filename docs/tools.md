@@ -282,7 +282,7 @@ tools:
 - 与官方 MCP **互斥**：两条都开着时官方 MCP 优先，内建 `mubu_*` 工具不注册（避免工具名撞车）。
   统一卡片保证不会写进这种状态。
 - 工具注册 ≠ 广播：`mubu_*` 必须同时列在 `defaults.routing.base_tools`（full 档）与
-  `fast_base_tools`（fast 档，只放 4 个只读工具）里，否则工具注册进了 registry 却不在
+  `fast_base_tools`（fast 档，只放只读工具）里，否则工具注册进了 registry 却不在
   广播集里，模型看不见就会去 `rg_search` / `shell` 满盘 grep 本地文件（实测踩过）。
   ⚠️ **新增 mubu 工具时必须同步加进 `base_tools`**：`mubu_export` 加的时候漏了，
   模型看不见就转头用 `browser_session` 去开幕布网页（实测踩过）。
@@ -306,7 +306,8 @@ tools:
 - 工具：`mubu_whoami` / `mubu_list_docs` / `mubu_search_docs` / `mubu_recent_docs` /
   `mubu_get_doc` / `mubu_create_doc` / `mubu_create_folder` / `mubu_rename` / `mubu_delete` /
   `mubu_append_node` / `mubu_append_children` / `mubu_share` / `mubu_unshare` /
-  `mubu_export`。输出含 doc_id / folder_id / 导出 URL 等要回填的
+  `mubu_export` / `mubu_daily_notes` / `mubu_read_daily_note` / `mubu_daily_note`。
+  输出含 doc_id / folder_id / 导出 URL 等要回填的
   标识符，所以全部 `no_compress=True`；`mubu_delete` 是 `consent_always=True`。
   没有 `mubu_login` 工具 —— 账号密码不经过模型。
 - 写入走协作通道 `POST /v3/api/colla/events`，body 是 create action：
@@ -351,6 +352,24 @@ tools:
   非主人调这些工具会被守卫拦掉。
   ⚠️ `/v3/api/export/image` 看着像图片接口但**不可用**：任意输入（真实 doc_id、空 body、
   假 id）都回 `code=0` + `null.png`，完全不校验，别拿它做实现依据。
+- 今日速记（2026-12-13 真实账号实测，逆向自网页端 bundle）：
+  - 列表 `GET /v3/api/document/dailyNotes?action=1`（**只读**；`action=0` 会顺手把今天的日节点
+    建出来，所以默认传 1），返回 `{folderId, docs:[{id, name, updateTime}]}` —— 幕布按年开一篇
+    大笔记（`2025年` / `2026年` / 用户自建的 `openclaw`），都在文件夹 `Daily Notes` 下。
+  - 节点靠两个**非通用**字段被幕布认成日期节点，缺了就只是普通节点：
+    `dailyNoteDate` = **本地零点**毫秒时间戳（`1797091200000` = 本地 2026-12-13 00:00），
+    `dailyNoteDateType` 1=日 / 2=月；文案格式 `12月` / `12 月 13 日，周日`，
+    `heading` 月=2 日=3。
+  - 层级固定 **根 → 月 → 日**：幕布自己的 `isDailyDateNode` 要求「父节点是月节点」，
+    日节点直接挂根上幕布不认。
+  - 写入仍是 `colla/events` create，但**月节点和日节点必须分两批提交** —— 塞同一批实测
+    `code=5007 unknown error`；空文档 `base_version` 必须原样带 `0`（发 `1` 也报 5007）。
+  - 工具：`mubu_daily_notes`（列速记笔记）/ `mubu_read_daily_note`（读某天 Markdown）/
+    `mubu_daily_note`（幂等建某天节点，`side_effect=True`）。不传 `doc_id` 时按年份自动挑
+    `YYYY年` 那篇；跨年时幕布还没建新一篇，会明说「先在幕布里点一次」。
+  - 模板读不到：偏好接口 `GET /v4/api/user/preferences/settings` 能拿到
+    `daily_note_template.template_id`，但那篇模板文档走常规接口读是 `code=16`，
+    所以工具**无法自动灌模板**，只能靠调用方传 `children`。
 - 风险：这是逆向幕布内部接口，接口可能随版本变化；账号密码交给本机程序换取 JWT，
   JWT 落本地明文（与 `.secrets` 其它凭据同等待遇，不是加密保险箱）。
   加密文档不可读；加密文件夹与今日速记文件夹不出现在目录列表（服务端限制，与走哪条路无关）。
