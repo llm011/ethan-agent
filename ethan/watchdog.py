@@ -85,6 +85,99 @@ def _read_pid(pid_file: Path) -> int | None:
     return None
 
 
+def _remove_pid_if(pid_file: Path, pid: int) -> None:
+    """只在文件仍指向 ``pid`` 时才删——别人的 PID 文件不能碰。
+
+    ``watchdog.pid`` 是全局单份，而历史上 watchdog 没有单实例保护（见
+    :func:`_acquire_watchdog_lock`），多份 watchdog 会互相覆盖、互相删除它。
+    退出时无条件删会让「活着的那个」在别人眼里凭空消失。
+    """
+    try:
+        if pid_file.read_text().strip() == str(pid):
+            pid_file.unlink(missing_ok=True)
+    except (ValueError, OSError):
+        pass
+
+
+#: 本进程持有的 watchdog 单实例锁 fd。必须是全局：函数栈一退 fd 就被关闭，
+#: 锁跟着释放，等于没加。
+_WATCHDOG_LOCK_FDS: list[int] = []
+
+
+def _acquire_watchdog_lock(port: int) -> bool:
+    """拿 ``watchdog-{port}.lock`` 的非阻塞排他锁；拿到才允许继续跑。
+
+    为什么必须加：``watchdog_main`` 原来开头就是无条件 ``_write_pid``，全文没有
+    任何「是不是已经有一个在盯这个端口」的检查，于是**任何一次不带
+    ``ETHAN_NO_WATCHDOG=1`` 的 serve 都会留下一个 watchdog**。2026-12-13 实测同
+    一台机器上 3 个 watchdog 同时盯 8900：``watchdog.pid`` 只记最后一个，另外
+    两个对 ``ensure_watchdog_running`` 完全不可见；每个都握着 ``_kill_server``
+    的端口扫描 + SIGKILL，等于三把对着同一个端口的枪。
+
+    锁由内核随进程退出释放，不会留下需要手工清理的死锁；拿不到就立刻退出，
+    让 ``ensure_watchdog_running`` 的「已有就复用」语义在结构上成立。
+    """
+    try:
+        import fcntl
+    except ImportError:  # pragma: no cover - 仅 Windows；退回旧行为
+        return True
+    path = _PID_DIR / f"watchdog-{port}.lock"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    except OSError:
+        # 锁文件建不出来（/tmp 只读等）：不因为防御性机制让 watchdog 起不来。
+        logger.warning("[Watchdog] 无法创建锁文件 %s，跳过单实例锁", path, exc_info=True)
+        return True
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return False
+    try:
+        os.ftruncate(fd, 0)
+        os.lseek(fd, 0, os.SEEK_SET)
+        os.write(fd, f"{os.getpid()}\n".encode("ascii"))
+    except OSError:
+        logger.debug("[Watchdog] 写入锁持有者 pid 失败（不影响锁本身）", exc_info=True)
+    _WATCHDOG_LOCK_FDS.append(fd)
+    return True
+
+
+def _release_watchdog_lock() -> None:
+    """显式放掉本进程持有的 watchdog 锁（退出路径与测试用）。
+
+    正常运行时进程退出由内核释放，但 watchdog 有几条主动 ``sys.exit`` 的退役
+    路径；同进程内再次进入 ``watchdog_main``（测试、未来的 in-process 复用）时
+    不放锁就会自己挡住自己。
+    """
+    while _WATCHDOG_LOCK_FDS:
+        fd = _WATCHDOG_LOCK_FDS.pop()
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+def _project_root() -> Path:
+    """watchdog 所属的仓库根（与 ``_start_server`` 用的是同一个推导）。"""
+    return Path(__file__).parent.parent
+
+
+def _project_root_alive() -> bool:
+    """本 watchdog 的代码目录是否还在。
+
+    worktree 被删掉后，已经跑起来的进程仍握着内存里的模块，但 ``_start_server``
+    的 ``cwd`` 已经不存在——2026-12-13 实测一个孤儿 watchdog 每次检查都抛
+    ``FileNotFoundError: .../ethan-agent-mubu-internal``，然后因为端口上有别人
+    监听又判「健康」继续活着。目录没了就该退役，而不是继续占着端口的锁。
+    """
+    try:
+        return _project_root().is_dir()
+    except OSError:
+        return False
+
+
 def _write_pid(pid_file: Path) -> None:
     """写入当前进程 PID。"""
     pid_file.parent.mkdir(parents=True, exist_ok=True)
@@ -115,10 +208,12 @@ def _write_watchdog_port(port: int) -> None:
         pass
 
 
-def _remove_watchdog_port() -> None:
+def _remove_watchdog_port_if(port: int) -> None:
+    """只在端口文件仍指向 ``port`` 时才删（同 :func:`_remove_pid_if` 的理由）。"""
     try:
-        WATCHDOG_PORT_FILE.unlink(missing_ok=True)
-    except OSError:
+        if int(WATCHDOG_PORT_FILE.read_text().strip()) == port:
+            WATCHDOG_PORT_FILE.unlink(missing_ok=True)
+    except (ValueError, OSError):
         pass
 
 
@@ -136,14 +231,19 @@ def _stop_watchdog(pid: int) -> None:
 
     只在「复用到盯错端口的 watchdog」时调用。先 SIGTERM 让它走自己的 _cleanup
     清掉 PID 文件，比直接 KILL 干净。
+
+    收尾**只删指向 ``pid`` 的那一份**。``watchdog.pid`` / ``watchdog.port`` 是
+    全局单份：别的 watchdog（历史遗留，或正在被 ``ensure_watchdog_running``
+    拉起的）可能已经写了它们，无条件删会让那个活着的 watchdog 在别人眼里凭空
+    消失——这正是「多个 watchdog 互相踩」的另一半。
     """
     import signal
 
     try:
         os.kill(pid, signal.SIGTERM)
     except (ProcessLookupError, PermissionError):
-        _remove_pid(WATCHDOG_PID_FILE)
-        _remove_watchdog_port()
+        # 进程已经不在了：它自己的 _cleanup 没机会跑，这里替它收尾。
+        _remove_pid_if(WATCHDOG_PID_FILE, pid)
         return
 
     for _ in range(20):  # 最多等 2 秒
@@ -156,8 +256,7 @@ def _stop_watchdog(pid: int) -> None:
         except (ProcessLookupError, PermissionError):
             pass
 
-    _remove_pid(WATCHDOG_PID_FILE)
-    _remove_watchdog_port()
+    _remove_pid_if(WATCHDOG_PID_FILE, pid)
 
 
 def ensure_watchdog_running(port: int = DEFAULT_PORT) -> None:
@@ -291,12 +390,65 @@ def _wait_port_released(port: int, timeout: float = 10.0) -> bool:
     return False
 
 
+def _listener_pids(port: int) -> list[int]:
+    """正在**监听**该端口的进程 pid。
+
+    必须带 ``-sTCP:LISTEN``，与 :func:`_port_in_use` 完全同判据：只看连接会让
+    「端口上没有监听者（已死）」和「端口上有 launchd 实例」同时成立，主循环就会
+    在该动手时选择跳过。
+    """
+    try:
+        import subprocess as sp
+        result = sp.run(
+            ["lsof", "-ti", f":{port}", "-sTCP:LISTEN"],
+            capture_output=True, text=True, timeout=3,
+        )
+        return [int(x) for x in result.stdout.split() if x.strip().isdigit()]
+    except Exception:
+        return []
+
+
+def _is_launchd_managed(pid: int) -> bool:
+    """该进程是否由 launchd 托管（launchd 注入 ``XPC_SERVICE_NAME``）。
+
+    launchd 自己就是 supervisor（KeepAlive），而 ``_kill_server`` 是「按端口扫描 +
+    SIGKILL」——一个遗留的 watchdog 可以把 launchd 刚拉起来的健康实例直接杀掉，
+    两个保姆互相打（plist 模板的注释里记着「实测能刷出上千次 Errno 48」）。
+    2026-12-13 实测确认 launchd 实例的环境里有这个变量、watchdog 拉起的子进程没有。
+    """
+    try:
+        import subprocess as sp
+        result = sp.run(
+            ["ps", "eww", "-p", str(pid)],
+            capture_output=True, text=True, timeout=3,
+        )
+        return "XPC_SERVICE_NAME=" in result.stdout
+    except Exception:
+        return False
+
+
+def _port_is_launchd_managed(port: int) -> bool:
+    return any(_is_launchd_managed(pid) for pid in _listener_pids(port))
+
+
 def _kill_server(port: int = DEFAULT_PORT) -> None:
     """强杀 server 进程（通过 PID 文件或端口扫描）。
 
     端口扫描必须用实际监控端口：写死 8900 会在服务跑在非默认端口时，
     误杀恰好占用 8900 的其它实例。
+
+    **launchd 托管的实例不杀**：launchd 的 KeepAlive 会立刻把它拉起来，两个保姆
+    互相 kill/restart（见 :func:`_is_launchd_managed`）。此时 watchdog 只保留
+    监控职责——health 不通时它仍然记失败、仍然按复活守卫计数，但不动手。
     """
+    if _port_is_launchd_managed(port):
+        logger.warning(
+            "[Watchdog] 端口 %d 上是 launchd 托管的实例（XPC_SERVICE_NAME），"
+            "watchdog 不再 kill/restart，交由 launchd 独占守护",
+            port,
+        )
+        return
+
     pid = _read_pid(SERVER_PID_FILE)
     if pid:
         logger.warning("[Watchdog] Killing server (pid=%d)", pid)
@@ -307,20 +459,11 @@ def _kill_server(port: int = DEFAULT_PORT) -> None:
         time.sleep(1)
 
     # 同时检查端口占用（应对 PID 文件过期的情况）
-    try:
-        import subprocess as sp
-        result = sp.run(
-            ["lsof", "-ti", f":{port}"],
-            capture_output=True, text=True, timeout=3,
-        )
-        for line in result.stdout.strip().split("\n"):
-            if line.strip():
-                try:
-                    os.kill(int(line.strip()), signal.SIGKILL)
-                except (ValueError, ProcessLookupError):
-                    pass
-    except Exception:
-        pass
+    for listener in _listener_pids(port):
+        try:
+            os.kill(listener, signal.SIGKILL)
+        except (ValueError, ProcessLookupError):
+            pass
 
     _remove_pid(SERVER_PID_FILE)
     if not _wait_port_released(port):
@@ -343,7 +486,16 @@ def _start_server(port: int = DEFAULT_PORT) -> bool:
         logger.info("[Watchdog] Server already healthy on port %d — skipping start", port)
         return True
 
-    project_root = Path(__file__).parent.parent
+    # launchd 已经在管这个端口 → 不抢。它拉起的实例带 XPC_SERVICE_NAME，watchdog
+    # 拉一个只会绑不上端口（serve_lock 的锁名也会因 env 不同而分裂），并多一份
+    # 双写同一个 sessions.db 的风险。
+    if _port_is_launchd_managed(port):
+        logger.warning(
+            "[Watchdog] 端口 %d 由 launchd 托管，watchdog 不再拉起 server", port
+        )
+        return False
+
+    project_root = _project_root()
     venv_python = project_root / ".venv" / "bin" / "python3"
 
     if venv_python.exists():
@@ -359,6 +511,11 @@ def _start_server(port: int = DEFAULT_PORT) -> bool:
         ]
 
     env = os.environ.copy()
+    # watchdog 自己就是保姆：子 server 不许再写 server.pid / 再拉一个 watchdog
+    # （原来 env 是原样继承，子进程会拉出第二个 watchdog，正是多 watchdog 的来源之一）。
+    # 顺带让 serve_lock 的锁名与 launchd 实例一致（同为按数据目录分桶），
+    # 两边才真的互斥，而不是各拿一把锁一起跑到 bind 才撞 Errno 48。
+    env["ETHAN_NO_WATCHDOG"] = "1"
     # 确保子进程能找到系统命令
     extra_paths = [
         str(Path.home() / ".local" / "bin"),
@@ -412,16 +569,33 @@ def _check_lark_event_bus() -> bool:
 
 def watchdog_main(port: int = DEFAULT_PORT) -> None:
     """Watchdog 主循环：守护 server 进程。"""
+    # 单实例：同一端口只允许一个 watchdog。拿不到锁说明已经有一个在盯这个端口，
+    # 本进程直接退出——它的存在只会让 `watchdog.pid` 指向错的那个，并多一把
+    # `_kill_server` 的枪（见 :func:`_acquire_watchdog_lock`）。
+    if not _acquire_watchdog_lock(port):
+        logger.info(
+            "[Watchdog] 端口 %d 已有 watchdog 在运行（锁被占），本进程退出", port
+        )
+        return
+    # 代码目录没了（worktree 被删）→ 立刻退役。它每次 `_start_server` 都会抛
+    # FileNotFoundError，却因为端口上有别人监听又判「健康」，于是一直活着。
+    if not _project_root_alive():
+        logger.error("[Watchdog] 代码目录 %s 已不存在，退役", _project_root())
+        _release_watchdog_lock()
+        return
+
+    pid = os.getpid()
     _write_pid(WATCHDOG_PID_FILE)
     # 记下监控端口，供 ensure_watchdog_running 复用前比对（见那里的说明）
     _write_watchdog_port(port)
-    logger.info("[Watchdog] Watchdog started (pid=%d), monitoring server on port %d", os.getpid(), port)
+    logger.info("[Watchdog] Watchdog started (pid=%d), monitoring server on port %d", pid, port)
 
     consecutive_failures = 0
 
     def _cleanup(signum, frame):
-        _remove_pid(WATCHDOG_PID_FILE)
-        _remove_watchdog_port()
+        _remove_pid_if(WATCHDOG_PID_FILE, pid)
+        _remove_watchdog_port_if(port)
+        _release_watchdog_lock()
         sys.exit(0)
 
     signal.signal(signal.SIGTERM, _cleanup)
@@ -449,7 +623,8 @@ def watchdog_main(port: int = DEFAULT_PORT) -> None:
     started_orphan = not _port_in_use(port)
     _resurrect_failures = 0
 
-    while True:
+    try:
+      while True:
         try:
             healthy = _check_server_health(port)
 
@@ -523,8 +698,9 @@ def watchdog_main(port: int = DEFAULT_PORT) -> None:
                                     _resurrect_failures,
                                     port,
                                 )
-                                _remove_pid(WATCHDOG_PID_FILE)
-                                _remove_watchdog_port()
+                                _remove_pid_if(WATCHDOG_PID_FILE, pid)
+                                _remove_watchdog_port_if(port)
+                                _release_watchdog_lock()
                                 sys.exit(0)
 
                         # 重启后等一个周期再检查
@@ -541,6 +717,12 @@ def watchdog_main(port: int = DEFAULT_PORT) -> None:
             logger.exception("[Watchdog] Check loop error")
 
         time.sleep(HEALTH_CHECK_INTERVAL)
+    finally:
+        # 主循环被打断（异常/测试里 monkeypatch sleep 抛错）时也要放锁，
+        # 否则同进程内再进 watchdog_main 会被自己上一次留下的锁挡住。
+        _remove_pid_if(WATCHDOG_PID_FILE, pid)
+        _remove_watchdog_port_if(port)
+        _release_watchdog_lock()
 
 
 # ── 入口 ────────────────────────────────────────────────────────────
