@@ -544,6 +544,7 @@ def indent_nodes(doc_id: str, node_ids: list[str], parent_id: str) -> dict[str, 
     missing = [nid for nid in wanted if not located[nid]]
     hit_ids = {nid for nid, _ in hits}
     if parent_node_id in hit_ids:
+        # 放在判空之前：node_ids 全传错时也会命中这里，不能当「无事发生」直接成功返回
         raise MubuApiError("不能把节点缩进到它自己下面。")
     if not ordered:
         return {"moved": 0, "missing": missing, "duplicates": dup}

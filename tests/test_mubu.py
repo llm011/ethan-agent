@@ -673,6 +673,9 @@ def test_indent_nodes_rejects_missing_parent_and_self(creds, monkeypatch):
         api.indent_nodes("doc-1", ["p1"], "nope")
     with pytest.raises(api.MubuApiError):
         api.indent_nodes("doc-1", ["p1"], "p1")
+    # 父节点混在「找不到」的 id 里也要拒：不能因为命中为空就当成功返回
+    with pytest.raises(api.MubuApiError):
+        api.indent_nodes("doc-1", ["ghost", "p1"], "p1")
 
 
 def test_indent_nodes_dedups(creds, monkeypatch):
