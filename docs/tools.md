@@ -329,8 +329,19 @@ tools:
   代码里提前本地拒掉）。
 - **导出图片没有服务端接口**：幕布的大纲图片是浏览器 canvas 渲染（bundle 里
   `generateImage` / `elementToDataUrl` + 「您的浏览器不支持导出图片」文案），Word 也是
-  `generateDocxBlob`，全在前端跑。`mubu_export_image` 走「导出 PDF → 本机转 PNG」
-  （pdftoppm / magick / convert 任一可用），没有转换器时报错提示改用 PDF。
+  `generateDocxBlob`，全在前端跑。`mubu_export_image` 走「导出 PDF → 本机转 PNG」：
+  - 转换器**只认 `pdftoppm`**（poppler）。magick / convert 转 PDF 依赖 ghostscript，
+    没装 `gs` 的机器上必然失败（实测报 `FailedToExecuteCommand 'gs'`），所以没 pdftoppm
+    就直接报错提示改用 PDF，不去挑一个注定跑不通的。
+  - **多页按页各出一张**（`pdftoppm` 不加 `-singlefile`）：`-singlefile` 只会出第一页，
+    大文档导成图会静默只剩首页。返回 `paths`（按页号排序，不是文件名字典序）+ `page_count`，
+    工具输出会写「共 N 页」并逐页列路径。
+- 节点级导出只拉一次文档：工具层用 `api.load_definition` 取 definition 换 `node_id`，
+  再把同一份 definition/title 传给 `export_file` / `export_image`，不重复请求。
+  节点没带 `id` 时**直接报错**，不退化成「导出整篇」。
+- 四个新工具（`mubu_share` / `mubu_unshare` / `mubu_export` / `mubu_export_image`）都标
+  `side_effect=True`：前两个产生对外可访问的链接，后两个在幕布服务端建导出任务
+  （`export_image` 还会写本机临时文件）。三方渠道认主人后，非主人调这些工具会被守卫拦掉。
   ⚠️ `/v3/api/export/image` 看着像图片接口但**不可用**：任意输入（真实 doc_id、空 body、
   假 id）都回 `code=0` + `null.png`，完全不校验，别拿它做实现依据。
 - 风险：这是逆向幕布内部接口，接口可能随版本变化；账号密码交给本机程序换取 JWT，

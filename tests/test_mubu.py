@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -733,6 +734,77 @@ def test_export_file_times_out(monkeypatch, creds):
         api.export_file("doc-1", "pdf")
 
 
+def test_export_file_reuses_passed_definition(monkeypatch, creds):
+    """调用方已经拉过文档（load_definition）时，export_file 不该再拉一次。"""
+    posted = _mock_export(monkeypatch)
+    monkeypatch.setattr(api, "load_definition", lambda doc_id: pytest.fail("不该再拉文档"))
+    info = api.export_file("doc-1", "pdf", "n1", _DEFINITION, "be better")
+    assert info["url"] == "https://img.example/a.pdf"
+    assert posted["title"] == "be better"
+    assert posted["nodeId"] == "n1"
+
+
+def test_export_image_requires_pdftoppm(monkeypatch, creds):
+    """magick / convert 转 PDF 要 ghostscript，没 gs 必然失败 —— 没 pdftoppm 就直接报错。"""
+    import shutil
+
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    monkeypatch.setattr(api, "export_file", lambda *a, **k: pytest.fail("不该先建导出任务"))
+    with pytest.raises(api.MubuApiError, match="pdftoppm"):
+        api.export_image("doc-1")
+
+
+def test_export_image_outputs_one_png_per_page(monkeypatch, creds, tmp_path):
+    """多页 PDF 必须按页各出一张 —— 加 -singlefile 会静默只剩首页。"""
+    import shutil
+    import subprocess
+
+    src = tmp_path / "src.pdf"
+    src.write_bytes(b"%PDF-1.4")
+
+    monkeypatch.setattr(api, "export_file", lambda *a, **k: {"url": "u", "title": "t"})
+    monkeypatch.setattr(api, "_download", lambda url, suffix="": str(src))
+    monkeypatch.setattr(shutil, "which", lambda name: "/opt/homebrew/bin/pdftoppm")
+
+    def fake_run(cmd, capture_output=False, timeout=None, check=False):
+        prefix = Path(cmd[-1])
+        # 故意乱序 + 两位数：验证按页号排，而不是按文件名字典序（-10 会排到 -2 前面）
+        for n in (10, 1, 2):
+            (prefix.parent / f"{prefix.name}-{n}.png").write_bytes(b"x")
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    info = api.export_image("doc-1")
+    assert info["page_count"] == 3
+    assert [Path(p).name for p in info["paths"]] == ["src-1.png", "src-2.png", "src-10.png"]
+    assert info["path"] == info["paths"][0]
+    assert not src.exists(), "源 PDF 用完要删"
+
+
+def test_export_image_cleans_up_on_failure(monkeypatch, creds, tmp_path):
+    """转换失败时别留一堆空临时目录。"""
+    import shutil
+    import subprocess
+
+    src = tmp_path / "src.pdf"
+    src.write_bytes(b"%PDF-1.4")
+    made: list[Path] = []
+
+    monkeypatch.setattr(api, "export_file", lambda *a, **k: {"url": "u", "title": "t"})
+    monkeypatch.setattr(api, "_download", lambda url, suffix="": str(src))
+    monkeypatch.setattr(shutil, "which", lambda name: "/opt/homebrew/bin/pdftoppm")
+
+    def fake_run(cmd, capture_output=False, timeout=None, check=False):
+        made.append(Path(cmd[-1]).parent)
+        return subprocess.CompletedProcess(cmd, 1, b"", b"boom")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    with pytest.raises(api.MubuApiError, match="PDF 转 PNG 失败"):
+        api.export_image("doc-1")
+    assert made and not made[0].exists(), "失败后临时目录要清掉"
+    assert not src.exists()
+
+
 # ── 节点查找 ──
 
 def test_find_node_strips_html_and_searches_subtree():
@@ -757,10 +829,11 @@ async def test_tool_export_resolves_node_text(monkeypatch):
     from ethan.tools.builtin import mubu as mubu_tools
 
     seen: dict = {}
+    definition = {"nodes": [{"id": "b", "text": "<span>good to wife</span>"}]}
 
     async def fake_call(fn, *args, **kwargs):
-        if fn is mubu_tools.api.get_document:
-            return {"nodes": [{"id": "b", "text": "<span>good to wife</span>"}]}
+        if fn is mubu_tools.api.load_definition:
+            return definition, "be better"
         if fn is mubu_tools.api.export_file:
             seen["args"] = args
             return {"url": "https://img.example/x.pdf", "file_type": "pdf", "title": "t"}
@@ -768,7 +841,8 @@ async def test_tool_export_resolves_node_text(monkeypatch):
 
     monkeypatch.setattr(mubu_tools, "_call", fake_call)
     out = await mubu_tools.MubuExportTool().run("doc-1", "pdf", "good to wife")
-    assert seen["args"] == ("doc-1", "pdf", "b")
+    # 文档只拉一次：definition / title 直接往下传，不再让 export_file 自己再拉一遍
+    assert seen["args"] == ("doc-1", "pdf", "b", definition, "be better")
     assert "节点「good to wife」及子树" in out
 
 
@@ -777,11 +851,44 @@ async def test_tool_export_unknown_node_text(monkeypatch):
     from ethan.tools.builtin import mubu as mubu_tools
 
     async def fake_call(fn, *args, **kwargs):
-        return {"nodes": [{"id": "b", "text": "<p>别的</p>"}]}
+        return {"nodes": [{"id": "b", "text": "<p>别的</p>"}]}, "t"
 
     monkeypatch.setattr(mubu_tools, "_call", fake_call)
     out = await mubu_tools.MubuExportTool().run("doc-1", "pdf", "不存在的节点")
     assert "没找到" in out
+
+
+@pytest.mark.anyio
+async def test_tool_export_node_without_id_refuses(monkeypatch):
+    """节点没 id 时必须报错，不能悄悄退化成「导出整篇」。"""
+    from ethan.tools.builtin import mubu as mubu_tools
+
+    async def fake_call(fn, *args, **kwargs):
+        if fn is mubu_tools.api.load_definition:
+            return {"nodes": [{"text": "<p>没 id 的节点</p>"}]}, "t"
+        raise AssertionError("不该走到导出")
+
+    monkeypatch.setattr(mubu_tools, "_call", fake_call)
+    out = await mubu_tools.MubuExportTool().run("doc-1", "pdf", "没 id 的节点")
+    assert "没有 id" in out
+
+
+@pytest.mark.anyio
+async def test_tool_export_image_lists_every_page(monkeypatch):
+    from ethan.tools.builtin import mubu as mubu_tools
+
+    async def fake_call(fn, *args, **kwargs):
+        if fn is mubu_tools.api.load_definition:
+            return {"nodes": []}, "t"
+        if fn is mubu_tools.api.export_image:
+            return {"paths": ["/tmp/a-1.png", "/tmp/a-2.png"], "path": "/tmp/a-1.png",
+                    "page_count": 2, "url": "u", "title": "t"}
+        raise AssertionError(fn)
+
+    monkeypatch.setattr(mubu_tools, "_call", fake_call)
+    out = await mubu_tools.MubuExportImageTool().run("doc-1")
+    assert "共 2 页" in out
+    assert "/tmp/a-1.png" in out and "/tmp/a-2.png" in out
 
 
 @pytest.mark.anyio
@@ -805,3 +912,13 @@ def test_new_tools_are_registered_and_no_compress():
     assert {"mubu_share", "mubu_unshare", "mubu_export", "mubu_export_image"} <= names
     for tool in mubu_tools.MUBU_TOOLS:
         assert tool.no_compress is True, tool.name
+
+
+def test_share_and_export_tools_are_side_effect():
+    """四个新工具都会在幕布那边留下痕迹（公开链接 / 导出任务），必须标 side_effect，
+    否则三方渠道非主人的守卫拦不住。"""
+    from ethan.tools.builtin import mubu as mubu_tools
+
+    for tool in (mubu_tools.MubuShareTool, mubu_tools.MubuUnshareTool,
+                 mubu_tools.MubuExportTool, mubu_tools.MubuExportImageTool):
+        assert tool.side_effect is True, tool.name

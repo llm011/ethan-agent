@@ -476,10 +476,38 @@ class MubuUnshareTool(BaseTool):
         return f"✓ 分享链接已关闭（doc_id={doc_id.strip()}）"
 
 
+async def _node_scope(doc_id: str, node_text: str) -> tuple[dict[str, Any], str, str, str]:
+    """节点级导出共用的解析：拉一次文档 → 找节点 → 换 node_id。
+
+    返回 (definition, title, node_id, 错误信息)。出错时 node_id 为空、错误信息非空。
+    definition 直接往下传给 export_file / export_image，整条链路只拉一次文档。
+    """
+    try:
+        definition, title = await _call(api.load_definition, doc_id)
+    except Exception as e:  # noqa: BLE001
+        return {}, "", "", _err(e)
+    if not node_text.strip():
+        return definition, title, "", ""
+    node = api.find_node(definition.get("nodes") or [], node_text)
+    if not node:
+        return definition, title, "", (
+            f"✗ 文档里没找到文本为「{node_text}」的节点。用 mubu_get_doc 看一下节点原文。"
+        )
+    node_id = node.get("id") or ""
+    if not node_id:
+        # 不能悄悄退化成「整篇」——用户要的是这个节点，拿到全文还以为成功了。
+        return definition, title, "", (
+            f"✗ 节点「{node_text}」没有 id，没法只导出它和子树；可以不带 node_text 导出整篇。"
+        )
+    return definition, title, node_id, ""
+
+
 class MubuExportTool(BaseTool):
     """把文档（或某个节点及子树）导出成文件，返回下载地址。"""
 
     cacheable = False
+    # 会在幕布服务端建一个导出任务（文件落到 document-image.imubu.com），算副作用。
+    side_effect = True
     no_compress = True
 
     name = "mubu_export"
@@ -510,18 +538,11 @@ class MubuExportTool(BaseTool):
 
     async def run(self, doc_id: str, file_type: str = "pdf", node_text: str = "") -> str:
         doc_id = doc_id.strip()
-        node_id = ""
-        if node_text.strip():
-            try:
-                doc = await _call(api.get_document, doc_id)
-            except Exception as e:  # noqa: BLE001
-                return _err(e)
-            node = api.find_node(doc["nodes"], node_text)
-            if not node:
-                return f"✗ 文档里没找到文本为「{node_text}」的节点。用 mubu_get_doc 看一下节点原文。"
-            node_id = node.get("id") or ""
+        definition, title, node_id, err = await _node_scope(doc_id, node_text)
+        if err:
+            return err
         try:
-            info = await _call(api.export_file, doc_id, file_type, node_id)
+            info = await _call(api.export_file, doc_id, file_type, node_id, definition, title)
         except Exception as e:  # noqa: BLE001
             return _err(e)
         scope = f"节点「{node_text}」及子树" if node_id else "整篇文档"
@@ -532,14 +553,16 @@ class MubuExportImageTool(BaseTool):
     """导出图片（PNG）—— 幕布没有服务端图片接口，走 PDF → 本地转 PNG。"""
 
     cacheable = False
+    # 同 mubu_export：建导出任务 + 在本机写临时文件。
+    side_effect = True
     no_compress = True
 
     name = "mubu_export_image"
     description = (
-        "Export a Mubu document (or one node and its subtree) as a PNG image and return "
-        "the local file path. Mubu renders images client-side in the browser and has no "
-        "server-side image API, so this exports a PDF first and converts it locally "
-        "(needs pdftoppm, magick or convert installed)."
+        "Export a Mubu document (or one node and its subtree) as PNG image(s) and return "
+        "the local file path(s) — one PNG per PDF page. Mubu renders images client-side in "
+        "the browser and has no server-side image API, so this exports a PDF first and "
+        "converts it locally (needs pdftoppm from poppler installed)."
     )
     parameters = {
         "type": "object",
@@ -555,22 +578,20 @@ class MubuExportImageTool(BaseTool):
 
     async def run(self, doc_id: str, node_text: str = "") -> str:
         doc_id = doc_id.strip()
-        node_id = ""
-        if node_text.strip():
-            try:
-                doc = await _call(api.get_document, doc_id)
-            except Exception as e:  # noqa: BLE001
-                return _err(e)
-            node = api.find_node(doc["nodes"], node_text)
-            if not node:
-                return f"✗ 文档里没找到文本为「{node_text}」的节点。用 mubu_get_doc 看一下节点原文。"
-            node_id = node.get("id") or ""
+        definition, title, node_id, err = await _node_scope(doc_id, node_text)
+        if err:
+            return err
         try:
-            info = await _call(api.export_image, doc_id, node_id)
+            info = await _call(api.export_image, doc_id, node_id, definition, title)
         except Exception as e:  # noqa: BLE001
             return _err(e)
         scope = f"节点「{node_text}」及子树" if node_id else "整篇文档"
-        return f"✓ 已导出{scope}为图片\n  本地路径: {info['path']}"
+        paths = info.get("paths") or [info["path"]]
+        head = f"✓ 已导出{scope}为图片（共 {len(paths)} 页）"
+        if len(paths) == 1:
+            return f"{head}\n  本地路径: {paths[0]}"
+        listed = "\n".join(f"  第 {i} 页: {p}" for i, p in enumerate(paths, 1))
+        return f"{head}\n{listed}"
 
 
 MUBU_TOOLS: list[type[BaseTool]] = [
