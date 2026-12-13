@@ -20,6 +20,7 @@ from typing import Any
 
 from ethan.tools.base import BaseTool
 from ethan.tools.builtin import mubu_api as api
+from ethan.tools.builtin.mubu_tree import MUBU_TREE_TOOLS
 
 
 def _err(e: Exception) -> str:
@@ -433,7 +434,8 @@ class MubuIndentNodesTool(BaseTool):
         "wants existing lines nested, e.g. several flat lines that belong under one "
         "'上午'/'下午' heading. Mubu has no move API, so this recreates the nodes under the "
         "parent and deletes the originals: node ids change and they land at the END of the "
-        "parent's children. Text and any existing children are preserved."
+        "parent's children. Text and any existing children are preserved. This is only for "
+        "nodes that ALREADY exist; when creating new nested content use mubu_append_tree."
     )
     parameters = {
         "type": "object",
@@ -519,8 +521,12 @@ class MubuAppendChildrenTool(BaseTool):
         "Give parent_id (preferred — searched at any depth, required for nested nodes such as "
         "a Daily Notes day node) or parent_text (exact text of a TOP-LEVEL node). "
         "If neither matches, a new top-level node with that title is created instead. "
-        "This only CREATES new nodes; to nest nodes that already exist in the document, "
-        "use mubu_indent_nodes."
+        "Only use this for a FLAT list of children (one level, e.g. a handful of bullet "
+        "points) or to append more items to an existing parent. If the content has any "
+        "sub-levels (a heading with items under it, sections with lines, ...) use "
+        "`mubu_append_tree` instead: many children created together are always siblings, "
+        "so nesting them later needs mubu_indent_nodes (ids change). To re-nest nodes that "
+        "already exist, use mubu_indent_nodes."
     )
     parameters = {
         "type": "object",
@@ -783,7 +789,8 @@ class MubuDailyNoteTool(BaseTool):
         "using the same structure Mubu itself creates (month node → day node). "
         "date defaults to today (YYYY-MM-DD); doc_id defaults to that year's daily note. "
         "Idempotent: an existing day node is left untouched, so it is safe to call before "
-        "appending content with mubu_append_children. "
+        "writing content afterwards with mubu_append_tree (or mubu_append_children "
+        "for a flat list). "
         "children are optional template lines to put under the new day node."
     )
     parameters = {
@@ -823,7 +830,7 @@ class MubuDailyNoteTool(BaseTool):
             tail = ""
             if dropped:
                 tail = (f"\n  ⚠️ 传入的 {len(dropped)} 行 children **没有写入**——"
-                        "节点已存在就不动它，要写内容用 mubu_append_children(parent_id=...)")
+                        "节点已存在就不动它，要写内容用 mubu_append_tree(parent_id=...)")
             return f"· {info['date']} 的速记节点已存在，没动它  node_id={info['node_id']}{tail}"
         return (f"✓ 已创建 {info['date']} 的速记节点\n"
                 f"  doc_id: {target}\n"
@@ -850,4 +857,5 @@ MUBU_TOOLS: list[type[BaseTool]] = [
     MubuDailyNotesTool,
     MubuReadDailyNoteTool,
     MubuDailyNoteTool,
+    *MUBU_TREE_TOOLS,
 ]

@@ -49,7 +49,8 @@ def _ocr_available() -> bool:
 
 
 # 写操作是低频长尾：fast 档只广播只读的 4 个，写工具要靠 find_tools 激活。
-_MUBU_WRITE_TOOLS = ("mubu_create_doc", "mubu_append_node", "mubu_append_children")
+_MUBU_WRITE_TOOLS = ("mubu_create_doc", "mubu_append_node", "mubu_append_children",
+                    "mubu_append_tree")
 
 
 def _mubu_tools(registry, broadcast_tools=None) -> list[str]:
@@ -87,12 +88,15 @@ def _mindmap_protocol(tools: list[str]) -> str:
     if writable:
         how_write = (
             "写用 " + " / ".join(f"`{t}`" for t in writable) + "；"
-            "幕布文档天然就是大纲结构：写「思维导图」= 用父子节点组织内容。\n"
+            "幕布文档天然就是大纲结构：写「思维导图」= 用父子节点组织内容。"
+            + ("有层级时**一次**用 `mubu_append_tree` 写整棵树；`mubu_append_children` "
+               "建的子节点只会平级。\n"
+               if "mubu_append_tree" in writable else "\n")
         )
     else:
         how_write = (
             "写操作（新建文档、往某个节点下挂子节点）本轮不在上下文里，"
-            "先调 `find_tools` 激活 `mubu_create_doc` / `mubu_append_children` 再写；"
+            "先调 `find_tools` 激活 `mubu_create_doc` / `mubu_append_tree` 再写；"
             "幕布文档天然就是大纲结构：写「思维导图」= 用父子节点组织内容。\n"
         )
     # 导出工具同理：fast 档不广播 mubu_export，就别点名让模型去调一个不在上下文里的工具。
@@ -107,7 +111,7 @@ def _mindmap_protocol(tools: list[str]) -> str:
         how_daily = (
             "用户说「记一下今天」「今天的速记」这类话时，指的是幕布的**今日速记**（按年一篇大笔记，"
             "每天一个日期节点）：要写就**直接**调 `mubu_daily_note`（幂等，当天节点已存在时不会动它，"
-            "不用先读一遍探路），再用 `mubu_append_children` 往里写内容；"
+            "不用先读一遍探路），再用 `mubu_append_tree` 往里写内容（有层级也一次写完）；"
             "**不要**自己新建一篇文档来代替。\n"
         )
     elif "mubu_read_daily_note" in tools:

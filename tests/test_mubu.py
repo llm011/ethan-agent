@@ -1474,7 +1474,7 @@ async def test_tool_daily_note_says_children_dropped(creds, monkeypatch):
     _mock_urlopen(monkeypatch, _doc_payload(nodes, 1))
     out = await MubuDailyNoteTool().run(date="2026-12-13", doc_id="doc-1",
                                         children=["模板行"])
-    assert "已存在" in out and "没有写入" in out and "mubu_append_children" in out
+    assert "已存在" in out and "没有写入" in out and "mubu_append_tree" in out
     # 没传 children 就不必啰嗦
     out2 = await MubuDailyNoteTool().run(date="2026-12-13", doc_id="doc-1")
     assert "没有写入" not in out2
@@ -1488,3 +1488,132 @@ async def test_tool_daily_note_missing_year_points_to_list(creds, monkeypatch):
     _mock_urlopen(monkeypatch, {"code": 0, "data": {"folderId": "f", "docs": []}})
     out = await MubuDailyNoteTool().run(date="2099-01-01")
     assert "mubu_daily_notes" in out and "2099年" in out
+
+
+# ── 一次性写入整棵子树（mubu_append_tree）──
+
+def _tree_doc(monkeypatch, definition=None):
+    """读文档返回固定 definition、写事件成功；返回 captured 供断言。"""
+    definition = definition or {"nodes": [
+        {"id": "p1", "text": "<p>今天</p>", "children": []}]}
+    captured = _mock_delete_script(monkeypatch, definition)
+    return captured
+
+
+def _writes(captured):
+    return [json.loads(r.data.decode("utf-8"))
+            for r in captured if "/colla/events" in r.full_url]
+
+
+def test_tree_to_nodes_nested_and_aliases():
+    roots = api.tree_to_nodes([
+        {"text": "上午", "children": [
+            {"name": "9:00 起床"},           # name 当 text
+            {"title": "10:00 送英孚", "done": True, "note": "记得带水"}],
+         },
+        "下午",                              # 裸字符串
+    ])
+    assert [r["text"] for r in roots] == ["上午", "下午"]
+    assert [c["text"] for c in roots[0]["children"]] == ["9:00 起床", "10:00 送英孚"]
+    assert roots[0]["children"][1]["done"] is True
+    assert roots[0]["children"][1]["note"] == "记得带水"
+
+
+def test_tree_to_nodes_markdown_indent():
+    roots = api.tree_to_nodes("- 今天\n\t- 上午\n\t\t- 9:00 起床\n\t- 下午\n")
+    assert roots[0]["text"] == "今天"
+    assert roots[0]["children"][0]["text"] == "上午"
+    assert roots[0]["children"][0]["children"][0]["text"] == "9:00 起床"
+    assert roots[0]["children"][1]["text"] == "下午"
+
+
+def test_tree_to_nodes_markdown_rejects_non_list_lines():
+    with pytest.raises(api.MubuApiError):
+        api.tree_to_nodes("上午\n  - 9:00 起床")
+
+
+def test_tree_to_nodes_pointer_list_forward_refs():
+    roots = api.tree_to_nodes([
+        {"id": "b", "text": "9:00 起床", "parent": "a"},   # 先引用
+        {"id": "a", "text": "上午", "parent": None},
+    ])
+    assert [r["text"] for r in roots] == ["上午"]
+    assert roots[0]["children"][0]["text"] == "9:00 起床"
+
+
+def test_tree_to_nodes_pointer_errors():
+    with pytest.raises(api.MubuApiError):
+        api.tree_to_nodes([{"id": "a", "parent": None}, {"id": "a", "parent": None}])
+    with pytest.raises(api.MubuApiError):
+        api.tree_to_nodes([{"id": "a", "text": "x", "parent": "ghost"}])
+    with pytest.raises(api.MubuApiError):
+        api.tree_to_nodes([{"id": "a", "text": "x", "parent": "a"}])
+    with pytest.raises(api.MubuApiError):
+        # 全是子节点 → 没有根（成环）
+        api.tree_to_nodes([{"id": "a", "parent": "b"}, {"id": "b", "parent": "a"}])
+
+
+def test_tree_to_nodes_rejects_blank_text():
+    with pytest.raises(api.MubuApiError):
+        api.tree_to_nodes([{"text": "  "}])
+
+
+def test_append_tree_single_request_keeps_nesting(creds, monkeypatch):
+    captured = _tree_doc(monkeypatch)
+    info = api.append_tree("doc-1", [
+        {"text": "上午", "children": [{"text": "9:00 起床"}, {"text": "10:00 送英孚"}]},
+        {"text": "下午"},
+    ], parent_id="p1")
+    assert info["count"] == 4 and info["parent_id"] == "p1"
+    writes = _writes(captured)
+    assert len(writes) == 1                       # 一次请求写完整棵树
+    created = writes[0]["events"][0]["created"]
+    assert [c["parentId"] for c in created] == ["p1", created[0]["node"]["id"],
+                                                created[0]["node"]["id"], "p1"]
+    assert [c["node"]["text"] for c in created] == [
+        "<p>上午</p>", "<p>9:00 起床</p>", "<p>10:00 送英孚</p>", "<p>下午</p>"]
+    assert [c["index"] for c in created] == [0, 0, 1, 1]
+
+
+def test_append_tree_parent_text_top_level_only(creds, monkeypatch):
+    definition = {"nodes": [
+        {"id": "p1", "text": "<p>今天</p>", "children": []},
+        {"id": "p2", "text": "<p>今天</p>", "children": []}]}
+    _tree_doc(monkeypatch, definition)
+    with pytest.raises(api.MubuApiError, match="分不清"):
+        api.append_tree("doc-1", [{"text": "x"}], parent_text="今天")
+
+
+def test_append_tree_missing_parent_does_not_create(creds, monkeypatch):
+    """tree 的语义是「写进已存在的节点」，找不到父节点就该报错，不在顶部新建。"""
+    captured = _tree_doc(monkeypatch)
+    with pytest.raises(api.MubuApiError, match="顶层"):
+        api.append_tree("doc-1", [{"text": "x"}], parent_text="不存在")
+    with pytest.raises(api.MubuApiError, match="tree 的顶层"):
+        api.append_tree("doc-1", [{"text": "x"}], parent_id="ghost")
+    assert _writes(captured) == []
+
+
+def test_tree_to_nodes_two_space_indent():
+    """模型写 Markdown 常用 2 空格缩进，也要认。"""
+    roots = api.tree_to_nodes("- 上午\n  - 9:00 起床\n  - 10:00 送英孚")
+    assert [c["text"] for c in roots[0]["children"]] == ["9:00 起床", "10:00 送英孚"]
+
+
+def test_append_tree_requires_parent(creds, monkeypatch):
+    _tree_doc(monkeypatch)
+    with pytest.raises(api.MubuApiError, match="parent_id 或 parent_text"):
+        api.append_tree("doc-1", [{"text": "x"}])
+
+
+@pytest.mark.anyio
+async def test_tool_append_tree_requires_consent_and_formats(creds, monkeypatch):
+    from ethan.tools.builtin.mubu_tree import MubuAppendTreeTool
+
+    tool = MubuAppendTreeTool()
+    assert tool.consent_always(doc_id="d", tree=[{"text": "x"}], parent_id="p") is True
+    assert "parent_id" in await tool.run(doc_id="d", tree=[{"text": "x"}])
+
+    _tree_doc(monkeypatch)
+    out = await tool.run(doc_id="d", tree=[{"text": "x"}], parent_id="p1")
+    assert out.startswith("✓") and "1 个节点" in out and "一次请求" in out

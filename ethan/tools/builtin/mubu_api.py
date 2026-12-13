@@ -500,6 +500,199 @@ def append_children(doc_id: str, parent_text: str, items: list[str],
         lambda ver: _push_create_events(doc_id, created, ver), doc["base_version"], doc_id)
 
 
+# ── 一次性写入整棵子树 ──────────────────────────────────────────────
+
+_BULLET_RE = re.compile(r"^(?P<indent>[ \t]*)(?:[-*+]|\d+[.)])\s+(?P<text>.*)$")
+_FAILED_STATUS = 2  # taskStatus：0 = 普通，1 = 已完成，2 = 未完成
+_MAX_NODE_TEXT = 20000  # 单节点文本上限，防模型把整篇文档塞进一个节点
+
+
+def tree_to_nodes(tree: Any) -> list[dict[str, Any]]:
+    """树形输入 → 内部的 [{"text", "note"?, "children"?, "done"?}, ...] 列表。
+
+    接受三种写法（够宽松，模型不必猜）：
+
+    - **嵌套**：`[{"text": "上午", "children": [{"text": "9:00 起床"}]}]`
+      （`name` / `title` 也认，当 `text` 用）
+    - **指针**：`[{"id": "a", "text": "上午"}, {"id": "b", "text": "9:00", "parent": "a"}]`
+      —— 允许先引用后定义；同名 id 冲突、指向不存在的 id 都明确报错，不静默丢节点
+    - **Markdown 缩进**：`"- 上午\\n  - 9:00 起床\\n- 下午"`（Tab 或空格都行，只要一致）
+
+    返回的是深拷贝后的新结构，调用方可以放心改。
+    """
+    items = _parse_tree_input(tree) if isinstance(tree, str) else tree
+    if not isinstance(items, list) or not items:
+        raise MubuApiError("tree 必须是节点列表（或带缩进的 Markdown 文本），且不能为空。")
+    # 指针写法判据：每条都带 id，且每条都显式给了 parent（字符串 id 或 None 表示根）
+    if all(isinstance(i, dict) and "id" in i and "parent" in i for i in items):
+        return _flatten_pointer_list(items)
+    return [_normalize_tree_item(i) for i in items]
+
+
+def _parse_tree_input(text: str) -> list[dict[str, Any]]:
+    """把带缩进的 Markdown 列表解析成嵌套结构。
+
+    缩进宽度不要求是 2：用第一行的缩进差当基准，Tab 按 4 个空格算。
+    """
+    roots: list[dict[str, Any]] = []
+    stack: list[tuple[int, dict[str, Any]]] = []  # (indent, node)
+    for raw in text.splitlines():
+        if not raw.strip():
+            continue
+        m = _BULLET_RE.match(raw)
+        if not m:
+            raise MubuApiError(
+                f"缩进语法只认列表行，这行看不懂：{raw!r}\n"
+                "  要写「- 一级」/「  - 二级」这样的列表，或者改用树形 JSON。")
+        indent = len(m.group("indent").replace("\t", "    "))
+        node: dict[str, Any] = {"text": m.group("text").strip(), "children": []}
+        while stack and stack[-1][0] >= indent:
+            stack.pop()
+        (stack[-1][1]["children"] if stack else roots).append(node)
+        stack.append((indent, node))
+    if not roots:
+        raise MubuApiError("缩进语法里没有解析出任何列表行。")
+    return roots
+
+
+def _normalize_tree_item(item: Any) -> dict[str, Any]:
+    if isinstance(item, str):
+        item = {"text": item}
+    if not isinstance(item, dict):
+        raise MubuApiError(f"节点必须是对象或字符串，收到 {type(item).__name__}：{item!r}")
+    text = (item.get("text") or item.get("name") or item.get("title") or "")
+    if not isinstance(text, str):
+        raise MubuApiError(f"节点文本必须是字符串：{item!r}")
+    text = text.strip()
+    if not text:
+        raise MubuApiError(f"节点文本不能为空：{item!r}")
+    if len(text) > _MAX_NODE_TEXT:
+        raise MubuApiError(f"节点文本太长（{len(text)} 字，上限 {_MAX_NODE_TEXT}）：{text[:30]}…")
+    node: dict[str, Any] = {"text": text}
+    note = item.get("note")
+    if isinstance(note, str) and note.strip():
+        node["note"] = note.strip()
+    done = item.get("done")
+    if done is not None:
+        node["done"] = bool(done)
+    children = item.get("children")
+    if children is not None:
+        if not isinstance(children, list):
+            raise MubuApiError(f"children 必须是列表：{item!r}")
+        node["children"] = [_normalize_tree_item(c) for c in children]
+    return node
+
+
+def _flatten_pointer_list(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """指针写法 → 嵌套结构：按 parent 挂树，按输入顺序排；先引用后定义也认。"""
+    by_id: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    for it in items:
+        node_id = it.get("id")
+        if not isinstance(node_id, str) or not node_id.strip():
+            raise MubuApiError(f"指针写法里每条都要有非空 id：{it!r}")
+        if node_id in by_id:
+            raise MubuApiError(f"id 重复了：{node_id}（每条节点的 id 必须唯一）")
+        node = _normalize_tree_item({k: v for k, v in it.items() if k != "children"})
+        node["children"] = []
+        by_id[node_id] = node
+        order.append(node_id)
+    roots: list[dict[str, Any]] = []
+    for node_id in order:
+        parent = items[order.index(node_id)].get("parent")
+        if parent in (None, "", "null"):
+            roots.append(by_id[node_id])
+            continue
+        if not isinstance(parent, str) or parent not in by_id:
+            raise MubuApiError(f"节点 {node_id} 的 parent={parent!r} 不存在。")
+        if parent == node_id:
+            raise MubuApiError(f"节点 {node_id} 的 parent 指向自己。")
+        by_id[parent]["children"].append(by_id[node_id])
+    if not roots:
+        raise MubuApiError("指针写法里没有根节点（所有节点都挂了 parent，成了环）。")
+    return roots
+
+
+def _tree_events(roots: list[dict[str, Any]], parent_id: str | None,
+                 path: list[int], start_index: int = 0) -> list[dict[str, Any]]:
+    """递归生成 create 事件。
+
+    实测（2026-12-14，临时文档）结论：
+    - `parentId` 决定挂在哪，**可以**是同一批里刚建出来的节点 id，一次请求写完整棵子树；
+    - `path` 是记录用的，给错也不影响层级，但给对了更稳（和 app 客户端保持一致）；
+    - `parentId` 指向不存在的节点 → 服务端 code 0 但**整批静默不落盘**，所以必填项提前校验。
+    """
+    events: list[dict[str, Any]] = []
+    for offset, item in enumerate(roots):
+        index = start_index + offset
+        node = _html_node(item["text"], item.get("note") or "")
+        if "done" in item:
+            node["taskStatus"] = 1 if item["done"] else _FAILED_STATUS
+        events.append({
+            "index": index,
+            "parentId": parent_id,
+            "node": node,
+            "path": path + [index],
+        })
+        events.extend(_tree_events(item.get("children") or [], node["id"],
+                                   path + [index]))
+    return events
+
+
+def append_tree(doc_id: str, tree: Any, parent_id: str = "",
+                parent_text: str = "") -> dict[str, Any]:
+    """把一整棵子树**一次请求**写进文档，返回 {"count", "version", "parent_id", "parent_path"}。
+
+    这是「快速+高效」的主入口：模型只要给带层级的结构，不管多深、多少条，都只发一个
+    `colla/events` 请求（不是每层一次工具调用，也不像 indent_nodes 那样建副本再删）。
+
+    tree 支持嵌套 / 指针 / Markdown 缩进三种写法，见 `tree_to_nodes`。
+
+    parent_id 优先于 parent_text（和 append_children 一样）。**两者都找不到时直接报错，
+    不会在顶部新建同名父节点**——tree 的语义是「写进某个已存在的节点里」；要新建父节点，
+    就把父节点一起写进 tree 的顶层。
+    """
+    roots = tree_to_nodes(tree)
+    doc = get_document(doc_id)
+    nodes = doc["nodes"]
+    if parent_id.strip():
+        found = _find_by_id(nodes, parent_id.strip())
+        if not found:
+            raise MubuApiError(
+                f"文档里没有 id={parent_id} 的父节点。要新建父节点，把它一起写进 tree 的顶层。")
+        parent, parent_path = found
+    elif parent_text.strip():
+        wanted = parent_text.strip()
+        matches: list[tuple[dict[str, Any], list[int]]] = [
+            (n, [i]) for i, n in enumerate(nodes)
+            if html_to_text(n.get("text")).strip() == wanted
+        ]
+        if not matches:
+            raise MubuApiError(
+                f"顶层没有文本正好是「{wanted}」的父节点。改传 parent_id，"
+                "或者把父节点一起写进 tree 的顶层。")
+        if len(matches) > 1:
+            raise MubuApiError(
+                f"顶层有 {len(matches)} 个「{wanted}」，分不清写进哪个，请改传 parent_id。")
+        parent, parent_path = matches[0]
+    else:
+        raise MubuApiError("必须给 parent_id 或 parent_text：tree 要写进哪个节点下面？")
+
+    parent_node_id = parent.get("id") or ""
+    if not parent_node_id:
+        raise MubuApiError("父节点没有 id，无法写入。")
+    existing = len(parent.get("children") or [])
+    events = _tree_events(roots, parent_node_id, parent_path, existing)
+    version = _retry_on_version_conflict(
+        lambda ver: _push_create_events(doc_id, events, ver), doc["base_version"], doc_id)
+    return {
+        "count": len(events),
+        "version": version,
+        "parent_id": parent_node_id,
+        "parent_path": parent_path,
+    }
+
+
 def indent_nodes(doc_id: str, node_ids: list[str], parent_id: str) -> dict[str, Any]:
     """把**已存在**的节点缩进成 parent_id 的子节点，返回 {"moved", "missing", "duplicates"}。
 

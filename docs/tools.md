@@ -305,8 +305,8 @@ tools:
   模型和对话记录都不需要明文手机号。
 - 工具：`mubu_whoami` / `mubu_list_docs` / `mubu_search_docs` / `mubu_recent_docs` /
   `mubu_get_doc` / `mubu_create_doc` / `mubu_create_folder` / `mubu_rename` / `mubu_delete` /
-  `mubu_delete_nodes` / `mubu_append_node` / `mubu_append_children` / `mubu_indent_nodes` /
-  `mubu_share` /
+  `mubu_delete_nodes` / `mubu_append_node` / `mubu_append_children` / `mubu_append_tree` /
+  `mubu_indent_nodes` / `mubu_share` /
   `mubu_unshare` / `mubu_export` / `mubu_daily_notes` / `mubu_read_daily_note` /
   `mubu_daily_note`。
   输出含 doc_id / folder_id / 导出 URL 等要回填的
@@ -331,9 +331,25 @@ tools:
   `updateItem is illegal`（枚举 update/change/modify/set/changeText/edit 也都试过），
   所以实现是「在 parent 下 create 出同名副本 → delete 原节点」。由此带来的固定副作用：
   节点 id 会变；副本落在 parent 子节点列表**末尾**（没法插到中间）；文本和原有子节点
-  保持不变。`append_children` 本身**是支持层级的**（`parent_id` / `parent_text` 会算真实
-  `path`），坑在于「标题 + 它的内容」塞进同一个 batch create 就都成了兄弟——要先建标题，
-  再 `append_children(parent_id=标题id, ...)`，或者建完用 `mubu_indent_nodes` 补。
+  保持不变。`append_children` 本身**是支持层级的**（`parent_id` / `parent_text` 指定挂到哪个
+  节点下），坑在于「标题 + 它的内容」塞进同一个 batch create 就都成了兄弟——多层级内容要用
+  `mubu_append_tree` **一次**写完（见下条）。
+- 带层级写入用 `mubu_append_tree`（2026-12-14 实测，临时文档）：一次请求写整棵子树，
+  每层都嵌套正确，不需要之后再 indent（避免节点 id 变化）。`tree` 接受三种写法：
+  1. 嵌套对象：`[{"text":"上午","children":[{"text":"9:00 起床","done":true}]}]`
+     （节点可带 `note` 备注、`done` 待办勾选）；
+  2. 指针列表：`[{"id":"a","text":"上午"},{"id":"b","text":"9:00","parent":"a"}]`
+     —— id 由调用方自拟、只在本次请求内有效（不是幕布节点 id），`parent` 为 `null` 表示根，
+     支持先引用后定义；重复 id / 父节点不存在 / 成环无根都会报错；
+  3. Markdown 缩进列表字符串：`"- 上午\n  - 9:00 起床\n- 下午"`（Tab 按 4 空格，非列表行报错）。
+  裸字符串视为 `{"text": ...}`。父节点**必须已存在**：给节点 id（`parent_id`，任意层级）
+  或**顶层**节点的精确文本（`parent_text`，0 个 / 多个匹配都报错）；两者都匹配不上就直接
+  报错、**不会自动新建父节点**——要新建父节点就把它一起写进 `tree` 的顶层。
+  服务端实测：同批 create 里 `parentId` 可以是本批刚生成的节点 id（父事件在前即可）；
+  **`parentId` 才是层级真源，`path` 只是记录**（写错甚至写成平级下标也照样正确嵌套）；
+  父节点 `node.children` 自带子数组也有效。⚠️ `parentId` 指向不存在的节点时服务端回
+  `code=0` 但**整批静默不落盘**（版本号不变），所以实现先读文档校验父节点存在。
+  已有的 `mubu_indent_nodes` 保留，只用于**重新嵌套已经存在**的节点。
   缩进和追加都走同一个 `_retry_on_version_conflict`：撞 `5009 DUPLICATE_REQUEST`
   自动重读最新 `baseVersion` 再提交一次（只重试一轮，持续冲突就报错让调用方重来）。
 - 数据格式：`mubu_get_doc` 默认把节点树渲染成 Markdown（`## 顶层` / `- 子节点` /
@@ -390,7 +406,7 @@ tools:
     `YYYY年` 那篇；找不到时提示先 `mubu_daily_notes` 列一下传 id（笔记被改名时「去幕布里点一次」
     不会新建，别把用户卡在那句提示上）。
   - 幂等命中时 `children` 会被丢弃（节点已存在就一行都不动），返回里会明说「children 没有写入」，
-    要写内容得用 `mubu_append_children(parent_id=...)`。
+    要写内容得用 `mubu_append_tree(parent_id=...)`（平铺内容才用 `mubu_append_children`）。
   - 同一天出现多个日节点（手点过 / 残留）时，`mubu_read_daily_note` 只读第一个，
     但会在返回里提示「还有 N 个重复节点」。
   - 模板读不到：偏好接口 `GET /v4/api/user/preferences/settings` 能拿到
