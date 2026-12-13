@@ -417,6 +417,9 @@ class MubuConfig(BaseModel):
     # 与「幕布官方 MCP」（tools.mcp.servers 里 name=mubu + auth=oauth，需领航员会员）
     # 是两条并存的路：两条都开时官方 MCP 优先，本组内建工具不注册，避免工具名撞车。
     enabled: bool = False
+    # 总开关关掉时也记住用户上次选的是哪条路，下次打开直接沿用，不用重选。
+    # 只存偏好，不代表「生效」：两条都开时仍由 agent_factory 只注册官方 MCP。
+    preferred_mode: str = "internal"  # "internal" | "mcp"
 
 
 class ToolsConfig(BaseModel):

@@ -8,18 +8,19 @@ import { Badge } from "@ethan/shared/ui/badge";
 import { ExternalLink, Loader2, Unplug, CheckCircle2, AlertTriangle } from "lucide-react";
 import {
   fetchMubuModeStatus, setMubuMode, startMubuMcpAuth, disconnectMubuMcp,
-  MubuMode, MubuModeStatus,
+  MubuModeStatus,
 } from "@/lib/api";
 
 /** 授权后轮询 status 的间隔与次数（2s × 90 = 最多等 3 分钟，够用户登录+同意）。 */
 const POLL_INTERVAL_MS = 2000;
 const POLL_MAX_TRIES = 90;
 
-/** 三条路互斥：两条都开时后端只注册官方 MCP 的工具，所以必须让用户二选一。 */
-const MODE_OPTIONS: { value: MubuMode; title: string; desc: string }[] = [
-  { value: "off", title: "不使用", desc: "不注册任何幕布工具" },
-  { value: "internal", title: "内建接口", desc: "普通会员可用；账号密码写在 .secrets/mubu.env" },
-  { value: "mcp", title: "官方 MCP", desc: "需领航员（Max）会员；OAuth 网页授权" },
+type Way = "internal" | "mcp";
+
+/** 左右二选一：两条路互斥（都开时后端只注册官方 MCP 的工具）。 */
+const WAYS: { value: Way; title: string; desc: string }[] = [
+  { value: "internal", title: "内建接口", desc: "普通会员可用" },
+  { value: "mcp", title: "官方 MCP", desc: "需领航员会员，网页授权" },
 ];
 
 export function MubuMcpCard() {
@@ -104,17 +105,17 @@ export function MubuMcpCard() {
     }
   }, [stopPolling]);
 
-  const changeMode = async (next: MubuMode) => {
-    if (status?.mode === next) return;
+  /** 写一次 mode。enabled 显式传：换方式不该顺手把总开关打开/关掉。 */
+  const apply = async (way: Way, enabled: boolean) => {
     setBusy(true);
     setError("");
     stopPolling(); // 换路时别让上一轮的授权轮询继续跑
     try {
-      const res = await setMubuMode(next);
+      const res = await setMubuMode(way, enabled);
       if (!res.ok) {
         setError(res.message);
         toast.error(res.message);
-      } else {
+      } else if (res.message && res.message !== "已切换连接方式") {
         toast.success(res.message);
       }
       await load();
@@ -165,90 +166,108 @@ export function MubuMcpCard() {
     }
   };
 
-  const mode: MubuMode = status?.mode ?? "off";
+  // 总开关关着时 status.mode 是 "off"，方式仍显示用户上次选的那条
+  const enabled = status?.enabled ?? false;
+  const way: Way = status
+    ? (status.mode === "off" ? (status.preferred_mode ?? "internal") : status.mode)
+    : "internal";
   const authorized = status?.mcp_authorized ?? false;
+  const wayInfo = WAYS.find(w => w.value === way)!;
 
-  const badge = mode === "mcp"
-    ? (authorized
-        ? <Badge variant="default" className="bg-green-600">已连接</Badge>
-        : <Badge variant="secondary">待授权</Badge>)
-    : mode === "internal"
-      ? (status?.internal_ready
+  const badge = !enabled
+    ? <Badge variant="outline">未启用</Badge>
+    : way === "mcp"
+      ? (authorized
+          ? <Badge variant="default" className="bg-green-600">已连接</Badge>
+          : <Badge variant="secondary">待授权</Badge>)
+      : (status?.internal_ready
           ? <Badge variant="default" className="bg-green-600">已就绪</Badge>
-          : <Badge variant="secondary">缺凭据</Badge>)
-      : <Badge variant="outline">未启用</Badge>;
+          : <Badge variant="secondary">缺凭据</Badge>);
 
   return (
     <Card>
-      <CardHeader className="pb-3">
-        <div className="flex items-center justify-between gap-3">
+      <CardHeader className="pb-2">
+        <div className="flex items-start justify-between gap-3">
           <div className="space-y-1 min-w-0">
             <CardTitle className="text-base flex items-center gap-2">
               幕布
               {badge}
             </CardTitle>
             <CardDescription>
-              读写/搜索你的幕布大纲文档。两条接入路互斥，二选一。
-              加密文档不可读，加密文件夹与今日速记文件夹不出现在目录列表。
+              读写/搜索你的幕布大纲文档。加密文档不可读。
             </CardDescription>
           </div>
-          {(busy || authorizing) && (
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground shrink-0" />
-          )}
+          <div className="flex items-center gap-2 shrink-0">
+            {(busy || authorizing) && (
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+            )}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={enabled}
+              aria-label="启用幕布"
+              disabled={busy || loading}
+              onClick={() => void apply(way, !enabled)}
+              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${
+                enabled ? "bg-primary" : "bg-muted-foreground/30"
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 rounded-full bg-background shadow transition-transform ${
+                  enabled ? "translate-x-4" : "translate-x-0.5"
+                }`}
+              />
+            </button>
+          </div>
         </div>
       </CardHeader>
 
       <CardContent className="pt-0 pb-3 space-y-2">
-        <p className="text-xs font-medium">连接方式</p>
-        <div className="space-y-1.5" role="radiogroup" aria-label="幕布连接方式">
-          {MODE_OPTIONS.map(opt => (
-            <label
-              key={opt.value}
-              className="flex items-start gap-2 rounded-md border px-2.5 py-2 cursor-pointer hover:bg-muted/40"
-            >
-              <input
-                type="radio"
-                name="mubu-mode"
-                value={opt.value}
-                checked={mode === opt.value}
+        {/* 左右二选一：关着总开关时也能切，只是记偏好、不生效 */}
+        <div className="flex items-center gap-2">
+          <div
+            role="radiogroup"
+            aria-label="幕布接入方式"
+            className="inline-flex rounded-md border p-0.5"
+          >
+            {WAYS.map(opt => (
+              <button
+                key={opt.value}
+                type="button"
+                role="radio"
+                aria-checked={way === opt.value}
                 disabled={busy}
-                onChange={() => void changeMode(opt.value)}
-                className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-primary"
-              />
-              <span className="space-y-0.5 min-w-0">
-                <span className="block text-xs font-medium">{opt.title}</span>
-                <span className="block text-[11px] text-muted-foreground">{opt.desc}</span>
-              </span>
-            </label>
-          ))}
+                onClick={() => { if (way !== opt.value) void apply(opt.value, enabled); }}
+                className={`rounded px-2.5 py-1 text-xs transition-colors disabled:opacity-50 ${
+                  way === opt.value
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:bg-muted/50"
+                }`}
+              >
+                {opt.title}
+              </button>
+            ))}
+          </div>
+          <span className="text-[11px] text-muted-foreground truncate">
+            {wayInfo.desc}
+          </span>
         </div>
 
-        {mode === "internal" && (
+        {enabled && way === "internal" && !status?.internal_ready && (
           <p className="text-[11px] text-muted-foreground">
-            {status?.internal_ready
-              ? "凭据已就位，mubu_* 工具已注册。"
-              : `还没找到凭据，工具暂时不会注册。${status?.internal_hint ?? ""}`}
+            还没找到凭据，工具暂时不会注册。{status?.internal_hint ?? ""}
           </p>
         )}
 
-        {mode === "mcp" && (
+        {enabled && way === "mcp" && (
           authorized ? (
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-start gap-2 min-w-0">
-                <CheckCircle2 className="h-4 w-4 mt-0.5 text-green-600 shrink-0" />
-                <div className="space-y-1 min-w-0">
-                  <p className="text-xs text-muted-foreground">
-                    已授权{status && status.mcp_tools.length > 0
-                      ? `，${status.mcp_tools.length} 个工具可用`
-                      : "，正在连接 MCP 服务…"}
-                  </p>
-                  {status && status.mcp_tools.length > 0 && (
-                    <p className="text-[11px] text-muted-foreground break-all">
-                      {status.mcp_tools.join("、")}
-                    </p>
-                  )}
-                </div>
-              </div>
+            <div className="flex items-center justify-between gap-3">
+              <span className="flex items-center gap-1.5 min-w-0 text-xs text-muted-foreground">
+                <CheckCircle2 className="h-3.5 w-3.5 text-green-600 shrink-0" />
+                {status && status.mcp_tools.length > 0
+                  ? `已授权，${status.mcp_tools.length} 个工具可用`
+                  : "已授权，正在连接 MCP 服务…"}
+              </span>
               <Button variant="ghost" size="sm" onClick={disconnect} disabled={busy}>
                 <Unplug className="h-4 w-4 mr-1" />
                 断开授权
@@ -256,10 +275,10 @@ export function MubuMcpCard() {
             </div>
           ) : (
             <div className="flex items-center justify-between gap-3">
-              <p className="text-xs text-muted-foreground">
+              <p className="text-xs text-muted-foreground min-w-0">
                 {authorizing
-                  ? "请在浏览器里完成幕布登录与授权，完成后这里会自动变成「已连接」。"
-                  : "还没授权。点「去授权」会在浏览器打开幕布授权页。"}
+                  ? "请在浏览器里完成幕布登录与授权…"
+                  : "还没授权，点「去授权」在浏览器打开幕布授权页。"}
               </p>
               <Button variant="outline" size="sm" onClick={startAuth} disabled={busy}>
                 <ExternalLink className="h-4 w-4 mr-1" />
@@ -274,10 +293,6 @@ export function MubuMcpCard() {
             <AlertTriangle className="h-4 w-4 mt-0.5 text-amber-600 dark:text-amber-400 flex-shrink-0" />
             <p className="text-xs text-amber-900 dark:text-amber-200">{error}</p>
           </div>
-        )}
-
-        {loading && !status && (
-          <p className="text-xs text-muted-foreground">加载中…</p>
         )}
       </CardContent>
     </Card>

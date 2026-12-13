@@ -94,8 +94,9 @@ async def list_plugins():
 
     for name, plugin in PLUGIN_REGISTRY.items():
         # 幕布不走通用卡片：它和「官方 MCP」是互斥的两条路，插件页只渲染一张
-        # 三选一的统一卡片（见 routers/mubu.py），在这里再列一张只会让用户
-        # 面对两个都叫「幕布」的开关。开关本身仍可用 /plugins/mubu-internal 调。
+        # 「启用开关 + 左右二选一方式」的统一卡片（见 routers/mubu.py），在这里再列
+        # 一张只会让用户面对两个都叫「幕布」的开关。开关本身仍可用
+        # /plugins/mubu-internal 调。
         if name == "mubu-internal":
             continue
         enabled = _is_enabled(config, plugin)
@@ -160,9 +161,30 @@ async def list_plugins():
     )
 
     # 幕布（内建接口 / 官方 MCP）不进这个列表：两条路互斥，插件页只有一张
-    # 三选一的统一卡片（routers/mubu.py + components/settings/mcp-mubu-card.tsx）。
+    # 统一卡片（routers/mubu.py + components/settings/mcp-mubu-card.tsx）。
 
-    return {"plugins": plugins}
+    return {"plugins": _sorted_for_display(plugins)}
+
+
+# 插件页展示顺序：常用的排前面。前端另有一张「幕布」卡片插在 flomo 之后
+# （见 web/desktop 的 plugins-tab.tsx，MUBU_ANCHOR）。
+# 名单外的插件保持它们原来的相对顺序，排在这些后面。
+_DISPLAY_ORDER = (
+    "computer-use",               # 桌面自动化
+    "obsidian-cli",               # Obsidian CLI 增强
+    "flomo",
+    # 「幕布」卡片由前端插在这里
+    "dida",                       # 滴答清单
+    "task-and-schedule-manager",  # 任务与日程
+    "searxng",
+    "tavily",
+)
+
+
+def _sorted_for_display(plugins: list[dict]) -> list[dict]:
+    """按 _DISPLAY_ORDER 稳定排序：名单内按名单顺序在前，其余保持原相对顺序在后。"""
+    rank = {name: i for i, name in enumerate(_DISPLAY_ORDER)}
+    return sorted(plugins, key=lambda p: rank.get(p["name"], len(_DISPLAY_ORDER)))
 
 
 @router.post("/plugins/{name}", dependencies=[Depends(verify_token)])

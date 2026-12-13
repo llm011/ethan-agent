@@ -137,17 +137,26 @@ def test_web_mubu_card_opens_auth_url_in_new_tab():
     assert "window.open" in src, "web 卡片没有用 window.open 打开授权页"
 
 
-def test_mubu_card_is_a_single_three_state_selector():
-    """两张都叫「幕布」的卡片必须合成一张三选一。
+def test_mubu_card_is_switch_plus_two_way_segment():
+    """幕布卡片 = 一个「是否启用」开关 + 一个左右二选一的「用哪种方式」。
 
-    原来通用插件卡（内建接口）与专属卡（官方 MCP）并存，只有描述小字能区分，
-    而两条路在 agent_factory 里互斥——用户看到两个开关却只能生效一个。
+    原来是三个纵向堆叠的大单选框（不使用 / 内建接口 / 官方 MCP），占掉半屏，
+    而三选一其实混了两个维度：开不开、用哪条。拆成两个控件后默认内建接口，
+    关掉总开关仍能记住方式。
     """
     for path in (WEB_CARD, DESKTOP_CARD):
         src = _read(path)
-        for value in ('"off"', '"internal"', '"mcp"'):
-            assert value in src, f"{path} 缺 {value} 这个连接方式"
-        assert 'type="radio"' in src, f"{path} 没做单选（两条路互斥，不能多选）"
+        assert 'role="switch"' in src, f"{path} 缺「是否启用」开关"
+        assert 'role="radiogroup"' in src, f"{path} 缺「用哪种方式」的左右二选一"
+        for value in ('"internal"', '"mcp"'):
+            assert value in src, f"{path} 缺 {value} 这个接入方式"
+        # 默认内建接口：官方 MCP 要领航员会员，不该是默认那一条
+        assert '"internal"' in src.split("const WAYS")[1].split("];")[0].splitlines()[1], (
+            f"{path} 的两种方式里第一项应为内建接口（默认）"
+        )
+        assert 'type="radio"' not in src, (
+            f"{path} 还留着旧的纵向大单选框样式（占位太大）"
+        )
 
 
 def test_mubu_card_no_longer_uses_plugin_switch():
@@ -166,3 +175,46 @@ def test_plugins_list_hides_generic_mubu_card():
     assert 'if name == "mubu-internal":' in src and "continue" in src, (
         "list_plugins 没有跳过 mubu-internal，插件页会同时出现两张幕布卡片"
     )
+
+
+def test_plugins_list_display_order():
+    """插件页顺序：桌面自动化 → Obsidian CLI → flomo → 滴答清单 → 任务与日程
+    → searxng → tavily，其余保持原相对顺序排在后面。
+
+    幕布卡片不在后端列表里，由前端插在 flomo 之后（见 MUBU_ANCHOR）。
+    """
+    from ethan.interface.routers.plugins import _sorted_for_display
+
+    names = [
+        "dida", "tavily", "searxng", "flomo", "legal-assistant",
+        "task-and-schedule-manager", "computer-use", "lark-channel",
+        "obsidian-cli", "duckduckgo",
+    ]
+    got = [p["name"] for p in _sorted_for_display([{"name": n} for n in names])]
+    assert got[:7] == [
+        "computer-use", "obsidian-cli", "flomo", "dida",
+        "task-and-schedule-manager", "searxng", "tavily",
+    ]
+    # 其余保持原相对顺序
+    assert got[7:] == ["legal-assistant", "lark-channel", "duckduckgo"]
+
+
+def test_dida_card_title_is_chinese():
+    """卡片标题写「滴答清单」，不是 name「dida」。"""
+    from ethan.interface.commands.plugin import PLUGIN_REGISTRY
+
+    assert PLUGIN_REGISTRY["dida"].label == "滴答清单"
+
+
+def test_mubu_card_inserted_after_flomo():
+    """幕布卡片要插在 flomo 之后、滴答清单之前（不是永远排第一）。"""
+    for path in (WEB_PLUGINS_TAB, DESKTOP_PLUGINS_TAB):
+        src = _read(path)
+        assert 'const MUBU_ANCHOR = "flomo"' in src, f"{path} 没把幕布卡片的锚点定到 flomo"
+        assert 'plugin.name === MUBU_ANCHOR && <MubuMcpCard />' in src, (
+            f"{path} 没按锚点渲染幕布卡片（插错位置或退回永远排第一）"
+        )
+        # 卡片必须渲染在锚点那张卡片的**后面**，不是前面
+        assert src.index('plugin.name === MUBU_ANCHOR') > src.index("</Card>"), (
+            f"{path} 把幕布卡片插到了锚点卡片前面"
+        )
