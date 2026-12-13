@@ -305,16 +305,26 @@ tools:
   模型和对话记录都不需要明文手机号。
 - 工具：`mubu_whoami` / `mubu_list_docs` / `mubu_search_docs` / `mubu_recent_docs` /
   `mubu_get_doc` / `mubu_create_doc` / `mubu_create_folder` / `mubu_rename` / `mubu_delete` /
-  `mubu_append_node` / `mubu_append_children` / `mubu_share` / `mubu_unshare` /
-  `mubu_export` / `mubu_daily_notes` / `mubu_read_daily_note` / `mubu_daily_note`。
+  `mubu_delete_nodes` / `mubu_append_node` / `mubu_append_children` / `mubu_share` /
+  `mubu_unshare` / `mubu_export` / `mubu_daily_notes` / `mubu_read_daily_note` /
+  `mubu_daily_note`。
   输出含 doc_id / folder_id / 导出 URL 等要回填的
-  标识符，所以全部 `no_compress=True`；`mubu_delete` 是 `consent_always=True`。
+  标识符，所以全部 `no_compress=True`；`mubu_delete` / `mubu_delete_nodes` 是
+  `consent_always=True`。
   没有 `mubu_login` 工具 —— 账号密码不经过模型。
 - 写入走协作通道 `POST /v3/api/colla/events`，body 是 create action：
   `events:[{name:"create", created:[{index, parentId, node, path}]}]`，`parentId` 为 null
   表示挂根节点下，`path` 是从根到该节点的子节点下标路径。
   ⚠️ 参考实现里那种「提交整棵节点树」的 update 写法服务端会返回 latestVersion 但**不落盘**，
   读回来节点数不变 —— 已按桌面端 `postChangeset` 的真实格式重写。
+- 删节点走同一个通道，event 是 `{name:"delete", deleted:[{id, node:{id}}]}`。
+  几个实测结论（临时文档上反复验过）：`deleted` 这个键名必须对（写 `deleteItem` 报
+  `code=5002 deleteItem is illegal`）；每个元素**必须有 `node` 字段**（哪怕只给
+  `{"id": ...}`，只写 `{id, path}` 同样报 5002）；删父节点**连带整棵子树**；
+  id 不存在时静默成功（版本号照样 +1），所以 `delete_nodes` 会先读一遍把「找不到」的 id
+  单独报出来、且一个都没命中时直接不发写请求；版本被别处改过报 `code=5009
+  DUPLICATE_REQUEST`，工具会把这句话翻译成「重读再试一次」而不是原样丢给模型。
+  `mubu_delete_nodes` 和 `mubu_delete`（删整篇文档/文件夹）是两回事，别混用。
 - 数据格式：`mubu_get_doc` 默认把节点树渲染成 Markdown（`## 顶层` / `- 子节点` /
   `[x]` `[ ]` / `> 备注`），**会丢掉节点 id 和 HTML 富文本**；要原样结构传 `raw=true`，
   返回带节点 id / `done` / `task` / `children` 的原始节点树 JSON。

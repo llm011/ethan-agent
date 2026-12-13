@@ -61,6 +61,11 @@ class MubuAuthError(RuntimeError):
 class MubuApiError(RuntimeError):
     """幕布接口返回业务错误（code != 0）。"""
 
+    def __init__(self, message: str, code: int | str | None = None) -> None:
+        super().__init__(message)
+        # 幕布的 {code, msg} 业务码；本地校验失败（没给 id 之类）时为 None，靠 message 判。
+        self.code = code
+
 
 # ── 凭据存储（~/.ethan/.secrets/mubu.json）──
 
@@ -202,7 +207,7 @@ def _unwrap(payload: Any, path: str) -> Any:
             f"幕布鉴权失败（{msg}），凭据可能已过期。\n"
             "  删掉 ~/.ethan/.secrets/mubu.json 即可用 mubu.env 里的账号密码自动重新登录。"
         )
-    raise MubuApiError(f"幕布接口错误 code={code}：{msg}")
+    raise MubuApiError(f"幕布接口错误 code={code}：{msg}", code=code)
 
 
 def api_post(path: str, body: dict[str, Any] | None = None,
@@ -465,6 +470,65 @@ def append_children(doc_id: str, parent_text: str, items: list[str],
                 "path": parent_path + [index],
             })
     return _push_create_events(doc_id, created, doc["base_version"])
+
+
+def delete_nodes(doc_id: str, node_ids: list[str]) -> dict[str, Any]:
+    """删掉一批节点（连同各自的整棵子树），返回 {"deleted", "missing", "duplicates"}。
+
+    body 格式（逆向自幕布客户端，实机验证过）：
+        events: [{name:"delete", deleted:[{id, node:{id}}]}]
+
+    几个坑（都在临时文档上实测确认）：
+    - `deleted` 这个键名必须对；写 `deleteItem` 会报 `deleteItem is illegal`。
+    - 每个元素**必须有 `node` 字段**（哪怕只给 `{"id": ...}`），只写 `{id, path}`
+      同样报 `deleteItem is illegal`——服务端不是按 id 找节点，是按这个结构校验。
+    - 幂等：id 不存在时不报错、静默跳过（版本号照样 +1）。
+    - 删父节点会连带整棵子树，不需要把子节点一并列出来。
+    - 版本冲突报 `code=5009 DUPLICATE_REQUEST`，由调用方重读后重试。
+
+    找不到的 id 与**重复出现**的 id 都单独报出来：重复对 id 在 `deleted` 里出现两次
+    会触发一次不受控的删除，提前去重更安全。
+    """
+    wanted = [i.strip() for i in node_ids if i and i.strip()]
+    if not wanted:
+        raise MubuApiError("没有给要删的节点 id。")
+    # 去重同时保序；重复的报给调用方，别让它以为删了两次
+    uniq: list[str] = []
+    seen: set[str] = set()
+    dup = 0
+    for nid in wanted:
+        if nid in seen:
+            dup += 1
+            continue
+        seen.add(nid)
+        uniq.append(nid)
+
+    doc = get_document(doc_id)
+    found = {nid: _find_by_id(doc["nodes"], nid) for nid in uniq}
+    present = [nid for nid in uniq if found[nid]]
+    missing = [nid for nid in uniq if not found[nid]]
+    if not present:
+        return {"deleted": 0, "missing": missing, "duplicates": dup}
+
+    events = [{
+        "name": "delete",
+        "deleted": [{"id": nid, "node": {"id": nid}} for nid in present],
+    }]
+    member_id = (load_credentials().get("user_id") or "").strip()
+    if not member_id:
+        raise MubuAuthError("没找到 userId，请重新登录幕布。")
+    api_post(
+        "/v3/api/colla/events",
+        {
+            "memberId": member_id,
+            "type": "CHANGE",
+            "version": doc["base_version"],
+            "documentId": doc_id,
+            "events": events,
+        },
+        extra_headers={"x-reg-entrance": f"https://mubu.com/app/edit/home/{doc_id}"},
+    )
+    return {"deleted": len(present), "missing": missing, "duplicates": dup}
 
 
 # ── 目录 / 文档列表 ──

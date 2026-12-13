@@ -369,6 +369,56 @@ class MubuDeleteTool(BaseTool):
         return "✓ 已删除"
 
 
+class MubuDeleteNodesTool(BaseTool):
+    """删文档里的节点（连同子树），不可恢复。"""
+
+    cacheable = False
+    side_effect = True
+    no_compress = True
+
+    name = "mubu_delete_nodes"
+    description = (
+        "Delete outline nodes inside a Mubu document by node id (children of the "
+        "deleted node are removed too). Node ids come from mubu_get_doc / "
+        "mubu_read_daily_note / mubu_append_children output. This cannot be undone — "
+        "confirm with the user before calling. Use mubu_delete for a whole document."
+    )
+    parameters = {
+        "type": "object",
+        "properties": {
+            "doc_id": {"type": "string", "description": "Document id."},
+            "node_ids": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Node ids to delete, in one atomic change.",
+            },
+        },
+        "required": ["doc_id", "node_ids"],
+    }
+
+    def consent_always(self, **kwargs) -> bool:
+        return True
+
+    async def run(self, doc_id: str, node_ids: list[str]) -> str:
+        try:
+            info = await _call(api.delete_nodes, doc_id.strip(), node_ids)
+        except api.MubuApiError as e:
+            if e.code == 5009 or "DUPLICATE_REQUEST" in str(e):
+                # 版本被别处改了：重读再删一次即可，不需要人工介入
+                return (f"✗ {e}\n  文档在别处被改过（版本冲突），重读并再试一次即可。")
+            return _err(e)
+        except Exception as e:  # noqa: BLE001
+            return _err(e)
+        head = f"✓ 已删除 {info['deleted']} 个节点（连同其子节点）"
+        tail = ""
+        if info["missing"]:
+            tail += (f"\n  ⚠️ 这 {len(info['missing'])} 个 id 在文档里没找到，没删："
+                     f"{', '.join(info['missing'])}")
+        if info["duplicates"]:
+            tail += f"\n  ⚠️ 有 {info['duplicates']} 个重复传入的 id，只删了一次。"
+        return head + tail
+
+
 class MubuAppendNodeTool(BaseTool):
     """往文档末尾追加一个顶层节点。"""
 
@@ -733,6 +783,7 @@ MUBU_TOOLS: list[type[BaseTool]] = [
     MubuCreateFolderTool,
     MubuRenameTool,
     MubuDeleteTool,
+    MubuDeleteNodesTool,
     MubuAppendNodeTool,
     MubuAppendChildrenTool,
     MubuShareTool,
