@@ -141,11 +141,17 @@ class ServerProfilesManager(
      * 登录页 / 设置页旧入口直接写了 serverUrl+token 后，把这次连接同步进 profiles：
      * 同 url 命中已有条目就更新它，否则更新当前 active 条目（没有则新建），
      * 并把它设为 active。保证抽屉 / 管理页与实际生效配置不漂移。
-     * 不清理缓存、不重启（调用方自己决定认证与刷新）。
+     *
+     * 若归一化后的 URL 与切换前的 active 连接不同，同样清空不按 Server 隔离的
+     * LocalCache 与会话草稿（含 draft_@new 哨兵），对齐 [switchTo]，避免旧 Server
+     * 的 SWR 缓存/未发送草稿串到新连接。同 URL 仅换 token 时不清（缓存仍有效）。
+     * 不负责重启：调用方自己决定认证与刷新。
      */
     suspend fun recordConnection(rawUrl: String, token: String): ServerProfile {
         val list = ensureLoaded()
         val norm = com.ethan.agent.core.model.ServerUrlUtils.normalize(rawUrl) ?: rawUrl.trimEnd('/')
+        val previousActive = ServerProfiles.active(list, _activeId.value.ifBlank { null })
+        val urlChanged = previousActive != null && previousActive.url != norm
         val existing = list.firstOrNull { it.url == norm }
             ?: list.firstOrNull { it.id == _activeId.value }
             ?: list.firstOrNull()
@@ -165,6 +171,10 @@ class ServerProfilesManager(
         _activeId.value = profile.id
         configStore.saveActiveServerId(profile.id)
         _profiles.value = next
+        if (urlChanged) {
+            localCache.clear()
+            configStore.clearDrafts()
+        }
         return profile
     }
 }
