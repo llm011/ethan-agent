@@ -452,6 +452,55 @@
   background: color-mix(in oklch, var(--primary) 10%, var(--background));
 }
 
+/* ── Callout（`> [!NOTE]` 等 GitHub alert 语法）──
+   命中时由 shared/callout 渲染成 .callout，普通引用仍是 blockquote。
+   颜色全部从主题变量混出来，暗色模式自动跟随。 */
+.prose .callout,
+.reading-prose .callout,
+.share-prose .callout {
+  margin: 0.8em 0;
+  padding: 0.7em 1em;
+  border-radius: 0.75rem;
+  border: 1px solid color-mix(in oklch, var(--border) 70%, var(--callout-accent, var(--primary)));
+  background: color-mix(in oklch, var(--callout-accent, var(--primary)) 7%, var(--background));
+  font-size: 0.95em;
+}
+.prose .callout-head,
+.reading-prose .callout-head,
+.share-prose .callout-head {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+  margin-bottom: 0.25em;
+  font-weight: 700;
+  color: color-mix(in oklch, var(--callout-accent, var(--primary)) 85%, var(--foreground));
+}
+.prose .callout-icon,
+.reading-prose .callout-icon,
+.share-prose .callout-icon {
+  width: 1em; height: 1em; flex: none;
+}
+.prose .callout-body > :first-child,
+.reading-prose .callout-body > :first-child,
+.share-prose .callout-body > :first-child { margin-top: 0; }
+.prose .callout-body > :last-child,
+.reading-prose .callout-body > :last-child,
+.share-prose .callout-body > :last-child { margin-bottom: 0; }
+.prose .callout-body p,
+.reading-prose .callout-body p,
+.share-prose .callout-body p { margin: 0.25em 0; }
+
+.callout-note      { --callout-accent: oklch(0.62 0.14 250); }
+.callout-tip       { --callout-accent: oklch(0.70 0.15 150); }
+.callout-important { --callout-accent: oklch(0.65 0.16 300); }
+.callout-warning   { --callout-accent: oklch(0.78 0.16 80);  }
+.callout-caution   { --callout-accent: oklch(0.62 0.19 25);  }
+.dark .callout-note      { --callout-accent: oklch(0.72 0.12 250); }
+.dark .callout-tip       { --callout-accent: oklch(0.78 0.14 150); }
+.dark .callout-important { --callout-accent: oklch(0.74 0.14 300); }
+.dark .callout-warning   { --callout-accent: oklch(0.84 0.14 80);  }
+.dark .callout-caution   { --callout-accent: oklch(0.70 0.17 25);  }
+
 /* ── 过程记录紧凑排版（intermediateOutput / tool trace）──
    后端生成的 markdown 含 H1/H2/H3 多层标题，默认 prose 字号太大、间距太松。
    外层 details/div 已有「📝 过程记录」标题，所以 H1 直接隐藏避免重复。 */
