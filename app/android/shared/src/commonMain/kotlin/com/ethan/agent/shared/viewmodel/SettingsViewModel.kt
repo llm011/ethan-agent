@@ -22,6 +22,7 @@ import com.ethan.agent.core.model.SystemSettings
 import com.ethan.agent.core.model.ToolTiersResponse
 import com.ethan.agent.core.model.UserIdentity
 import com.ethan.agent.shared.EthanRepository
+import com.ethan.agent.shared.ServerProfilesManager
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -29,6 +30,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -89,6 +91,7 @@ data class SettingsUiState(
 
 class SettingsViewModel(
     private val repository: EthanRepository,
+    private val profilesManager: ServerProfilesManager,
 ) : ViewModel() {
     private val _state = MutableStateFlow(SettingsUiState())
     val state: StateFlow<SettingsUiState> = _state.asStateFlow()
@@ -368,6 +371,10 @@ class SettingsViewModel(
         viewModelScope.launch {
             val url = _state.value.serverUrl
             val newToken = _state.value.authToken
+            // 先记下生效中的旧地址：本方法沿用「先落 URL 再认证」的顺序，
+            // 认证失败时必须把 url + 内存 cache 回滚，否则实际请求已指向新地址，
+            // 而 profiles/抽屉仍显示旧连接，造成两处状态漂移。
+            val previousUrl = repository.config.first().serverUrl
             try {
                 repository.saveServerUrl(url)
                 var authenticated = false
@@ -377,6 +384,13 @@ class SettingsViewModel(
                         throw result.exceptionOrNull() ?: RuntimeException("认证失败")
                     }
                     authenticated = true
+                }
+                // 设置页旧入口保存的连接同步进多 Server 列表（token 留空=不修改，保留原 token）
+                runCatching {
+                    profilesManager.recordConnection(
+                        rawUrl = _state.value.serverUrl,
+                        token = newToken,
+                    )
                 }
                 val version = repository.checkHealth()
                 val msg = when {
@@ -389,6 +403,11 @@ class SettingsViewModel(
                 // 同时清掉残留 error，避免旧失败弹窗在成功后再次出现
                 _state.update { it.copy(saved = true, serverVersion = version, connectionToast = msg, error = null) }
             } catch (e: Exception) {
+                // 认证/保存失败：回滚 URL（含同步内存 cache），保持与 profiles/抽屉一致。
+                // 不动 token：只有 login 成功才会写新 token，失败时原 token 仍在。
+                if (previousUrl.isNotBlank() && previousUrl != url.trim()) {
+                    runCatching { repository.saveServerUrl(previousUrl) }
+                }
                 // 失败也只走 connectionToast，不写 error，避免重复通知
                 _state.update { it.copy(connectionToast = "保存失败：${repository.friendlyError(e)}") }
             }

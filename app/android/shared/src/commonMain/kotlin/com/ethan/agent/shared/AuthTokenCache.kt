@@ -35,4 +35,9 @@ class AuthTokenCache(
         }
         return token.value
     }
+
+    /** 切换 Server 时同步更新，让紧随其后的请求立即带上新 token（不等 DataStore collect）。 */
+    fun set(newToken: String) {
+        token.value = newToken
+    }
 }

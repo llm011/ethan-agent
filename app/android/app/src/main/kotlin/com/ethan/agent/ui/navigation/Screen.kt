@@ -4,6 +4,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Assignment
 import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.MenuBook
@@ -28,6 +29,7 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector?
     data object Agenda : Screen("agenda", "日程", Icons.Default.Event)
     data object Schedule : Screen("schedule", "定时任务", Icons.Default.Schedule)
     data object Settings : Screen("settings", "设置", Icons.Default.Settings)
+    data object Servers : Screen("servers", "Server 连接", Icons.Default.Dns)
     data object Docs : Screen("docs", "文档", Icons.Default.AutoStories)
     data object DocDetail : Screen("docs/{slug}", "文档详情")
     data object Logs : Screen("logs", "日志")

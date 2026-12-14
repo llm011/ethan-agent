@@ -91,6 +91,27 @@ object NetworkFactory {
         }
     }
 
+    /**
+     * 连接前验证用的一次性 client：8s 超时（对齐 Web `verifyServerConnection`），
+     * 不复用单例（单例的 baseUrl/token 走当前缓存，无法验证「尚未切换」的候选地址）。
+     * 调用方用完必须 `close()`。
+     */
+    fun createVerifyHttpClient(tokenProvider: () -> String = { "" }): HttpClient {
+        return HttpClient(httpClientEngine()) {
+            expectSuccess = false
+            install(ContentNegotiation) { json(NetworkJson.instance) }
+            install(HttpTimeout) {
+                connectTimeoutMillis = 8_000
+                requestTimeoutMillis = 8_000
+                socketTimeoutMillis = 8_000
+            }
+            defaultRequest {
+                val token = tokenProvider()
+                if (token.isNotBlank()) header(HttpHeaders.Authorization, "Bearer $token")
+            }
+        }
+    }
+
     fun createApiService(baseUrlProvider: () -> String, tokenProvider: () -> String): EthanApiService {
         return EthanApiService(createHttpClient(tokenProvider), baseUrlProvider)
     }

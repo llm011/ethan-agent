@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.HorizontalDivider
@@ -94,10 +95,13 @@ private fun isBackgroundSession(s: SessionInfo): Boolean =
 fun AppDrawerContent(
     sessions: List<SessionInfo>,
     unreadSessionIds: Set<String> = emptySet(),
+    currentServerName: String? = null,
+    currentServerUrl: String? = null,
     onNewChat: () -> Unit,
     onSessionClick: (String) -> Unit,
     onSearchClick: () -> Unit,
     onNavigate: (String) -> Unit,
+    onServersClick: () -> Unit = {},
     onClose: () -> Unit,
 ) {
     // 分组：置顶、最近对话(非定时非心跳非置顶)、定时任务对话、心跳对话
@@ -222,6 +226,15 @@ fun AppDrawerContent(
                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
             )
             Spacer(Modifier.height(12.dp))
+
+            // 当前 Server 连接入口 —— 对标桌面侧栏底部的 ServerSwitcher：
+            // 显示当前连接名/地址，点击进入多 Server 管理页。
+            EthanListRow(
+                title = currentServerName ?: "Server 连接",
+                subtitle = currentServerUrl ?: "管理多个服务连接",
+                icon = Icons.Default.Dns,
+                onClick = { onServersClick(); onClose() },
+            )
 
             // Tool navigation items —— 用与 MoreScreen 共用的 EthanListRow，
             // 替代此前两份各写一遍的图标行。

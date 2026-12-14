@@ -7,6 +7,7 @@ import com.ethan.agent.core.network.NetworkFactory
 import com.ethan.agent.shared.AuthTokenCache
 import com.ethan.agent.shared.EthanRepository
 import com.ethan.agent.shared.LocalCache
+import com.ethan.agent.shared.ServerProfilesManager
 import com.ethan.agent.shared.ServerUrlCache
 import com.ethan.agent.shared.viewmodel.*
 import org.koin.core.module.Module
@@ -27,9 +28,11 @@ fun sharedModule(): Module = module {
     single { NetworkFactory.createApiService(get<ServerUrlCache>()::get, get()) }
     single { NetworkFactory.createSseClient(get<ServerUrlCache>()::get, get()) }
     single { EthanRepository(get(), get(), get(), get(), get()) }
+    single { ServerProfilesManager(get(), get(), get(), get()) }
 
     // ViewModels
     viewModelOf(::AuthViewModel)
+    viewModelOf(::ServerProfilesViewModel)
     viewModel { params -> ChatViewModel(get(), params.getOrNull<String>()) }
     viewModelOf(::SettingsViewModel)
     viewModelOf(::SkillsViewModel)

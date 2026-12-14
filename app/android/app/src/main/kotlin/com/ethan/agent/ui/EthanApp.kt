@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Modifier
+import org.koin.compose.koinInject
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
 import androidx.navigation.NavBackStackEntry
@@ -45,6 +46,8 @@ import com.ethan.agent.shared.viewmodel.MemoryViewModel
 import com.ethan.agent.ui.navigation.Screen
 import com.ethan.agent.ui.schedule.ScheduleScreen
 import com.ethan.agent.shared.viewmodel.ScheduleViewModel
+import com.ethan.agent.ui.servers.ServersScreen
+import com.ethan.agent.shared.viewmodel.ServerProfilesViewModel
 import com.ethan.agent.ui.sessions.SessionsScreen
 import com.ethan.agent.shared.viewmodel.SessionsViewModel
 import com.ethan.agent.ui.settings.SettingsScreen
@@ -115,6 +118,16 @@ private fun MainContent(authViewModel: AuthViewModel) {
     val sessionsVm: SessionsViewModel = koinViewModel()
     val sessionsState by sessionsVm.state.collectAsState()
 
+    // 抽屉底部展示当前 Server 连接（与桌面侧栏 ServerSwitcher 同位置/同信息）。
+    // 直接观察 Manager 单例：抽屉与 ServersScreen 是不同 NavBackStackEntry，
+    // 各自的 VM 实例不共享 state，但 Manager 是 Koin singleton，数据源唯一。
+    val serverProfilesManager: com.ethan.agent.shared.ServerProfilesManager = koinInject()
+    val drawerProfiles by serverProfilesManager.profiles.collectAsState()
+    val drawerActiveId by serverProfilesManager.activeId.collectAsState()
+    LaunchedEffect(Unit) { serverProfilesManager.ensureLoaded() }
+    val currentServer = drawerProfiles.firstOrNull { it.id == drawerActiveId }
+        ?: drawerProfiles.firstOrNull()
+
     // 未读红点只有一个挂钩点：路由一变就告诉 SessionsViewModel「用户现在在看哪个会话」。
     // 这样抽屉 / 全部对话页 / 定时任务页 / 后台任务页 / 深链进去都能进会话即已读，
     // 而且正在看的会话永不亮红点（对齐 Web sidebar 的 activeSessionId）。
@@ -137,6 +150,8 @@ private fun MainContent(authViewModel: AuthViewModel) {
                 // 直接喂给抽屉的话它的定时/心跳分组会永远为空
                 sessions = sessionsState.drawerSessions,
                 unreadSessionIds = sessionsState.unreadSessionIds,
+                currentServerName = currentServer?.name,
+                currentServerUrl = currentServer?.url,
                 onNewChat = {
                     // 开新会话。两个坑：
                     //  1. `launchSingleTop = true` 在这里**不能**用 —— Chat 的路由是
@@ -164,6 +179,9 @@ private fun MainContent(authViewModel: AuthViewModel) {
                     navController.navigate(route) {
                         launchSingleTop = true
                     }
+                },
+                onServersClick = {
+                    navController.navigate(Screen.Servers.route) { launchSingleTop = true }
                 },
                 onClose = { scope.launch { drawerState.close() } },
             )
@@ -273,6 +291,7 @@ private fun MainContent(authViewModel: AuthViewModel) {
                     onAuthTokenChange = vm::onAuthTokenChange,
                     onSaveServerUrl = vm::saveServerUrl,
                     onClearConnectionToast = vm::clearConnectionToast,
+                    onOpenServers = { navController.navigate(Screen.Servers.route) { launchSingleTop = true } },
                     onUpdateAgent = vm::updateAgent,
                     onSaveAgent = vm::saveAgent,
                     onUpdateProvider = vm::updateProvider,
@@ -304,6 +323,27 @@ private fun MainContent(authViewModel: AuthViewModel) {
                     onRefreshKernels = vm::loadKernels,
                     onSelectVoice = vm::selectVoiceBackend,
                     onRefreshVoice = vm::loadVoiceBackends,
+                )
+            }
+
+            composable(Screen.Servers.route) {
+                val vm: ServerProfilesViewModel = koinViewModel()
+                val state by vm.state.collectAsState()
+                ServersScreen(
+                    state = state,
+                    onBack = { navController.popBackStack() },
+                    onCreate = vm::openCreate,
+                    onEdit = vm::openEdit,
+                    onSelect = vm::select,
+                    onRequestDelete = vm::requestDelete,
+                    onCancelDelete = vm::cancelDelete,
+                    onConfirmDelete = vm::confirmDelete,
+                    onNameChange = vm::updateName,
+                    onUrlChange = vm::updateUrl,
+                    onTokenChange = vm::updateToken,
+                    onDismissForm = vm::dismissForm,
+                    onSubmitForm = vm::submit,
+                    onClearMessage = vm::clearMessage,
                 )
             }
 

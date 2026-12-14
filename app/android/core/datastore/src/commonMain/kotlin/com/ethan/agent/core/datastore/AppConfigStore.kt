@@ -61,6 +61,14 @@ class AppConfigStore(
         val AUTO_CONSENT = booleanPreferencesKey("auto_consent_enabled")
 
         /**
+         * 多 Server 连接列表（JSON 数组，元素见 core:model 的 ServerProfile）。
+         * 与 Web/Desktop 的 `ethan_server_profiles` 同构（Android 侧落在 DataStore）。
+         * 旧版本只有 [SERVER_URL]/[AUTH_TOKEN]，首次读取时由 ServerProfilesManager 种子迁移。
+         */
+        val SERVER_PROFILES_JSON = stringPreferencesKey("server_profiles_json")
+        val ACTIVE_SERVER_ID = stringPreferencesKey("active_server_id")
+
+        /**
          * 每个会话的输入框草稿：`draft_<sessionId>` -> 草稿正文。
          *
          * 对齐 Web 的 `useInputStore`（`web/components/chat/use-input-store.ts`）：
@@ -121,6 +129,21 @@ class AppConfigStore(
         }
     }
 
+    // ── 多 Server 连接 ─────────────────────────────────────────────────
+
+    /** profiles 的原始 JSON；null 表示尚未初始化（需要从旧单连接迁移种子）。 */
+    suspend fun serverProfilesJson(): String? = dataStore.data.first()[Keys.SERVER_PROFILES_JSON]
+
+    suspend fun saveServerProfilesJson(json: String) {
+        dataStore.edit { it[Keys.SERVER_PROFILES_JSON] = json }
+    }
+
+    suspend fun activeServerId(): String? = dataStore.data.first()[Keys.ACTIVE_SERVER_ID]
+
+    suspend fun saveActiveServerId(id: String) {
+        dataStore.edit { it[Keys.ACTIVE_SERVER_ID] = id }
+    }
+
     suspend fun setDarkTheme(dark: Boolean) {
         dataStore.edit { it[Keys.DARK_THEME] = dark }
     }
@@ -157,6 +180,14 @@ class AppConfigStore(
         val key = draftKey(sessionId)
         dataStore.edit { prefs ->
             if (text.isBlank()) prefs.remove(key) else prefs[key] = text
+        }
+    }
+
+    /** 清空所有会话草稿（切换 Server 时调用，避免 `draft_@new` 等跨连接串草稿）。 */
+    suspend fun clearDrafts() {
+        dataStore.edit { prefs ->
+            val draftKeys = prefs.asMap().keys.filter { it.name.startsWith(Keys.DRAFT_PREFIX) }
+            draftKeys.forEach { prefs.remove(it) }
         }
     }
 }
