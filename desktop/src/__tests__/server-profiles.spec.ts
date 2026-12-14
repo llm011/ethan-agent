@@ -51,6 +51,25 @@ describe("server-profiles", () => {
     expect(localStorage.getItem("ethan-theme")).toBe("qingwa");
   });
 
+  it("saveServerProfile 按 id 更新已有连接（编辑），不新增条目", () => {
+    loadServerProfiles("http://127.0.0.1:8900", "tok-1");
+    const updated = saveServerProfile({
+      id: "default",
+      name: "本机改个名",
+      url: "http://127.0.0.1:8901/api/",
+      token: "tok-new",
+    });
+    expect(updated).toHaveLength(1);
+    expect(updated[0].id).toBe("default");
+    expect(updated[0].name).toBe("本机改个名");
+    // 归一化：去末尾斜杠与 /api
+    expect(updated[0].url).toBe("http://127.0.0.1:8901");
+    expect(updated[0].token).toBe("tok-new");
+
+    const raw = JSON.parse(localStorage.getItem("ethan_server_profiles") || "[]");
+    expect(raw).toHaveLength(1);
+  });
+
   it("removeServerProfile 可移除指定连接", () => {
     loadServerProfiles("http://127.0.0.1:8900", "tok-1");
     saveServerProfile({ id: "srv_2", name: "S2", url: "http://127.0.0.1:8901", token: "tok-2" });

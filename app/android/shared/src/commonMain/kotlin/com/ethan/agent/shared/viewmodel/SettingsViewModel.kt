@@ -22,6 +22,7 @@ import com.ethan.agent.core.model.SystemSettings
 import com.ethan.agent.core.model.ToolTiersResponse
 import com.ethan.agent.core.model.UserIdentity
 import com.ethan.agent.shared.EthanRepository
+import com.ethan.agent.shared.ServerProfilesManager
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -89,6 +90,7 @@ data class SettingsUiState(
 
 class SettingsViewModel(
     private val repository: EthanRepository,
+    private val profilesManager: ServerProfilesManager,
 ) : ViewModel() {
     private val _state = MutableStateFlow(SettingsUiState())
     val state: StateFlow<SettingsUiState> = _state.asStateFlow()
@@ -377,6 +379,13 @@ class SettingsViewModel(
                         throw result.exceptionOrNull() ?: RuntimeException("认证失败")
                     }
                     authenticated = true
+                }
+                // 设置页旧入口保存的连接同步进多 Server 列表（token 留空=不修改，保留原 token）
+                runCatching {
+                    profilesManager.recordConnection(
+                        rawUrl = _state.value.serverUrl,
+                        token = newToken,
+                    )
                 }
                 val version = repository.checkHealth()
                 val msg = when {

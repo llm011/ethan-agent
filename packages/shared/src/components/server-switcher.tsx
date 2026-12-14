@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useState, useEffect } from "react";
-import { Server, Check, Plus, Trash2, Loader2 } from "lucide-react";
+import { Server, Check, Plus, Trash2, Pencil, Loader2 } from "lucide-react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import {
@@ -53,7 +53,9 @@ export function ServerSwitcher({
 }: ServerSwitcherProps) {
   const [profiles, setProfiles] = useState<ServerProfile[]>([]);
   const [activeId, setActiveId] = useState<string>("");
-  const [addOpen, setAddOpen] = useState(false);
+  const [formOpen, setFormOpen] = useState(false);
+  // editingId 为空表示新建；否则为正在编辑的 profile id
+  const [editingId, setEditingId] = useState<string>("");
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
   const [token, setToken] = useState("");
@@ -81,11 +83,31 @@ export function ServerSwitcher({
 
   const handleRemove = (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
+    // UI 上当前连接不提供删除入口，这里只可能删非当前连接
     const next = removeServerProfile(id);
     setProfiles(next);
   };
 
-  const handleAddSubmit = async (e: React.FormEvent) => {
+  const openCreate = () => {
+    setEditingId("");
+    setName("");
+    setUrl("");
+    setToken("");
+    setError("");
+    setFormOpen(true);
+  };
+
+  const openEdit = (e: React.MouseEvent, profile: ServerProfile) => {
+    e.stopPropagation();
+    setEditingId(profile.id);
+    setName(profile.name);
+    setUrl(profile.url);
+    setToken(profile.token);
+    setError("");
+    setFormOpen(true);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const normUrl = normalizeServerUrl(url);
     if (!normUrl) {
@@ -101,18 +123,29 @@ export function ServerSwitcher({
         return;
       }
       const profile: ServerProfile = {
-        id: `srv_${Date.now().toString(36)}`,
+        id: editingId || `srv_${Date.now().toString(36)}`,
         name: name.trim() || deriveServerName(normUrl),
         url: normUrl,
         token,
       };
+      const wasActive = profile.id === (activeProfile?.id || activeId);
+      // 编辑前的连接参数：仅改名时 url/token 不变，无需重启/重载
+      const prev = editingId
+        ? profiles.find((p) => p.id === editingId)
+        : undefined;
+      const connChanged =
+        !prev || prev.url !== profile.url || prev.token !== profile.token;
       saveServerProfile(profile);
-      switchServerProfile(profile);
-      setAddOpen(false);
+      setFormOpen(false);
       setName("");
       setUrl("");
       setToken("");
-      await onSwitched();
+      refresh();
+      // 新建一定切换；编辑当前连接且连接参数（url/token）变化时才重新应用并重启
+      if (!editingId || (wasActive && connChanged)) {
+        switchServerProfile(profile);
+        await onSwitched();
+      }
     } finally {
       setConnecting(false);
     }
@@ -161,11 +194,21 @@ export function ServerSwitcher({
                       {p.url}
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                    title="编辑此连接"
+                    aria-label={`编辑 ${p.name}`}
+                    onClick={(e) => openEdit(e, p)}
+                  >
+                    <Pencil className="h-3 w-3" />
+                  </button>
                   {!isCurrent && profiles.length > 1 && (
                     <button
                       type="button"
                       className="rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                       title="删除此连接"
+                      aria-label={`删除 ${p.name}`}
                       onClick={(e) => handleRemove(e, p.id)}
                     >
                       <Trash2 className="h-3 w-3" />
@@ -177,10 +220,7 @@ export function ServerSwitcher({
           </DropdownMenuGroup>
           <DropdownMenuSeparator />
           <DropdownMenuItem
-            onClick={() => {
-              setError("");
-              setAddOpen(true);
-            }}
+            onClick={openCreate}
             className="flex items-center gap-2 text-xs"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -189,15 +229,17 @@ export function ServerSwitcher({
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <Dialog open={addOpen} onOpenChange={setAddOpen}>
+      <Dialog open={formOpen} onOpenChange={setFormOpen}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>新建 Server 连接</DialogTitle>
+            <DialogTitle>{editingId ? "编辑 Server 连接" : "新建 Server 连接"}</DialogTitle>
             <DialogDescription>
-              验证通过后将保存并切换到新 Server，页面会自动刷新/重启。
+              {editingId
+                ? "验证通过后保存修改；若编辑的是当前连接，页面会自动刷新/重启。"
+                : "验证通过后将保存并切换到新 Server，页面会自动刷新/重启。"}
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleAddSubmit} className="space-y-3">
+          <form onSubmit={handleSubmit} className="space-y-3">
             <div className="grid gap-1.5">
               <label className="text-xs font-medium text-muted-foreground">
                 名称（可选）
@@ -236,14 +278,18 @@ export function ServerSwitcher({
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => setAddOpen(false)}
+                onClick={() => setFormOpen(false)}
                 disabled={connecting}
               >
                 取消
               </Button>
               <Button type="submit" disabled={connecting || !url.trim()}>
                 {connecting && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-                {connecting ? "验证中..." : "连接并切换"}
+                {connecting
+                  ? "验证中..."
+                  : editingId
+                    ? "保存"
+                    : "连接并切换"}
               </Button>
             </DialogFooter>
           </form>

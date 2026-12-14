@@ -105,6 +105,7 @@ fun SettingsScreen(
     onAuthTokenChange: (String) -> Unit,
     onSaveServerUrl: () -> Unit,
     onClearConnectionToast: () -> Unit,
+    onOpenServers: () -> Unit = {},
     onUpdateAgent: (AgentSettings) -> Unit,
     onSaveAgent: () -> Unit,
     onUpdateProvider: (String, ProviderConfig) -> Unit,
@@ -257,7 +258,7 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     when (tab) {
-                        SettingsTab.Connection -> ConnectionTab(state, onServerUrlChange, onAuthTokenChange, onSaveServerUrl, onClearConnectionToast)
+                        SettingsTab.Connection -> ConnectionTab(state, onServerUrlChange, onAuthTokenChange, onSaveServerUrl, onClearConnectionToast, onOpenServers)
                         SettingsTab.General -> {
                             if (state.isLoading && state.agentSettings == null) LoadingBox()
                             else state.agentSettings?.let {
@@ -325,6 +326,7 @@ private fun ConnectionTab(
     onAuthTokenChange: (String) -> Unit,
     onSave: () -> Unit,
     onClearToast: () -> Unit,
+    onOpenServers: () -> Unit = {},
 ) {
     val context = LocalContext.current
     // 测试并保存结果 → Toast 反馈
@@ -350,6 +352,7 @@ private fun ConnectionTab(
             )
             state.serverVersion?.let { Text("版本: $it", style = MaterialTheme.typography.bodySmall) }
             EthanPrimaryButton("测试并保存", onClick = onSave, modifier = Modifier.fillMaxWidth())
+            EthanSecondaryButton("管理多个 Server 连接", onClick = onOpenServers, modifier = Modifier.fillMaxWidth())
             Text(
                 "示例: http://192.168.1.100:8900 或 https://your-nas.com:8900",
                 style = MaterialTheme.typography.bodySmall,

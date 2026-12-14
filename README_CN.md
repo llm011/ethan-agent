@@ -124,6 +124,7 @@ docker compose up -d
 
 - **Web**：Next.js UI，通过 API 工作；生产服务挂载已构建静态产物。
 - **Desktop**：Vite/React/Tauri 客户端，共享业务组件，但不等于 Web 的同一份构建。
+- **多 Server 连接**：Web/Desktop 侧栏与 Android 抽屉/「Server 连接」页可管理多个带独立 Token 的命名 Ethan 服务。保存前先用 `POST /api/auth` 验证候选地址；切换时清空 Server 级缓存与会话草稿，并重启/重载客户端，避免不同服务间串状态。旧版单个地址/Token 会在首次启动时自动迁移为 `default` 连接。
 - **Android/iOS**：原生客户端；源码变化不等于已安装新包或已完成真机验收。
 - **飞书**：`lark-cli` 消费事件、SDK 发消息。执行卡片把每次工具调用作为一条步骤逐条追加展示，并把计划、折叠明细与终态分开；最终答案在流结束后以普通 Markdown/post 消息发送，失败时降级普通 post；明细直接复用旧解析器。
 - **微信**：iLink 适配器。

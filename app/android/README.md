@@ -45,6 +45,10 @@ On the login screen, enter the **server origin**, without a required `/api` suff
 
 Use the token from the active Ethan config's `network.auth_token` (default data directory `~/.ethan/config.yaml`), or the appropriate configured user `users[].web_token`. The app authenticates through `POST /api/auth`; subsequent requests use `Authorization: Bearer <token>`. [Backend config](../../ethan/core/config.py), [auth endpoint](../../ethan/interface/routers/sessions.py) and [auth dependency](../../ethan/interface/routers/deps.py) are the source of truth. Swagger is at `<server-origin>/api/swagger`.
 
+### Multiple servers
+
+The drawer's server row and Settings → Connection → **管理多个 Server 连接** open the Server connections screen. Each profile stores a name, origin and token in DataStore (`server_profiles_json` / `active_server_id`); the legacy single `server_url` + `auth_token` is seeded as a `default` profile on first run. Add/edit verifies the candidate with a one-shot 8 s client (`ConnectionVerifier` → `POST /api/auth`) before saving, so a wrong token is rejected without touching the active connection. Selecting another profile (or saving changed URL/token on the active one) synchronizes the Ktor caches, clears `LocalCache` and session drafts, and restarts the process so no ViewModel/SSE state leaks across servers. Renaming the active profile is save-only and does not restart. The same profile semantics live in `core/model` (`ServerProfiles`) with commonTest coverage, mirroring `packages/shared/src/lib/server-profiles.ts`.
+
 Current Android [network security config](app/src/main/res/xml/network_security_config.xml) permits HTTP globally for self-hosted/LAN use; this is not an HTTPS security guarantee. Connection URL/token/theme are saved through DataStore.
 
 ## Current structure

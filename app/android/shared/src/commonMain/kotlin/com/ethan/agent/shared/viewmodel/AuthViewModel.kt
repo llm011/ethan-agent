@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ethan.agent.core.datastore.AppConfig
 import com.ethan.agent.shared.EthanRepository
+import com.ethan.agent.shared.ServerProfilesManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -23,6 +24,7 @@ data class AuthUiState(
 
 class AuthViewModel(
     private val repository: EthanRepository,
+    private val profilesManager: ServerProfilesManager,
 ) : ViewModel() {
     private val loading = MutableStateFlow(true)
     private val authenticated = MutableStateFlow(false)
@@ -90,6 +92,10 @@ class AuthViewModel(
             }
             result.onSuccess {
                 authenticated.value = true
+                // 登录页填写的地址/Token 同步进多 Server 列表，避免抽屉/管理页与实际连接漂移
+                if (!serverUrl.isNullOrBlank()) {
+                    runCatching { profilesManager.recordConnection(serverUrl, token) }
+                }
                 serverVersion.value = repository.checkHealth()
             }.onFailure {
                 authenticated.value = false

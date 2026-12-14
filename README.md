@@ -123,6 +123,7 @@ See [skills](docs/skills.md), [routing](docs/routing.md), [semantic router](docs
 
 - **Web:** Next.js UI backed by the API; production serves built static assets.
 - **Desktop:** Vite/React/Tauri client sharing business components, not the same frontend build as Web.
+- **Multi-server connections:** Web/Desktop sidebar and the Android drawer/Servers screen manage multiple named Ethan endpoints with per-profile tokens. A candidate endpoint is verified with `POST /api/auth` before saving; switching clears server-scoped caches/drafts and restarts/reloads the client so no state leaks between servers. The legacy single URL/token is migrated into a `default` profile on first run.
 - **Android/iOS:** Native client implementations; source changes do not imply a new installed binary or device validation.
 - **Feishu/Lark:** `lark-cli` event consumption with SDK message sending. Execution cards show each tool call as a live step appended via CardKit, with expanded plans, collapsible details and terminal status; the final answer is sent as a plain Markdown/post message after the stream finishes, with a plain post fallback. Tool detail rendering reuses the original parser.
 - **WeChat:** iLink adapter.
