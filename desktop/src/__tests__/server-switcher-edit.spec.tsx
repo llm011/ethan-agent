@@ -82,6 +82,46 @@ describe("ServerSwitcher 编辑连接", () => {
     expect(localStorage.getItem("ethan_token")).toBe("tok-rotated");
   });
 
+  it("验证中关闭弹窗：验证回来后不再保存/切换", async () => {
+    // 让 verify 的 fetch 挂住，直到测试放行
+    let resolveFetch: (r: Response) => void = () => {};
+    vi.mocked(fetch).mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+    const onSwitched = vi.fn();
+    render(
+      <ServerSwitcher
+        fallbackUrl="http://127.0.0.1:8900"
+        fallbackToken="tok-default"
+        onSwitched={onSwitched}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /切换 Server/ }));
+    fireEvent.click(screen.getByRole("button", { name: "编辑 本机" }));
+    fireEvent.change(screen.getByDisplayValue("tok-default"), {
+      target: { value: "tok-rotated" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect(screen.getByText("验证中...")).toBeTruthy();
+
+    // 验证途中通过 X 关闭弹窗
+    fireEvent.click(screen.getByRole("button", { name: /close/i }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // 验证此时才返回成功
+    resolveFetch(
+      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    );
+    await new Promise((r) => setTimeout(r, 50));
+
+    expect(onSwitched).not.toHaveBeenCalled();
+    expect(localStorage.getItem("ethan_token")).not.toBe("tok-rotated");
+  });
+
   it("只改当前连接的名称：不触发 onSwitched（连接参数未变）", async () => {
     const onSwitched = vi.fn();
     render(

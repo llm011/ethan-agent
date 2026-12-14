@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Server, Check, Plus, Trash2, Pencil, Loader2 } from "lucide-react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -61,6 +61,9 @@ export function ServerSwitcher({
   const [token, setToken] = useState("");
   const [error, setError] = useState("");
   const [connecting, setConnecting] = useState(false);
+  // 提交代号：验证期间用户关闭弹窗（X/遮罩/Esc/取消）会 +1，
+  // 让在途的 handleSubmit 回来后放弃落盘/切换，避免「已取消却仍被重启」。
+  const submitSeq = useRef(0);
 
   const refresh = () => {
     const list = loadServerProfiles(fallbackUrl, fallbackToken);
@@ -88,12 +91,16 @@ export function ServerSwitcher({
     setProfiles(next);
   };
 
-  const openCreate = () => {
+  const resetForm = () => {
     setEditingId("");
     setName("");
     setUrl("");
     setToken("");
     setError("");
+  };
+
+  const openCreate = () => {
+    resetForm();
     setFormOpen(true);
   };
 
@@ -107,6 +114,14 @@ export function ServerSwitcher({
     setFormOpen(true);
   };
 
+  // 关闭弹窗：验证进行中关闭视为放弃本次提交，作废旧提交代号，
+  // 在途的 handleSubmit 验证回来后不得再保存/切换/重启。
+  const closeForm = () => {
+    if (connecting) submitSeq.current += 1;
+    resetForm();
+    setFormOpen(false);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const normUrl = normalizeServerUrl(url);
@@ -115,9 +130,12 @@ export function ServerSwitcher({
       return;
     }
     setError("");
+    const seq = ++submitSeq.current;
     setConnecting(true);
     try {
       const result = await verifyServerConnection(normUrl, token);
+      // 验证期间弹窗被关闭（用户取消）：丢弃本次结果
+      if (seq !== submitSeq.current) return;
       if (!result.ok) {
         setError(result.error || "连接失败");
         return;
@@ -136,10 +154,8 @@ export function ServerSwitcher({
       const connChanged =
         !prev || prev.url !== profile.url || prev.token !== profile.token;
       saveServerProfile(profile);
+      resetForm();
       setFormOpen(false);
-      setName("");
-      setUrl("");
-      setToken("");
       refresh();
       // 新建一定切换；编辑当前连接且连接参数（url/token）变化时才重新应用并重启
       if (!editingId || (wasActive && connChanged)) {
@@ -147,7 +163,8 @@ export function ServerSwitcher({
         await onSwitched();
       }
     } finally {
-      setConnecting(false);
+      // 只有最新一次提交有权复位 loading，避免旧请求回来清掉新提交的 loading
+      if (seq === submitSeq.current) setConnecting(false);
     }
   };
 
@@ -229,7 +246,7 @@ export function ServerSwitcher({
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <Dialog open={formOpen} onOpenChange={setFormOpen}>
+      <Dialog open={formOpen} onOpenChange={(open) => { if (!open) closeForm(); else setFormOpen(true); }}>
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>{editingId ? "编辑 Server 连接" : "新建 Server 连接"}</DialogTitle>
@@ -278,7 +295,7 @@ export function ServerSwitcher({
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => setFormOpen(false)}
+                onClick={closeForm}
                 disabled={connecting}
               >
                 取消

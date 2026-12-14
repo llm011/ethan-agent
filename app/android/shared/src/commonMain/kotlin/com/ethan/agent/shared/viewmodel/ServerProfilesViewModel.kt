@@ -6,7 +6,10 @@ import com.ethan.agent.core.model.ServerProfile
 import com.ethan.agent.core.model.ServerProfiles
 import com.ethan.agent.core.network.ConnectionVerifyResult
 import com.ethan.agent.shared.ServerProfilesManager
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -43,6 +46,9 @@ class ServerProfilesViewModel(
     private val _state = MutableStateFlow(ServerProfilesUiState())
     val state: StateFlow<ServerProfilesUiState> = _state.asStateFlow()
 
+    /** 进行中的提交（验证+切换）；关闭表单时取消，避免「用户已取消但验证回来仍切换」。 */
+    private var submitJob: Job? = null
+
     init {
         viewModelScope.launch {
             val list = manager.ensureLoaded()
@@ -75,6 +81,9 @@ class ServerProfilesViewModel(
     }
 
     fun dismissForm() {
+        // 验证中关闭表单 = 用户放弃这次提交：取消协程，验证返回后不得再保存/切换/重启
+        submitJob?.cancel()
+        submitJob = null
         _state.update { it.copy(form = ServerFormState()) }
     }
 
@@ -120,7 +129,8 @@ class ServerProfilesViewModel(
             _state.update { it.copy(form = it.form.copy(error = "请输入 Server 地址")) }
             return
         }
-        viewModelScope.launch {
+        submitJob?.cancel()
+        submitJob = viewModelScope.launch {
             _state.update { it.copy(form = it.form.copy(verifying = true, error = null)) }
             val result = manager.verify(form.url, form.token)
             if (result is ConnectionVerifyResult.Failed) {
@@ -152,27 +162,31 @@ class ServerProfilesViewModel(
             val isActive = id == _state.value.activeId
             val connChanged = editing == null || editing.url != normalized.url || editing.token != normalized.token
 
-            if (editing == null || (isActive && connChanged)) {
-                // 新建 / 当前连接参数变化：保存并切换，然后让 UI 重建（对标桌面 relaunch）
-                manager.switchTo(normalized)
-                _state.update {
-                    it.copy(
-                        form = ServerFormState(),
-                        profiles = manager.profiles.value,
-                        activeId = manager.activeId.value,
-                        switchNonce = it.switchNonce + 1,
-                    )
-                }
-            } else {
-                // 编辑非当前连接，或只改当前连接的名称：只保存，不动活动连接
-                manager.upsert(normalized)
-                _state.update {
-                    it.copy(
-                        form = ServerFormState(),
-                        profiles = manager.profiles.value,
-                        activeId = manager.activeId.value,
-                        message = if (isActive) "已保存" else "已保存连接",
-                    )
+            // 验证已通过：落盘/切换是一组不能被「关闭表单」打断的原子动作，
+            // 否则可能只写了 profiles 没切 active（或反过来）。
+            withContext(NonCancellable) {
+                if (editing == null || (isActive && connChanged)) {
+                    // 新建 / 当前连接参数变化：保存并切换，然后让 UI 重建（对标桌面 relaunch）
+                    manager.switchTo(normalized)
+                    _state.update {
+                        it.copy(
+                            form = ServerFormState(),
+                            profiles = manager.profiles.value,
+                            activeId = manager.activeId.value,
+                            switchNonce = it.switchNonce + 1,
+                        )
+                    }
+                } else {
+                    // 编辑非当前连接，或只改当前连接的名称：只保存，不动活动连接
+                    manager.upsert(normalized)
+                    _state.update {
+                        it.copy(
+                            form = ServerFormState(),
+                            profiles = manager.profiles.value,
+                            activeId = manager.activeId.value,
+                            message = if (isActive) "已保存" else "已保存连接",
+                        )
+                    }
                 }
             }
         }
