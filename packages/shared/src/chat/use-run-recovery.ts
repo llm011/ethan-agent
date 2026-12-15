@@ -32,6 +32,15 @@ export const isRecoveryTerminal = (status: RecoveryStatus) =>
 export const TERMINAL_LINGER_MS = 5000;
 
 /**
+ * A `recovering` row means the recoverer has claimed the run and the task is
+ * already executing (the chat shows its own「任务执行中」placeholder). The banner
+ * only needs a short confirmation, then gets out of the way. A later status
+ * change to needs_confirmation/failed/completed resurfaces the row via the
+ * per-status hidden map, so safety-critical outcomes are never lost.
+ */
+export const RECOVERING_AUTO_HIDE_MS = 8000;
+
+/**
  * A terminal row this much older than "now" is treated as leftover from a previous
  * session and hidden without lingering. Kept far above any plausible clock skew so
  * skew can only ever cost 5s of extra visibility, never the cancel feedback itself.
@@ -71,6 +80,18 @@ export function useRunRecovery(sessionId: string | null, deps: RunRecoveryDeps) 
     const isHidden = (run: RecoveryRun) => hiddenRef.current.get(run.message_id) === run.status;
     const visible = runs.filter(run => !isHidden(run));
     for (const run of visible) {
+      const armed = lingerRef.current.get(run.message_id);
+      if (run.status === "recovering") {
+        // 已在同一轮 recovering 上挂过自动收起定时器：轮询不重置计时。
+        if (armed?.status === "recovering") continue;
+        if (armed) { clearTimeout(armed.timer); lingerRef.current.delete(run.message_id); }
+        const timer = setTimeout(() => {
+          lingerRef.current.delete(run.message_id);
+          hide(run.message_id, "recovering");
+        }, RECOVERING_AUTO_HIDE_MS);
+        lingerRef.current.set(run.message_id, { timer, status: "recovering" });
+        continue;
+      }
       if (!isRecoveryTerminal(run.status)) { firstSeenRef.current.delete(run.message_id); continue; }
       if (lingerRef.current.has(run.message_id)) {
         // A poll can land after a pending row turned terminal but before the action's

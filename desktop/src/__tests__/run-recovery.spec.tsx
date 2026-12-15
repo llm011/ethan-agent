@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RunRecoveryPanel, isRecoveryConfirmable } from "@ethan/shared/chat/run-recovery-panel";
-import { useRunRecovery, STALE_ON_MOUNT_MS, TERMINAL_LINGER_MS, type RecoveryRun } from "@ethan/shared/chat/use-run-recovery";
+import { useRunRecovery, STALE_ON_MOUNT_MS, TERMINAL_LINGER_MS, RECOVERING_AUTO_HIDE_MS, type RecoveryRun } from "@ethan/shared/chat/use-run-recovery";
 
 const run = (status: RecoveryRun["status"] = "waiting", session_id = "a"): RecoveryRun => ({
   message_id: 42, session_id, status, attempts: 1,
@@ -324,5 +324,59 @@ describe("persistent recovery (shared by Web/Desktop)", () => {
     deps.fetchRecoveryRuns.mockResolvedValue({ runs: [run("waiting")] });
     await tick();
     expect(screen.getByText("等待服务恢复")).toBeTruthy();
+  });
+
+  it("auto-dismisses a recovering row after a short confirmation, but not while still fresh", async () => {
+    const deps = makeDeps();
+    deps.fetchRecoveryRuns.mockResolvedValue({ runs: [run("recovering")] });
+    render(<RunRecoveryPanel sessionId="a" deps={deps} />);
+    await flush();
+    expect(screen.getByText("恢复中")).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(RECOVERING_AUTO_HIDE_MS - 1); });
+    expect(screen.getByText(/消息 #42/)).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(2); });
+    expect(screen.queryByText(/消息 #42/)).toBeNull();
+  });
+
+  it("resurfaces an auto-hidden recovering row when it turns into needs_confirmation", async () => {
+    const deps = makeDeps();
+    deps.fetchRecoveryRuns.mockResolvedValue({ runs: [run("recovering")] });
+    render(<RunRecoveryPanel sessionId="a" deps={deps} />);
+    await flush();
+    await act(async () => { await vi.advanceTimersByTimeAsync(RECOVERING_AUTO_HIDE_MS + 1); });
+    expect(screen.queryByText(/消息 #42/)).toBeNull();
+    // 恢复中发现需要确认（租约过期/副作用未知）：新状态必须重新浮出。
+    deps.fetchRecoveryRuns.mockResolvedValue({ runs: [run("needs_confirmation")] });
+    await tick();
+    expect(screen.getByText("需要确认")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "确认继续" })).toBeTruthy();
+  });
+
+  it("provides a non-destructive close (X) on a recovering row that never cancels recovery", async () => {
+    const deps = makeDeps();
+    deps.fetchRecoveryRuns.mockResolvedValue({ runs: [run("recovering")] });
+    render(<RunRecoveryPanel sessionId="a" deps={deps} />);
+    await flush();
+    const close = screen.getByRole("button", { name: "关闭提示" });
+    expect(close).toBeTruthy();
+    fireEvent.click(close);
+    await flush();
+    expect(screen.queryByText(/消息 #42/)).toBeNull();
+    // 关闭提示绝不能调用取消接口：后台恢复照常进行。
+    expect(deps.cancelRecoveryRun).not.toHaveBeenCalled();
+    // 后续轮询仍是 recovering 时不复活（同状态已隐藏）。
+    await tick();
+    expect(screen.queryByText(/消息 #42/)).toBeNull();
+  });
+
+  it("X close is available on a waiting row and hides it without cancelling", async () => {
+    const deps = makeDeps();
+    deps.fetchRecoveryRuns.mockResolvedValue({ runs: [run("waiting")] });
+    render(<RunRecoveryPanel sessionId="a" deps={deps} />);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "关闭提示" }));
+    await flush();
+    expect(screen.queryByText(/消息 #42/)).toBeNull();
+    expect(deps.cancelRecoveryRun).not.toHaveBeenCalled();
   });
 });
