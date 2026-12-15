@@ -280,14 +280,14 @@ describe("persistent recovery (shared by Web/Desktop)", () => {
     const deps = makeDeps();
     const row = { ...run("needs_confirmation"), confirmable: true, last_error: "在途工具执行结果未知" };
     deps.fetchRecoveryRuns.mockResolvedValue({ runs: [row] });
-    deps.resumeRecoveryRun.mockRejectedValueOnce(new Error("恢复租约已过期，上一恢复是否已执行未知；请核实后确认"));
+    deps.resumeRecoveryRun.mockRejectedValueOnce(new Error("恢复租约已过期，上一恢复是否已执行未知；请核实后手动发送消息"));
     render(<RunRecoveryPanel sessionId="a" deps={deps} />);
     await flush();
     fireEvent.click(screen.getByRole("button", { name: "确认继续" }));
     await flush();
-    expect(screen.getByRole("alert").textContent).toBe("恢复租约已过期，上一恢复是否已执行未知；请核实后确认");
+    expect(screen.getByRole("alert").textContent).toBe("恢复租约已过期，上一恢复是否已执行未知；请核实后手动发送消息");
     await tick();
-    expect(screen.getByRole("alert").textContent).toBe("恢复租约已过期，上一恢复是否已执行未知；请核实后确认");
+    expect(screen.getByRole("alert").textContent).toBe("恢复租约已过期，上一恢复是否已执行未知；请核实后手动发送消息");
     // A successful retry clears the old error.
     deps.resumeRecoveryRun.mockResolvedValueOnce({ run: { ...row, status: "recovering" } });
     fireEvent.click(screen.getByRole("button", { name: "确认继续" }));
