@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 
-from ethan.core.run_recovery import RunRecoveryQueue
+from ethan.core.run_recovery import RunRecoveryQueue, is_confirmable_reason
 from ethan.interface.routers import resume, run_recovery
 from ethan.memory.session import SessionStore
 from ethan.providers.base import Message
@@ -247,6 +247,25 @@ def test_post_reconciles_expired_lease_without_get(tmp_path, monkeypatch):
         assert response.status_code == 409
         assert "租约已过期" in response.json()["detail"]
     assert asyncio.run(RunRecoveryQueue(path, "alice").get(mid))["status"] == "needs_confirmation"
+
+
+def test_expired_lease_stays_non_confirmable_without_get(tmp_path):
+    async def run():
+        path = tmp_path / "sessions.db"
+        store = await fixture_store(path)
+        mid = await target(store)
+        queue = RunRecoveryQueue(path, "alice", lease_seconds=-1)
+        await queue.enqueue(mid)
+        assert await queue.claim(mid)
+        # A lease expiry is not an unknown-inflight confirmation: even an explicit
+        # confirmed=true must not replay it before a GET/recheck has reconciled it.
+        assert await queue.claim(mid, confirmed=True) is None
+        row = (await queue.list())[0]
+        assert row["status"] == "needs_confirmation"
+        assert "租约已过期" in row["last_error"]
+        assert not is_confirmable_reason(row["last_error"])
+        await store.close()
+    asyncio.run(run())
 
 
 def test_manual_confirmation_never_replays_unknown_inflight(tmp_path):
