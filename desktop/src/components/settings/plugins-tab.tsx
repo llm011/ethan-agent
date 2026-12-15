@@ -5,7 +5,8 @@ import { Input } from "@ethan/shared/ui/input";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@ethan/shared/ui/card";
 import { Badge } from "@ethan/shared/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@ethan/shared/ui/dialog";
-import { RefreshCw, Plus, Trash2, Power } from "lucide-react";
+import { RefreshCw, Plus, Trash2, Power, Loader2 } from "lucide-react";
+import { PluginInstallStatus } from "@ethan/shared/components/plugin-install-status";
 import {
   fetchPlugins, addPlugin, removePlugin, restartServer,
   PluginInfo, PluginField,
@@ -217,14 +218,23 @@ export function PluginsTab() {
                         onClick={() => handleAdd(plugin)}
                         disabled={actionLoading === plugin.name}
                       >
-                        <Plus className="h-4 w-4 mr-1" />
-                        启用
+                        {actionLoading === plugin.name ? (
+                          <Loader2 className="h-4 w-4 mr-1 animate-spin" />
+                        ) : (
+                          <Plus className="h-4 w-4 mr-1" />
+                        )}
+                        {actionLoading === plugin.name ? "安装中…" : "启用"}
                       </Button>
                     ) : null
                   )}
                 </div>
               </div>
             </CardHeader>
+            {actionLoading === plugin.name && (
+              <CardContent className="pt-0 pb-3">
+                <PluginInstallStatus hint={plugin.install_hint} />
+              </CardContent>
+            )}
           </Card>
           {plugin.name === MUBU_ANCHOR && <MubuMcpCard />}
           </Fragment>
