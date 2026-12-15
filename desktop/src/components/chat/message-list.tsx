@@ -196,11 +196,18 @@ export function MessageList({ find, messages, streaming, sessionId, onQuote, onC
   // 已经贴底时再赋一次值看着无害，实则会打断用户**正在进行**的触摸拖拽：
   // 流式输出每来一个 chunk 就重设一次 scrollTop，浏览器会判定这次手势被接管并中止
   // 「拖到边界时的橡皮筋回弹」，手感变成「刚想往下拽就被弹回来」。
+  //
+  // 这里**不能**写 programmaticRef 时间窗：`scrollTop = scrollHeight` 是同步到位的
+  // 瞬时跳转，终态必然在底部，它派发的 scroll 事件 atBottom 恒为 true，不会把
+  // stick 翻错。而流式 chunk 间隔常 < PROGRAMMATIC_IGNORE_MS，若每次贴底都把窗口
+  // 续到 now+150ms，窗口会被无限续期，用户恰在窗内的真实上滑事件会被 onScroll
+  // 的时间判断吞掉 → stickRef 翻不成 false → 下一帧又把用户拽回底部，形成
+  // 「往上滚不动、一直在抖」的争夺。时间窗只留给会途经非底部的 smooth 跳转
+  // （QueryDots / 全文查找）和顶部插入补偿。
   const scrollToBottom = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
     if (el.scrollHeight - el.scrollTop - el.clientHeight <= 1) return;
-    programmaticRef.current = Date.now() + PROGRAMMATIC_IGNORE_MS;
     el.scrollTop = el.scrollHeight;
   }, []);
 
@@ -298,7 +305,8 @@ export function MessageList({ find, messages, streaming, sessionId, onQuote, onC
   const handleScrollToBottom = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
-    programmaticRef.current = Date.now() + PROGRAMMATIC_IGNORE_MS;
+    // 瞬时到底、终态即在底部，不需要程序滚动时间窗（理由同 scrollToBottom）：
+    // 否则用户点完按钮 150ms 内立刻上滑，真实事件会被吞、随后被流式跟随拽回。
     el.scrollTop = el.scrollHeight;
     stickRef.current = true;
     atBottomRef.current = true;

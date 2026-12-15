@@ -191,6 +191,75 @@ describe("流式输出时的智能跟随", () => {
     expect(geom.atBottom).toBe(false);
   });
 
+  it("高频流式续期程序滚动窗时，窗口内的用户上滑仍能解除跟随（抖动回归）", async () => {
+    // 真实浏览器里流式 chunk 间隔常 < 150ms：每次成功贴底都会把 programmatic
+    // 忽略窗续到 now+150ms，窗口被无限续期。用户恰在窗口内上滑时，其 scroll
+    // 事件会被当成程序滚动吞掉，stick 翻不成 false，下一个 chunk 又把他拽回底部
+    // —— 表现就是「往上滚不动、一直在抖」。
+    const messages = conversation(5);
+    const { rerender } = render(<MessageList messages={messages} streaming />);
+    const scroller = document.querySelector(".overflow-y-auto") as HTMLElement;
+    const geom = makeScrollable(scroller);
+    const raf = () => new Promise((r) => requestAnimationFrame(() => r(null)));
+
+    // 第一段流式：内容增高 → rAF 贴底 → scrollToBottom 写入 150ms 程序窗
+    act(() => {
+      geom.bump(600);
+      rerender(
+        <MessageList messages={messages.map((m) => (m.id === 9 ? { ...m, content: "x1" } : m))} streaming />
+      );
+    });
+    await act(async () => { await raf(); });
+    expect(geom.atBottom).toBe(true);
+
+    // 用户在程序窗尚未过期时向上滚（高频 chunk 下的常态）
+    act(() => { geom.userScrollTo(400); });
+
+    // 后续连续 chunk：视图绝不能被拽回底部
+    for (let i = 0; i < 4; i++) {
+      act(() => {
+        geom.bump(200);
+        rerender(
+          <MessageList messages={messages.map((m) => (m.id === 9 ? { ...m, content: `x${i + 2}` } : m))} streaming />
+        );
+      });
+      await act(async () => { await raf(); });
+    }
+
+    expect(geom.scrollTop).toBe(400);
+    expect(geom.atBottom).toBe(false);
+  });
+
+  it("点「回到底部」后立刻上滑：真实手势不被程序滚动窗吞掉", async () => {
+    const messages = conversation(5);
+    const { container, rerender } = render(<MessageList messages={messages} streaming />);
+    const scroller = container.querySelector(".overflow-y-auto") as HTMLElement;
+    const geom = makeScrollable(scroller);
+
+    act(() => { geom.userScrollTo(300); });
+    expect(geom.atBottom).toBe(false);
+
+    // 出现回底按钮并点击
+    const btn = container.querySelector("button[title='滚动到底部并跟随']") as HTMLButtonElement;
+    expect(btn).toBeTruthy();
+    await act(async () => { fireEvent.click(btn); });
+    expect(geom.atBottom).toBe(true);
+
+    // 按钮后立刻上滑（旧实现会被 programmatic 150ms 窗吞掉，stick 翻不回 false）
+    act(() => { geom.userScrollTo(200); });
+    expect(geom.atBottom).toBe(false);
+
+    // 后续流式内容增长不得把用户拽回底部
+    act(() => {
+      geom.bump(400);
+      rerender(
+        <MessageList messages={messages.map((m) => (m.id === 9 ? { ...m, content: "after-btn" } : m))} streaming />
+      );
+    });
+    await act(async () => { await new Promise((r) => requestAnimationFrame(() => r(null))); });
+    expect(geom.scrollTop).toBe(200);
+  });
+
   it("重新滚回底部后恢复跟随", async () => {
     const messages = conversation(5);
     const { rerender } = render(<MessageList messages={messages} streaming />);
