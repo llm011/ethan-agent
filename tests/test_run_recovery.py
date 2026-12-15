@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 
-from ethan.core.run_recovery import RunRecoveryQueue
+from ethan.core.run_recovery import RunRecoveryQueue, is_confirmable_reason
 from ethan.interface.routers import resume, run_recovery
 from ethan.memory.session import SessionStore
 from ethan.providers.base import Message
@@ -247,6 +247,56 @@ def test_post_reconciles_expired_lease_without_get(tmp_path, monkeypatch):
         assert response.status_code == 409
         assert "租约已过期" in response.json()["detail"]
     assert asyncio.run(RunRecoveryQueue(path, "alice").get(mid))["status"] == "needs_confirmation"
+
+
+def test_expired_lease_stays_non_confirmable_without_get(tmp_path):
+    async def run():
+        path = tmp_path / "sessions.db"
+        store = await fixture_store(path)
+        mid = await target(store)
+        queue = RunRecoveryQueue(path, "alice", lease_seconds=-1)
+        await queue.enqueue(mid)
+        assert await queue.claim(mid)
+        # A lease expiry is not an unknown-inflight confirmation: even an explicit
+        # confirmed=true must not replay it before a GET/recheck has reconciled it.
+        assert await queue.claim(mid, confirmed=True) is None
+        # The first call only triggers recheck; the second is the one that used
+        # to slip through confirmed=true on a lease-expired row.
+        assert await queue.claim(mid, confirmed=True) is None
+        row = (await queue.list())[0]
+        assert row["status"] == "needs_confirmation"
+        assert "租约已过期" in row["last_error"]
+        assert not is_confirmable_reason(row["last_error"])
+        await store.close()
+    asyncio.run(run())
+
+
+def test_expired_lease_rejects_confirmed_resume_after_get(tmp_path, monkeypatch):
+    path = tmp_path / "sessions.db"
+    async def setup():
+        store = await fixture_store(path)
+        mid = await target(store)
+        queue = RunRecoveryQueue(path, "alice", lease_seconds=-1)
+        await queue.enqueue(mid)
+        await queue.claim(mid)
+        await store.close()
+        return mid
+    mid = asyncio.run(setup())
+    async def get_queue(user_id):
+        return RunRecoveryQueue(path, user_id)
+    monkeypatch.setattr(run_recovery, "get_recovery_queue", get_queue)
+    app = FastAPI()
+    app.include_router(run_recovery.router, prefix="/api")
+    app.dependency_overrides[run_recovery.verify_token] = lambda: "alice"
+    with TestClient(app) as client:
+        run = client.get("/api/runs/recovery").json()["runs"][0]
+        assert run["status"] == "needs_confirmation"
+        assert run["confirmable"] is False
+        response = client.post(f"/api/runs/recovery/{mid}/resume", json={"confirmed": True})
+        assert response.status_code == 409
+        assert "租约已过期" in response.json()["detail"]
+    row = asyncio.run(RunRecoveryQueue(path, "alice").get(mid))
+    assert row["status"] == "needs_confirmation" and row["attempts"] == 1
 
 
 def test_manual_confirmation_never_replays_unknown_inflight(tmp_path):

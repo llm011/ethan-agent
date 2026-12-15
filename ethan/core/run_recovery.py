@@ -185,7 +185,7 @@ class RunRecoveryQueue:
         if row["status"] == "recovering" and row["lease_until"] <= time.time():
             # No durable receipt tells whether the previous dispatcher reached chat.
             db.execute("UPDATE run_recovery SET status='needs_confirmation',last_error=?,lease_token='',lease_until=0,updated_at=? WHERE message_id=? AND user_id=?",
-                       ("恢复租约已过期，上一恢复是否已执行未知；请核实后确认", time.time(), row["message_id"], self.user_id))
+                       ("恢复租约已过期，上一恢复是否已执行未知；请核实后手动发送消息", time.time(), row["message_id"], self.user_id))
             return False
         return True
 
@@ -210,8 +210,8 @@ class RunRecoveryQueue:
                     self._recheck(db, row)
                     return None
                 if row["attempts"] >= MAX_ATTEMPTS:
-                    db.execute("UPDATE run_recovery SET status='needs_confirmation',last_error=? WHERE message_id=? AND user_id=?",
-                               ("已达到恢复重试上限，请核查任务后人工处理", message_id, self.user_id))
+                    db.execute("UPDATE run_recovery SET status='needs_confirmation',last_error=?,lease_token='',lease_until=0,updated_at=? WHERE message_id=? AND user_id=?",
+                               ("已达到恢复重试上限，请核查任务后人工处理", time.time(), message_id, self.user_id))
                     return None
                 safe = self._recheck(db, row)
                 if not safe:
@@ -220,8 +220,13 @@ class RunRecoveryQueue:
                     status, reason = self._safety(db, target)
                     if not confirmed or status != "needs_confirmation" or not is_confirmable_reason(reason):
                         return None
-                elif row["status"] == "needs_confirmation" and not confirmed:
-                    return None
+                elif row["status"] == "needs_confirmation":
+                    # `_recheck` returned "safe", but the row is still waiting on a
+                    # confirmation with its recorded reason. Only the unknown-inflight
+                    # reason may be cleared; lease expiry, retry exhaustion and other
+                    # recorded reasons must stay non-confirmable even with confirmed=true.
+                    if not confirmed or not is_confirmable_reason(row["last_error"]):
+                        return None
                 if not confirmed and row["next_retry_at"] > time.time():
                     return None
                 now, token = time.time(), uuid.uuid4().hex
