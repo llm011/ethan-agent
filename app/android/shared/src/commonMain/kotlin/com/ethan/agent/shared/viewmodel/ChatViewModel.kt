@@ -1211,6 +1211,7 @@ class ChatViewModel(
         val streamStartMs = Clock.System.now().toEpochMilliseconds()
         var ttfbMs: Long? = null
         var firstContentMs: Long? = null
+        var statusText: String? = null
 
         /**
          * 合并一个增量 content 事件。
@@ -1242,6 +1243,19 @@ class ChatViewModel(
             _state.update { s ->
                 val msgs = s.messages.toMutableList()
                 if (assistantIndex < msgs.size) msgs[assistantIndex] = msgs[assistantIndex].copy(content = snapshot)
+                s.copy(messages = msgs)
+            }
+        }
+
+        /** 更新流式等待期间的临时状态文案（思考中/重试中/心跳计时等） */
+        fun updateStatus(text: String?) {
+            if (statusText == text) return
+            statusText = text
+            _state.update { s ->
+                val msgs = s.messages.toMutableList()
+                if (assistantIndex < msgs.size) {
+                    msgs[assistantIndex] = msgs[assistantIndex].copy(statusText = text)
+                }
                 s.copy(messages = msgs)
             }
         }
@@ -1298,6 +1312,7 @@ class ChatViewModel(
                             firstContentMs = Clock.System.now().toEpochMilliseconds()
                             ttfbMs = firstContentMs!! - streamStartMs
                         }
+                        if (chunk.isNotBlank()) updateStatus(null)
                         appendContent(chunk)
                         flush()
                         if (_state.value.showScrollToBottom) {
@@ -1305,6 +1320,7 @@ class ChatViewModel(
                         }
                     }
                     event.tool != null -> {
+                        updateStatus(null)
                         val tool = event.tool!!
                         val stepState = event.state ?: "start"
                         // 对齐 web（use-chat-stream.ts 的工具分支）：工具开始时把已累积的
@@ -1367,6 +1383,42 @@ class ChatViewModel(
                             }
                         }
                     }
+                    // 流式等待状态事件（对齐 web use-chat-stream.ts）：
+                    // 模型思考中 / 上游重试 / 后台轮询 / 长时间静默心跳
+                    event.thinking == true -> {
+                        if (content.isBlank() && toolSteps.isEmpty()) {
+                            updateStatus("💭 思考中…")
+                        }
+                    }
+                    event.bgPolling != null -> {
+                        val polling = event.bgPolling == true
+                        if (content.isBlank() && toolSteps.isEmpty()) {
+                            updateStatus(
+                                if (polling) {
+                                    event.pollingMessage ?: "⏳ 模型重试中…"
+                                } else {
+                                    null
+                                },
+                            )
+                        }
+                    }
+                    event.backgroundPolling != null -> {
+                        val polling = event.backgroundPolling == true
+                        updateStatus(
+                            if (polling) {
+                                event.pollingMessage ?: "📡 后台任务运行中..."
+                            } else {
+                                null
+                            },
+                        )
+                    }
+                    event.heartbeat == true -> {
+                        val elapsed = event.elapsed ?: 0L
+                        val mins = elapsed / 60
+                        val secs = elapsed % 60
+                        val timeStr = if (mins > 0) "${mins} 分 ${secs} 秒" else "${secs} 秒"
+                        updateStatus("⏳ 任务仍在运行中，已用时 $timeStr，请稍候…")
+                    }
                     event.autoConsentDegraded == true -> {
                         // 服务端安全约束：公网来源的 auto_consent 强制降级为逐项弹窗，
                         // 显式提示，避免「开关亮着却仍弹窗」被当成功能坏了
@@ -1414,6 +1466,7 @@ class ChatViewModel(
                         totalDurationMs = totalDurationMs,
                         generationDurationMs = generationDurationMs,
                         cards = if (cardsCollected.isNotEmpty()) cardsCollected.toList() else msgs[assistantIndex].cards,
+                        statusText = null,
                     )
                 }
                 s.copy(messages = msgs, isStreaming = false)

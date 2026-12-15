@@ -939,4 +939,6 @@ data class UiMessage(
     val generationDurationMs: Long? = null,
     val images: List<UiMessageImage> = emptyList(),
     val cards: List<com.ethan.agent.core.model.FileCard> = emptyList(),
+    /** 流式等待期间的临时状态文案（思考中/模型重试中/心跳计时等），不落库 */
+    val statusText: String? = null,
 )
