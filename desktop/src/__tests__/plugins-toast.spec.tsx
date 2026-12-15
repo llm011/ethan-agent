@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-const mocks = vi.hoisted(() => ({ fetchPlugins: vi.fn(), removePlugin: vi.fn(), success: vi.fn(), error: vi.fn() }));
-vi.mock("@/lib/api", () => ({ fetchPlugins: mocks.fetchPlugins, removePlugin: mocks.removePlugin, addPlugin: vi.fn(), restartServer: vi.fn() }));
+const mocks = vi.hoisted(() => ({ fetchPlugins: vi.fn(), removePlugin: vi.fn(), addPlugin: vi.fn(), success: vi.fn(), error: vi.fn() }));
+vi.mock("@/lib/api", () => ({ fetchPlugins: mocks.fetchPlugins, removePlugin: mocks.removePlugin, addPlugin: mocks.addPlugin, restartServer: vi.fn() }));
 vi.mock("@ethan/shared/components/toaster", () => ({ toast: { success: mocks.success, error: mocks.error } }));
 import { PluginsTab as Desktop } from "../components/settings/plugins-tab";
 import { PluginsTab as Web } from "../../../web/components/settings/plugins-tab";
@@ -22,5 +22,24 @@ for (const [name, Component] of [["Desktop", Desktop], ["Web", Web]] as const) {
     fireEvent.click(await screen.findByText("移除"));
     await waitFor(() => expect(mocks.success).toHaveBeenCalledWith("已移除"));
     expect(mocks.fetchPlugins).toHaveBeenCalledTimes(2);
+  });
+
+  it(`${name} enable shows install progress with the packages being installed`, async () => {
+    let resolveAdd: (v: unknown) => void = () => {};
+    mocks.addPlugin.mockImplementationOnce(() => new Promise((r) => { resolveAdd = r; }));
+    mocks.fetchPlugins.mockResolvedValue([{
+      name: "computer-use", label: "桌面自动化", description: "x", category: "preset",
+      status: "not_installed", fields: [], current_values: {},
+      install_hint: "将安装 Python 依赖：cua-computer（可能需要几分钟）",
+    }]);
+    render(<Component />);
+    fireEvent.click(await screen.findByRole("button", { name: /启用/ }));
+    // 等待接口返回期间：按钮变「安装中…」，卡片出现具体安装内容与计时提示
+    expect(await screen.findByText("安装中…")).toBeTruthy();
+    expect(screen.getByRole("status")).toBeTruthy();
+    expect(screen.getByText(/将安装 Python 依赖：cua-computer/)).toBeTruthy();
+    expect(screen.getByText(/已等待/)).toBeTruthy();
+    resolveAdd({ ok: true, message: "插件 computer-use 已安装", restart_required: true });
+    await waitFor(() => expect(mocks.success).toHaveBeenCalled());
   });
 }

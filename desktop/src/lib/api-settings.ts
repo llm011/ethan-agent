@@ -344,6 +344,8 @@ export interface PluginInfo {
   fields: PluginField[];
   config_path: string;
   current_values: Record<string, string>;
+  /** 启用时将安装什么的说明（pip 包/CLI/技能），用于等待期反馈。 */
+  install_hint?: string;
 }
 
 export async function fetchPlugins(): Promise<PluginInfo[]> {
@@ -354,10 +356,13 @@ export async function fetchPlugins(): Promise<PluginInfo[]> {
 }
 
 export async function addPlugin(name: string, values: Record<string, string> = {}): Promise<{ ok: boolean; message: string; restart_required: boolean; warning?: string }> {
+  // 启用会同步跑 pip/CLI 安装（后端单包超时 120s，多包/慢网更久），放宽前端超时，
+  // 否则前端 15s 先断、后端还在装，用户看到「失败」但实际装上了。
   const res = await fetchWithTimeout(`${getApiUrl()}/plugins/${encodeURIComponent(name)}`, {
     method: "POST",
     headers: headers(),
     body: JSON.stringify({ values }),
+    timeoutMs: 300_000,
   });
   if (!res.ok) throw new Error("Failed to add plugin");
   return res.json();

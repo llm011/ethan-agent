@@ -61,6 +61,8 @@ class PluginOut(BaseModel):
     fields: list[PluginFieldOut] = []
     config_path: str = ""
     current_values: dict[str, str] = {}
+    # 启用时将要发生什么（安装的 pip 包 / CLI / 技能等），供前端在等待期间展示
+    install_hint: str = ""
 
 
 class AddPluginRequest(BaseModel):
@@ -81,6 +83,24 @@ class RestartResponse(BaseModel):
 
 
 # ── 端点 ──────────────────────────────────────────────────────────
+
+
+def _install_hint_text(preset: dict) -> str:
+    """给前端的「启用时会做什么」一句话，让长安装不是黑屏等待。"""
+    itype = preset.get("install_type", "")
+    pkgs = preset.get("pip_packages") or []
+    if itype == "optional_dep":
+        if pkgs:
+            return f"将安装 Python 依赖：{'、'.join(pkgs)}（可能需要几分钟）"
+        return "将安装可选依赖"
+    if itype == "lark_channel":
+        return "将安装飞书渠道依赖（lark-oapi、lark-cli）"
+    if itype == "cli_tool":
+        src = preset.get("install_source", "")
+        return f"将配置 CLI 工具：{src}" if src else "将配置 CLI 工具"
+    if itype in ("skill", "builtin_skill"):
+        return "将安装技能文件与依赖"
+    return ""
 
 
 @router.get("/plugins", dependencies=[Depends(verify_token)])
@@ -147,6 +167,7 @@ async def list_plugins():
                 description=p.get("description", ""),
                 category="preset",
                 status="enabled" if installed else "not_installed",
+                install_hint=_install_hint_text(p),
             ).model_dump()
         )
 

@@ -711,8 +711,10 @@ def _pip_install(packages: list[str]) -> bool:
 
     try:
         with console.status(f"[dim]{' '.join(cmd[:3])} {pkg_str}…[/dim]"):
+            # 大依赖（如 cua-computer 带原生轮子）慢网下可能超过 2 分钟；
+            # 与前端 addPlugin 的 300s 超时对齐，避免后端先杀掉、前端却还在等。
             result = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=120,
+                cmd, capture_output=True, text=True, timeout=300,
             )
         if result.returncode == 0:
             console.print(f"[green]✓ {pkg_str} 安装成功[/green]")
@@ -721,7 +723,7 @@ def _pip_install(packages: list[str]) -> bool:
             console.print(f"[red]安装失败:[/red] {result.stderr.strip()}")
             return False
     except subprocess.TimeoutExpired:
-        console.print("[red]安装超时（120s）[/red]")
+        console.print("[red]安装超时（300s），可稍后在终端手动重试：" + f"{' '.join(cmd)}[/red]")
         return False
 
 
