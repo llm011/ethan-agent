@@ -10,6 +10,8 @@ export interface RecoveryRun {
   attempts: number;
   next_retry_at?: number | null;
   last_error?: string | null;
+  /** Server hint: only unknown inflight side effects accept an explicit confirmation. */
+  confirmable?: boolean;
   channel?: string;
   /** Epoch seconds of the last state change; drives the terminal linger. */
   updated_at?: number | null;
@@ -43,8 +45,8 @@ export function useRunRecovery(sessionId: string | null, deps: RunRecoveryDeps) 
   const scopeRef = useRef<object | null>(null);
   const [snapshot, setSnapshot] = useState<{
     sessionId: string | null; runs: RecoveryRun[]; offline: boolean;
-    pending: number[]; error: string;
-  }>({ sessionId: null, runs: [], offline: false, pending: [], error: "" });
+    pending: number[]; errors: Record<number, string>;
+  }>({ sessionId: null, runs: [], offline: false, pending: [], errors: {} });
   const mutationRef = useRef(0);
   const pendingRef = useRef(new Set<number>());
   // Terminal runs are re-returned by every poll, so they must be dropped by the
@@ -111,7 +113,7 @@ export function useRunRecovery(sessionId: string | null, deps: RunRecoveryDeps) 
     firstSeenRef.current.clear();
     for (const armed of lingerRef.current.values()) clearTimeout(armed.timer);
     lingerRef.current.clear();
-    setSnapshot({ sessionId, runs: [], offline: false, pending: [], error: "" });
+    setSnapshot({ sessionId, runs: [], offline: false, pending: [], errors: {} });
     if (!sessionId) return;
     const ac = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
@@ -123,7 +125,14 @@ export function useRunRecovery(sessionId: string | null, deps: RunRecoveryDeps) 
         // A GET started before an action must not resurrect a cancelled queue entry.
         if (version === mutationRef.current) {
           const current = applyRuns(runs.filter(run => run.session_id === sessionId));
-          setSnapshot(prev => ({ ...prev, runs: current, offline: false }));
+          setSnapshot(prev => {
+            const ids = new Set(current.map(run => run.message_id));
+            const errors: Record<number, string> = {};
+            for (const [id, message] of Object.entries(prev.errors)) {
+              if (ids.has(Number(id))) errors[Number(id)] = message;
+            }
+            return { ...prev, runs: current, offline: false, errors };
+          });
           // Repeated refresh also covers a terminal update while the SSE still held the list.
           if (current.length) depsRef.current.onUpdate?.();
         }
@@ -150,7 +159,11 @@ export function useRunRecovery(sessionId: string | null, deps: RunRecoveryDeps) 
     if (!sessionId || !scope || pendingRef.current.has(messageId)) return;
     pendingRef.current.add(messageId);
     mutationRef.current += 1;
-    setSnapshot(prev => ({ ...prev, pending: [...pendingRef.current], error: "" }));
+    setSnapshot(prev => {
+      const errors = { ...prev.errors };
+      delete errors[messageId];
+      return { ...prev, pending: [...pendingRef.current], errors };
+    });
     try {
       const { run } = action === "cancel"
         ? await depsRef.current.cancelRecoveryRun(messageId)
@@ -168,7 +181,12 @@ export function useRunRecovery(sessionId: string | null, deps: RunRecoveryDeps) 
       depsRef.current.onUpdate?.();
     } catch (err) {
       if (scopeRef.current !== scope) return;
-      setSnapshot(prev => ({ ...prev, error: err instanceof Error ? err.message : "操作失败，请重试" }));
+      // Keep the failure attached to the row that failed; the next poll must not
+      // wipe it, otherwise a rejected "confirm" looks like the click did nothing.
+      setSnapshot(prev => ({
+        ...prev,
+        errors: { ...prev.errors, [messageId]: err instanceof Error ? err.message : "操作失败，请重试" },
+      }));
     } finally {
       if (scopeRef.current === scope) {
         mutationRef.current += 1;
@@ -184,13 +202,19 @@ export function useRunRecovery(sessionId: string | null, deps: RunRecoveryDeps) 
     if (armed) { clearTimeout(armed.timer); lingerRef.current.delete(messageId); }
     const current = snapshot.runs.find(run => run.message_id === messageId);
     if (current) hide(messageId, current.status);
+    setSnapshot(prev => {
+      const errors = { ...prev.errors };
+      delete errors[messageId];
+      return { ...prev, errors };
+    });
   }, [hide, snapshot.runs]);
 
   return {
     runs: snapshot.sessionId === sessionId ? snapshot.runs : [],
     offline: snapshot.sessionId === sessionId && snapshot.offline,
     pending: snapshot.sessionId === sessionId ? snapshot.pending : [],
-    error: snapshot.sessionId === sessionId ? snapshot.error : "",
+    errors: snapshot.sessionId === sessionId ? snapshot.errors : {},
+    error: snapshot.sessionId === sessionId ? Object.values(snapshot.errors)[0] ?? "" : "",
     cancel: (id: number) => act(id, "cancel"),
     resume: (id: number) => act(id, "resume"),
     dismiss,

@@ -43,6 +43,16 @@ READ_ONLY_TOOLS = frozenset({"read", "file_read", "list_directory", "glob", "gre
 TERMINAL = frozenset({"completed", "cancelled"})
 SUPPORTED_CHANNELS = frozenset({"web", "desktop"})
 MAX_ATTEMPTS = 3
+CONFIRMABLE_PREFIX = "在途工具"
+
+
+def is_confirmable_reason(reason) -> bool:
+    """Only unknown inflight side effects may be cleared by explicit confirmation.
+
+    New goals, stops, unsupported channels and missing checkpoints are not
+    overridable by a confirmation click; they must be reconciled or cancelled.
+    """
+    return str(reason or "").startswith(CONFIRMABLE_PREFIX)
 
 
 class RunRecoveryQueue:
@@ -92,7 +102,10 @@ class RunRecoveryQueue:
         later = db.execute("SELECT id,status FROM messages WHERE session_id=? AND id>? LIMIT 1",
                            (target["session_id"], target["id"])).fetchone()
         if later:
-            return "needs_confirmation", "会话已有后续消息，旧目标不能自动续跑"
+            # A later message supersedes this goal permanently; automatic recovery is
+            # impossible and confirmation cannot override it. Treat it as cancelled so
+            # the row is terminal and does not linger as a forever "needs confirmation".
+            return "cancelled", "会话已有后续消息，旧目标不能自动续跑"
         try:
             checkpoint = json.loads(target["run_checkpoint"] or "{}")
         except (ValueError, TypeError):
@@ -163,13 +176,16 @@ class RunRecoveryQueue:
             # Without our token-fenced completion receipt this is not success.
             status, reason = "needs_confirmation", "旧恢复目标标记完成但缺少实际续跑完成凭据，请核查"
         if status != "waiting":
-            db.execute("UPDATE run_recovery SET status=?,last_error=?,lease_token='',lease_until=0,updated_at=? WHERE message_id=? AND user_id=?",
-                       (status, reason, time.time(), row["message_id"], self.user_id))
+            changed = (row["status"] != status or row["last_error"] != reason
+                       or row["lease_token"] or row["lease_until"])
+            if changed:
+                db.execute("UPDATE run_recovery SET status=?,last_error=?,lease_token='',lease_until=0,updated_at=? WHERE message_id=? AND user_id=?",
+                           (status, reason, time.time(), row["message_id"], self.user_id))
             return False
         if row["status"] == "recovering" and row["lease_until"] <= time.time():
             # No durable receipt tells whether the previous dispatcher reached chat.
-            db.execute("UPDATE run_recovery SET status='needs_confirmation',last_error=?,lease_token='',lease_until=0 WHERE message_id=? AND user_id=?",
-                       ("恢复租约已过期，上一恢复是否已执行未知；请核实后确认", row["message_id"], self.user_id))
+            db.execute("UPDATE run_recovery SET status='needs_confirmation',last_error=?,lease_token='',lease_until=0,updated_at=? WHERE message_id=? AND user_id=?",
+                       ("恢复租约已过期，上一恢复是否已执行未知；请核实后确认", time.time(), row["message_id"], self.user_id))
             return False
         return True
 
@@ -202,7 +218,7 @@ class RunRecoveryQueue:
                     # Confirmation is NOT permission to override a new goal, stop, or unknown source.
                     target = self._target(db, message_id)
                     status, reason = self._safety(db, target)
-                    if not confirmed or status != "needs_confirmation" or not reason.startswith("在途工具"):
+                    if not confirmed or status != "needs_confirmation" or not is_confirmable_reason(reason):
                         return None
                 elif row["status"] == "needs_confirmation" and not confirmed:
                     return None

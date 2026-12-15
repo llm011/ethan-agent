@@ -6,7 +6,7 @@ import logging
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 
-from ethan.core.run_recovery import get_recovery_queue
+from ethan.core.run_recovery import get_recovery_queue, is_confirmable_reason
 
 from .deps import verify_token
 from .resume import ResumeConfirmation, prepare_resume
@@ -17,7 +17,13 @@ _tasks: dict[tuple[str, int], asyncio.Task] = {}
 
 
 def public_run(row):
-    return {k: v for k, v in row.items() if k != "lease_token"}
+    data = {k: v for k, v in row.items() if k != "lease_token"}
+    # Only unknown inflight side effects may be cleared by an explicit
+    # confirmation; new goals, stops, missing checkpoints and unsupported
+    # channels stay non-confirmable and need the user to reconcile/cancel.
+    data["confirmable"] = (row.get("status") == "needs_confirmation"
+                           and is_confirmable_reason(row.get("last_error")))
+    return data
 
 
 async def execute_recovery(row, request, user_id):

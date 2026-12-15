@@ -263,3 +263,106 @@ def test_manual_confirmation_never_replays_unknown_inflight(tmp_path):
         assert RecoveryConsentProvider("s").policy_check("shell", True)
         await store.close()
     asyncio.run(run())
+
+
+def test_only_unknown_inflight_confirmation_is_confirmable(tmp_path):
+    from ethan.core.run_recovery import is_confirmable_reason
+    assert is_confirmable_reason("在途工具执行结果未知，可能已有副作用；请先核实，禁止自动重放")
+    for reason in ("会话已有后续消息，旧目标不能自动续跑", "缺少有效运行检查点", "用户已停止本轮任务", "", None):
+        assert not is_confirmable_reason(reason)
+
+    async def run():
+        path = tmp_path / "sessions.db"
+        store = await fixture_store(path)
+        await store.save_message("s", Message("user", "goal2"))
+        mid = await target(store, checkpoint={"inflight": [{"name": "shell"}]})
+        queue = RunRecoveryQueue(path, "alice")
+        assert (await queue.enqueue(mid))["status"] == "needs_confirmation"
+        await store.close()
+    asyncio.run(run())
+
+
+def test_api_marks_only_unknown_inflight_needs_confirmation_confirmable(tmp_path, monkeypatch):
+    # Separate sessions keep each target the latest message in its own session.
+    path = tmp_path / "sessions.db"
+    async def setup2():
+        store = await fixture_store(path)
+        await store.create_with_id("t", "original-model", mode="plan")
+        await store._db.execute("UPDATE sessions SET source='lark' WHERE id='s'")
+        await store._db.commit()
+        lark_mid = await target(store, checkpoint={"inflight": []})
+        t_mid = await store.save_message("t", Message("assistant", "partial", status="interrupted"))
+        await store.save_run_checkpoint(t_mid, {"version": 2, "inflight": [{"name": "shell"}]})
+        queue = RunRecoveryQueue(path, "alice")
+        await queue.enqueue(lark_mid)
+        await queue.enqueue(t_mid)
+        await store.close()
+        return lark_mid, t_mid
+    lark_mid, unknown_mid = asyncio.run(setup2())
+    async def get_queue(user_id):
+        return RunRecoveryQueue(path, user_id)
+    monkeypatch.setattr(run_recovery, "get_recovery_queue", get_queue)
+    app = FastAPI()
+    app.include_router(run_recovery.router, prefix="/api")
+    app.dependency_overrides[run_recovery.verify_token] = lambda: "alice"
+    with TestClient(app) as client:
+        runs = {r["message_id"]: r for r in client.get("/api/runs/recovery").json()["runs"]}
+        assert runs[lark_mid]["status"] == "needs_confirmation"
+        assert runs[lark_mid]["confirmable"] is False
+        assert runs[unknown_mid]["status"] == "needs_confirmation"
+        assert runs[unknown_mid]["confirmable"] is True
+        # Non-confirmable rows cannot be confirmed over the API.
+        assert client.post(f"/api/runs/recovery/{lark_mid}/resume", json={"confirmed": True}).status_code == 409
+        # Cancelling a non-confirmable row is still allowed and makes it terminal.
+        assert client.post(f"/api/runs/recovery/{lark_mid}/cancel").json()["run"]["status"] == "cancelled"
+
+
+def test_poll_recheck_does_not_rewrite_unchanged_rows(tmp_path):
+    async def run():
+        path = tmp_path / "sessions.db"
+        store = await fixture_store(path)
+        await store._db.execute("UPDATE sessions SET source='lark'")
+        await store._db.commit()
+        mid = await target(store)
+        queue = RunRecoveryQueue(path, "alice")
+        row = await queue.enqueue(mid)
+        assert row["status"] == "needs_confirmation"
+        stamp = row["updated_at"]
+        await asyncio.sleep(0.01)
+        assert (await queue.list())[0]["updated_at"] == stamp
+        assert (await queue.get(mid))["updated_at"] == stamp
+        await store.close()
+    asyncio.run(run())
+
+
+def test_superseded_goal_becomes_terminal_cancelled(tmp_path):
+    async def run():
+        path = tmp_path / "sessions.db"
+        store = await fixture_store(path)
+        mid = await target(store)
+        queue = RunRecoveryQueue(path, "alice")
+        await queue.enqueue(mid)
+        await store.save_message("s", Message("user", "new goal"))
+        row = (await queue.list())[0]
+        assert row["status"] == "cancelled"
+        assert "后续消息" in row["last_error"]
+        assert await queue.claim(mid, confirmed=True) is None
+        await store.close()
+    asyncio.run(run())
+
+
+def test_manual_resume_of_stopped_target_is_conflict_not_fake_stream(tmp_path, monkeypatch):
+    async def run():
+        path = tmp_path / "sessions.db"
+        store = await fixture_store(path)
+        mid = await target(store, status="stopped")
+        async def get_store():
+            return store
+        monkeypatch.setattr(resume, "get_session_store", get_store)
+        request = Request({"type": "http", "client": ("127.0.0.1", 1), "headers": []})
+        with pytest.raises(Exception) as exc:
+            await resume.resume_from_message("s", mid, request, model=None, user_id="alice", body=None)
+        assert getattr(exc.value, "status_code", None) == 409
+        assert "停止" in str(getattr(exc.value, "detail", ""))
+        await store.close()
+    asyncio.run(run())

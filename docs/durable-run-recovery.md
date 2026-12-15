@@ -23,11 +23,13 @@
 
 第一版保守处理缺失检查点和不支持自动来源派发的记录。Lark、schedule 等不允许简单改为 web 自动运行；界面应显示需要确认而不是伪称已经继续执行。
 
+「确认继续」只对「在途工具执行结果未知」这一类需要确认的记录生效；接口会随记录返回 `confirmable` 标识，只有该标识为真时界面才显示确认按钮。其余需要确认的原因（会话已有后续消息、缺少有效检查点、不支持的来源、租约已过期等）不能靠确认覆盖，界面只提供「取消自动恢复」，并在行内展示具体原因；被后续消息替代的旧目标会直接转为已取消的终态，不再常驻。
+
 每个目标只有一个有效 claim。重启或租约失效后须先检查原消息、后续消息和运行状态，避免重复创建续跑会话。任务完成、取消或达到重试上限后停止重试；不会无限循环。
 
 ## API 与操作
 
-- `GET /api/runs/recovery?session_id=<id>`：返回当前登录用户的恢复记录，不暴露租约 token。
+- `GET /api/runs/recovery?session_id=<id>`：返回当前登录用户的恢复记录（含 `confirmable` 标识），不暴露租约 token。
 - `POST /api/runs/recovery/{message_id}/resume`：发起恢复，返回 202 和当前记录；可传 `{"confirmed":true}` 确认未知工具状态，但不能覆盖用户停止、后续新目标或不支持的来源。
 - `POST /api/runs/recovery/{message_id}/cancel`：取消自动恢复；取消晚到响应不能把其他 claim 改为成功。
 - 原 `POST /api/chat/{session_id}/resume/{message_id}` 与持久队列共用 claim，避免前端继续按钮和恢复器同时派发。
@@ -42,7 +44,7 @@ macOS 使用 `ethan recovery install` 安装独立的 `com.ethan.recovery` launc
 
 ## 验收与部署
 
-相关回归包括 `tests/test_run_recovery.py`、`tests/test_recovery_worker.py`、既有检查点和启动恢复测试，前端组件见 `desktop/src/__tests__/run-recovery.spec.tsx`。真实浏览器测试 `web/tests/run-recovery.spec.ts` 默认跳过；显式设置隔离 `RECOVERY_E2E_SESSION`、`RECOVERY_E2E_TOKEN` 与 `PLAYWRIGHT_BASE_URL` 后才执行，它会取消测试目标。
+相关回归包括 `tests/test_run_recovery.py`、`tests/test_recovery_worker.py`、既有检查点和启动恢复测试，前端组件见 `desktop/src/__tests__/run-recovery.spec.tsx`（覆盖不可确认行不显示确认按钮、行内错误不被轮询清掉、轮询不为未变化的行刷时间戳）。真实浏览器测试 `web/tests/run-recovery.spec.ts` 默认跳过；显式设置隔离 `RECOVERY_E2E_SESSION`、`RECOVERY_E2E_TOKEN` 与 `PLAYWRIGHT_BASE_URL` 后才执行，它会取消测试目标。
 
 
 测试需使用隔离数据目录、临时 SQLite 与 mock HTTP，覆盖并发去重、跨用户隔离、重启后排队、取消、未知副作用需确认，以及服务器关闭后恢复器存活。不能通过强杀生产实例制造测试中断，也不应为验收发送真实飞书消息或重复合码。

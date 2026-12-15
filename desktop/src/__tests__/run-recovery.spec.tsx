@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RunRecoveryPanel } from "@ethan/shared/chat/run-recovery-panel";
+import { RunRecoveryPanel, isRecoveryConfirmable } from "@ethan/shared/chat/run-recovery-panel";
 import { useRunRecovery, STALE_ON_MOUNT_MS, TERMINAL_LINGER_MS, type RecoveryRun } from "@ethan/shared/chat/use-run-recovery";
 
 const run = (status: RecoveryRun["status"] = "waiting", session_id = "a"): RecoveryRun => ({
@@ -254,6 +254,61 @@ describe("persistent recovery (shared by Web/Desktop)", () => {
     expect(screen.queryByText(/消息 #42/)).toBeNull();
     await tick();
     expect(screen.queryByText(/消息 #42/)).toBeNull();
+  });
+
+  it("shows confirm only for confirmable rows and inline error feedback otherwise", async () => {
+    const deps = makeDeps();
+    deps.fetchRecoveryRuns.mockResolvedValue({
+      runs: [
+        { ...run("needs_confirmation"), message_id: 42, confirmable: true, last_error: "在途工具执行结果未知，可能已有副作用；请先核实，禁止自动重放" },
+        { ...run("needs_confirmation"), message_id: 43, confirmable: false, last_error: "会话已有后续消息，旧目标不能自动续跑" },
+      ],
+    });
+    render(<RunRecoveryPanel sessionId="a" deps={deps} />);
+    await flush();
+    expect(screen.getAllByRole("button", { name: "确认继续" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "取消自动恢复" })).toHaveLength(2);
+    expect(screen.getByText("此记录不支持「确认继续」，请取消自动恢复；如需继续请手动发送消息。")).toBeTruthy();
+    expect(screen.getByText("会话已有后续消息，旧目标不能自动续跑")).toBeTruthy();
+    // The fallback for older servers matches the backend rule.
+    expect(isRecoveryConfirmable({ ...run("needs_confirmation"), last_error: "在途工具未知" })).toBe(true);
+    expect(isRecoveryConfirmable({ ...run("needs_confirmation"), last_error: "缺少有效运行检查点" })).toBe(false);
+    expect(isRecoveryConfirmable({ ...run("waiting") })).toBe(false);
+  });
+
+  it("keeps a rejected confirmation error on the row and survives a poll", async () => {
+    const deps = makeDeps();
+    const row = { ...run("needs_confirmation"), confirmable: true, last_error: "在途工具执行结果未知" };
+    deps.fetchRecoveryRuns.mockResolvedValue({ runs: [row] });
+    deps.resumeRecoveryRun.mockRejectedValueOnce(new Error("恢复租约已过期，上一恢复是否已执行未知；请核实后确认"));
+    render(<RunRecoveryPanel sessionId="a" deps={deps} />);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "确认继续" }));
+    await flush();
+    expect(screen.getByRole("alert").textContent).toBe("恢复租约已过期，上一恢复是否已执行未知；请核实后确认");
+    await tick();
+    expect(screen.getByRole("alert").textContent).toBe("恢复租约已过期，上一恢复是否已执行未知；请核实后确认");
+    // A successful retry clears the old error.
+    deps.resumeRecoveryRun.mockResolvedValueOnce({ run: { ...row, status: "recovering" } });
+    fireEvent.click(screen.getByRole("button", { name: "确认继续" }));
+    await flush();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("恢复中")).toBeTruthy();
+  });
+
+  it("clears a row error when the row disappears", async () => {
+    const deps = makeDeps();
+    const row = { ...run("needs_confirmation"), confirmable: false, last_error: "会话已有后续消息，旧目标不能自动续跑" };
+    deps.fetchRecoveryRuns.mockResolvedValue({ runs: [row] });
+    deps.cancelRecoveryRun.mockRejectedValueOnce(new Error("cancel unavailable"));
+    render(<RunRecoveryPanel sessionId="a" deps={deps} />);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "取消自动恢复" }));
+    await flush();
+    expect(screen.getByRole("alert").textContent).toBe("cancel unavailable");
+    deps.fetchRecoveryRuns.mockResolvedValue({ runs: [] });
+    await tick();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("resurfaces a dismissed failed run once the recoverer moves it on", async () => {
