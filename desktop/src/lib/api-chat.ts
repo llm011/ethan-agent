@@ -92,10 +92,16 @@ export async function* resumeFromMessage(
   messageId: number,
   model?: string,
   signal?: AbortSignal,
+  autoConsent = false,
 ): AsyncGenerator<StreamChunk> {
   let res: Response;
-  // 沿用当前窗口选中的模型，避免 resume 回退到默认模型
-  const query = model ? `?model=${encodeURIComponent(model)}` : "";
+  // 沿用当前窗口选中的模型，避免 resume 回退到默认模型；
+  // auto_consent 让手动续跑沿用当前「超级权限」开关（仅本机生效，后端复核来源）。
+  const params = new URLSearchParams();
+  if (model) params.set("model", model);
+  if (autoConsent) params.set("auto_consent", "true");
+  const qs = params.toString();
+  const query = qs ? `?${qs}` : "";
   try {
     res = await fetchWithTimeout(`${getApiUrl()}/chat/${encodeURIComponent(sessionId)}/resume/${encodeURIComponent(messageId)}${query}`, {
       method: "POST",

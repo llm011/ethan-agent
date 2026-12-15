@@ -416,3 +416,56 @@ def test_manual_resume_of_stopped_target_is_conflict_not_fake_stream(tmp_path, m
         assert "停止" in str(getattr(exc.value, "detail", ""))
         await store.close()
     asyncio.run(run())
+
+
+
+
+
+
+def test_manual_resume_uses_interactive_consent_but_worker_stays_readonly(tmp_path, monkeypatch):
+    """手动点「继续执行」是用户在场：可带 auto_consent；自动恢复派发仍套只读闸门。"""
+    async def scenario(sub, interactive, auto_consent, claim_provided):
+        from starlette.responses import StreamingResponse
+
+        from ethan.interface.routers import chat
+
+        path = tmp_path / sub / "sessions.db"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        store = await fixture_store(path)
+        mid = await target(store)
+        monkeypatch.setattr(resume, "get_session_store", lambda: _async(store))
+        seen = {}
+
+        async def mock_chat(req, request, user_id):
+            seen["auto_consent"] = req.auto_consent
+            seen["consent_var"] = resume.RECOVERY_CONSENT.get()
+            async def stream():
+                yield 'data: {"done": true}\n\n'
+            return StreamingResponse(stream())
+
+        monkeypatch.setattr(chat, "chat", mock_chat)
+        request = Request({"type": "http", "client": ("127.0.0.1", 1), "headers": []})
+        if claim_provided:
+            queue = RunRecoveryQueue(path, "alice")
+            await queue.enqueue(mid)
+            claim = await queue.claim(mid)
+            assert claim is not None
+            await resume.prepare_resume("s", mid, request, "alice", claim=claim, interactive=interactive)
+        else:
+            await resume.resume_from_message(
+                "s", mid, request, auto_consent=auto_consent, user_id="alice", body=None)
+        await store.close()
+        return seen
+
+    async def _async(v):
+        return v
+
+    async def run():
+        manual = await scenario("manual", True, True, False)
+        assert manual["auto_consent"] is True
+        assert manual["consent_var"] is None
+        worker = await scenario("worker", False, False, True)
+        assert worker["auto_consent"] is False
+        assert isinstance(worker["consent_var"], resume.RecoveryConsentProvider)
+
+    asyncio.run(run())
