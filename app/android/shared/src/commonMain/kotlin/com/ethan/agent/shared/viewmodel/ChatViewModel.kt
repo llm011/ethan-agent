@@ -18,6 +18,7 @@ import com.ethan.agent.core.model.Usage
 import com.ethan.agent.core.model.UserIdentity
 import com.ethan.agent.core.model.WaitForUserInfo
 import com.ethan.agent.core.model.ambiguousCandidates
+import com.ethan.agent.core.model.fileCardsOnly
 import com.ethan.agent.core.model.fullId
 import com.ethan.agent.core.model.isAmbiguous
 import com.ethan.agent.core.model.resolveModel
@@ -610,7 +611,7 @@ class ChatViewModel(
             images = msg.images?.mapNotNull { img ->
                 img.url?.let { UiMessageImage(displayUrl = "${serverUrl.trimEnd('/')}/api/${it}") }
             } ?: emptyList(),
-            cards = msg.cards ?: emptyList(),
+            cards = msg.cards.fileCardsOnly(),
         )
     }
 
@@ -1337,11 +1338,10 @@ class ChatViewModel(
                         // 事件序列重放，done 处同样清空，不会出现正文重复。
                         val clearContent = stepState != "start"
                         if (clearContent) content = ""
-                        // 协议假设：服务端 cards 永远随 tool 事件下发（producers.py 把 cards
-                        // 挂在 tool 事件上，不存在独立的 cards 事件），故只在此处收集
-                        if (event.cards != null) {
-                            cardsCollected.addAll(event.cards!!)
-                        }
+                        // 工具事件里挂的 cards 是混合类型（file / search_result / image），
+                        // 只收 type=file 的——移动端只渲染文件卡片，其余类型混进来就会变成
+                        // path 为空的假文件卡片（点击申请授权必失败）
+                        cardsCollected.addAll(event.cards.fileCardsOnly())
                         _state.update { s ->
                             val msgs = s.messages.toMutableList()
                             if (assistantIndex < msgs.size) msgs[assistantIndex] = msgs[assistantIndex].copy(
@@ -1350,6 +1350,21 @@ class ChatViewModel(
                                 cards = if (cardsCollected.isNotEmpty()) cardsCollected.toList() else msgs[assistantIndex].cards,
                             )
                             s.copy(messages = msgs)
+                        }
+                    }
+                    event.cards != null -> {
+                        // 顶层 cards 事件（无 tool 字段）：正文兜底扫描补的文件卡片，
+                        // 回复结束时由 producer_native 单独 emit（对齐 web 的 use-chat-stream）
+                        val incoming = event.cards.fileCardsOnly()
+                        if (incoming.isNotEmpty()) {
+                            cardsCollected.addAll(incoming)
+                            _state.update { s ->
+                                val msgs = s.messages.toMutableList()
+                                if (assistantIndex < msgs.size) msgs[assistantIndex] = msgs[assistantIndex].copy(
+                                    cards = cardsCollected.toList(),
+                                )
+                                s.copy(messages = msgs)
+                            }
                         }
                     }
                     event.autoConsentDegraded == true -> {

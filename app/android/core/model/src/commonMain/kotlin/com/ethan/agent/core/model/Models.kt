@@ -180,6 +180,16 @@ data class FileCard(
     @SerialName("page_count") val pageCount: Int? = null,
 )
 
+/**
+ * 只保留文件卡片（`type == "file"`）。
+ *
+ * 服务端 `cards` 是混合类型数组：文件卡片 `file`、搜索结果 `search_result`、图片 `image`。
+ * 移动端只实现了文件卡片渲染；若不过滤，web_search 下发的 `search_result`（title/url/
+ * snippet）会被反序列化成 `path` 为空的 [FileCard]，在气泡里显示成一堆点不开的「文件」，
+ * 点击申请文件授权必然失败（报「文件授权获取失败」）。
+ */
+fun List<FileCard>?.fileCardsOnly(): List<FileCard> = this?.filter { it.type == "file" } ?: emptyList()
+
 @Serializable
 data class Message(
     val role: String,
