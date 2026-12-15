@@ -103,8 +103,13 @@ async def prepare_resume(session_id, message_id, request, user_id, *, confirmed=
         if row and row["status"] == "recovering":
             await queue.claim(message_id)
             row = await queue.get(message_id)
-        if row and row["status"] in {"completed", "cancelled", "recovering"}:
+        if row and row["status"] in {"completed", "recovering"}:
             return {"run": {k: v for k, v in row.items() if k != "lease_token"}}
+        if row and row["status"] == "cancelled":
+            # Never answer a manual "继续执行" with a 200 JSON body: the client
+            # parses SSE and would report a misleading dropped connection while
+            # nothing actually resumed.
+            raise HTTPException(status_code=409, detail=row.get("last_error") or "该目标已取消自动恢复，不能自动续跑")
         claim = await queue.claim(message_id, confirmed=confirmed)
     if not claim:
         row = await queue.get(message_id)
