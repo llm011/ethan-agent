@@ -18,7 +18,57 @@ from ethan.tools.ui_resources import (
     UIResource,
     UIResourceMeta,
     UIResourceRegistry,
+    _inline_includes,
 )
+
+
+def test_inline_includes_replaces_marker_with_local_file(tmp_path):
+    vendor = tmp_path / "vendor"
+    vendor.mkdir()
+    (vendor / "lib.js").write_text("window.Chart = function() {};", encoding="utf-8")
+    html = "<script>\n/*__INCLUDE:vendor/lib.js__*/\n</script>"
+
+    out = _inline_includes(html, tmp_path)
+
+    assert "/*__INCLUDE:" not in out
+    assert "window.Chart = function() {};" in out
+
+
+def test_inline_includes_escapes_script_close_case_insensitive(tmp_path):
+    (tmp_path / "lib.js").write_text(
+        'var x = "</script><SCRIPT>alert(1)</SCRIPT>";', encoding="utf-8"
+    )
+
+    out = _inline_includes("/*__INCLUDE:lib.js__*/", tmp_path)
+
+    assert "</script>" not in out.lower().replace("<\\/script>", "")
+    assert out.count("<\\/script>") == 2
+
+
+def test_inline_includes_rejects_path_escape(tmp_path):
+    with pytest.raises(ValueError, match="escapes template directory"):
+        _inline_includes("/*__INCLUDE:../../etc/passwd__*/", tmp_path)
+
+
+def test_chart_template_is_self_contained_without_cdn():
+    import ethan.tools.builtin.chart  # noqa: F401
+    from ethan.tools.ui_resources import get_ui_registry
+
+    html = get_ui_registry().get("ui://ethan/chart").read_html()
+
+    assert "cdn.jsdelivr.net" not in html
+    assert "https://cdn." not in html
+    # vendor 已内联：保留版本 banner 且暴露全局 Chart
+    assert "Chart.js v4.4.7" in html
+    assert "window.Chart=" in html or "window.Chart =" in html
+    # include 指令已被展开
+    assert "__INCLUDE:" not in html
+    # horizontalBar 归一化逻辑存在
+    assert "horizontalBar" in html
+    assert "indexAxis" in html
+    # ready 握手与错误态
+    assert "method: 'ready'" in html
+    assert "重试" in html
 
 
 def test_registry_register_list_read():
