@@ -260,6 +260,9 @@ def test_expired_lease_stays_non_confirmable_without_get(tmp_path):
         # A lease expiry is not an unknown-inflight confirmation: even an explicit
         # confirmed=true must not replay it before a GET/recheck has reconciled it.
         assert await queue.claim(mid, confirmed=True) is None
+        # The first call only triggers recheck; the second is the one that used
+        # to slip through confirmed=true on a lease-expired row.
+        assert await queue.claim(mid, confirmed=True) is None
         row = (await queue.list())[0]
         assert row["status"] == "needs_confirmation"
         assert "租约已过期" in row["last_error"]
