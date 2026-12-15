@@ -371,8 +371,10 @@ internal fun MessageBubble(message: UiMessage, serverUrl: String = "", sessionId
                         ) {
                             TypingDots(color = textColor.copy(alpha = 0.7f))
                             Text(
-                                // 有工具步骤时说明它在「基于结果继续想」，措辞更贴切
-                                if (hasTools) "继续处理中…" else "思考中…",
+                                // 服务端下发的等待状态（思考/重试/后台轮询/心跳）优先；
+                                // 没有时退回本地默认文案。有工具步骤时说明它在「基于结果继续想」。
+                                message.statusText
+                                    ?: if (hasTools) "继续处理中…" else "思考中…",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = textColor.copy(alpha = 0.7f),
                             )

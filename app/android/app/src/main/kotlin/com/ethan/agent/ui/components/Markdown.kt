@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -30,13 +31,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.jeziellago.compose.markdowntext.MarkdownText
 
@@ -446,6 +450,10 @@ private fun buildTableCell(text: String, linkColor: Color): AnnotatedString {
 /** 表格单元格里 link 文字的 annotation tag —— 与 Text token 用的 tag 区分开。 */
 private const val LINK_TAG = "ethan:md-link"
 
+private val TableCellPaddingH = 10.dp
+private val TableMinColumnWidth = 56.dp
+private val TableMaxColumnWidth = 200.dp
+
 @Composable
 private fun MarkdownTable(
     headers: List<String>,
@@ -464,10 +472,47 @@ private fun MarkdownTable(
     val headerStyle = textStyle.copy(fontWeight = FontWeight.SemiBold)
     // 表格单元格里的链接颜色 —— primary，配合下划线，一眼能看出是能点的。
     val cells = remember(headers, rows, linkColor) {
-        val h = headers.map { buildTableCell(it, linkColor) }
-        val r = rows.map { row -> row.map { buildTableCell(it, linkColor) } }
+        val colCount = maxOf(headers.size, rows.maxOfOrNull { it.size } ?: 0)
+        val h = List(colCount) { ci ->
+            buildTableCell(headers.getOrElse(ci) { "" }, linkColor)
+        }
+        val r = rows.map { row ->
+            List(colCount) { ci -> buildTableCell(row.getOrElse(ci) { "" }, linkColor) }
+        }
         h to r
     }
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    // 统一列宽：按该列所有单元格（含表头）的自然宽取最大值，夹在 [min, max] 内；
+    // 超过上限的内容在单元格里换行，而不是像之前那样各行独立测宽导致列错位/被截断。
+    val columnWidths: List<Dp> = remember(cells, headerStyle, textStyle, density) {
+        val maxContentPx = with(density) { (TableMaxColumnWidth - TableCellPaddingH * 2).roundToPx() }
+        val constraints = Constraints(maxWidth = maxContentPx.coerceAtLeast(1))
+        cells.first.indices.map { ci ->
+            var maxTextPx = 0
+            cells.first.getOrNull(ci)?.let { cell ->
+                maxTextPx = maxOf(
+                    maxTextPx,
+                    textMeasurer.measure(cell, headerStyle, constraints = constraints).size.width,
+                )
+            }
+            cells.second.forEach { row ->
+                row.getOrNull(ci)?.let { cell ->
+                    maxTextPx = maxOf(
+                        maxTextPx,
+                        textMeasurer.measure(cell, textStyle, constraints = constraints).size.width,
+                    )
+                }
+            }
+            val textWidth = with(density) { maxTextPx.toDp() } + TableCellPaddingH * 2
+            textWidth.coerceIn(TableMinColumnWidth, TableMaxColumnWidth)
+        }
+    }
+
+    // 表格在 horizontalScroll 里测得的最大宽度是 Infinity，fillMaxWidth 会退化成 0，
+    // 所以行间横线必须显式给出总列宽（列宽之和 + 竖线）。
+    val tableWidth = columnWidths.fold(0.dp) { acc, w -> acc + w } +
+        (1.dp * (columnWidths.size - 1).coerceAtLeast(0).toFloat())
 
     Box(
         modifier = modifier
@@ -477,40 +522,62 @@ private fun MarkdownTable(
     ) {
         Column {
             // Header row
-            Row(modifier = Modifier.background(headerBg).width(IntrinsicSize.Max)) {
-                cells.first.forEach { cell ->
+            Row(
+                modifier = Modifier
+                    .background(headerBg)
+                    .height(IntrinsicSize.Min),
+            ) {
+                cells.first.forEachIndexed { ci, cell ->
+                    if (ci > 0) {
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .fillMaxHeight()
+                                .background(borderColor),
+                        )
+                    }
                     Box(
                         modifier = Modifier
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                            .width(IntrinsicSize.Max),
+                            .width(columnWidths[ci])
+                            .padding(horizontal = TableCellPaddingH, vertical = 8.dp),
                         contentAlignment = Alignment.CenterStart,
                     ) {
                         Text(
                             text = cell,
                             style = headerStyle,
-                            maxLines = 1,
-                            overflow = TextOverflow.Visible,
-                            softWrap = false,
+                            softWrap = true,
                         )
                     }
                 }
             }
             // Data rows
             cells.second.forEach { row ->
-                Row(modifier = Modifier.width(IntrinsicSize.Max)) {
-                    row.forEach { cell ->
+                Box(
+                    modifier = Modifier
+                        .width(tableWidth)
+                        .height(1.dp)
+                        .background(borderColor),
+                )
+                Row(modifier = Modifier.height(IntrinsicSize.Min)) {
+                    row.forEachIndexed { ci, cell ->
+                        if (ci > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .fillMaxHeight()
+                                    .background(borderColor),
+                            )
+                        }
                         Box(
                             modifier = Modifier
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
-                                .width(IntrinsicSize.Max),
+                                .width(columnWidths[ci])
+                                .padding(horizontal = TableCellPaddingH, vertical = 6.dp),
                             contentAlignment = Alignment.CenterStart,
                         ) {
                             ClickableText(
                                 text = cell,
                                 style = textStyle,
-                                maxLines = 1,
-                                overflow = TextOverflow.Visible,
-                                softWrap = false,
+                                softWrap = true,
                                 onClick = { offset ->
                                     cell.getStringAnnotations(LINK_TAG, offset, offset)
                                         .firstOrNull()

@@ -110,6 +110,32 @@ private fun snippetText(text: String, maxLen: Int = 60): String {
     return if (oneLine.length > maxLen) oneLine.take(maxLen) + "…" else oneLine
 }
 
+/**
+ * 默认选中「最新一轮问答」：种子是 defaultSelectedIndex（无效则取最后一条 valid），
+ * 种子是 user 就带上紧随其后的 assistant，种子是 assistant 就带上紧邻的前一条 user。
+ */
+private fun computeDefaultShareSelection(
+    messages: List<UiMessage>,
+    validIndices: List<Int>,
+    defaultSelectedIndex: Int,
+): Set<Int> {
+    val seed = if (defaultSelectedIndex in validIndices) {
+        defaultSelectedIndex
+    } else {
+        validIndices.lastOrNull() ?: return emptySet()
+    }
+    val result = linkedSetOf(seed)
+    when (messages[seed].role) {
+        "user" -> validIndices
+            .firstOrNull { it > seed && messages[it].role == "assistant" }
+            ?.let { result += it }
+        "assistant" -> validIndices
+            .lastOrNull { it < seed && messages[it].role == "user" }
+            ?.let { result += it }
+    }
+    return result
+}
+
 @Composable
 fun ShareModeScreen(
     messages: List<UiMessage>,
@@ -126,14 +152,14 @@ fun ShareModeScreen(
         }
     }
 
-    var selectedIndices by remember(messages, defaultSelectedIndex) {
-        val initial = if (defaultSelectedIndex in validIndices) {
-            setOf(defaultSelectedIndex)
-        } else {
-            validIndices.lastOrNull()?.let { setOf(it) } ?: emptySet()
-        }
-        mutableStateOf(initial)
+    // 用户手动改过选择后以手动为准（null = 跟随默认选择）。默认选择随 messages
+    // 变化重新计算：生成中点分享时种子只能落在 user 消息，等 assistant 回复完成
+    // 变成 valid 后才会自动把最新回复也带上。
+    var userSelection by remember { mutableStateOf<Set<Int>?>(null) }
+    val defaultSelection = remember(messages, defaultSelectedIndex) {
+        computeDefaultShareSelection(messages, validIndices, defaultSelectedIndex)
     }
+    val selectedIndices = userSelection ?: defaultSelection
 
     var includeMeta by remember { mutableStateOf(true) }
     var includeStats by remember { mutableStateOf(true) }
@@ -221,10 +247,10 @@ fun ShareModeScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = { selectedIndices = validIndices.toSet() }) {
+                            TextButton(onClick = { userSelection = validIndices.toSet() }) {
                                 Text("全选")
                             }
-                            TextButton(onClick = { selectedIndices = emptySet() }) {
+                            TextButton(onClick = { userSelection = emptySet() }) {
                                 Text("清空")
                             }
                         }
@@ -243,7 +269,7 @@ fun ShareModeScreen(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable {
-                                        selectedIndices = if (checked) {
+                                        userSelection = if (checked) {
                                             selectedIndices - idx
                                         } else {
                                             selectedIndices + idx
@@ -255,7 +281,7 @@ fun ShareModeScreen(
                                 Checkbox(
                                     checked = checked,
                                     onCheckedChange = { isChecked ->
-                                        selectedIndices = if (isChecked) {
+                                        userSelection = if (isChecked) {
                                             selectedIndices + idx
                                         } else {
                                             selectedIndices - idx
