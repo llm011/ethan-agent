@@ -126,11 +126,17 @@ private fun computeDefaultShareSelection(
     }
     val result = linkedSetOf(seed)
     when (messages[seed].role) {
+        // 只在同一轮里找配对：遇到下一条 user（下一轮开始）就停，避免跨轮错配
         "user" -> validIndices
-            .firstOrNull { it > seed && messages[it].role == "assistant" }
+            .filter { it > seed }
+            .takeWhile { messages[it].role != "user" }
+            .firstOrNull { messages[it].role == "assistant" }
             ?.let { result += it }
         "assistant" -> validIndices
-            .lastOrNull { it < seed && messages[it].role == "user" }
+            .filter { it < seed }
+            .reversed()
+            .takeWhile { messages[it].role != "assistant" }
+            .firstOrNull { messages[it].role == "user" }
             ?.let { result += it }
     }
     return result
