@@ -71,18 +71,24 @@ def _build_resume_summary(target, process_md: str) -> str:
 
 async def resume_from_message(session_id: str, message_id: int, request: Request,
                               model: str | None = Query(None),
+                              auto_consent: bool | None = None,
                               user_id: str = Depends(verify_token),
                               body: ResumeConfirmation | None = Body(None)):
+    # 聊天消息气泡上的「继续执行」是用户在场手动触发、SSE 直接回到当前页面，
+    # 走可交互授权（超级权限/授权卡），不能套用无人值守恢复的只读闸门。
     return await prepare_resume(session_id, message_id, request, user_id,
-                                confirmed=isinstance(body, ResumeConfirmation) and body.confirmed)
+                                confirmed=isinstance(body, ResumeConfirmation) and body.confirmed,
+                                interactive=True, auto_consent=auto_consent)
 
 
-async def prepare_resume(session_id, message_id, request, user_id, *, confirmed=False, claim=None):
+async def prepare_resume(session_id, message_id, request, user_id, *, confirmed=False, claim=None,
+                         interactive: bool = False, auto_consent: bool | None = None):
     """从一条中断的消息继续执行。
 
     读取该消息的过程记录（intermediate blob 或从 tool_steps 重建），构造续接 prompt，
     保留原消息 interrupted 状态，持久队列 claim 后走正常 chat；实际完成后才 completed。
     """
+    from .chat import _is_local as _is_local_request
     from .chat import chat
     store = await get_session_store()
     session = await store.load(session_id)
@@ -162,6 +168,12 @@ async def prepare_resume(session_id, message_id, request, user_id, *, confirmed=
             if ckpt_bits:
                 resume_context += "\n\n运行检查点（据此判断断点位置，不要从头重做已完成的部分）：\n- " + "\n- ".join(ckpt_bits)
 
+        # 手动「继续执行」（用户在聊天页点按钮，SSE 回到自己屏幕）：沿用普通 chat
+        # 的授权策略——本机且显式带 auto_consent 时走超级权限，否则 Web 授权卡，
+        # 用户可以当场批准 python3/写文件等操作。无人值守的独立恢复器/面板派发
+        # （interactive=False，复用 claim）仍套 RecoveryConsentProvider 的只读
+        # fail-closed 闸门，绝不替用户自动执行副作用。
+        interactive_auto_consent = bool(interactive and auto_consent and _is_local_request(request))
         req = ChatRequest(
             messages=[{"role": "user", "content": "继续执行"}],
             session_id=session_id,
@@ -169,16 +181,21 @@ async def prepare_resume(session_id, message_id, request, user_id, *, confirmed=
             channel=claim["channel"],
             mode=claim["mode"],
             model=claim["model"] or None,
-            auto_consent=False,
+            auto_consent=interactive_auto_consent,
             runtime_context=resume_context,
             resume_summary=summary,
         )
-        consent = RecoveryConsentProvider(session_id)
-        consent_token = RECOVERY_CONSENT.set(consent)
+        consent = None
+        if interactive:
+            consent_token = None
+        else:
+            consent = RecoveryConsentProvider(session_id)
+            consent_token = RECOVERY_CONSENT.set(consent)
         try:
             response = await chat(req, request, user_id)
         finally:
-            RECOVERY_CONSENT.reset(consent_token)
+            if consent_token is not None:
+                RECOVERY_CONSENT.reset(consent_token)
         if hasattr(response, "body_iterator"):
             response.body_iterator = _track_resume(response.body_iterator, queue, claim, store, consent)
         else:

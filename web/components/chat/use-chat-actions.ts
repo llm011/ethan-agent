@@ -305,7 +305,7 @@ export function useChatActions(state: ChatState) {
     const ac = new AbortController();
     streamAbortRef.current = ac;
     try {
-      const stream = resumeFromMessage(activeSession, msg.id, selectedModel, ac.signal);
+      const stream = resumeFromMessage(activeSession, msg.id, selectedModel, ac.signal, !!autoConsent);
       await consumeStream(stream, messages, {
         setMessages, setConsentRequest, setCleanupConfirm, setAskUserRequest, setWaitForUserRequest, setBgPolling,
         setSessionTitle, setKernelSessionId, setKernelKind, setSessionUsage, setStopping, setStreaming: _setStreaming, setPendingInjected,
@@ -327,7 +327,7 @@ export function useChatActions(state: ChatState) {
       }]);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeSession, messages, selectedModel]);
+  }, [activeSession, messages, selectedModel, autoConsent]);
 
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const justFinishedRef = useRef<string | null>(null);
