@@ -62,6 +62,7 @@ export function ChatHeader({ sessionId, title, source, isScheduled, usage, sched
   useEffect(() => { setLocalSchedules(schedules); }, [schedules]);
   // 内核 session id 的复制反馈，与上面「复制会话链接」的 copied 分开
   const [kernelCopied, setKernelCopied] = useState(false);
+  const hasUsage = usage.input > 0 || usage.output > 0;
 
   // 窗口拖拽：整个 header 区域可拖拽移动窗口（用 Tauri JS API，不依赖 data-tauri-drag-region）
   // 注意：必须排除交互元素，否则 startDragging() 会抢占 mousedown 导致按钮 click 永不触发
@@ -294,7 +295,7 @@ export function ChatHeader({ sessionId, title, source, isScheduled, usage, sched
           </span>
         )}
 
-        {(usage.input > 0 || usage.output > 0) && (
+        {hasUsage && (
           <span className="text-xs text-muted-foreground ml-auto" title={`本次对话累计：↑${usage.input.toLocaleString()} ↓${usage.output.toLocaleString()}${usage.cache > 0 ? ` ⚡${usage.cache.toLocaleString()}` : ""}`}>
             ↑{fmtTokens(usage.input)} ↓{fmtTokens(usage.output)}{usage.cache > 0 ? ` ⚡${fmtTokens(usage.cache)}` : ""}
           </span>
@@ -305,7 +306,7 @@ export function ChatHeader({ sessionId, title, source, isScheduled, usage, sched
             <Button
               variant="ghost"
               size="icon"
-              className={usage.input > 0 ? "ml-2" : "ml-auto"}
+              className={hasUsage ? "ml-2" : "ml-auto"}
               onClick={async () => {
                 try {
                   const url = `${getApiUrl().replace(/\/api\/?$/, "")}/chat/${sessionId}/`;
@@ -337,7 +338,9 @@ export function ChatHeader({ sessionId, title, source, isScheduled, usage, sched
             <RotateCw className="h-4 w-4" />
           </Button>
         )}
-        <ThemePicker className="ml-2" />
+        {/* 空会话（没有 sessionId / usage）时前面的元素都不会顶开剩余空间，
+            这里必须自己用 ml-auto 靠右，否则调色盘和服务状态会贴着标题左侧显示 */}
+        <ThemePicker className={hasUsage || sessionId ? "ml-2" : "ml-auto"} />
         <ServerStatusBadge
           variant="compact"
           className="ml-2"
