@@ -112,7 +112,7 @@ export function ScheduleView() {
   const [searchQuery, setSearchQuery] = useState("");
   const searching = searchQuery.trim().length > 0;
   const [showPaused, setShowPaused] = useState(false);
-  const [selectedTags, setSelectedTags] = useState<string[]>(["scene:work"]);
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
   const filteredJobs = useMemo(() => filterPausedSchedules(filterScheduleJobs(jobs, searchQuery), showPaused), [jobs, searchQuery, showPaused]);
   const [viewMode, setViewMode] = useState<"today" | "all">("today");
@@ -504,13 +504,9 @@ export function ScheduleView() {
           const active = selectedTags.includes(option.key);
           const count = filterScheduleTags(filteredJobs, [option.key]).filter(job => searching || viewMode === "all" || inTodayWindow(job) || (showPaused && job.status === "paused")).length;
           return <Button key={option.key} size="sm" variant={active ? "default" : "outline"} aria-pressed={active}
-            onClick={() => setSelectedTags(prev => {
-              if (active) return prev.filter(key => key !== option.key);
-              // Built-in scenes are mutually exclusive; custom selections remain OR.
-              return option.key.startsWith("scene:")
-                ? [...prev.filter(key => !key.startsWith("scene:")), option.key]
-                : [...prev, option.key];
-            })}>
+            onClick={() => setSelectedTags(prev =>
+              active ? prev.filter(key => key !== option.key) : [...prev, option.key]
+            )}>
             {option.label} {count}
           </Button>;
         })}

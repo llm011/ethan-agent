@@ -28,21 +28,31 @@ for (const [name, Component] of [["Desktop", Desktop], ["Web", Web]] as const) {
       ]);
       render(<Component />);
       await screen.findByText("active-work");
+      // 默认「全部标签」：工作与生活都展示，仅隐藏暂停项
       expect(screen.queryByText("paused-work")).toBeNull();
-      expect(screen.queryByText("active-life")).toBeNull();
+      expect(screen.getByText("active-life")).toBeTruthy();
       fireEvent.change(screen.getByLabelText("搜索定时任务"), { target: { value: "paused-work" } });
       expect(screen.queryByText("paused-work")).toBeNull();
       fireEvent.click(screen.getByLabelText("显示已暂停"));
       expect(await screen.findByText("paused-work")).toBeTruthy();
       expect(screen.queryByText("待定")).toBeNull();
       fireEvent.click(screen.getByText("清除"));
+      // 先只选「生活」：只剩生活
       fireEvent.click(screen.getByRole("button", { name: /^生活 1$/ }));
       expect(screen.getByText("active-life")).toBeTruthy();
       expect(screen.queryByText("active-work")).toBeNull();
-      expect(screen.getByRole("button", { name: /^工作 / })).toHaveAttribute("aria-pressed", "false");
+      // 关键：再选「工作」不再把生活顶掉——场景标签也可自由叠加（OR）
+      fireEvent.click(screen.getByRole("button", { name: /^工作 / }));
+      expect(screen.getByText("active-work")).toBeTruthy();
+      expect(screen.getByText("active-life")).toBeTruthy();
+      expect(screen.getByRole("button", { name: /^工作 / })).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByRole("button", { name: /^生活 / })).toHaveAttribute("aria-pressed", "true");
+      // 叠加自定义标签 alpha：仍取并集
       fireEvent.click(screen.getByRole("button", { name: /^alpha / }));
       expect(screen.getByText("active-work")).toBeTruthy();
       expect(screen.getByText("active-life")).toBeTruthy();
+      // 回到与原流程一致的「只看工作」：先清空再选工作
+      fireEvent.click(screen.getByRole("button", { name: "全部标签" }));
       fireEvent.click(screen.getByRole("button", { name: /^工作 / }));
       fireEvent.click(screen.getByRole("button", { name: "列表" }));
       fireEvent.click(screen.getByText("active-work"));
