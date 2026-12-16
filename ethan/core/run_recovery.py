@@ -75,7 +75,12 @@ class RunRecoveryQueue:
                 status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
                 next_retry_at REAL NOT NULL DEFAULT 0, lease_until REAL NOT NULL DEFAULT 0,
                 lease_token TEXT NOT NULL DEFAULT '', last_error TEXT NOT NULL DEFAULT '',
+                dismissed_at REAL NOT NULL DEFAULT 0,
                 created_at REAL NOT NULL, updated_at REAL NOT NULL)""")
+            # 老库升级：补上持久「用户已关闭提示」标记列。
+            cols = {r[1] for r in db.execute("PRAGMA table_info(run_recovery)")}
+            if "dismissed_at" not in cols:
+                db.execute("ALTER TABLE run_recovery ADD COLUMN dismissed_at REAL NOT NULL DEFAULT 0")
             yield db
             db.commit()
         except BaseException:
@@ -189,15 +194,44 @@ class RunRecoveryQueue:
             return False
         return True
 
-    async def list(self, session_id=None):
+    # 终态行在界面上只保留很短的反馈窗口；更早的历史终态行不再下发给 UI
+    # （服务端永久保存，恢复器也不依赖它们）。避免老 cancelled 行在每个会话里
+    # 反复出现、前端内存隐藏又被轮询/重挂载推翻。
+    UI_TERMINAL_TTL_SECONDS = 30 * 60
+
+    async def list(self, session_id=None, ui_only=False):
         def run():
+            now = time.time()
             with self._db() as db:
                 rows = [dict(r) for r in db.execute("SELECT * FROM run_recovery WHERE user_id=? ORDER BY created_at DESC", (self.user_id,))]
                 for row in rows:
                     if row["status"] not in TERMINAL and (row["status"] != "recovering" or row["lease_until"] <= time.time()):
                         self._recheck(db, row)
                 rows = [dict(r) for r in db.execute("SELECT * FROM run_recovery WHERE user_id=? ORDER BY created_at DESC", (self.user_id,))]
-                return [r for r in rows if session_id is None or r["session_id"] == session_id]
+                out = []
+                for r in rows:
+                    if session_id is not None and r["session_id"] != session_id:
+                        continue
+                    if ui_only:
+                        if r.get("dismissed_at", 0):
+                            # 用户明确关掉过：除非之后又产生了「新的」安全确认，否则不再下发。
+                            if not (r["status"] == "needs_confirmation" and r["updated_at"] > r["dismissed_at"]):
+                                continue
+                        elif r["status"] in TERMINAL and now - r["updated_at"] > self.UI_TERMINAL_TTL_SECONDS:
+                            continue
+                    out.append(r)
+                return out
+        return await asyncio.to_thread(run)
+
+    async def dismiss(self, message_id):
+        """持久记录「用户已关闭这条提示」。只隐藏横幅，不取消后台恢复。"""
+        def run():
+            with self._db() as db:
+                db.execute(
+                    "UPDATE run_recovery SET dismissed_at=? WHERE message_id=? AND user_id=?",
+                    (time.time(), message_id, self.user_id),
+                )
+                return self._get(db, message_id)
         return await asyncio.to_thread(run)
 
     async def claim(self, message_id, confirmed=False):

@@ -10,16 +10,19 @@ for (const [name, api] of [["Web", web], ["Desktop", desktop]] as const) {
       vi.stubGlobal("fetch", fetchMock);
       const ac = new AbortController();
       expect(await api.fetchRecoveryRuns(ac.signal)).toEqual({ runs: [], run: { message_id: 42 } });
-      expect(String(fetchMock.mock.calls[0][0])).toMatch(/\/runs\/recovery$/);
+      expect(String(fetchMock.mock.calls[0][0])).toMatch(/\/runs\/recovery\?ui=1$/);
       expect(fetchMock.mock.calls[0][1]?.method).toBeUndefined();
       await api.cancelRecoveryRun(42);
       expect(String(fetchMock.mock.calls[1][0])).toMatch(/\/runs\/recovery\/42\/cancel$/);
       expect(fetchMock.mock.calls[1][1]?.method).toBe("POST");
+      await api.dismissRecoveryRun(42);
+      expect(String(fetchMock.mock.calls[2][0])).toMatch(/\/runs\/recovery\/42\/dismiss$/);
+      expect(fetchMock.mock.calls[2][1]?.method).toBe("POST");
       await api.resumeRecoveryRun(42);
-      expect(JSON.parse(String(fetchMock.mock.calls[2][1]?.body))).toEqual({ confirmed: false });
+      expect(JSON.parse(String(fetchMock.mock.calls[3][1]?.body))).toEqual({ confirmed: false });
       await api.resumeRecoveryRun(42, true);
-      expect(String(fetchMock.mock.calls[3][0])).toMatch(/\/runs\/recovery\/42\/resume$/);
-      expect(JSON.parse(String(fetchMock.mock.calls[3][1]?.body))).toEqual({ confirmed: true });
+      expect(String(fetchMock.mock.calls[4][0])).toMatch(/\/runs\/recovery\/42\/resume$/);
+      expect(JSON.parse(String(fetchMock.mock.calls[4][1]?.body))).toEqual({ confirmed: true });
     });
     it("throws on failed GET and cancel rather than pretending the queue is empty", async () => {
       vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ detail: "unavailable" }), { status: 503 })));

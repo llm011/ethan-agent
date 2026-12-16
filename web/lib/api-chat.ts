@@ -5,7 +5,15 @@ import type { RecoveryRun } from "@ethan/shared/chat/use-run-recovery";
 export type { RecoveryRun, RecoveryStatus } from "@ethan/shared/chat/use-run-recovery";
 
 export async function fetchRecoveryRuns(signal?: AbortSignal): Promise<{ runs: RecoveryRun[] }> {
-  const res = await fetchWithTimeout(`${API_URL}/runs/recovery`, { headers: headers(), signal });
+  const res = await fetchWithTimeout(`${API_URL}/runs/recovery?ui=1`, { headers: headers(), signal });
+  if (!res.ok) throw new Error(await friendlyHttpError(res));
+  return res.json();
+}
+
+export async function dismissRecoveryRun(messageId: number): Promise<{ run: RecoveryRun }> {
+  const res = await fetchWithTimeout(`${API_URL}/runs/recovery/${encodeURIComponent(messageId)}/dismiss`, {
+    method: "POST", headers: headers(),
+  });
   if (!res.ok) throw new Error(await friendlyHttpError(res));
   return res.json();
 }

@@ -51,9 +51,21 @@ async def execute_recovery(row, request, user_id):
 
 
 @router.get("/runs/recovery")
-async def list_recovery(session_id: str | None = None, user_id: str = Depends(verify_token)):
+async def list_recovery(session_id: str | None = None, ui: bool = False, user_id: str = Depends(verify_token)):
     queue = await get_recovery_queue(user_id)
-    return {"runs": [public_run(row) for row in await queue.list(session_id)]}
+    # ui=1（前端横幅）：过滤用户已持久关闭、以及超过反馈窗口的陈旧终态行。
+    # 默认 ui=false：独立恢复器走同一个接口取全部 waiting/failed 行，不能被过滤。
+    return {"runs": [public_run(row) for row in await queue.list(session_id, ui_only=ui)]}
+
+
+@router.post("/runs/recovery/{message_id}/dismiss")
+async def dismiss_recovery(message_id: int, user_id: str = Depends(verify_token)):
+    """持久关闭横幅提示（不取消后台恢复）。刷新/切会话/轮询都不再出现。"""
+    queue = await get_recovery_queue(user_id)
+    row = await queue.dismiss(message_id)
+    if row is None:
+        raise HTTPException(404, "Recovery run not found")
+    return {"run": public_run(row)}
 
 
 @router.post("/runs/recovery/{message_id}/resume", status_code=202)

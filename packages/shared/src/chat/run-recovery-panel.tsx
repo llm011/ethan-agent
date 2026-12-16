@@ -23,7 +23,7 @@ export const isRecoveryConfirmable = (run: RecoveryRun) => {
 };
 
 export function RunRecoveryPanel({ sessionId, deps }: { sessionId: string | null; deps: RunRecoveryDeps }) {
-  const { runs, offline, pending, errors, error, cancel, resume, dismiss } = useRunRecovery(sessionId, deps);
+  const { runs, offline, pending, errors, error, cancel, resume, dismissPersistent } = useRunRecovery(sessionId, deps);
   if (!sessionId || (!runs.length && !offline)) return null;
   return (
     <section aria-label="持久恢复队列" className="mx-auto w-full max-w-3xl px-4 py-2 text-sm">
@@ -55,15 +55,15 @@ export function RunRecoveryPanel({ sessionId, deps }: { sessionId: string | null
               <div className="flex shrink-0 items-center gap-2">
                 {confirmable && <button type="button" disabled={busy || offline} className="text-primary disabled:opacity-50" onClick={() => void resume(run.message_id)}>确认继续</button>}
                 {isRecoveryPending(run.status) && <button type="button" disabled={busy || offline} className="text-muted-foreground hover:text-foreground disabled:opacity-50" onClick={() => void cancel(run.message_id)}>取消自动恢复</button>}
-                {dismissible && <button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => dismiss(run.message_id)}>知道了</button>}
-                {/* 兜底关闭：只隐藏这条提示，绝不取消后台恢复（任务仍由独立恢复器执行）。
-                    关键的 needs_confirmation 也允许先收起，状态变化（转失败/完成）会重新浮出。 */}
+                {dismissible && <button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => void dismissPersistent(run.message_id)}>知道了</button>}
+                {/* 兜底关闭：持久隐藏这条提示（服务端标记），绝不取消后台恢复。
+                    只有将来产生「新的」安全确认（状态再次翻转）才会重新提醒。 */}
                 <button
                   type="button"
                   aria-label="关闭提示"
                   title="关闭提示（不会停止后台恢复）"
                   className="rounded p-0.5 text-muted-foreground/70 hover:bg-foreground/5 hover:text-foreground"
-                  onClick={() => dismiss(run.message_id)}
+                  onClick={() => void dismissPersistent(run.message_id)}
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
