@@ -68,6 +68,10 @@ class ChatRun:
     interaction_ids: set[str] = field(default_factory=set)
     # 每次 run 的唯一身份：客户端断线重连时绑定，防止旧游标附着到同会话的新 run。
     run_id: str = field(default_factory=lambda: secrets.token_hex(16))
+    # 用户在「Ns 后第 x/y 次重试」倒计时上点「立即重试」的信号。
+    # RunManager.create() 在运行中的事件循环里创建；provider 倒计时通过 ContextVar
+    # 持有同一对象，端点 set() 即可提前结束退避。None 表示该 run 不支持跳过（测试/旧路径）。
+    retry_skip_event: asyncio.Event | None = None
     # 本 run 当前进度消息行。watchdog 崩溃兜底只能更新这一行，绝不能按 session 批量改。
     progress_msg_id: int | None = None
 
@@ -324,6 +328,18 @@ class RunManager:
             return False
         return run.cancel_tool(tool_call_id)
 
+    def retry_now(self, session_id: str, user_id: str | None = None) -> bool:
+        """用户在重试倒计时上点「立即重试」：提前结束当前这一段退避等待。
+
+        与 stop() 不同——不取消 producer、不丢已生成内容，只 set 倒计时事件，
+        真正的下一次上游尝试仍由 provider 的重试循环发起。
+        返回是否存在可接收信号的活跃 run（倒计时是否正在等待由消费端自行判断）。"""
+        run = self.get(session_id, user_id)
+        if run is None or run.done or run.retry_skip_event is None:
+            return False
+        run.retry_skip_event.set()
+        return True
+
     def create(self, session_id: str, consent: Any = None, user_id: str = "") -> ChatRun:
         """为 session 创建新 run。若已有未完成的 run，先取消它，避免两个 writer。"""
         old = self._runs.get(session_id)
@@ -341,6 +357,9 @@ class RunManager:
             logger.warning("session %s 已有活跃 run，取消旧任务", session_id)
             old.request_cancel("replaced")
         run = ChatRun(session_id=session_id, user_id=user_id, consent=consent)
+        # create() 一定在运行中的事件循环里被调用（下面随即 create_task），
+        # 这里建的 Event 与 producer/端点同循环，可直接跨协程 set/wait。
+        run.retry_skip_event = asyncio.Event()
         self._runs[session_id] = run
         run.watchdog_task = asyncio.create_task(_run_watchdog(run, self))
         # 一轮刚开始时就把会话行的 updated_at 推到现在。

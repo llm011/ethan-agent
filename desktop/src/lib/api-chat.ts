@@ -241,6 +241,16 @@ export async function stopGeneration(sessionId: string): Promise<{ ok: boolean; 
   return res.json();
 }
 
+/** 跳过「Ns 后第 x/y 次重试」的退避等待，让上游立即再试一次（不取消整轮）。 */
+export async function retryNowGeneration(sessionId: string): Promise<{ ok: boolean; skipped: boolean }> {
+  const res = await fetchWithTimeout(`${getApiUrl()}/chat/${encodeURIComponent(sessionId)}/retry-now`, {
+    method: "POST",
+    headers: headers(),
+  });
+  if (!res.ok) return { ok: false, skipped: false };
+  return res.json();
+}
+
 /** 取消单个工具调用（不影响整轮生成）。被取消的工具回灌为「用户已取消」。 */
 export async function cancelToolCall(sessionId: string, toolCallId: string): Promise<{ ok: boolean; cancelled: boolean }> {
   const res = await fetchWithTimeout(`${getApiUrl()}/chat/${encodeURIComponent(sessionId)}/tool/${encodeURIComponent(toolCallId)}/cancel`, {

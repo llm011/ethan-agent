@@ -16,7 +16,85 @@ from ethan.providers.base import Message
 from ethan.providers.openai_compat import (
     OpenAICompatProvider,
     _is_transient_connect_error,
+    _sleep_with_countdown,
+    reset_retry_skip_event,
+    reset_retry_status_hook,
+    set_retry_skip_event,
+    set_retry_status_hook,
 )
+
+# ---------------------------------------------------------------------------
+# _sleep_with_countdown + 「立即重试」信号
+# ---------------------------------------------------------------------------
+
+def test_countdown_emits_then_clears_hook():
+    """没有跳过信号时行为不变：逐秒文案 + 结束时 hook(None) 清横幅。
+
+    wait_s=1 让总时长只有 1s，避免测试拖慢。
+    """
+    messages: list[str | None] = []
+    token_h = set_retry_status_hook(messages.append)
+    try:
+        async def scenario():
+            await _sleep_with_countdown(1, 5, 6, "上游连接异常")
+
+        asyncio.run(scenario())
+    finally:
+        reset_retry_status_hook(token_h)
+    assert any(m and "第 5/6 次重试" in m and "1s 后" in m for m in messages), messages
+    assert messages[-1] is None
+
+
+def test_countdown_returns_immediately_on_skip_event():
+    """用户点「立即重试」set 事件后，长退避（180s）必须立刻结束，而不是等满。"""
+    messages: list[str | None] = []
+    event = asyncio.Event()
+    token_h = set_retry_status_hook(messages.append)
+    token_e = set_retry_skip_event(event)
+    try:
+        async def scenario():
+            async def click_soon():
+                await asyncio.sleep(0.05)
+                event.set()
+
+            clicker = asyncio.create_task(click_soon())
+            loop = asyncio.get_running_loop()
+            start = loop.time()
+            await _sleep_with_countdown(180, 5, 6, "上游连接异常")
+            elapsed = loop.time() - start
+            await clicker
+            assert elapsed < 1.0, f"跳过信号未生效，等待了 {elapsed:.1f}s"
+            # 信号被消费：不能连带跳过下一段退避
+            assert event.is_set() is False
+
+        asyncio.run(scenario())
+    finally:
+        reset_retry_skip_event(token_e)
+        reset_retry_status_hook(token_h)
+    assert any(m and "第 5/6 次重试" in m for m in messages)
+    assert messages[-1] is None
+
+
+def test_countdown_skip_event_without_hook_waits_for_signal():
+    """后台/测试路径没有 UI hook 时，跳过事件同样能提前结束等待。"""
+    event = asyncio.Event()
+    token_e = set_retry_skip_event(event)
+    try:
+        async def scenario():
+            async def click_soon():
+                await asyncio.sleep(0.05)
+                event.set()
+
+            asyncio.create_task(click_soon())
+            loop = asyncio.get_running_loop()
+            start = loop.time()
+            await _sleep_with_countdown(300, 1, 6, "上游连接异常")
+            assert loop.time() - start < 1.0
+
+        asyncio.run(scenario())
+    finally:
+        reset_retry_skip_event(token_e)
+
 
 # ---------------------------------------------------------------------------
 # Helpers
