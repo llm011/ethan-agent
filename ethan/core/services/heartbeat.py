@@ -387,7 +387,7 @@ async def _run_heartbeat_md_for_user() -> None:
 
 
 async def _tick() -> None:
-    """执行一次心跳：watchdog 检查 + 画像压缩 + heartbeat.md 任务 + skill 进化 + memory.db 清理 + sessions.db 轮转。
+    """执行一次心跳：watchdog 检查 + 画像压缩 + heartbeat.md 任务 + skill 进化 + memory.db 清理 + sessions.db 轮转与终态运行清理。
 
     watchdog 先串行（互相拉起逻辑需确保进程存活）；其余任务并行（无依赖、资源不冲突）。
     """
@@ -414,10 +414,14 @@ async def _tick() -> None:
         _update_skills(),
         _cleanup_memory_db(),
         _rotate_session_dbs(),
+        _cleanup_session_runs(),
         return_exceptions=True,
     )
     for name, result in zip(
-        ["profiles", "heartbeat.md", "skills", "memory_db", "session_dbs"],
+        [
+            "profiles", "heartbeat.md", "skills", "memory_db",
+            "session_dbs", "session_runs",
+        ],
         results,
     ):
         if isinstance(result, Exception):
@@ -425,7 +429,10 @@ async def _tick() -> None:
 
 
 async def _rotate_session_dbs() -> None:
-    """遍历所有用户，检查 sessions.db 是否超过 10 MB，超过则归档轮转。"""
+    """遍历所有用户，sessions.db 超过 500 MB 时归档 keep_days 天前的未置顶会话。
+
+    最近 7 天活跃会话与置顶会话保留在主库；归档文件写入 ~/.ethan/archive/。
+    """
     try:
         from ethan.core.context import ETHAN_USER_ID
         from ethan.core.paths import user_sessions_db_path
@@ -448,6 +455,41 @@ async def _rotate_session_dbs() -> None:
                 ETHAN_USER_ID.reset(token)
     except Exception:
         logger.warning("[Heartbeat] sessions.db rotation check failed", exc_info=True)
+
+
+async def _cleanup_session_runs() -> None:
+    """遍历所有用户，清理终态（completed/stopped）会话的检查点与图片载荷。
+
+    不变量见 SessionStore.cleanup_terminal_runs：终态检查点只留 open_questions，
+    未定稿会话完整保留结构与 transcript，只把 base64 图片换成引用。
+    """
+    try:
+        from ethan.core.context import ETHAN_USER_ID
+        from ethan.core.paths import user_sessions_db_path
+        from ethan.core.users import get_user_store
+        from ethan.memory.session import SessionStore
+
+        for uid in get_user_store().all_user_ids():
+            token = ETHAN_USER_ID.set(uid)
+            try:
+                store = SessionStore(db_path=user_sessions_db_path())
+                await store.init()
+                try:
+                    stats = await store.cleanup_terminal_runs()
+                finally:
+                    await store.close()
+                if stats.get("changed"):
+                    logger.info(
+                        "[Heartbeat] session run cleanup: user=%s wire_rows=%s "
+                        "terminal_checkpoints=%s freed=%.1fMB",
+                        uid or "default", stats.get("wire_rows"),
+                        stats.get("terminal_checkpoints"),
+                        int(stats.get("freed_bytes") or 0) / 1024 / 1024,
+                    )
+            finally:
+                ETHAN_USER_ID.reset(token)
+    except Exception:
+        logger.warning("[Heartbeat] session run cleanup failed", exc_info=True)
 
 
 async def _update_skills() -> None:
