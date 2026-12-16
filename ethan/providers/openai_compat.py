@@ -64,6 +64,12 @@ _CONNECT_RETRY_BACKOFFS = (2, 10, 30, 60, 180, 300)  # 秒：2s, 10s, 30s, 60s, 
 _RETRY_STATUS_HOOK: ContextVar[Optional[Callable[[Optional[str]], None]]] = ContextVar(
     "ethan_retry_status_hook", default=None
 )
+# 「立即重试」信号：producer 为当前 run 放一个 asyncio.Event（ChatRun.retry_skip_event），
+# 倒计时每秒 tick 时顺带等它；前端点按钮 → /chat/{id}/retry-now set 事件 → 立即结束退避。
+# 与 hook 一样走 ContextVar，因为重试 sleep 发生在 provider 深层，拿不到 run 对象。
+_RETRY_SKIP_EVENT: ContextVar[Optional[asyncio.Event]] = ContextVar(
+    "ethan_retry_skip_event", default=None
+)
 
 
 def set_retry_status_hook(hook: Optional[Callable[[Optional[str]], None]]):
@@ -74,16 +80,44 @@ def reset_retry_status_hook(token) -> None:
     _RETRY_STATUS_HOOK.reset(token)
 
 
+def set_retry_skip_event(event: Optional[asyncio.Event]):
+    return _RETRY_SKIP_EVENT.set(event)
+
+
+def reset_retry_skip_event(token) -> None:
+    _RETRY_SKIP_EVENT.reset(token)
+
+
 async def _sleep_with_countdown(wait_s: float, attempt: int, max_attempts: int, label: str) -> None:
     hook = _RETRY_STATUS_HOOK.get()
+    skip_event = _RETRY_SKIP_EVENT.get()
     total_s = max(1, int(round(wait_s)))
     if hook is None:
-        await asyncio.sleep(wait_s)
+        if skip_event is None:
+            await asyncio.sleep(wait_s)
+            return
+        # 没有 UI hook（后台/测试路径）也要尊重「立即重试」：等满或被信号打断。
+        try:
+            await asyncio.wait_for(skip_event.wait(), timeout=wait_s)
+        except asyncio.TimeoutError:
+            return
+        skip_event.clear()
         return
     try:
         for rem in range(total_s, 0, -1):
             hook(f"⏳ {label}，{rem}s 后第 {attempt}/{max_attempts} 次重试…")
-            await asyncio.sleep(1)
+            if skip_event is None:
+                await asyncio.sleep(1)
+                continue
+            # 每秒最多等 1s，保证倒计时文案逐秒刷新；事件被 set 就立刻进入下一次尝试。
+            try:
+                await asyncio.wait_for(skip_event.wait(), timeout=1.0)
+            except asyncio.TimeoutError:
+                continue
+            # 消费信号：只跳过「当前这一段」退避，下一次失败后的倒计时必须重新完整等待，
+            # 否则一次点击会把后续所有退避都连带跳过。
+            skip_event.clear()
+            return
     finally:
         hook(None)
 # 首请求超时（APITimeoutError）的最大重试次数。与连接类错误的 2 次区分：

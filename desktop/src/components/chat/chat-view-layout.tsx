@@ -1,6 +1,6 @@
+import { useState } from "react";
 
-
-import { fetchSession, stopGeneration, updateSessionMode, pinSession, unpinSession } from "@/lib/api";
+import { fetchSession, stopGeneration, retryNowGeneration, updateSessionMode, pinSession, unpinSession } from "@/lib/api";
 import { fetchRecoveryRuns, cancelRecoveryRun, resumeRecoveryRun } from "@/lib/api-chat";
 import { RunRecoveryPanel } from "@ethan/shared/chat/run-recovery-panel";
 
@@ -30,6 +30,37 @@ import { ResizeHandle } from "@/components/preview-panel/resize-handle";
 import type { ChatState } from "./use-chat-state";
 import type { ChatActions } from "./use-chat-actions";
 import type { ChatSend } from "./use-chat-send";
+
+// 仅对「上游重试倒计时」显示立即重试按钮。文案由后端
+// openai_compat._sleep_with_countdown 统一生成，固定含「第 x/y 次重试」；
+// Get 笔记提取等其它 bgPolling 状态不含该格式，不能误显示按钮。
+const RETRY_COUNTDOWN_RE = /\d+\s*\/\s*\d+\s*次重试/;
+const isRetryCountdownMessage = (msg: string | null | undefined): boolean =>
+  !!msg && RETRY_COUNTDOWN_RE.test(msg);
+
+function RetryNowButton({ sessionId }: { sessionId: string | null }) {
+  const [pending, setPending] = useState(false);
+  if (!sessionId) return null;
+  return (
+    <button
+      type="button"
+      disabled={pending}
+      title="跳过等待，立即重试一次"
+      aria-label="立即重试"
+      onClick={() => {
+        if (pending) return;
+        setPending(true);
+        // 倒计时可能刚好结束：失败/skipped=false 都静默，横幅马上会被下一个事件更新。
+        void retryNowGeneration(sessionId)
+          .catch(() => {})
+          .finally(() => setPending(false));
+      }}
+      className="ml-auto shrink-0 rounded-md border border-blue-300 bg-white/70 px-2.5 py-0.5 text-xs font-medium text-blue-700 transition-colors hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 disabled:cursor-not-allowed disabled:opacity-60 dark:border-blue-800 dark:bg-blue-900/40 dark:text-blue-200 dark:hover:bg-blue-900/70"
+    >
+      {pending ? "发送中…" : "立即重试"}
+    </button>
+  );
+}
 
 export function ChatViewLayout({ state, actions, send }: { state: ChatState; actions: ChatActions; send: ChatSend }) {
   const {
@@ -191,8 +222,9 @@ export function ChatViewLayout({ state, actions, send }: { state: ChatState; act
       {bgPolling && (
         <div className="max-w-3xl mx-auto w-full px-4 py-2">
           <div className="flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-700 dark:border-blue-900 dark:bg-blue-950 dark:text-blue-300">
-            <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-blue-500" />
-            <span>{bgPolling}</span>
+            <span className="inline-block h-2 w-2 shrink-0 animate-pulse rounded-full bg-blue-500" />
+            <span className="min-w-0">{bgPolling}</span>
+            {isRetryCountdownMessage(bgPolling) && <RetryNowButton sessionId={activeSession} />}
           </div>
         </div>
       )}

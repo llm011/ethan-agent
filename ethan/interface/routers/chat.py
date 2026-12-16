@@ -15,10 +15,6 @@ from ethan.memory.session import get_session_store, retry_on_db_locked
 from ethan.providers.base import Message
 
 from . import resume as _resume
-# 底部会把 _build_resume_summary / resume_from_message 用 chat.py 的 globals 重新绑定，
-# 它们引用的名字（调用 prepare_resume、注解 ResumeConfirmation）必须在本模块可见，
-# 否则 HTTP 路由会在 NameError / PydanticUserError 上 500。
-from .resume import ResumeConfirmation, prepare_resume
 from .deps import create_agent, verify_token
 from .helpers import (
     _friendly_error,
@@ -29,6 +25,13 @@ from .helpers import (
     _with_quote,
 )
 from .producers import _run_delegate_generation, _run_generation
+
+# 底部会把 _build_resume_summary / resume_from_message 用 chat.py 的 globals 重新绑定，
+# 它们引用的名字（调用 prepare_resume、注解 ResumeConfirmation）必须在本模块可见，
+# 否则 HTTP 路由会在 NameError / PydanticUserError 上 500。
+# 静态检查看不到重绑定后的引用，F401 是误报，必须 noqa，否则 pre-commit 的
+# ruff --fix 会把这行删掉、把 resume 端点改坏。
+from .resume import ResumeConfirmation, prepare_resume  # noqa: F401
 from .schemas import ChatRequest, ChatResponse, InjectRequest
 from .sse import _sse_from_run
 
@@ -595,6 +598,19 @@ async def stop_generation(session_id: str, user_id: str = Depends(verify_token))
     from ethan.core.run_manager import RunManager
     stopped = RunManager.instance().stop(session_id, user_id=user_id)
     return {"ok": True, "stopped": stopped}
+
+
+@router.post("/chat/{session_id}/retry-now")
+async def retry_now(session_id: str, user_id: str = Depends(verify_token)):
+    """用户在「Ns 后第 x/y 次重试」倒计时上点「立即重试」。
+
+    只提前结束当前退避等待，不取消生成、不丢已产出内容；下一次上游尝试仍由
+    provider 重试循环发起。返回 {ok, skipped}：skipped=False 表示没有可接收信号
+    的活跃 run（可能倒计时刚好结束），前端可据此静默或提示。user_id 校验归属。
+    """
+    from ethan.core.run_manager import RunManager
+    skipped = RunManager.instance().retry_now(session_id, user_id=user_id)
+    return {"ok": True, "skipped": skipped}
 
 
 @router.post("/chat/{session_id}/tool/{tool_call_id}/cancel")

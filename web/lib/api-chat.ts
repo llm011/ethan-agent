@@ -218,6 +218,16 @@ export async function stopGeneration(sessionId: string): Promise<{ ok: boolean; 
   return res.json();
 }
 
+/** 跳过「Ns 后第 x/y 次重试」的退避等待，让上游立即再试一次（不取消整轮）。 */
+export async function retryNowGeneration(sessionId: string): Promise<{ ok: boolean; skipped: boolean }> {
+  const res = await fetchWithTimeout(`${API_URL}/chat/${encodeURIComponent(sessionId)}/retry-now`, {
+    method: "POST",
+    headers: headers(),
+  });
+  if (!res.ok) return { ok: false, skipped: false };
+  return res.json();
+}
+
 /** 运行中切换超级权限（auto_consent）。
  *
  *  启动时的 auto_consent 只在发起那一刻写入 run 的 ConsentProvider，用户在生成

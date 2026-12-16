@@ -6,7 +6,10 @@ import logging
 import time
 
 from ethan.memory.session import (
-    SessionStore, get_session_store, retry_on_db_locked, schedule_interrupted_retry,
+    SessionStore,
+    get_session_store,
+    retry_on_db_locked,
+    schedule_interrupted_retry,
 )
 from ethan.providers.base import Message
 
@@ -506,13 +509,18 @@ async def _run_generation(
             run.emit({"error": "无法保存运行检查点，已停止执行以避免丢失副作用状态。"})
             _finish_run(run)
             raise
-    from ethan.providers.openai_compat import set_retry_status_hook
+    from ethan.providers.openai_compat import (
+        set_retry_skip_event,
+        set_retry_status_hook,
+    )
     def _on_retry_status(msg: str | None) -> None:
         if msg:
             run.emit({"bg_polling": True, "polling_message": msg})
         else:
             run.emit({"bg_polling": False})
     _retry_hook_token = set_retry_status_hook(_on_retry_status)
+    # 把本 run 的「立即重试」事件交给 provider 倒计时；端点 retry-now set 同一个对象。
+    _retry_skip_token = set_retry_skip_event(getattr(run, "retry_skip_event", None))
     finalizing_state = {"saved": False, "row_terminal": False, "msg_id": progress_msg_id}
     try:
         async for item in runner.stream_chat(messages):
@@ -685,8 +693,12 @@ async def _run_generation(
         return
     finally:
         agent._checkpoint_callback = previous_checkpoint_callback
-        from ethan.providers.openai_compat import reset_retry_status_hook
+        from ethan.providers.openai_compat import (
+            reset_retry_skip_event,
+            reset_retry_status_hook,
+        )
         reset_retry_status_hook(_retry_hook_token)
+        reset_retry_skip_event(_retry_skip_token)
         # 流结束（正常/异常）时取消未决授权 Future，避免泄漏
         if consent is not None:
             consent.cancel_all()
