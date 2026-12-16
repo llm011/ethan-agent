@@ -63,7 +63,7 @@ function RetryNowButton({ sessionId }: { sessionId: string | null }) {
 export function ChatViewLayout({ state, actions, send }: { state: ChatState; actions: ChatActions; send: ChatSend }) {
   const {
     initialSessionId, router, pathname, messages, setMessages,
-    messagesRef, streaming, setStreaming, hasOlder, setHasOlder,
+    messagesRef, streaming, setStreaming, serverActiveSessions, hasOlder, setHasOlder,
     loadingOlder, setLoadingOlder, olderReqSessionRef, streamingRef, _setStreaming,
     streamAbortRef, refreshChainRef, sessionLoadRef, lastLoadedSessionRef, displayedSessionRef,
     activeSessionRef, setActiveSessionBoth, lastRouteSessionRef, routeSessionId, sessionActiveChecker,
@@ -235,6 +235,7 @@ export function ChatViewLayout({ state, actions, send }: { state: ChatState; act
         )}
         <ChatInput
           streaming={streaming}
+          serverRunning={!!activeSession && serverActiveSessions.has(activeSession)}
           models={models}
           selectedModel={selectedModel}
           pendingFiles={pendingFiles}
@@ -246,7 +247,13 @@ export function ChatViewLayout({ state, actions, send }: { state: ChatState; act
             if (activeSession && !stopping) {
               setStopping(true);
               setConsentRequest(null);
-              stopGeneration(activeSession).catch(() => { setStopping(false); });
+              stopGeneration(activeSession)
+                .catch(() => {})
+                .finally(() => {
+                  // 本端有 SSE 时由流结束复位；其它端发起的任务本端没有 SSE，
+                  // 停止请求返回后自己复位，避免按钮永远卡在「正在停止…」。
+                  setStopping(false);
+                });
             }
           }}
           stopping={stopping}
