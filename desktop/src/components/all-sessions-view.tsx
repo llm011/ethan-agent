@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { format } from "date-fns";
 import { zhCN } from "date-fns/locale";
-import { SessionInfo, fetchSessions, isScheduledSession, scheduledSessionTitle, fetchSession, renameSession, deleteSession, deleteSessionsBatch, toggleDoneSessionsBatch, cleanupTrivialSessions, fetchModes, pinSession, unpinSession, type ModeEntry } from "@/lib/api";
+import { SessionInfo, fetchSessions, isScheduledSession, scheduledSessionTitle, fetchSession, renameSession, deleteSession, deleteSessionsBatch, toggleDoneSessionsBatch, cleanupTrivialSessions, fetchModes, pinSession, unpinSession, listArchives, fetchArchiveSessions, fetchArchiveSession, searchAllSessions, fetchArchiveMessageIntermediate, fetchArchiveToolRaw, type ModeEntry, type ArchiveEntry } from "@/lib/api";
 import { hasUnread } from "@ethan/shared/lib/unread";
 import { UnreadDot } from "@ethan/shared/components/unread-dot";
 import { Loader2, Search, Calendar, MessageSquare, ChevronLeft, ChevronRight, Pencil, Trash2, Check, X, Eraser, Pin, PinOff, CircleCheck, ListChecks } from "lucide-react";
@@ -63,6 +63,16 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
   const [previewMessages, setPreviewMessages] = useState<Message[]>([]);
   const [previewTitle, setPreviewTitle] = useState("");
   const [previewLoading, setPreviewLoading] = useState(false);
+  // 归档预览：只读，不恢复进主库
+  const [previewArchiveFile, setPreviewArchiveFile] = useState<string | null>(null);
+  // ── 归档浏览（在「全部历史对话」底部逐库加载）──
+  const [archives, setArchives] = useState<ArchiveEntry[] | null>(null);
+  const [archiveIdx, setArchiveIdx] = useState(0);
+  const [archivedSessions, setArchivedSessions] = useState<SessionInfo[]>([]);
+  const [archiveOffset, setArchiveOffset] = useState(0);
+  const [archiveTotal, setArchiveTotal] = useState(0);
+  const [archiveLoading, setArchiveLoading] = useState(false);
+  const [archiveMsg, setArchiveMsg] = useState("");
   const limit = 21;
 
   useEffect(() => {
@@ -76,16 +86,37 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
       const modeParam = md === "__all__" ? undefined : (md === "__default__" ? "" : md);
       // 排他筛选：定时走服务端 category，心跳走前缀；图片走 has_images
       const prefixes = category === "heartbeat" ? "[心跳]" : undefined;
-      const data = await fetchSessions(limit, offset, q || undefined, src || undefined, modeParam, category === "", category === "", prefixes, category === "images" || undefined, true, category === "scheduled" ? "scheduled" : undefined);
-      const t = (data as SessionInfo[] & { total?: number }).total;
-      if (t != null) setTotal(t);
-      setSessions(category === "" ? data.filter(s => !isScheduledSession(s)) : data);
+      if (q) {
+        // 搜索：主库 + 全部归档库合并（跨库搜索）
+        const data = await searchAllSessions(q, limit, offset, src || undefined, modeParam, category === "", category === "", prefixes, category === "images" || undefined, true, category === "scheduled" ? "scheduled" : undefined);
+        const t = (data as { total?: number }).total;
+        if (t != null) setTotal(t);
+        setSessions(category === "" ? data.sessions.filter(s => !isScheduledSession(s)) : data.sessions);
+      } else {
+        const data = await fetchSessions(limit, offset, q || undefined, src || undefined, modeParam, category === "", category === "", prefixes, category === "images" || undefined, true, category === "scheduled" ? "scheduled" : undefined);
+        const t = (data as SessionInfo[] & { total?: number }).total;
+        if (t != null) setTotal(t);
+        setSessions(category === "" ? data.filter(s => !isScheduledSession(s)) : data);
+      }
     } catch (e) {
       console.error(e);
     } finally {
       setLoading(false);
     }
   }, []);
+
+  const resetArchiveBrowse = useCallback(() => {
+    setArchives(null);
+    setArchiveIdx(0);
+    setArchiveOffset(0);
+    setArchivedSessions([]);
+    setArchiveTotal(0);
+    setArchiveMsg("");
+  }, []);
+
+  useEffect(() => {
+    resetArchiveBrowse();
+  }, [search, filterSource, filterMode, categoryFilter, page, resetArchiveBrowse]);
 
   useEffect(() => {
     const q = search.trim();
@@ -167,19 +198,89 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
     window.dispatchEvent(new CustomEvent("sessions:refresh"));
   };
 
-  const handlePreviewSession = async (id: string) => {
+  const handlePreviewSession = async (session: SessionInfo) => {
+    const id = session.id;
     setPreviewSessionId(id);
     setPreviewLoading(true);
     setPreviewMessages([]);
+    setPreviewArchiveFile(session.archive_file ?? null);
     try {
-      const detail = await fetchSession(id);
+      const detail = session.archive_file
+        ? await fetchArchiveSession(session.archive_file, id)
+        : await fetchSession(id);
       setPreviewTitle(detail.title || "");
       setPreviewMessages(mapDetailMessages(detail));
     } catch {
-      onSelectSession(id);
-      setPreviewSessionId(null);
+      // 归档会话预览失败只提示，不跳主库（它本来就不在主库）
+      if (!session.archive_file) {
+        onSelectSession(id);
+        setPreviewSessionId(null);
+      } else {
+        setPreviewTitle(session.title || "归档对话");
+      }
     } finally {
       setPreviewLoading(false);
+    }
+  };
+
+  const loadMoreArchived = async () => {
+    if (archiveLoading) return;
+    const q = search.trim();
+    if (q) return;
+    setArchiveLoading(true);
+    try {
+      let list = archives;
+      if (list === null) {
+        const res = await listArchives();
+        // 最新优先：用完 archive 列表倒序（listArchives 按起始日期升序）
+        list = [...res.archives].reverse();
+        setArchives(list);
+        setArchiveIdx(0);
+        setArchiveOffset(0);
+        setArchiveTotal(0);
+        setArchivedSessions([]);
+        if (list.length === 0) {
+          setArchiveMsg("暂无已归档会话");
+          return;
+        }
+      }
+      let idx = archiveIdx;
+      let offset = archiveOffset;
+      // 当前库已读完：切到下一个（更早的）备份
+      if (list.length > 0 && idx < list.length && archiveTotal > 0 && offset >= archiveTotal) {
+        idx += 1;
+        offset = 0;
+      }
+      if (idx >= list.length) {
+        setArchiveMsg("全部归档会话已加载完");
+        return;
+      }
+      const modeParam = filterMode === "__all__" ? undefined : (filterMode === "__default__" ? "" : filterMode);
+      const prefixes = categoryFilter === "heartbeat" ? "[心跳]" : undefined;
+      const current = list[idx];
+      const data = await fetchArchiveSessions(current.file, limit, offset, q || undefined, filterSource || undefined, modeParam, categoryFilter === "", categoryFilter === "", prefixes, categoryFilter === "images" || undefined, true, categoryFilter === "scheduled" ? "scheduled" : undefined);
+      const incoming = categoryFilter === "" ? data.sessions.filter(s => !isScheduledSession(s)) : data.sessions;
+      setArchivedSessions(prev => {
+        const seen = new Set([...sessions.map(s => s.id), ...prev.map(s => s.id)]);
+        return [...prev, ...incoming.filter(s => !seen.has(s.id))];
+      });
+      const nextOffset = offset + data.sessions.length;
+      setArchiveIdx(idx);
+      setArchiveOffset(nextOffset);
+      setArchiveTotal(data.total);
+      const range = `${current.start_date}~${current.end_date}`;
+      if (nextOffset >= data.total) {
+        setArchiveMsg(idx + 1 >= list.length
+          ? `已读完归档 ${range}，全部归档会话已加载完`
+          : `已读完归档 ${range}，再次点击加载下一个备份`);
+      } else {
+        setArchiveMsg(`已从归档 ${range} 加载 ${incoming.length} 条（${Math.min(nextOffset, data.total)}/${data.total}）`);
+      }
+    } catch (e) {
+      console.error(e);
+      setArchiveMsg("归档会话加载失败");
+    } finally {
+      setArchiveLoading(false);
     }
   };
 
@@ -188,6 +289,7 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
     setConfirmState({ open: false, id: "" });
     await deleteSession(id);
     setSessions(prev => prev.filter(s => s.id !== id));
+    setArchivedSessions(prev => prev.filter(s => s.id !== id));
   };
 
   const doCleanup = async () => {
@@ -450,18 +552,18 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
       )}
 
       <div className="flex-1 overflow-y-auto p-4">
-        {loading && sessions.length === 0 ? (
+        {loading && sessions.length === 0 && archivedSessions.length === 0 ? (
           <div className="flex items-center justify-center h-full">
             <Loader2 className="h-8 w-8 animate-spin text-primary" />
           </div>
-        ) : sessions.length === 0 ? (
+        ) : sessions.length === 0 && archivedSessions.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full text-muted-foreground">
             <MessageSquare className="h-12 w-12 mb-4 opacity-20" />
             <p>未找到相关对话</p>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-            {sessions.map((session) => {
+            {[...sessions, ...archivedSessions].map((session) => {
               const sourceLabel: Record<string, string> = { lark: "飞书", repl: "命令行", cli: "CLI", api: "API", web: "Web", desktop: "桌面端", heartbeat: "心跳", codex: "Codex", claude: "Claude Code", opencode: "OpenCode" };
               const sourceColor: Record<string, string> = {
                 lark: "bg-blue-500/15 text-blue-600 dark:text-blue-400",
@@ -488,7 +590,7 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
               return (
                 <div
                   key={session.id}
-                  onClick={() => (selectMode ? toggleSelect(session.id) : handlePreviewSession(session.id))}
+                  onClick={() => (selectMode && !session.is_archived ? toggleSelect(session.id) : handlePreviewSession(session))}
                   className={`group relative p-4 rounded-2xl border bg-card transition-all duration-200 cursor-pointer flex flex-col min-h-[112px] ${
                     selectMode && selectedIds.has(session.id)
                       ? "border-primary ring-1 ring-primary/40 shadow-lg shadow-primary/5"
@@ -496,7 +598,7 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
                   }`}
                 >
                   {/* 多选模式下右上角显示勾选框（原生 checkbox，与设置页风格一致） */}
-                  {selectMode && (
+                  {selectMode && !session.is_archived && (
                     <input
                       type="checkbox"
                       className="absolute top-3 right-3 h-4 w-4 accent-primary cursor-pointer z-10"
@@ -506,7 +608,7 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
                       aria-label="选择对话"
                     />
                   )}
-                  {!selectMode && hasUnread(session) && (
+                  {!selectMode && !session.is_archived && hasUnread(session) && (
                     <UnreadDot className="absolute top-3 right-3 ring-4 ring-card group-hover:opacity-0 transition-opacity" />
                   )}
                   <div className="flex items-start gap-2.5 mb-1">
@@ -514,7 +616,12 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
                     <div className={`shrink-0 h-9 w-9 rounded-xl ring-1 flex items-center justify-center text-base ${modeRing}`}>
                       {curMode?.icon || <MessageSquare className="h-4 w-4 opacity-60" />}
                     </div>
-                    {editingId === session.id ? (
+                    {session.is_archived ? (
+                      <h3
+                        className="font-semibold text-sm text-card-foreground line-clamp-2 leading-snug group-hover:text-primary transition-colors flex-1 min-w-0 pt-0.5"
+                        dangerouslySetInnerHTML={{ __html: highlight(scheduledSessionTitle(session.title), search) }}
+                      />
+                    ) : editingId === session.id ? (
                       <div className="flex items-center gap-1 flex-1 min-w-0" onClick={e => e.stopPropagation()}>
                         <input
                           autoFocus
@@ -537,6 +644,7 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
                         }}
                       />
                     )}
+                    {!session.is_archived && (
                     <div className={`flex items-center gap-0.5 transition-opacity shrink-0 ${selectMode ? "hidden" : "opacity-0 group-hover:opacity-100"}`}>
                       <button
                         onClick={e => handleTogglePin(session.id, e)}
@@ -567,6 +675,7 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
+                    )}
                   </div>
 
                   {session.snippet && (
@@ -579,6 +688,11 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
                   )}
 
                   <div className="flex items-center gap-1.5 mt-auto flex-wrap pl-[46px]">
+                    {session.is_archived && (
+                      <Badge variant="outline" className="text-[10px] px-1.5 py-0 h-4 font-medium text-muted-foreground border-dashed" title={session.archive_file || ""}>
+                        已归档
+                      </Badge>
+                    )}
                     <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${sourceColor[src] || sourceColor.web}`}>
                       {sourceLabel[src] || src}
                     </span>
@@ -629,8 +743,31 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
         })()}
       </div>
 
+      <div className="flex flex-col items-center gap-1.5 pb-6 -mt-4">
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={loadMoreArchived}
+          disabled={archiveLoading || !!search.trim() || (archives !== null && archiveIdx >= archives.length)}
+        >
+          {archiveLoading ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : null}
+          加载已归档会话
+        </Button>
+        {archives !== null && archiveIdx < archives.length && archives.length > 0 && (
+          <span className="text-[11px] text-muted-foreground">
+            当前归档：{archives[archiveIdx].start_date} ~ {archives[archiveIdx].end_date}
+          </span>
+        )}
+        {archives !== null && archivedSessions.length === 0 && archiveLoading === false && archiveMsg && (
+          <span className="text-[11px] text-muted-foreground">{archiveMsg}</span>
+        )}
+        {archiveMsg && archivedSessions.length > 0 && (
+          <span className="text-[11px] text-muted-foreground">{archiveMsg}</span>
+        )}
+      </div>
+
       <Sheet open={previewSessionId != null} onOpenChange={(open) => {
-        if (!open) { setPreviewSessionId(null); setPreviewMessages([]); }
+        if (!open) { setPreviewSessionId(null); setPreviewMessages([]); setPreviewArchiveFile(null); }
       }}>
         <SheetContent side="right" className="sm:!max-w-none w-[820px] max-w-[90vw] p-0 flex flex-col">
           <SheetHeader className="px-4 pt-4 pb-2 border-b shrink-0">
@@ -642,17 +779,30 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
                 <Loader2 className="h-6 w-6 animate-spin text-primary" />
               </div>
             ) : (
-              <MessageList messages={previewMessages} streaming={false} sessionId={previewSessionId} />
+              <MessageList
+                messages={previewMessages}
+                streaming={false}
+                sessionId={previewSessionId}
+                fetchIntermediate={previewArchiveFile ? (sid, mid) => fetchArchiveMessageIntermediate(previewArchiveFile, sid, mid) : undefined}
+                fetchToolRaw={previewArchiveFile ? (sid, mid, idx, field, tcId) => fetchArchiveToolRaw(previewArchiveFile, sid, mid, idx, field, tcId) : undefined}
+              />
             )}
           </div>
           <SheetFooter className="px-4 py-3 border-t shrink-0">
-            <Button className="w-full" onClick={() => {
-              const id = previewSessionId;
-              setPreviewSessionId(null);
-              if (id) onSelectSession(id);
-            }}>
-              进入对话
-            </Button>
+            {previewArchiveFile ? (
+              <div className="space-y-1.5 text-center">
+                <Button className="w-full" disabled>已归档会话（只读预览）</Button>
+                <p className="text-[11px] text-muted-foreground">该会话位于归档备份 {previewArchiveFile}，暂不支持直接进入</p>
+              </div>
+            ) : (
+              <Button className="w-full" onClick={() => {
+                const id = previewSessionId;
+                setPreviewSessionId(null);
+                if (id) onSelectSession(id);
+              }}>
+                进入对话
+              </Button>
+            )}
           </SheetFooter>
         </SheetContent>
       </Sheet>
