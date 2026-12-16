@@ -6,6 +6,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Quote as QuoteIcon, BookOpen as BookOpenIcon, Share2 as ShareIcon, Plus as PlusIcon, Send as SendIcon, Trash2 as TrashIcon, RotateCcw as RotateCcwIcon, X as XIcon, RefreshCw as RefreshCwIcon } from "lucide-react";
 import { ToolTimeline } from "@ethan/shared/components/tool-timeline";
+import { ThinkingIndicator, hasVisibleText } from "@ethan/shared/components/thinking-indicator";
 import { SwimlaneDiagram } from "@ethan/shared/components/swimlane-diagram";
 import { isPersistedId } from "@ethan/shared/chat/history";
 import { fmtTokens } from "@/lib/utils";
@@ -558,7 +559,13 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
                 </div>
               </details>
             ) : null}
-            <MarkdownContent ref={contentRef} content={msg.content} streaming={isStreaming && isLast} />
+            {isStreaming && isLast && !hasVisibleText(msg.content) ? (
+              // 还没有任何可见正文：在气泡起始位置放统一的思考指示（三点+文案），
+              // 不渲染空 Markdown（会撑出大空泡），也不再在底部放一根孤光标。
+              <ThinkingIndicator />
+            ) : (
+              <MarkdownContent ref={contentRef} content={msg.content} streaming={isStreaming && isLast} />
+            )}
             {msg.cards && msg.cards.length > 0 && (
               <CardRenderer cards={msg.cards} sessionId={sessionId} />
             )}
@@ -677,20 +684,9 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
             </div>
           </>
         )}
-        {msg.role === "assistant" && isStreaming && isLast && (
-          !msg.content
-            ? (
-              // 尚未吐字：三点波浪 + 柔和呼吸，比单根闪条更生动
-              <span className="inline-flex items-center gap-1 py-1 align-middle">
-                <span className="h-1.5 w-1.5 rounded-full bg-primary/70 animate-bounce" style={{ animationDelay: "0ms", animationDuration: "0.9s" }} />
-                <span className="h-1.5 w-1.5 rounded-full bg-primary/70 animate-bounce" style={{ animationDelay: "150ms", animationDuration: "0.9s" }} />
-                <span className="h-1.5 w-1.5 rounded-full bg-primary/70 animate-bounce" style={{ animationDelay: "300ms", animationDuration: "0.9s" }} />
-              </span>
-            )
-            : (
-              // 已在吐字：贴在文末的平滑光标
-              <span className="inline-block w-1.5 h-4 rounded-full bg-primary/60 ml-0.5 align-text-bottom animate-pulse" />
-            )
+        {msg.role === "assistant" && isStreaming && isLast && hasVisibleText(msg.content) && (
+          // 已有正文：贴在文末的平滑光标；空正文的思考指示已在内容起始处渲染
+          <span className="inline-block w-1.5 h-4 rounded-full bg-primary/60 ml-0.5 align-text-bottom animate-pulse" />
         )}
         </div>
       </div>
