@@ -86,6 +86,11 @@ ETHAN_NO_WATCHDOG=1 .venv/bin/ethan serve --host 127.0.0.1 --port "$PORT"
 | GET | `/api/sessions/archive/preview?days=...` | 归档预览 |
 | POST | `/api/sessions/archive/run` | 归档并从主库移除 |
 | GET | `/api/sessions/archives` | 已有归档文件 |
+| GET | `/api/sessions/archives/{file}/sessions` | 只读分页浏览归档库会话（支持 q / 筛选） |
+| GET | `/api/sessions/archives/{file}/sessions/{id}` | 归档会话详情（只读，不恢复进主库） |
+| GET | `/api/sessions/archives/{file}/sessions/{id}/messages/{mid}/intermediate` | 归档消息过程记录（只读） |
+| GET | `/api/sessions/archives/{file}/sessions/{id}/messages/{mid}/tool-raw` | 归档消息工具原始参数/结果（只读） |
+| GET | `/api/sessions/search` | 跨库搜索：主库 + 全部归档库合并（主库优先去重、`updated_at` 降序） |
 | GET | `/api/releases/android/{tag}/app-release.apk` | 公开 APK 下载；可返回 CDN 重定向 |
 
 独立入口：`/ws/browser`、`/ws/desktop` 为 WebSocket，无 `/api` 前缀；`/mcp` 和可用时的 `/kernel-tools` 为挂载的 MCP 应用；OpenAI 兼容接口在 `/v1` 下。
@@ -188,7 +193,9 @@ Web/Desktop 的 `/agenda` 同步提供多标签筛选、按首标签区分背景
 
 ## 归档与部署
 
-会话归档仅支持 30/90/180 天档位，置顶不归档；快照和主库删除按同一谓词分别求值，避免快照后活跃会话被误删。文件在 profile 的 archive 目录，日期跨度体现在文件名；归档列表不代表已实现恢复 UI。
+会话归档仅支持 30/90/180 天档位，置顶不归档；快照和主库删除按同一谓词分别求值，避免快照后活跃会话被误删。文件在 profile 的 archive 目录，日期跨度体现在文件名。心跳触发 500MB 整库轮转时保留最近 7 天与置顶会话。
+
+归档库只读浏览（`/api/sessions/archives/{file}/sessions`、详情与消息取数）和跨库搜索（`/api/sessions/search`，主库 + 全部归档合并、主库优先去重、`updated_at` 降序）已实现；「全部历史对话」底部提供「加载已归档会话」按钮，从最新备份开始流式分页，当前备份读完再点击加载下一个备份，归档卡片带「已归档」徽标并隐藏主库操作。不做显式恢复 UI：归档会话预览为只读，底部不提供「进入对话」。
 
 `ethan serve` 挂载的是 `ethan/web_dist/`，不是 Web 开发源码。修改 Web 后需重建并同步产物，再重启目标实例；`web_dist_check.py` 只按 mtime 警告陈旧产物，不自动构建。
 
