@@ -32,6 +32,8 @@ const OFF_STYLE =
 
 interface ChatInputProps {
   streaming: boolean;
+  /** 服务端该会话正在运行（可能由别的端/渠道发起），本端没有 SSE 时也要能停止。 */
+  serverRunning?: boolean;
   stopping?: boolean;
   models: { id: string; description: string; provider?: string; alias?: string[] }[];
   selectedModel: string;
@@ -63,6 +65,7 @@ interface ChatInputProps {
 
 export function ChatInput({
   streaming,
+  serverRunning = false,
   stopping = false,
   models,
   selectedModel,
@@ -451,7 +454,7 @@ export function ChatInput({
               </button>
             )}
             <div className="flex-1" />
-            {streaming && (
+            {(streaming || serverRunning) && (
               <button
                 onClick={() => { if (!stopping) onStop?.(); }}
                 disabled={stopping}
