@@ -10,6 +10,7 @@ const makeDeps = () => ({
   fetchRecoveryRuns: vi.fn().mockResolvedValue({ runs: [run()] }),
   cancelRecoveryRun: vi.fn().mockResolvedValue({ run: run("cancelled") }),
   resumeRecoveryRun: vi.fn().mockResolvedValue({ run: run("recovering") }),
+  dismissRecoveryRun: vi.fn().mockResolvedValue({ run: run("cancelled") }),
   onUpdate: vi.fn(),
 });
 const flush = async () => { await act(async () => { await Promise.resolve(); }); };
@@ -311,19 +312,26 @@ describe("persistent recovery (shared by Web/Desktop)", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("resurfaces a dismissed failed run once the recoverer moves it on", async () => {
-    // Hiding is per status: a dismissed `failed` that gets retried into `waiting`
-    // is a new event and must not stay invisible.
+  it("persists dismissal across ordinary status changes but resurfaces a new confirmation", async () => {
+    // 用户明确要求「知道了 / X」必须真的关掉：failed 被恢复器重试成 waiting、
+    // 或转 cancelled/completed，都不能再把横幅顶出来（真机 #56626 的问题）。
     const deps = makeDeps();
     deps.fetchRecoveryRuns.mockResolvedValue({ runs: [run("failed")] });
     render(<RunRecoveryPanel sessionId="a" deps={deps} />);
     await flush();
     fireEvent.click(screen.getByRole("button", { name: "知道了" }));
     await flush();
+    expect(deps.dismissRecoveryRun).toHaveBeenCalledWith(42);
     expect(screen.queryByText(/消息 #42/)).toBeNull();
-    deps.fetchRecoveryRuns.mockResolvedValue({ runs: [run("waiting")] });
+    for (const status of ["waiting", "recovering", "cancelled", "completed"] as const) {
+      deps.fetchRecoveryRuns.mockResolvedValue({ runs: [run(status)] });
+      await tick();
+      expect(screen.queryByText(/消息 #42/)).toBeNull();
+    }
+    // 唯一例外：该任务之后产生「新的」安全确认，必须重新提醒。
+    deps.fetchRecoveryRuns.mockResolvedValue({ runs: [run("needs_confirmation")] });
     await tick();
-    expect(screen.getByText("等待服务恢复")).toBeTruthy();
+    expect(screen.getByText("需要确认")).toBeTruthy();
   });
 
   it("auto-dismisses a recovering row after a short confirmation, but not while still fresh", async () => {

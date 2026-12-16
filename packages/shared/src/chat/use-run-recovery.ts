@@ -20,6 +20,8 @@ export interface RunRecoveryDeps {
   fetchRecoveryRuns: (signal?: AbortSignal) => Promise<{ runs: RecoveryRun[] }>;
   cancelRecoveryRun: (messageId: number) => Promise<{ run: RecoveryRun }>;
   resumeRecoveryRun: (messageId: number, confirmed?: boolean) => Promise<{ run: RecoveryRun }>;
+  /** 持久关闭横幅（服务端标记）；缺省时退化为仅本页内存隐藏。 */
+  dismissRecoveryRun?: (messageId: number) => Promise<{ run: RecoveryRun }>;
   onUpdate?: () => void;
 }
 export const isRecoveryPending = (status: RecoveryStatus) =>
@@ -63,6 +65,8 @@ export function useRunRecovery(sessionId: string | null, deps: RunRecoveryDeps) 
   // was hidden, so a later status change (a dismissed `failed` that the recoverer
   // retried into `waiting`) surfaces again instead of staying invisible forever.
   const hiddenRef = useRef(new Map<number, RecoveryStatus>());
+  // 用户点 X/知道了做的「持久关闭」：本页面周期内即使在途轮询返回也不再加回。
+  const dismissedIdsRef = useRef(new Set<number>());
   const lingerRef = useRef(new Map<number, { timer: ReturnType<typeof setTimeout>; status: RecoveryStatus }>());
   // Local first-seen time per message+status. The linger is measured from here, not
   // from the row's server `updated_at`: a client clock a few seconds ahead would
@@ -78,7 +82,11 @@ export function useRunRecovery(sessionId: string | null, deps: RunRecoveryDeps) 
 
   const applyRuns = useCallback((runs: RecoveryRun[], now = Date.now()) => {
     const isHidden = (run: RecoveryRun) => hiddenRef.current.get(run.message_id) === run.status;
-    const visible = runs.filter(run => !isHidden(run));
+    // 已持久关闭的行：本页面周期内轮询不再加回；唯一例外是新升级的安全确认
+    // （服务端已按 updated_at>dismissed_at 判定为「新」并下发，这里放行）。
+    const visible = runs.filter(run =>
+      !isHidden(run) &&
+      !(dismissedIdsRef.current.has(run.message_id) && run.status !== "needs_confirmation"));
     for (const run of visible) {
       const armed = lingerRef.current.get(run.message_id);
       if (run.status === "recovering") {
@@ -230,6 +238,26 @@ export function useRunRecovery(sessionId: string | null, deps: RunRecoveryDeps) 
     });
   }, [hide, snapshot.runs]);
 
+  /**
+   * 持久关闭：优先调后端 /dismiss（刷新、切会话、轮询都不再出现）；
+   * 后端不支持（旧版本）时退化为当前页内存隐藏。立即从快照移除。
+   */
+  const dismissPersistent = useCallback(async (messageId: number) => {
+    const armed = lingerRef.current.get(messageId);
+    if (armed) { clearTimeout(armed.timer); lingerRef.current.delete(messageId); }
+    dismissedIdsRef.current.add(messageId);
+    setSnapshot(prev => {
+      const errors = { ...prev.errors };
+      delete errors[messageId];
+      return { ...prev, runs: prev.runs.filter(run => run.message_id !== messageId), errors };
+    });
+    try {
+      await depsRef.current.dismissRecoveryRun?.(messageId);
+    } catch {
+      // 持久标记失败也不阻塞 UI：本页仍隐藏（下次刷新可能回来，可再点）。
+    }
+  }, []);
+
   return {
     runs: snapshot.sessionId === sessionId ? snapshot.runs : [],
     offline: snapshot.sessionId === sessionId && snapshot.offline,
@@ -239,5 +267,6 @@ export function useRunRecovery(sessionId: string | null, deps: RunRecoveryDeps) 
     cancel: (id: number) => act(id, "cancel"),
     resume: (id: number) => act(id, "resume"),
     dismiss,
+    dismissPersistent,
   };
 }

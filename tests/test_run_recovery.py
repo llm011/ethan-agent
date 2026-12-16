@@ -469,3 +469,27 @@ def test_manual_resume_uses_interactive_consent_but_worker_stays_readonly(tmp_pa
         assert isinstance(worker["consent_var"], resume.RecoveryConsentProvider)
 
     asyncio.run(run())
+
+
+def test_dismiss_persists_and_ui_list_hides_terminal_rows(tmp_path):
+    async def run():
+        path = tmp_path / "sessions.db"
+        store = await fixture_store(path)
+        mid = await target(store)
+        queue = RunRecoveryQueue(path, "alice")
+        await queue.enqueue(mid)
+        claim = await queue.claim(mid)
+        assert claim
+        # 完成它，形成终态行
+        await queue.finish(mid, claim["lease_token"], "completed")
+        # 默认列表（恢复器用）仍能看到
+        assert len(await queue.list()) == 1
+        # UI 列表：刚完成的终态行在 TTL 内仍展示
+        assert len(await queue.list(ui_only=True)) == 1
+        # 用户点关闭 → 持久标记，UI 列表不再返回；普通列表（恢复器）不受影响
+        await queue.dismiss(mid)
+        assert (await queue.list(ui_only=True)) == []
+        assert len(await queue.list()) == 1
+        await store.close()
+
+    asyncio.run(run())

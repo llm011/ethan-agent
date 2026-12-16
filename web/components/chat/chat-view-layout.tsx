@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { stopGeneration, retryNowGeneration, updateSessionMode, pinSession, unpinSession } from "@/lib/api";
-import { fetchRecoveryRuns, cancelRecoveryRun, resumeRecoveryRun } from "@/lib/api-chat";
+import { fetchRecoveryRuns, cancelRecoveryRun, resumeRecoveryRun, dismissRecoveryRun } from "@/lib/api-chat";
 import { RunRecoveryPanel } from "@ethan/shared/chat/run-recovery-panel";
 
 import { isPersistedId } from "@ethan/shared/chat/history";
@@ -131,7 +131,7 @@ export function ChatViewLayout({ state, actions, send }: { state: ChatState; act
       <RunRecoveryPanel
         key={initialSessionId ?? activeSession ?? "new"}
         sessionId={initialSessionId ?? activeSession}
-        deps={{ fetchRecoveryRuns, cancelRecoveryRun, resumeRecoveryRun, onUpdate: handleRefreshSession }}
+        deps={{ fetchRecoveryRuns, cancelRecoveryRun, resumeRecoveryRun, dismissRecoveryRun, onUpdate: handleRefreshSession }}
       />
 
       {/* 后台任务条：这些任务的会话不在侧边栏/全部会话里，从主会话这里进详情 */}
