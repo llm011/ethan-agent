@@ -104,6 +104,17 @@ async def archive_old_sessions(store, days: int) -> dict[str, Any]:
         arch = await aiosqlite.connect(str(tmp_path))
         try:
             await arch.execute("PRAGMA foreign_keys=ON")
+            async with arch.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='inline_image_migration_skipped'"
+            ) as cursor:
+                arch_has_skipped = await cursor.fetchone() is not None
+            if arch_has_skipped:
+                await arch.execute(
+                    "DELETE FROM inline_image_migration_skipped WHERE message_id IN "
+                    "(SELECT id FROM messages WHERE session_id IN "
+                    "(SELECT id FROM sessions WHERE updated_at >= ? OR pinned_at > 0))",
+                    (cutoff,),
+                )
             await arch.execute(
                 "DELETE FROM messages WHERE session_id IN "
                 "(SELECT id FROM sessions WHERE updated_at >= ? OR pinned_at > 0)",
@@ -149,6 +160,20 @@ async def archive_old_sessions(store, days: int) -> dict[str, Any]:
             }
 
         # ── 3. 主库按同一谓词删除（此刻重新活跃的会话自动留下，宁重勿丢） ──
+        cursor = await db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='inline_image_migration_skipped'"
+        )
+        try:
+            main_has_skipped = await cursor.fetchone() is not None
+        finally:
+            await cursor.close()
+        if main_has_skipped:
+            await db.execute(
+                "DELETE FROM inline_image_migration_skipped WHERE message_id IN "
+                "(SELECT id FROM messages WHERE session_id IN "
+                f"(SELECT id FROM sessions WHERE {_KEEP_NONE_SQL}))",
+                (cutoff,),
+            )
         await db.execute(
             "DELETE FROM messages WHERE session_id IN "
             f"(SELECT id FROM sessions WHERE {_KEEP_NONE_SQL})",

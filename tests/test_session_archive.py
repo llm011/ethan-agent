@@ -229,3 +229,71 @@ def test_archive_failure_rolls_back_partial_main_db_deletes(store, tmp_path):
     # tmp 快照已清理、没有产出归档文件
     assert list(list_archives()) == []
     assert not any(p.name.startswith(".archive-tmp-") for p in (tmp_path / "archive").iterdir())
+
+
+def test_archive_cleans_skipped_and_children_in_both_dbs(store, tmp_path):
+    """归档时无外键的 skipped 表与消息/会话子表都要清干净，保留会话的行不动。"""
+    now = time.time()
+    old_ts = now - 100 * 86400
+
+    async def _mk(sid, ts):
+        await store.create_with_id(sid, model="m", source="web", mode="")
+        msg = Message(role="assistant", content=f"{sid}-reply", status="completed")
+        msg._wire_transcript = [Message("assistant", "ok")]
+        row_id = await store.save_message(sid, msg)
+        await store.persist_run_checkpoint(
+            sid, row_id,
+            {"version": 2, "phase": "completed", "open_questions": [], "transcript": []},
+        )
+        await store._db.execute(
+            "CREATE TABLE IF NOT EXISTS inline_image_migration_skipped ("
+            "message_id INTEGER PRIMARY KEY, skipped_at REAL NOT NULL)"
+        )
+        await store._db.execute(
+            "INSERT INTO inline_image_migration_skipped(message_id, skipped_at) VALUES(?, ?)",
+            (row_id, ts),
+        )
+        await store._db.execute(
+            "UPDATE sessions SET created_at=?, updated_at=? WHERE id=?", (ts - 3600, ts, sid)
+        )
+        await store._db.commit()
+        return row_id
+
+    old_id = asyncio.run(_mk("old1", old_ts))
+    keep_id = asyncio.run(_mk("fresh", now))
+    result = asyncio.run(archive_old_sessions(store, 90))
+    assert result["archived_sessions"] == 1
+
+    # 主库：旧会话的 skipped/wire/checkpoint 已清，保留会话的还在
+    async def _main_rows():
+        out = {}
+        for table in (
+            "messages", "message_wire_transcripts", "run_checkpoints",
+            "inline_image_migration_skipped",
+        ):
+            async with store._db.execute(f"SELECT COUNT(*) FROM {table}") as cur:
+                out[table] = (await cur.fetchone())[0]
+        return out
+
+    rows = asyncio.run(_main_rows())
+    assert rows["messages"] == 1
+    assert rows["message_wire_transcripts"] == 1
+    assert rows["run_checkpoints"] == 1
+    assert rows["inline_image_migration_skipped"] == 1
+    async def _skips():
+        async with store._db.execute(
+            "SELECT message_id FROM inline_image_migration_skipped"
+        ) as cur:
+            return [r[0] for r in await cur.fetchall()]
+    assert asyncio.run(_skips()) == [keep_id]
+
+    # 归档库：只含 old1 及其 skipped/wire/checkpoint 行，无保留会话残留
+    arch_db = tmp_path / "archive" / result["archive_file"]
+    with sqlite3.connect(str(arch_db)) as db:
+        assert db.execute("SELECT id FROM sessions").fetchall() == [("old1",)]
+        assert db.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 1
+        assert db.execute("SELECT COUNT(*) FROM message_wire_transcripts").fetchone()[0] == 1
+        assert db.execute("SELECT COUNT(*) FROM run_checkpoints").fetchone()[0] == 1
+        assert db.execute(
+            "SELECT message_id FROM inline_image_migration_skipped"
+        ).fetchall() == [(old_id,)]
