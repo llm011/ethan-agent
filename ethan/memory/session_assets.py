@@ -26,11 +26,10 @@ class SessionAssetsMixin:
         现在用库内标记表记住「已迁移过」，正常情况下只跑一次；
         需要重跑时删掉 meta 里对应的行即可。
         """
-        await self._db.execute(
+        await self._write(
             "CREATE TABLE IF NOT EXISTS schema_meta ("
             "  key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at REAL NOT NULL)"
         )
-        await self._db.commit()
         # 判断要不要跑，用「库里还有没有待迁移数据」而不是单纯的时间点标记。
         #
         # 只用标记会漏掉一种真实情况：标记写入之后，旧数据才被写进来
@@ -86,7 +85,7 @@ class SessionAssetsMixin:
         # 待迁移集合里被反复拉取。历史上库里有一批 tool_steps 内含 base64、
         # 但不在 step["cards"] 结构下的老数据（当前解析逻辑覆盖不到），
         # 每次启动都白读 86 MB、白做 JSON 反序列化。
-        await self._db.execute(
+        await self._write(
             "CREATE TABLE IF NOT EXISTS inline_image_migration_skipped ("
             "  message_id INTEGER PRIMARY KEY, skipped_at REAL NOT NULL)"
         )
@@ -96,11 +95,11 @@ class SessionAssetsMixin:
             skipped_before = {row[0] for row in await cursor.fetchall()}
         rows = [r for r in rows if r[0] not in skipped_before]
         if not rows:
-            await self._db.commit()
             return
 
         migrated_msgs = 0
         saved_bytes = 0
+        skipped_ids: list[int] = []
 
         async def _strip_data_uri(value: str) -> tuple[str, int]:
             """把 data:...;base64,<payload> 落盘成资产文件，返回 (新 url, 释放字节)。
@@ -195,14 +194,7 @@ class SessionAssetsMixin:
             if not changed:
                 # 结构上迁移不了（base64 藏在当前解析不支持的字段里）：
                 # 记下来，下次启动直接跳过，别再为它读几十 MB。
-                try:
-                    await self._db.execute(
-                        "INSERT OR IGNORE INTO inline_image_migration_skipped(message_id, skipped_at) "
-                        "VALUES(?, ?)",
-                        (msg_id, time.time()),
-                    )
-                except Exception:
-                    pass
+                skipped_ids.append(msg_id)
                 continue
             try:
                 await self._db.execute(
@@ -214,8 +206,19 @@ class SessionAssetsMixin:
             except Exception:
                 continue  # 单行失败不影响其它行
 
+        if migrated_msgs or skipped_ids:
+            try:
+                for msg_id in skipped_ids:
+                    await self._db.execute(
+                        "INSERT OR IGNORE INTO inline_image_migration_skipped(message_id, skipped_at) "
+                        "VALUES(?, ?)",
+                        (msg_id, time.time()),
+                    )
+                await self._commit_write()
+            except BaseException:
+                await self._rollback_on_write_failure()
+                raise
         if migrated_msgs:
-            await self._db.commit()
             logger.info(
                 "[SessionStore] Migrated inline image cards: %d messages, freed %.1f MB",
                 migrated_msgs, saved_bytes / 1024 / 1024,
@@ -248,7 +251,6 @@ class SessionAssetsMixin:
                 "UPDATE message_intermediate_blobs SET file_path=?, format='markdown', size_bytes=?, preview_text=?, updated_at=? WHERE id=?",
                 (str(file_path), size_bytes, preview, time.time(), existing_blob_id),
             )
-            await self._db.commit()
             return existing_blob_id
         cursor = await self._db.execute(
             "INSERT INTO message_intermediate_blobs (message_id, session_id, kind, file_path, format, size_bytes, preview_text, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -266,30 +268,34 @@ class SessionAssetsMixin:
         )
         blob_id = cursor.lastrowid
         await self._db.execute("UPDATE messages SET intermediate_blob_id=? WHERE id=?", (blob_id, message_id))
-        await self._db.commit()
         return blob_id
 
 
-    async def _delete_intermediate_blob_for_message(self, row_id: int) -> None:
+    async def _delete_intermediate_blob_for_message(self, row_id: int) -> Path | None:
         async with self._db.execute("SELECT intermediate_blob_id FROM messages WHERE id=?", (row_id,)) as cursor:
             row = await cursor.fetchone()
         blob_id = int(row[0] or 0) if row else 0
         if not blob_id:
-            return
+            return None
         async with self._db.execute(
             "SELECT file_path FROM message_intermediate_blobs WHERE id=?", (blob_id,)
         ) as cursor:
             row = await cursor.fetchone()
         file_path = Path(row[0]) if row and row[0] else None
         await self._db.execute("DELETE FROM message_intermediate_blobs WHERE id=?", (blob_id,))
-        await self._db.commit()
-        if file_path:
+        return file_path
+
+
+    @staticmethod
+    def _remove_intermediate_file(file_path: Path | None) -> None:
+        if not file_path:
+            return
+        try:
             file_path.unlink(missing_ok=True)
-            try:
-                if file_path.parent.exists() and not any(file_path.parent.iterdir()):
-                    file_path.parent.rmdir()
-            except OSError:
-                pass
+            if file_path.parent.exists() and not any(file_path.parent.iterdir()):
+                file_path.parent.rmdir()
+        except OSError:
+            pass
 
 
     async def load_intermediate_blob(self, row_id: int) -> dict | None:

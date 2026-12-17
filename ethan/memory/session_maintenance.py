@@ -5,10 +5,9 @@ from __future__ import annotations
 class SessionMaintenanceMixin:
     async def cleanup_empty(self) -> int:
         """删除没有任何消息的空 session，返回删除数量。"""
-        cursor = await self._db.execute(
+        cursor = await self._write(
             "DELETE FROM sessions WHERE id NOT IN (SELECT DISTINCT session_id FROM messages)"
         )
-        await self._db.commit()
         return cursor.rowcount
 
 
@@ -67,8 +66,7 @@ class SessionMaintenanceMixin:
 
         if deleted_ids:
             placeholders = ",".join("?" * len(deleted_ids))
-            await self._db.execute(f"DELETE FROM sessions WHERE id IN ({placeholders})", deleted_ids)
-            await self._db.commit()
+            await self._write(f"DELETE FROM sessions WHERE id IN ({placeholders})", deleted_ids)
 
         return len(deleted_ids), deleted_ids
 
@@ -125,9 +123,18 @@ class SessionMaintenanceMixin:
             shutil.copy2(str(self._db_path), str(archive_path))
 
         # 清空 active db
-        await self._db.execute("DELETE FROM messages")
-        await self._db.execute("DELETE FROM sessions")
-        await self._db.commit()
+        try:
+            await self._db.execute("DELETE FROM messages")
+            await self._db.execute("DELETE FROM sessions")
+            await self._commit_write()
+        except BaseException:
+            await self._rollback_on_write_failure()
+            # 主库数据仍在，刚生成的重复快照没有保留价值，避免失败重试堆积归档文件
+            try:
+                archive_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
 
         # 回收空间（VACUUM 需要无事务，可能因并发连接失败 — 失败也无妨，空页会被复用）
         try:
