@@ -61,7 +61,7 @@ Agent browser 工具
 
 WS 首帧验证 Web token，但当前 Hub 不保存该 token 的 user_id，也不按用户分桶客户端。SessionMap 是可恢复/重新绑定的单用户便利机制，**不是多用户安全隔离边界**。`sessions.list` 展示全部在线浏览器 session，并标记 owned/available；全局标签搜索/整理可看到和操作非当前对话标签。详见 [会话与安全](session-security.md)。
 
-普通 HTTP 生成有收尾确认和 idle release；不能据此推断 REPL、ACP 或所有渠道都有相同自动清理。截图在 profile 数据目录保留并定期清理，HTTP 截图端点要求 Bearer。
+普通 HTTP 生成有收尾确认和 idle release；不能据此推断 REPL、ACP 或所有渠道都有相同自动清理。截图在 `/tmp/ethan-browser-shots` 保留并定期清理（30min / 200 张），HTTP 截图端点支持 Bearer / Cookie / `?token=`。
 
 ## 专题
 

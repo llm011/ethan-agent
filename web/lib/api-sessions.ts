@@ -15,6 +15,9 @@ export interface SessionInfo {
   mode?: string;
   pinned_at?: number;
   last_read_at?: number;
+  /** 归档会话标识：来自归档库时非空，值为归档文件名 */
+  is_archived?: boolean;
+  archive_file?: string | null;
 }
 
 /** 分类只依赖来源、服务端标记或旧版保留前缀，不猜测标题语义。 */
@@ -41,6 +44,8 @@ export interface SessionDetail {
   kernel_session_id?: string;
   /** 产生上面那个 id 的内核名（dsh / claude_code / pi …） */
   kernel_kind?: string;
+  is_archived?: boolean;
+  archive_file?: string | null;
   messages: {
     role: string;
     content: string;
@@ -446,5 +451,81 @@ export async function runArchive(days: number): Promise<ArchiveRunResult> {
 export async function listArchives(): Promise<{ archives: ArchiveEntry[] }> {
   const res = await fetchWithTimeout(`${API_URL}/sessions/archives`, { headers: headers() });
   if (!res.ok) throw new Error("List archives failed");
+  return res.json();
+}
+
+// ── 归档会话浏览与跨库搜索 ────────────────────────────────────────────────
+
+export interface ArchiveSessionListResult {
+  sessions: SessionInfo[];
+  total: number;
+  file: string;
+}
+
+/** 分页浏览某个归档库里的会话（只读，不恢复）。 */
+export async function fetchArchiveSessions(file: string, limit = 21, offset = 0, q?: string, source?: string, mode?: string, hideHeartbeat?: boolean, hideScheduled?: boolean, titlePrefixes?: string, hasImages?: boolean, hideBackground?: boolean, category?: string): Promise<ArchiveSessionListResult> {
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  if (q) params.set("q", q);
+  if (source) params.set("source", source);
+  if (mode !== undefined) params.set("mode", mode);
+  if (hideHeartbeat) params.set("hide_heartbeat", "true");
+  if (hideScheduled) params.set("hide_scheduled", "true");
+  if (hideBackground) params.set("hide_background", "true");
+  if (titlePrefixes) params.set("title_prefixes", titlePrefixes);
+  if (hasImages) params.set("has_images", "true");
+  if (category) params.set("category", category);
+  const res = await fetchWithTimeout(`${API_URL}/sessions/archives/${encodeURIComponent(file)}/sessions?${params}`, { headers: headers() });
+  if (!res.ok) throw new Error("Failed to fetch archive sessions");
+  const data = await res.json();
+  const sessions = (data.sessions || []) as SessionInfo[];
+  sessions.forEach((s) => { s.is_archived = true; s.archive_file = file; });
+  return { sessions, total: data.total ?? sessions.length, file: data.file ?? file };
+}
+
+/** 归档会话详情（只读预览，不会恢复进主库）。 */
+export async function fetchArchiveSession(file: string, sessionId: string): Promise<SessionDetail> {
+  const res = await fetchWithTimeout(`${API_URL}/sessions/archives/${encodeURIComponent(file)}/sessions/${sessionId}`, { headers: headers() });
+  if (!res.ok) throw new Error("Archive session not found");
+  return res.json();
+}
+
+/** 跨库搜索：主库 + 全部归档库合并（主库优先去重，updated_at DESC）。 */
+export async function searchAllSessions(q: string, limit = 50, offset = 0, source?: string, mode?: string, hideHeartbeat?: boolean, hideScheduled?: boolean, titlePrefixes?: string, hasImages?: boolean, hideBackground?: boolean, category?: string): Promise<ArchiveSessionListResult> {
+  const params = new URLSearchParams({ q, limit: String(limit), offset: String(offset) });
+  if (source) params.set("source", source);
+  if (mode !== undefined) params.set("mode", mode);
+  if (hideHeartbeat) params.set("hide_heartbeat", "true");
+  if (hideScheduled) params.set("hide_scheduled", "true");
+  if (hideBackground) params.set("hide_background", "true");
+  if (titlePrefixes) params.set("title_prefixes", titlePrefixes);
+  if (hasImages) params.set("has_images", "true");
+  if (category) params.set("category", category);
+  const res = await fetchWithTimeout(`${API_URL}/sessions/search?${params}`, { headers: headers() });
+  if (!res.ok) throw new Error("Failed to search sessions");
+  const data = await res.json();
+  const sessions = (data.sessions || []) as SessionInfo[];
+  return { sessions, total: data.total ?? sessions.length, file: "" };
+}
+
+/** 归档消息的过程记录（只读）。 */
+export async function fetchArchiveMessageIntermediate(file: string, sessionId: string, messageId: number): Promise<string> {
+  const res = await fetchWithTimeout(`${API_URL}/sessions/archives/${encodeURIComponent(file)}/sessions/${sessionId}/messages/${messageId}/intermediate`, { headers: headers() });
+  if (!res.ok) {
+    let detail = "过程记录加载失败";
+    try {
+      const body = await res.clone().json();
+      detail = typeof body?.detail === "string" ? body.detail : detail;
+    } catch {}
+    throw new Error(detail);
+  }
+  return res.text();
+}
+
+/** 归档消息的工具调用原始参数/结果（只读）。 */
+export async function fetchArchiveToolRaw(file: string, sessionId: string, messageId: number, index: number, field: "args" | "result" | "both" = "args", toolCallId?: string): Promise<{ args?: string; result?: string }> {
+  const params = new URLSearchParams({ index: String(index), field });
+  if (toolCallId) params.set("tool_call_id", toolCallId);
+  const res = await fetchWithTimeout(`${API_URL}/sessions/archives/${encodeURIComponent(file)}/sessions/${sessionId}/messages/${messageId}/tool-raw?${params}`, { headers: headers() });
+  if (!res.ok) throw new Error(`Failed to fetch archive tool raw: ${res.status}`);
   return res.json();
 }

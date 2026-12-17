@@ -221,11 +221,15 @@ def list_archived_dbs() -> list[tuple[Path, str, str]]:
     archive_dir = user_session_archive_dir()
     if not archive_dir.exists():
         return []
-    pattern = re.compile(r"sessions\.(\d{4}-\d{2}-\d{2})~(\d{4}-\d{2}-\d{2})(?:\.\d+)?\.db")
+    pattern = re.compile(
+        r"sessions\.(\d{4}-\d{2}-\d{2})~(\d{4}-\d{2}-\d{2})(?:\.(\d+))?\.db"
+    )
     result = []
     for f in archive_dir.glob("sessions.*~*.db"):
         m = pattern.match(f.name)
         if m:
-            result.append((f, m.group(1), m.group(2)))
-    result.sort(key=lambda x: x[1])
-    return result
+            # 同区间多份归档：无后缀在前，有后缀按序号升序，避免同前缀文件顺序随机
+            suffix = int(m.group(3)) if m.group(3) else 0
+            result.append((f, m.group(1), m.group(2), suffix))
+    result.sort(key=lambda x: (x[1], x[2], x[3], x[0].name))
+    return [(path, start, end) for path, start, end, _ in result]

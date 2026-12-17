@@ -22,6 +22,8 @@ REPL 会话持久化到 SessionStore，恢复可用 `ethan -r last`。当前上�
 - `ethan serve` 启动服务，`ethan serve stop` 停止已有服务。
 - 常驻服务安装、状态与重启走 `ethan server ...`（如 `ethan server restart`），不要写成 `ethan serve restart`。
 - `ethan code` 是外部编码 CLI 委派入口，见 [编码委派](acp.md)；与 ACP stdio server 方向不同。
+- `ethan session cleanup-assets` 扫描全部 profile 的主库/归档库/intermediate 过程记录，清理 `assets/images` 下未被引用的孤儿文件，并对同内容重复文件只保留一份、改写引用；默认 dry-run，加 `--apply` 才执行（检测到服务正写 `sessions.db` 时拒绝）。
+- `ethan session cleanup-archives` 扫描全部 profile 的归档库，清理归档之间的重叠消息/重叠会话与孤儿行；优先级为「主库 > 较新归档 > 较旧归档」，同 id 消息忽略终态清理会重写的 `run_checkpoint`/`status`/`error` 后核心内容一致才去重，内容冲突或带独有消息的续写分段整段保留，元数据更新更晚的会话不删；**`--apply` 只修改归档库，不修改主库**（主库孤儿只报告）；默认 dry-run，检测到有进程正在写 `sessions.db` 时拒绝 `--apply`。
 
 ## 服务生命周期
 
@@ -54,7 +56,7 @@ ETHAN_NO_WATCHDOG=1 .venv/bin/ethan serve --host 127.0.0.1 --port "$PORT"
 - `/api/auth` 用于验证登录，`/api/health` 为公开健康接口。
 - `/api/files/*` 的可直链资源使用 Bearer / `ethan_token` Cookie / 短期签名 URL；`deck` 与 `sign` 仍要求 Bearer。
 - `/api/assets/*` 另有 Bearer / Cookie / query token 兼容链路，不要与 files 签名链混为一谈。
-- `/api/documents/*` 与 `/api/browser/shot/*` 要求 Bearer；不能假定普通 `<img src>` 会自动带 Bearer。
+- `/api/documents/*` 要求 Bearer。`/api/browser/shot/*` 是临时截图直链，支持 Bearer / `ethan_token` Cookie / `?token=` 三通道（与 assets 一致），因为 `<img src>` 无法带 Authorization。
 
 | 方法 | 路径 | 契约 |
 |---|---|---|
@@ -86,6 +88,11 @@ ETHAN_NO_WATCHDOG=1 .venv/bin/ethan serve --host 127.0.0.1 --port "$PORT"
 | GET | `/api/sessions/archive/preview?days=...` | 归档预览 |
 | POST | `/api/sessions/archive/run` | 归档并从主库移除 |
 | GET | `/api/sessions/archives` | 已有归档文件 |
+| GET | `/api/sessions/archives/{file}/sessions` | 只读分页浏览归档库会话（支持 q / 筛选） |
+| GET | `/api/sessions/archives/{file}/sessions/{id}` | 归档会话详情（只读，不恢复进主库） |
+| GET | `/api/sessions/archives/{file}/sessions/{id}/messages/{mid}/intermediate` | 归档消息过程记录（只读） |
+| GET | `/api/sessions/archives/{file}/sessions/{id}/messages/{mid}/tool-raw` | 归档消息工具原始参数/结果（只读） |
+| GET | `/api/sessions/search` | 跨库搜索：主库 + 全部归档库合并（主库优先去重、`updated_at` 降序） |
 | GET | `/api/releases/android/{tag}/app-release.apk` | 公开 APK 下载；可返回 CDN 重定向 |
 
 独立入口：`/ws/browser`、`/ws/desktop` 为 WebSocket，无 `/api` 前缀；`/mcp` 和可用时的 `/kernel-tools` 为挂载的 MCP 应用；OpenAI 兼容接口在 `/v1` 下。
@@ -143,7 +150,7 @@ Desktop 替换地址用 `navigate(path, { replace: true })`，不要直接 `wind
 - 流式收尾、静默刷新和续接应保留已翻出的更早前缀；临时消息用 `tmp:` id，不可把它发给只接受落库 id 的接口。共享规则在 `packages/shared/src/chat/history.ts`。
 - Web IndexedDB / Desktop localStorage 的缓存是体验补偿；分页结果合并进已有完整缓存，不能把完整缓存覆盖成最近 30 条。
 - idle 刷新由两端 `use-live-sessions.ts` 轮询 `/api/poll` 的 `updated_at`；不能只依赖瞬时 `active_sessions`。
-- 图片尽量落 `assets/images/<session_id>/`，卡片存相对路径，不重复内联 base64 到消息及 tool_steps。图片认证恢复见 [图片认证](image-auth-recovery.md)。
+- 图片尽量落 `assets/images/<session_id>/`，卡片存相对路径，不重复内联 base64 到消息及 tool_steps。**浏览器截图例外**：`/tmp/ethan-browser-shots/shot-*` 是 30min/200 张自动清理的临时文件，`file_read` 读它时卡片只用 `browser/shot/<name>` 引用，不再复制进 `assets/images`；过期后前端显示失效占位。存量孤儿/重复图片资产可用 `ethan session cleanup-assets`（默认 dry-run，`--apply` 需先停服务）清理。图片认证恢复见 [图片认证](image-auth-recovery.md)。
 
 ### 聊天附件
 
@@ -188,7 +195,11 @@ Web/Desktop 的 `/agenda` 同步提供多标签筛选、按首标签区分背景
 
 ## 归档与部署
 
-会话归档仅支持 30/90/180 天档位，置顶不归档；快照和主库删除按同一谓词分别求值，避免快照后活跃会话被误删。文件在 profile 的 archive 目录，日期跨度体现在文件名；归档列表不代表已实现恢复 UI。
+会话归档仅支持 30/90/180 天档位，置顶不归档；快照和主库删除按同一谓词分别求值，避免快照后活跃会话被误删。文件在 profile 的 archive 目录，日期跨度体现在文件名。心跳触发 500MB 整库轮转时保留最近 7 天与置顶会话。
+
+归档库只读浏览（`/api/sessions/archives/{file}/sessions`、详情与消息取数）和跨库搜索（`/api/sessions/search`，主库 + 全部归档合并、主库优先去重、`updated_at` 降序）已实现；「全部历史对话」底部提供「加载已归档会话」按钮，从最新备份开始流式分页，当前备份读完再点击加载下一个备份，归档卡片带「已归档」徽标并隐藏主库操作。不做显式恢复 UI：归档会话预览为只读，底部不提供「进入对话」。
+
+归档与轮转在删除会话/消息时会显式清理无外键的 `inline_image_migration_skipped`（有 `message_id` 但无 FK），归档副本连接也会开启外键级联，避免子表残留孤儿。历史遗留的重叠归档可用 `ethan session cleanup-archives` 离线清理（默认 dry-run、`--apply` 需无服务写主库；只清归档，不动主库当前历史）。
 
 `ethan serve` 挂载的是 `ethan/web_dist/`，不是 Web 开发源码。修改 Web 后需重建并同步产物，再重启目标实例；`web_dist_check.py` 只按 mtime 警告陈旧产物，不自动构建。
 

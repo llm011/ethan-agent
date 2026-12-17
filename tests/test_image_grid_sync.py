@@ -28,6 +28,11 @@ def test_web_and_desktop_image_grid_in_sync():
         assert "ImageFileGrid" in reading and "isImageFileCard" in reading
         assert "grid-cols-3" in markdown and "object-cover" in markdown
 
+        # 失效图片占位（截图/资产被清理后不再破图）双端同步
+        assert "ImageOff" in gallery
+        assert "图片已失效" in gallery
+        assert "onError" in gallery
+
 
 def test_android_image_file_grid_contract():
     file_card_kt = (

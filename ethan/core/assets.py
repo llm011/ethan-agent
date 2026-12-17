@@ -1,8 +1,11 @@
 """资产文件管理 — 图片/附件的本地持久化。
 
-图片存储在 ~/.ethan/assets/images/{session_id}/{timestamp}_{idx}.{ext}
+图片存储在 ~/.ethan/assets/images/{session_id}/{timestamp}_{idx}_{sha8}.{ext}
 DB 只存相对路径（如 "s_20260723_abc1/1690000000_0.png"），不存 base64。
 前端通过 /api/assets/images/{path} 访问。
+
+文件名带 8 位内容哈希：同一会话里同一张图重复落盘时直接复用已有文件，
+不再堆出多份字节完全相同的副本。
 """
 from __future__ import annotations
 
@@ -11,7 +14,6 @@ import hashlib
 import io
 import json
 import logging
-import os
 import time
 from pathlib import Path
 
@@ -53,6 +55,9 @@ def save_image(session_id: str, idx: int, data_b64: str, media_type: str) -> lis
     落盘时自动缩放超过 API 限制（8000px）的图片，避免每轮 LLM 请求重复 decode+resize。
     缩放时保留原始格式：PNG→PNG（无损，保护截图文字），JPEG→JPEG q85（照片体积小）。
 
+    去重：每段按落盘字节算 sha256 前 8 位写进文件名；同一 session 目录里
+    已有同哈希文件时直接复用其路径，不重复写盘。
+
     返回的 media_type 可能与传入不同（如 PNG 缩放后仍为 PNG，但格式统一）。
     """
     raw = base64.b64decode(data_b64)
@@ -62,7 +67,6 @@ def save_image(session_id: str, idx: int, data_b64: str, media_type: str) -> lis
 
     results: list[tuple[str, str]] = []
     ts = int(time.time() * 1000)  # 毫秒级时间戳
-    rand = os.urandom(3).hex()    # 6 字符随机后缀防碰撞
     session_dir = IMAGES_DIR / session_id
     session_dir.mkdir(parents=True, exist_ok=True)
 
@@ -75,7 +79,16 @@ def save_image(session_id: str, idx: int, data_b64: str, media_type: str) -> lis
         ext = _MIME_TO_EXT.get(seg_media_type, ".png")
         # 多段时加 _segN 后缀，单段保持原命名
         suffix = f"_seg{seg_idx}" if len(segments) > 1 else ""
-        filename = f"{ts}_{idx}_{rand}{suffix}{ext}"
+        digest = hashlib.sha256(seg_raw).hexdigest()[:8]
+        # 复用同 session 下同内容文件（glob 以 hash+后缀定位，避免重复写盘）
+        existing = next(
+            (p for p in session_dir.glob(f"*_{digest}{suffix}{ext}") if p.is_file()),
+            None,
+        )
+        if existing is not None:
+            results.append((f"{session_id}/{existing.name}", seg_media_type))
+            continue
+        filename = f"{ts}_{idx}_{digest}{suffix}{ext}"
 
         file_path = session_dir / filename
         file_path.write_bytes(seg_raw)

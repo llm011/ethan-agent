@@ -37,3 +37,21 @@ timeout。用户主动停止写 `stopped`，系统取消写 `interrupted + error
 源码入口：`core/agent_loop.py` 的 checkpoint/dispatch hook → `core/run_checkpoint.py::RunCheckpointRecorder` → `memory/session_checkpoints.py::persist_run_checkpoint()`。写入同时更新 `run_checkpoints.state` 与旧兼容 `messages.run_checkpoint`；锁冲突重试总预算15秒、单次5秒，不保证无锁等待。终态 wire 优先读取 `message_wire_transcripts`，没有该记录时才从 checkpoint 恢复完整配对。`stopped` 不满足上述 resume CAS，用户另发常规消息与专门中断续跑接口要区分。
 
 检查点里的逐轮 wire 只保存图片引用（`omitted`/`media_type`/`base64_chars`），不保存 base64 载荷。检查点每个工具事件整份重写，带截图的一轮会把十几 MB 同时写进 `run_checkpoints.state` 与 `messages.run_checkpoint`；sessions.db 是 DELETE journal 模式，写锁全库排他，于是其他写入全部 `database is locked`，在途运行被打死、占位行停在 `running`（2026-12-10 线上事故）。终态 `message_wire_transcripts` 仍保存完整载荷（只写一次）；从检查点恢复出的 wire 不含图片。编码后超过 1MB 会记 warning。
+
+
+## 终态清理（心跳周期任务）
+
+终态（`completed` / `stopped`）保存路径不变，仍保留完整 wire 载荷；事后由心跳
+`_cleanup_session_runs()` → `SessionStore.cleanup_terminal_runs()` 周期回收：
+
+- `message_wire_transcripts`（所有状态，含 interrupted/running）：只把 transcript 中
+  `images[].data` 的 base64 换成 `omitted` 引用，保留 `path` 图片与协议字段；续聊/恢复
+  仍可配对。
+- 终态检查点（`run_checkpoints.state` 与 `messages.run_checkpoint`）：已有 wire 回退时
+  压成 `{version, phase, open_questions, compacted}`；没有未解决 `open_questions` 时
+  删除 `run_checkpoints` 行并把 `messages.run_checkpoint` 清空。`schedule.py` 通过
+  `load_run_checkpoint` 读未解决缺口，清理后仍可用。
+- 未定稿检查点（interrupted/running 等）：完整保留结构化字段与 transcript，仅剥离
+  图片 base64。没有 wire 回退行的旧数据保留 transcript 供回退，同样只剥离图片。
+- 幂等；单次释放 ≥5MB 时 best-effort `VACUUM`，任何用户清理失败只记 warning，不阻塞
+  其他心跳任务。清理不会把 `running` 标成终态，也不删除消息行。

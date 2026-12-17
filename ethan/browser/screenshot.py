@@ -1,9 +1,9 @@
-"""截图回传(方案 Q5):CDP base64 → 落专属目录 → 返回路径,渠道无关。
+"""截图回传(方案 Q5):CDP base64 → 落临时目录 → 返回路径,渠道无关。
 
   - 飞书:复用 send_lark_image(只认本地路径),零改动。
   - Web:经 /api/browser/shot/{name} 文件路由读取。
-不用 /tmp(macOS 默认不自动清,Docker 容器内更无清理),落 user_data_dir/browser-shots,
-由 idle sweep 顺带按龄清理 + 总量上限。
+截图是过程性临时文件，落 /tmp/ethan-browser-shots；idle sweep 按龄清理并控制总量上限，
+不在用户数据目录留长期文件。
 """
 from __future__ import annotations
 
@@ -17,13 +17,19 @@ logger = logging.getLogger("ethan.browser")
 
 _MAX_AGE_SECONDS = 30 * 60  # 截图保留 30min(需活到飞书上传完成)
 _MAX_FILES = 200  # 总量上限
+# 临时目录：不写进用户数据目录，避免过程性截图长期占用 profile 空间
+SHOTS_DIR = Path("/tmp/ethan-browser-shots")
+PDFS_DIR = Path("/tmp/ethan-browser-pdfs")
 
 
 def shots_dir() -> Path:
-    from ethan.core.paths import user_data_dir
-    d = user_data_dir() / "browser-shots"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+    SHOTS_DIR.mkdir(parents=True, exist_ok=True)
+    return SHOTS_DIR
+
+
+def pdfs_dir() -> Path:
+    PDFS_DIR.mkdir(parents=True, exist_ok=True)
+    return PDFS_DIR
 
 
 async def save_screenshot(result: dict | None) -> str:

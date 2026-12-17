@@ -6,7 +6,7 @@ Web 与 Desktop 的 `AuthProvider` 在启动时读取已保存的 token 并调�
 
 此次修复不改变 `assetUrl`、跨域 query token、后端鉴权或资源访问范围，不增加 URL 中的明文 token。Desktop 保留现有的 URL 编码 query token 行为。
 
-实现入口为 `web/lib/auth-context.tsx`、`desktop/src/lib/auth-context.tsx` 与两端 `lib/api-base.ts`（不是 components 下的 AuthProvider 文件）。验证请求是 `POST /api/auth`。这只修复使用 Cookie 的同源 assets 请求，不让 Bearer-only 的 `/api/browser/shot/*` 自动支持 Cookie。
+实现入口为 `web/lib/auth-context.tsx`、`desktop/src/lib/auth-context.tsx` 与两端 `lib/api-base.ts`（不是 components 下的 AuthProvider 文件）。验证请求是 `POST /api/auth`。这只修复使用 Cookie 的同源 assets 请求；`/api/browser/shot/*` 已另行支持 Bearer / Cookie / `?token=` 三通道。
 
 ## 回归验证
 

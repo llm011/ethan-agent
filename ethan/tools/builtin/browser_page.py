@@ -192,7 +192,7 @@ class BrowserPageTool(_BrowserToolBase):
         if action == "save_pdf":
             import time as _time
 
-            from ethan.browser.screenshot import shots_dir
+            from ethan.browser.screenshot import pdfs_dir
             params: dict = {"sessionId": session}
             if kw.get("pdf_format"):
                 params["paperFormat"] = kw["pdf_format"]
@@ -200,8 +200,7 @@ class BrowserPageTool(_BrowserToolBase):
                 params["landscape"] = kw["landscape"]
             out_path = kw.get("pdf_path")
             if not out_path:
-                d = shots_dir().parent / "browser-pdfs"
-                d.mkdir(parents=True, exist_ok=True)
+                d = pdfs_dir()
                 out_path = str(d / f"page-{int(_time.time() * 1000)}.pdf")
             params["path"] = out_path
             result = await B._call("page_save_pdf", params, browser_session_id=session)
@@ -458,5 +457,4 @@ class BrowserPageTool(_BrowserToolBase):
         if parts:
             result_str += "\n" + " ".join(parts)
         return result_str
-
 
