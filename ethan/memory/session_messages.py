@@ -71,8 +71,8 @@ class SessionMessagesMixin:
         )
         row_id = cursor.lastrowid
         await self._persist_message_wire(session_id, row_id, msg)
-        await self._db.commit()
         blob_id = await self._ensure_intermediate_blob(session_id, row_id, msg)
+        await self._commit_write()
         msg.intermediate_blob_id = blob_id
         return row_id  # 返回行 id，供「进度消息」复用同一条行做覆盖式 UPDATE
 
@@ -128,23 +128,23 @@ class SessionMessagesMixin:
             ),
         )
         await self._persist_message_wire(session_id, row_id, msg)
-        await self._db.commit()
-        msg.intermediate_blob_id = await self._ensure_intermediate_blob(session_id, row_id, msg)
+        blob_id = await self._ensure_intermediate_blob(session_id, row_id, msg)
+        await self._commit_write()
+        msg.intermediate_blob_id = blob_id
 
 
     async def update_message_status(self, row_id: int, status: str, expected: str | None = None) -> bool:
         """原子更新消息状态。传入 expected 时仅当前状态匹配才更新（CAS），返回是否生效。"""
         if expected:
-            cursor = await self._db.execute(
+            cursor = await self._write(
                 "UPDATE messages SET status=? WHERE id=? AND status=?",
                 (status, row_id, expected),
             )
         else:
-            cursor = await self._db.execute(
+            cursor = await self._write(
                 "UPDATE messages SET status=? WHERE id=?",
                 (status, row_id),
             )
-        await self._db.commit()
         return cursor.rowcount > 0
 
 
@@ -158,11 +158,10 @@ class SessionMessagesMixin:
         import json
 
         try:
-            await self._db.execute(
+            await self._write(
                 "UPDATE messages SET run_checkpoint=? WHERE id=?",
                 (json.dumps(checkpoint or {}, ensure_ascii=False), row_id),
             )
-            await self._db.commit()
         except Exception:
             logger.debug("保存运行检查点失败 row=%s", row_id, exc_info=True)
 
@@ -199,34 +198,37 @@ class SessionMessagesMixin:
         会把错误文案当正常正文渲染、提示条措辞与实际内容错位。
         """
         if reason:
-            cursor = await self._db.execute(
+            cursor = await self._write(
                 "UPDATE messages SET status='interrupted', error=? "
                 "WHERE session_id=? AND role='assistant' AND status='running'",
                 (reason, session_id),
             )
         else:
-            cursor = await self._db.execute(
+            cursor = await self._write(
                 "UPDATE messages SET status='interrupted' WHERE session_id=? AND role='assistant' AND status='running'",
                 (session_id,),
             )
-        await self._db.commit()
         return cursor.rowcount
 
 
     async def delete_message_by_id(self, row_id: int) -> None:
         """按主键 id 删除单条消息（新 run 替换旧 run 时丢弃残留的进度占位行用）。"""
-        await self._delete_intermediate_blob_for_message(row_id)
-        await self._db.execute("DELETE FROM messages WHERE id=?", (row_id,))
-        await self._db.commit()
+        try:
+            file_path = await self._delete_intermediate_blob_for_message(row_id)
+            await self._db.execute("DELETE FROM messages WHERE id=?", (row_id,))
+            await self._commit_write()
+        except BaseException:
+            await self._rollback_on_write_failure()
+            raise
+        self._remove_intermediate_file(file_path)
 
 
     async def update_message_content(self, row_id: int, content: str) -> bool:
         """按主键更新消息正文（阅读模式编辑用）。返回消息是否存在。"""
-        cursor = await self._db.execute(
+        cursor = await self._write(
             "UPDATE messages SET content=? WHERE id=?",
             (content, row_id),
         )
-        await self._db.commit()
         return cursor.rowcount > 0
 
 
@@ -238,8 +240,12 @@ class SessionMessagesMixin:
         from ethan.core.paths import user_intermediate_dir
 
         shutil.rmtree(user_intermediate_dir() / session_id, ignore_errors=True)
-        await self._db.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
-        await self._db.commit()
+        try:
+            await self._db.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
+            await self._commit_write()
+        except BaseException:
+            await self._rollback_on_write_failure()
+            raise
         for msg in messages:
             await self.save_message(session_id, msg)
         await self.touch(session_id)

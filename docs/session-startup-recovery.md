@@ -24,7 +24,7 @@ heartbeat 的 `_rotate_session_dbs()` 每次为维护打开独立连接，因而
 
 服务内 Agent 的 shell 对常见自重启/停止命令（`ethan server restart/stop/uninstall`、`ethan update`、针对 `com.ethan.agent` 的 launchctl 停止操作）直接报错，避免杀掉承载自身与其他会话的进程。该检查是常用命令保护，不是 shell 沙箱；不能保证识别任意脚本或直接 PID kill。部署应由独立终端在在途工作结束后执行，不应使用延迟 shell 绕过。
 
-外部 `ethan server restart` 与 update 共用重启前检查：服务仍活着时，只读默认/命名用户的当前与 legacy sessions.db，存在 running 消息或后台任务就拒绝停止服务；探测失败也拒绝。已死服务跳过旧 running 记录，允许恢复。`--force` 是独立 CLI 的显式强制选项，可能中断任务，服务内 shell 仍不得绕过自重启保护。这是检查时刻的快照，不是 drain；检查后新任务进入的竞态仍存在，任意直接 kill/launchctl 也不受外部 CLI 守卫约束。
+外部 `ethan server restart` 与 update 共用重启前检查：服务仍活着时，只读默认/命名用户的当前与 legacy sessions.db（只读连接 timeout 5s，短暂锁最多重试 2 次），存在 running 消息或后台任务就拒绝停止服务；探测失败也拒绝。已死服务跳过旧 running 记录，允许恢复。`--force` 是独立 CLI 的显式强制选项，可能中断任务，服务内 shell 仍不得绕过自重启保护。这是检查时刻的快照，不是 drain；检查后新任务进入的竞态仍存在，任意直接 kill/launchctl 也不受外部 CLI 守卫约束。
 
 启动恢复为没有已有 error 的 running 消息补充「服务进程重新启动」说明；保留已有错误、正文和检查点。历史中断记录不会自动修改，不把服务重启伪称为网络重试耗尽。
 

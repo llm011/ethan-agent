@@ -30,11 +30,10 @@ class SessionMetadataMixin:
             mode=mode,
             last_read_at=now,
         )
-        await self._db.execute(
+        await self._write(
             "INSERT INTO sessions (id, title, model, created_at, updated_at, source, mode, last_read_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (session.id, session.title, session.model, session.created_at, session.updated_at, source, mode, now),
         )
-        await self._db.commit()
         return session
 
 
@@ -51,22 +50,20 @@ class SessionMetadataMixin:
             mode=mode,
             last_read_at=now,
         )
-        await self._db.execute(
+        await self._write(
             "INSERT INTO sessions (id, title, model, created_at, updated_at, source, mode, last_read_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (session.id, session.title, session.model, session.created_at, session.updated_at, source, mode, now),
         )
-        await self._db.commit()
         return session
 
 
     async def update_source(self, session_id: str, source: str) -> None:
         """Persist execution provenance without touching title/unread timestamps."""
-        await self._db.execute("UPDATE sessions SET source = ? WHERE id = ?", (source, session_id))
-        await self._db.commit()
+        await self._write("UPDATE sessions SET source = ? WHERE id = ?", (source, session_id))
 
     async def update_title(self, session_id: str, title: str) -> None:
         now = time.time()
-        await self._db.execute(
+        await self._write(
             # 标题是元数据，不应制造未读：已读会话水位跟随 updated_at 保持已读，
             # 未读会话水位不动保持未读（SET 表达式取旧行值）。
             "UPDATE sessions SET title = ?, updated_at = ?, "
@@ -75,19 +72,17 @@ class SessionMetadataMixin:
             "WHERE id = ?",
             (title, now, now, session_id),
         )
-        await self._db.commit()
 
 
     async def update_mode(self, session_id: str, mode: str) -> None:
         now = time.time()
-        await self._db.execute(
+        await self._write(
             # 同 update_title：模式切换是元数据变更，不制造未读。
             "UPDATE sessions SET mode = ?, updated_at = ?, "
             "last_read_at = CASE WHEN last_read_at >= updated_at THEN ? ELSE last_read_at END "
             "WHERE id = ?",
             (mode, now, now, session_id),
         )
-        await self._db.commit()
 
 
     async def update_model(self, session_id: str, model: str) -> None:
@@ -97,29 +92,26 @@ class SessionMetadataMixin:
         注：写入的可能是复合格式 ``provider/id``（与前端 selectedModel 的存储一致）。
         """
         now = time.time()
-        await self._db.execute(
+        await self._write(
             "UPDATE sessions SET model = ?, updated_at = ?, "
             "last_read_at = CASE WHEN last_read_at >= updated_at THEN ? ELSE last_read_at END "
             "WHERE id = ?",
             (model, now, now, session_id),
         )
-        await self._db.commit()
 
 
     async def pin_session(self, session_id: str) -> None:
-        await self._db.execute(
+        await self._write(
             "UPDATE sessions SET pinned_at = ? WHERE id = ?",
             (time.time(), session_id),
         )
-        await self._db.commit()
 
 
     async def unpin_session(self, session_id: str) -> None:
-        await self._db.execute(
+        await self._write(
             "UPDATE sessions SET pinned_at = 0 WHERE id = ?",
             (session_id,),
         )
-        await self._db.commit()
 
 
     async def save_kernel_session(
@@ -133,11 +125,10 @@ class SessionMetadataMixin:
         if not session_id:
             return
         try:
-            await self._db.execute(
+            await self._write(
                 "UPDATE sessions SET kernel_session_id = ?, kernel_kind = ? WHERE id = ?",
                 (kernel_session_id or "", kernel_kind or "", session_id),
             )
-            await self._db.commit()
         except Exception:
             logger.debug("保存 kernel_session_id 失败 session=%s", session_id, exc_info=True)
 
@@ -169,11 +160,10 @@ class SessionMetadataMixin:
         """
         import json
 
-        await self._db.execute(
+        await self._write(
             "UPDATE sessions SET pending_injected = ? WHERE id = ?",
             (json.dumps(items or [], ensure_ascii=False), session_id),
         )
-        await self._db.commit()
 
 
     async def upsert_background_task(
@@ -191,7 +181,7 @@ class SessionMetadataMixin:
         ended_at: float | None = None,
     ) -> None:
         """插入或更新后台任务记录（按 session_id 唯一）。"""
-        await self._db.execute(
+        await self._write(
             "INSERT INTO background_tasks "
             "(session_id, title, status, channel, channel_context, user_id, prompt, result, started_at, ended_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
@@ -212,7 +202,6 @@ class SessionMetadataMixin:
                 ended_at,
             ),
         )
-        await self._db.commit()
 
 
     async def list_background_tasks(self) -> list[dict]:
@@ -281,16 +270,15 @@ class SessionMetadataMixin:
         """
         now = time.time()
         if mark_read:
-            await self._db.execute(
+            await self._write(
                 "UPDATE sessions SET updated_at = ?, last_read_at = ? WHERE id = ?",
                 (now, now, session_id),
             )
         else:
-            await self._db.execute(
+            await self._write(
                 "UPDATE sessions SET updated_at = ? WHERE id = ?",
                 (now, session_id),
             )
-        await self._db.commit()
 
 
     async def mark_read(self, session_id: str) -> bool:
@@ -299,11 +287,10 @@ class SessionMetadataMixin:
         单条 UPDATE 原子取 updated_at，避免与并发到达的消息竞态；
         last_read_at < updated_at 才写，已读时是 no-op。返回是否有实际推进。
         """
-        cursor = await self._db.execute(
+        cursor = await self._write(
             "UPDATE sessions SET last_read_at = updated_at WHERE id = ? AND last_read_at < updated_at",
             (session_id,),
         )
-        await self._db.commit()
         return bool(cursor.rowcount)
 
 
@@ -321,9 +308,13 @@ class SessionMetadataMixin:
         from ethan.core.uploads import discard_pending_for
 
         discard_pending_for(session_id)
-        await self._db.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
-        await self._db.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
-        await self._db.commit()
+        try:
+            await self._db.execute("DELETE FROM messages WHERE session_id = ?", (session_id,))
+            await self._db.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+            await self._commit_write()
+        except BaseException:
+            await self._rollback_on_write_failure()
+            raise
         return True
 
 
@@ -355,7 +346,11 @@ class SessionMetadataMixin:
             shutil.rmtree(inter_dir / sid, ignore_errors=True)
 
         ph = ",".join("?" * len(existing))
-        await self._db.execute(f"DELETE FROM messages WHERE session_id IN ({ph})", existing)
-        await self._db.execute(f"DELETE FROM sessions WHERE id IN ({ph})", existing)
-        await self._db.commit()
+        try:
+            await self._db.execute(f"DELETE FROM messages WHERE session_id IN ({ph})", existing)
+            await self._db.execute(f"DELETE FROM sessions WHERE id IN ({ph})", existing)
+            await self._commit_write()
+        except BaseException:
+            await self._rollback_on_write_failure()
+            raise
         return existing

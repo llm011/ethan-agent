@@ -48,7 +48,7 @@ def _quick_check(db_path: Path) -> bool:
     """
     import sqlite3
     try:
-        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5)
         try:
             row = conn.execute("PRAGMA quick_check").fetchone()
             return bool(row and row[0] == "ok")

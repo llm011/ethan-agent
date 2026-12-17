@@ -29,13 +29,64 @@ class SessionSchemaMixin:
         # 清理历史 WAL 残留（已切换到 DELETE 模式，-wal/-shm 不再产生）
         for suffix in ("-wal", "-shm"):
             self._db_path.with_name(self._db_path.name + suffix).unlink(missing_ok=True)
-        self._db = await aiosqlite.connect(str(self._db_path))
+        self._db = await aiosqlite.connect(str(self._db_path), timeout=30)
+        try:
+            await self._init_schema()
+        except BaseException:
+            try:
+                await self._db.rollback()
+            except Exception:
+                logger.exception("sessions.db 初始化失败后回滚也失败")
+            try:
+                await self._db.close()
+            except Exception:
+                logger.exception("sessions.db 初始化失败后关闭连接也失败")
+            self._db = None
+            raise
+
+
+    async def _rollback_on_write_failure(self) -> None:
+        """共享连接写失败后必须回滚：挂着的隐式事务会持锁并让全库一直 locked。"""
+        try:
+            await self._db.rollback()
+        except Exception:
+            logger.exception("sessions.db 写失败后回滚失败，连接可能仍持有未提交事务")
+
+
+    async def _commit_write(self) -> None:
+        """提交共享连接上的隐式写事务；提交失败先回滚再抛出，避免热 journal 锁死全库。"""
+        try:
+            await self._db.commit()
+        except BaseException:
+            await self._rollback_on_write_failure()
+            raise
+
+
+    async def _write(self, sql: str, params=()):
+        """执行单条写语句并提交；返回的 cursor 在关闭后仍可读 rowcount/lastrowid。
+
+        执行或提交任一步失败都回滚，确保共享连接不残留未提交的隐式事务。
+        """
+        try:
+            cursor = await self._db.execute(sql, params)
+            await self._db.commit()
+        except BaseException:
+            await self._rollback_on_write_failure()
+            raise
+        try:
+            await cursor.close()
+        except Exception:
+            pass
+        return cursor
+
+
+    async def _init_schema(self) -> None:
         # DELETE 模式：journal_mode 是 DB 级持久化属性，曾经设过 WAL 就会默认恢复 WAL。
         # 必须每次连接后显式 PRAGMA journal_mode=DELETE，否则会重新生成 -wal/-shm 文件。
         # DELETE 模式下写时用 rollback journal，commit 后立即删除，无 -wal/-shm 残留。
-        await self._db.execute("PRAGMA journal_mode=DELETE")
-        await self._db.execute("PRAGMA busy_timeout=30000")
-        await self._db.execute("PRAGMA foreign_keys=ON")
+        await self._write("PRAGMA journal_mode=DELETE")
+        await self._write("PRAGMA busy_timeout=30000")
+        await self._write("PRAGMA foreign_keys=ON")
         await self._db.execute("""
             CREATE TABLE IF NOT EXISTS sessions (
                 id TEXT PRIMARY KEY,
@@ -112,7 +163,7 @@ class SessionSchemaMixin:
                 FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
             )
         """)
-        await self._db.commit()
+        await self._commit_write()
         # Migration: add columns if they don't exist (for existing databases)
         for col, definition in [
             ("created_at", "REAL"),
@@ -138,16 +189,14 @@ class SessionSchemaMixin:
             ("run_checkpoint", "TEXT NOT NULL DEFAULT ''"),
         ]:
             try:
-                await self._db.execute(f"ALTER TABLE messages ADD COLUMN {col} {definition}")
-                await self._db.commit()
+                await self._write(f"ALTER TABLE messages ADD COLUMN {col} {definition}")
             except Exception:
                 pass  # Column already exists
         # messages.session_id 索引：files 路由的 _session_grants（下载/预览鉴权）每次都
         # SELECT cards FROM messages WHERE session_id=?，无索引会全表扫；长会话 + 一页多图
         # 的 N+1 直链请求下会卡事件循环。IF NOT EXISTS 幂等。
         try:
-            await self._db.execute("CREATE INDEX IF NOT EXISTS idx_messages_session_id ON messages(session_id)")
-            await self._db.commit()
+            await self._write("CREATE INDEX IF NOT EXISTS idx_messages_session_id ON messages(session_id)")
         except Exception:
             pass
         # sessions.updated_at 索引：会话列表/轮询按 updated_at DESC 取前 N 条。
@@ -162,13 +211,12 @@ class SessionSchemaMixin:
             await self._db.execute(
                 "CREATE INDEX IF NOT EXISTS idx_sessions_created ON sessions(created_at)"
             )
-            await self._db.commit()
+            await self._commit_write()
         except Exception:
-            pass
+            await self._rollback_on_write_failure()
         # Migration: sessions.mode（对话模式持久化）
         try:
-            await self._db.execute("ALTER TABLE sessions ADD COLUMN mode TEXT NOT NULL DEFAULT ''")
-            await self._db.commit()
+            await self._write("ALTER TABLE sessions ADD COLUMN mode TEXT NOT NULL DEFAULT ''")
         except Exception:
             pass  # Column already exists
         # Migration: 历史 mode 值从中文 key 迁移到英文 slug（key 规范化，见 core/modes.py）。
@@ -176,32 +224,28 @@ class SessionSchemaMixin:
         try:
             for old, new in (("法律", "legal"), ("陪伴", "companion")):
                 await self._db.execute("UPDATE sessions SET mode = ? WHERE mode = ?", (new, old))
-            await self._db.commit()
+            await self._commit_write()
         except Exception:
-            pass
+            await self._rollback_on_write_failure()
         # Migration: sessions.pinned_at（置顶时间戳）
         try:
-            await self._db.execute("ALTER TABLE sessions ADD COLUMN pinned_at REAL NOT NULL DEFAULT 0")
-            await self._db.commit()
+            await self._write("ALTER TABLE sessions ADD COLUMN pinned_at REAL NOT NULL DEFAULT 0")
         except Exception:
             pass
         # Migration: sessions.last_read_at（未读红点水位）。存量会话回填为已读
         # （水位=updated_at），避免升级后满屏红点；新会话由 create 显式写水位，
         # mark_read 端点写入的值恒 > 0，回填只命中历史行，幂等。
         try:
-            await self._db.execute("ALTER TABLE sessions ADD COLUMN last_read_at REAL NOT NULL DEFAULT 0")
-            await self._db.commit()
+            await self._write("ALTER TABLE sessions ADD COLUMN last_read_at REAL NOT NULL DEFAULT 0")
         except Exception:
             pass  # Column already exists
         try:
-            await self._db.execute("UPDATE sessions SET last_read_at = updated_at WHERE last_read_at = 0")
-            await self._db.commit()
+            await self._write("UPDATE sessions SET last_read_at = updated_at WHERE last_read_at = 0")
         except Exception:
             pass
         # Migration: sessions.pending_injected（运行中补充信息待消费队列，JSON 数组）
         try:
-            await self._db.execute("ALTER TABLE sessions ADD COLUMN pending_injected TEXT NOT NULL DEFAULT '[]'")
-            await self._db.commit()
+            await self._write("ALTER TABLE sessions ADD COLUMN pending_injected TEXT NOT NULL DEFAULT '[]'")
         except Exception:
             pass
         # Migration: sessions.kernel_session_id / kernel_kind
@@ -211,8 +255,7 @@ class SessionSchemaMixin:
             ("kernel_kind", "ALTER TABLE sessions ADD COLUMN kernel_kind TEXT NOT NULL DEFAULT ''"),
         ):
             try:
-                await self._db.execute(_ddl)
-                await self._db.commit()
+                await self._write(_ddl)
             except Exception:
                 pass  # 已存在
         # 存量数据迁移：把历史消息里内联的图片 base64 卡片落盘为资产文件。
