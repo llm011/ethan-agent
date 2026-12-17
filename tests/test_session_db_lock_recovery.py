@@ -287,3 +287,112 @@ def test_restart_guard_retries_short_lock(monkeypatch, tmp_path):
     monkeypatch.setattr(guard, "_read_counts", flaky)
     assert guard._running_counts(tmp_path) == (1, 0)
     assert len(attempts) == 2
+
+
+def _hold_write_lock(path, ready, release):
+    """独立线程持有写锁（BEGIN IMMEDIATE），让共享连接的写语句直接撞锁。"""
+    conn = sqlite3.connect(str(path), timeout=30)
+    conn.execute("BEGIN IMMEDIATE")
+    conn.execute("UPDATE sessions SET title=title WHERE 1=0")
+    ready.set()
+    release.wait(30)
+    conn.rollback()
+    conn.close()
+
+
+def _seed_legacy_inline_card(path):
+    with sqlite3.connect(str(path)) as conn:
+        conn.execute(
+            "INSERT INTO sessions (id, title, model, created_at, updated_at, source, mode) "
+            "VALUES ('s_legacy', 'legacy', 'm', 0, 0, 'web', '')"
+        )
+        conn.execute(
+            "INSERT INTO messages (session_id, role, content, cards) VALUES (?, ?, ?, ?)",
+            (
+                "s_legacy",
+                "assistant",
+                "hi",
+                '[{"type": "image", "url": "data:image/png;base64,' + "A" * 3000 + '"}]',
+            ),
+        )
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS inline_image_migration_skipped "
+            "(message_id INTEGER PRIMARY KEY, skipped_at REAL NOT NULL)"
+        )
+
+
+def test_inline_migration_lock_leaves_no_open_transaction(tmp_path):
+    """迁移单行 UPDATE 撞锁必须回滚，不能在共享连接上留隐式事务。"""
+    path = tmp_path / "sessions.db"
+    ready, release = threading.Event(), threading.Event()
+
+    async def run():
+        store = SessionStore(path)
+        await store.init()
+        try:
+            _seed_legacy_inline_card(path)
+            await store._db.execute("PRAGMA busy_timeout=100")
+            lock = threading.Thread(target=_hold_write_lock, args=(path, ready, release))
+            lock.start()
+            assert await asyncio.to_thread(ready.wait, 5)
+            await store._migrate_inline_image_cards()
+            assert not store._db.in_transaction
+            release.set()
+            lock.join(5)
+            # 未迁移的行保持原样；锁释放后的普通写入不会把半迁移状态带进库
+            await store.update_title("s_legacy", "next")
+            with sqlite3.connect(str(path), timeout=1) as other:
+                cards = other.execute(
+                    "SELECT cards FROM messages WHERE session_id='s_legacy'"
+                ).fetchone()[0]
+            assert "data:image/png;base64," in cards
+        finally:
+            release.set()
+            await store.close()
+
+    asyncio.run(run())
+
+
+def test_delete_message_lock_keeps_blob_and_closes_transaction(tmp_path, monkeypatch):
+    """删消息路径里删 blob 的改写撞锁也必须回滚、不留未提交事务。"""
+    import ethan.core.paths as paths
+
+    monkeypatch.setattr(paths, "user_intermediate_dir", lambda: tmp_path / "intermediate")
+    path = tmp_path / "sessions.db"
+    ready, release = threading.Event(), threading.Event()
+
+    async def run():
+        store = SessionStore(path)
+        await store.init()
+        try:
+            session = await store.create("title")
+            msg = Message(
+                "assistant",
+                "done",
+                tool_steps=[{"tool_name": "bash", "state": "done", "result_preview": "x"}],
+            )
+            mid = await store.save_message(session.id, msg)
+            await store._db.execute("PRAGMA busy_timeout=100")
+            lock = threading.Thread(target=_hold_write_lock, args=(path, ready, release))
+            lock.start()
+            assert await asyncio.to_thread(ready.wait, 5)
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                await store.delete_message_by_id(mid)
+            assert not store._db.in_transaction
+            release.set()
+            lock.join(5)
+            with sqlite3.connect(str(path), timeout=1) as other:
+                assert other.execute(
+                    "SELECT COUNT(*) FROM message_intermediate_blobs WHERE message_id=?", (mid,)
+                ).fetchone()[0] == 1
+            await store.delete_message_by_id(mid)
+            with sqlite3.connect(str(path), timeout=1) as other:
+                assert other.execute("SELECT COUNT(*) FROM messages WHERE id=?", (mid,)).fetchone()[0] == 0
+                assert other.execute(
+                    "SELECT COUNT(*) FROM message_intermediate_blobs WHERE message_id=?", (mid,)
+                ).fetchone()[0] == 0
+        finally:
+            release.set()
+            await store.close()
+
+    asyncio.run(run())

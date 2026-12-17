@@ -213,8 +213,8 @@ class SessionMessagesMixin:
 
     async def delete_message_by_id(self, row_id: int) -> None:
         """按主键 id 删除单条消息（新 run 替换旧 run 时丢弃残留的进度占位行用）。"""
-        file_path = await self._delete_intermediate_blob_for_message(row_id)
         try:
+            file_path = await self._delete_intermediate_blob_for_message(row_id)
             await self._db.execute("DELETE FROM messages WHERE id=?", (row_id,))
             await self._commit_write()
         except BaseException:

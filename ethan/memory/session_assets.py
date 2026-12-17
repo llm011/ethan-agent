@@ -197,7 +197,9 @@ class SessionAssetsMixin:
                 skipped_ids.append(msg_id)
                 continue
             try:
-                await self._db.execute(
+                # 逐行提交：单行撞锁失败时 _write 已回滚，不会在共享连接上残留
+                # 未提交事务（否则下一次无关写入会把这行半迁移状态一并提交）。
+                await self._write(
                     "UPDATE messages SET cards=?, tool_steps=? WHERE id=?",
                     (new_cards_s, new_steps_s, msg_id),
                 )
@@ -206,7 +208,7 @@ class SessionAssetsMixin:
             except Exception:
                 continue  # 单行失败不影响其它行
 
-        if migrated_msgs or skipped_ids:
+        if skipped_ids:
             try:
                 for msg_id in skipped_ids:
                     await self._db.execute(
