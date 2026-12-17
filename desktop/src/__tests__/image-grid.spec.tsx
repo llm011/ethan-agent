@@ -82,13 +82,6 @@ describe("ImageGallery multi-image grid", () => {
     expect(container.querySelectorAll("img")).toHaveLength(1);
     expect(container.textContent).toContain("图片已失效");
   });
-
-  it("renders an expired card as placeholder without loading the image", () => {
-    const expired = { ...makeImageCard(1), expired: true };
-    const { container } = render(<ImageGallery cards={[expired]} />);
-    expect(container.querySelectorAll("img")).toHaveLength(0);
-    expect(container.textContent).toContain("图片已失效");
-  });
 });
 
 describe("Markdown image grouping", () => {

@@ -355,7 +355,7 @@ VLM：click_vlm(`prompt`)。
 读取：get(`what` = title/url/text/value/html/box，后四种需 `ref`)。
 截图等待执行：screenshot / wait(`ms` 或 `load`) / eval(`script`)。
 
-screenshot 返回本地文件路径，可直接在飞书发图或在 Web 渲染。截图保存在 `browser-shots/` 临时目录，30 分钟 / 200 张上限自动清理；`file_read` 读截图不会复制进长期资产，历史过程记录里的截图过期后会显示「图片已失效」，需要留存请及时另存。
+screenshot 返回本地文件路径，可直接在飞书发图或在 Web 渲染。截图保存在 `/tmp/ethan-browser-shots` 临时目录，30 分钟 / 200 张上限自动清理；`file_read` 读截图不会复制进长期资产，历史过程记录里的截图过期后会显示「图片已失效」，需要留存请及时另存。
 
 ## 绝对禁止的做法（Anti-Patterns）
 

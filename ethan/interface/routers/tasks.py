@@ -177,14 +177,6 @@ async def _maybe_consolidate(session_id: str, model: str, user_id: str = "", mod
     from ethan.memory.session_backup import schedule_backup
     schedule_backup()
 
-    # 对话结束 → 把本轮引用的临时浏览器截图标记失效并清掉临时文件，
-    # 避免历史过程记录长期残留已过期（30min 自动清理）的截图引用。
-    try:
-        store = await get_session_store()
-        await store.cleanup_session_shot_assets(session_id)
-    except Exception:
-        logger.debug("session shot cleanup failed for session=%s", session_id, exc_info=True)
-
     # 精简模式刻意「不用记忆」：不触发任何记忆抽取/合并
     from ethan.core.modes import resolve_mode
     if resolve_mode(mode).minimal:

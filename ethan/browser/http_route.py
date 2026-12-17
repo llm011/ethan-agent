@@ -1,6 +1,6 @@
 """Browser HTTP 路由 —— Web 端读取截图文件 + 清理确认。
 
-挂在 /api 前缀下:GET /api/browser/shot/{name} 返回 browser-shots 下的图片；
+挂在 /api 前缀下:GET /api/browser/shot/{name} 返回 /tmp/ethan-browser-shots 下的图片；
 POST /api/browser/cleanup/{request_id} 响应清理确认卡片。
 飞书侧不走这里(直接用 send_lark_image 的本地路径)。
 """

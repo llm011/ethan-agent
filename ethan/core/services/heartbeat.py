@@ -415,13 +415,12 @@ async def _tick() -> None:
         _cleanup_memory_db(),
         _rotate_session_dbs(),
         _cleanup_session_runs(),
-        _cleanup_session_shot_refs(),
         return_exceptions=True,
     )
     for name, result in zip(
         [
             "profiles", "heartbeat.md", "skills", "memory_db",
-            "session_dbs", "session_runs", "session_shots",
+            "session_dbs", "session_runs",
         ],
         results,
     ):
@@ -491,48 +490,6 @@ async def _cleanup_session_runs() -> None:
                 ETHAN_USER_ID.reset(token)
     except Exception:
         logger.warning("[Heartbeat] session run cleanup failed", exc_info=True)
-
-
-async def _cleanup_session_shot_refs() -> None:
-    """遍历所有用户，清理已结束会话里指向临时浏览器截图的引用。
-
-    截图保存在 browser-shots/，30 分钟 / 200 张上限自动清理；这里把超过
-    30 分钟未再更新的会话里的 `browser/shot/shot-*` 卡片标记 expired 并删掉
-    对应临时文件。仍在活跃的会话（updated_at 在窗口内）不处理，避免截断
-    当前对话的图片显示。
-    """
-    try:
-        import time
-
-        from ethan.browser.screenshot import _MAX_AGE_SECONDS
-        from ethan.core.context import ETHAN_USER_ID
-        from ethan.core.paths import user_sessions_db_path
-        from ethan.core.users import get_user_store
-        from ethan.memory.session import SessionStore
-
-        cutoff = time.time() - _MAX_AGE_SECONDS
-        for uid in get_user_store().all_user_ids():
-            token = ETHAN_USER_ID.set(uid)
-            try:
-                store = SessionStore(db_path=user_sessions_db_path())
-                await store.init()
-                try:
-                    async with store._db.execute(
-                        "SELECT DISTINCT session_id FROM messages "
-                        "WHERE (instr(COALESCE(cards, ''), 'browser/shot/') > 0 "
-                        "    OR instr(COALESCE(tool_steps, ''), 'browser/shot/') > 0) "
-                        "AND session_id IN (SELECT id FROM sessions WHERE updated_at < ?)",
-                        (cutoff,),
-                    ) as cur:
-                        session_ids = [row[0] for row in await cur.fetchall()]
-                    for sid in session_ids:
-                        await store.cleanup_session_shot_assets(sid)
-                finally:
-                    await store.close()
-            finally:
-                ETHAN_USER_ID.reset(token)
-    except Exception:
-        logger.warning("[Heartbeat] session shot ref cleanup failed", exc_info=True)
 
 
 async def _update_skills() -> None:

@@ -69,18 +69,18 @@ def test_file_read_image_asset_file_exists(tmp_path):
 
 
 def test_file_read_browser_shot_is_not_copied_into_assets(tmp_path, monkeypatch):
-    """浏览器截图（browser-shots/shot-*）只引用临时 HTTP 路径，不复制进长期资产。
+    """浏览器截图（/tmp/ethan-browser-shots/shot-*）只引用临时 HTTP 路径，不复制进长期资产。
 
     截图本身 30min/200 张自动清理；若 file_read 再复制一份到 assets/images，
     浏览器操作密集型会话会堆出大量长期垃圾文件。
     """
+    import ethan.browser.screenshot as shot_mod
     import ethan.core.assets as assets_mod
-    import ethan.core.paths as paths
 
-    monkeypatch.setattr(paths, "CONFIG_DIR", tmp_path)
     monkeypatch.setattr(assets_mod, "IMAGES_DIR", tmp_path / "assets" / "images")
-    shots = tmp_path / "browser-shots"
+    shots = tmp_path / "ethan-browser-shots"
     shots.mkdir(parents=True)
+    monkeypatch.setattr(shot_mod, "SHOTS_DIR", shots)
     p = shots / "shot-123456.webp"
     p.write_bytes(base64.b64decode(_PNG_B64))
 

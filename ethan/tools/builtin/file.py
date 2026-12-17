@@ -52,17 +52,17 @@ _VLM_MIMES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
 
 
 def _is_browser_shot(p: Path) -> bool:
-    """判断文件是否为浏览器截图（browser-shots/shot-*）。
+    """判断文件是否为浏览器截图（/tmp/ethan-browser-shots/shot-*）。
 
     浏览器截图本身是临时文件（30min / 200 张自动清理），file_read 读到它时
     不再复制一份进长期资产 assets/images，而是直接引用临时路径的 HTTP URL。
     """
     try:
-        from ethan.core.paths import user_data_dir
+        from ethan.browser import screenshot as shot_mod
 
         if not p.name.startswith("shot-"):
             return False
-        return p.resolve().parent == (user_data_dir() / "browser-shots").resolve()
+        return p.resolve().parent == shot_mod.SHOTS_DIR.resolve()
     except Exception:
         return False
 
@@ -73,7 +73,7 @@ def _persist_image_asset(filename: str, data: bytes, mime: str, source_path: Pat
     返回形如 "assets/images/<session_id>/<file>.png"；无 session 上下文或
     落盘异常时返回 None，由调用方决定降级策略。
 
-    浏览器截图（browser-shots/shot-*）是临时文件：不复制进长期资产，返回
+    浏览器截图（/tmp/ethan-browser-shots/shot-*）是临时文件：不复制进长期资产，返回
     "browser/shot/<name>"，由 /api/browser/shot/ 路由直接服务。
 
     走 assets 目录而非内联 base64 的原因：卡片数据会随消息持久化到

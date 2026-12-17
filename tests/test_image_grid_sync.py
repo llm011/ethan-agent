@@ -32,7 +32,6 @@ def test_web_and_desktop_image_grid_in_sync():
         assert "ImageOff" in gallery
         assert "图片已失效" in gallery
         assert "onError" in gallery
-        assert "expired" in gallery
 
 
 def test_android_image_file_grid_contract():

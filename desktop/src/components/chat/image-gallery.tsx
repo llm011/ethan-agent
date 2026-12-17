@@ -14,7 +14,6 @@ export interface ImageCard {
   width: number | null;
   height: number | null;
   size_kb: number | null;
-  expired?: boolean;    // 指向的临时资产（如浏览器截图）已清理，不再尝试加载
 }
 
 interface ImageGalleryProps {
@@ -55,11 +54,10 @@ export function ImageGallery({ cards }: ImageGalleryProps) {
   const [failed, setFailed] = useState<Record<string, boolean>>({});
 
   const cardKey = (card: ImageCard, i: number) => `${card.url}-${i}`;
-  const isExpired = (card: ImageCard) => !!card.expired;
   // 加载失败的图片不进入 Lightbox，避免点开大图又破一次
   const usable = cards
     .map((card, i) => ({ card, i }))
-    .filter(({ card, i }) => !isExpired(card) && !failed[cardKey(card, i)]);
+    .filter(({ card, i }) => !failed[cardKey(card, i)]);
   const images: LightboxImage[] = usable.map(({ card }) => ({
     url: getImageSrc(card),
     title: card.title,
@@ -92,7 +90,7 @@ export function ImageGallery({ cards }: ImageGalleryProps) {
                 : "group relative aspect-square w-full rounded-lg overflow-hidden border border-border/50 bg-muted/20"
             }
           >
-            {isExpired(card) || failed[cardKey(card, i)] ? (
+            {failed[cardKey(card, i)] ? (
               <div
                 className={
                   isSingle
