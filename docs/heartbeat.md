@@ -1,6 +1,6 @@
 # 心跳系统设计文档
 
-系统内部定期执行的维护任务：画像分区压缩、heartbeat.md 指令、技能纠正更新、记忆库清理、会话库轮转和终态运行清理；另有午夜沉淀循环。watchdog 健康检查先串行，其他 tick 任务并行。
+系统内部定期执行的维护任务：画像分区压缩、heartbeat.md 指令、技能纠正更新、记忆库清理、会话库轮转、终态运行清理和过期截图引用清理；另有午夜沉淀循环。watchdog 健康检查先串行，其他 tick 任务并行。
 
 ---
 
@@ -43,7 +43,7 @@ _loop():
 
 ## 主要维护动作
 
-实际 tick 还并行调用技能纠正更新、memory.db 清理、sessions.db 轮转与 `_cleanup_session_runs()` 终态运行清理（把终态 `message_wire_transcripts` 与 `run_checkpoints` 中的 base64 图片替换为引用、终态检查点只留 `open_questions`，未定稿运行只剥图片不改结构）。`ETHAN_NO_WATCHDOG=1` 仅跳过 watchdog，不停止这些维护任务。
+实际 tick 还并行调用技能纠正更新、memory.db 清理、sessions.db 轮转、`_cleanup_session_runs()` 终态运行清理（把终态 `message_wire_transcripts` 与 `run_checkpoints` 中的 base64 图片替换为引用、终态检查点只留 `open_questions`，未定稿运行只剥图片不改结构）与 `_cleanup_session_shot_refs()`（把超过 30 分钟未更新会话里的临时截图引用标记失效并删文件）。`ETHAN_NO_WATCHDOG=1` 仅跳过 watchdog，不停止这些维护任务。
 
 > 注：原「Facts 去重（`_consolidate_facts`）」已随 flat-facts 系统退役删除——
 > 长期事实由结构化记忆管道的准入 merge + 夜间复评负责（见 memory.md）。

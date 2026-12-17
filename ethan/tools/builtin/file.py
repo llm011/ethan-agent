@@ -51,22 +51,43 @@ _MAGIC_MIME = [
 _VLM_MIMES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
 
 
-def _persist_image_asset(filename: str, data: bytes, mime: str) -> str | None:
+def _is_browser_shot(p: Path) -> bool:
+    """判断文件是否为浏览器截图（browser-shots/shot-*）。
+
+    浏览器截图本身是临时文件（30min / 200 张自动清理），file_read 读到它时
+    不再复制一份进长期资产 assets/images，而是直接引用临时路径的 HTTP URL。
+    """
+    try:
+        from ethan.core.paths import user_data_dir
+
+        if not p.name.startswith("shot-"):
+            return False
+        return p.resolve().parent == (user_data_dir() / "browser-shots").resolve()
+    except Exception:
+        return False
+
+
+def _persist_image_asset(filename: str, data: bytes, mime: str, source_path: Path | None = None) -> str | None:
     """把图片写入会话资产目录，返回可直接给前端 <img> 用的相对 URL。
 
     返回形如 "assets/images/<session_id>/<file>.png"；无 session 上下文或
     落盘异常时返回 None，由调用方决定降级策略。
+
+    浏览器截图（browser-shots/shot-*）是临时文件：不复制进长期资产，返回
+    "browser/shot/<name>"，由 /api/browser/shot/ 路由直接服务。
 
     走 assets 目录而非内联 base64 的原因：卡片数据会随消息持久化到
     messages.cards / tool_steps，内联一张 1MB 截图会让整个会话的详情响应
     膨胀到数 MB，前端点开会话要等数秒。落盘后这些端点带 immutable 缓存。
     """
     try:
+        if source_path is not None and _is_browser_shot(source_path):
+            return f"browser/shot/{source_path.name}"
         from ethan.core.assets import save_image
         from ethan.core.context import get_session_id
 
         sid = get_session_id() or "no_session"
-        idx = 0  # 单图场景固定 0；save_image 用时间戳+随机后缀保证唯一
+        idx = 0  # 单图场景固定 0；save_image 用时间戳+内容哈希保证唯一
         segments = save_image(sid, idx, base64.b64encode(data).decode("ascii"), mime)
         if not segments:
             return None
@@ -238,7 +259,7 @@ class FileReadTool(BaseTool):
                 # 给前端：图片落盘为资产文件，卡片只带相对路径，由 /api/assets/images/
                 # 端点（带 immutable 缓存）提供。绝不内联 base64——它会被写进 messages.cards
                 # 和 tool_steps，让单条会话的响应膨胀到数 MB，点开会话要等好几秒。
-                asset = _persist_image_asset(p.name, data, mime)
+                asset = _persist_image_asset(p.name, data, mime, source_path=p)
                 if asset:
                     card["url"] = asset
                 else:

@@ -59,8 +59,9 @@ keep 分支不解绑，因为扩展仍追踪 session；但下一轮收尾看见 
 
 `save_screenshot()` 解码 CDP base64，支持嵌套 screenshot 和 data URL，落当前 `user_data_dir()/browser-shots/shot-<毫秒时间戳>.<format>`；默认 webp，不固定 `.png`。
 
-- `/api/browser/shot/{name}` 校验 `shot-` 前缀与路径分隔符，并要求 **Bearer**；不是 assets 的 Cookie/query-token 端点。
+- `/api/browser/shot/{name}` 校验 `shot-` 前缀与路径分隔符，支持 Bearer / `ethan_token` Cookie / `?token=` 三通道（`<img src>` 无法带 header）。
 - `cleanup_shots()` 删除超过 30 分钟的截图，再按 200 文件上限删最旧；扫描间隔 5 分钟，不是精确到期删除。
+- `file_read` 读 `browser-shots/shot-*` 时卡片只存 `browser/shot/<name>`，不复制进长期资产 `assets/images`；会话收尾与心跳把这类卡片标记 `expired` 并删除对应临时文件。
 - 飞书本地图片发送可复用 `send_lark_image`，但文件落盘不等于所有渠道自动上传/渲染成功。
 - 普通 screenshot 返回路径，不内联图像到模型；VLM 点击等视觉能力会将截图交给模型，不能概括为“所有截图永不进模型上下文”。
 

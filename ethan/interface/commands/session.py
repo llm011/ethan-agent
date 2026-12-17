@@ -5,6 +5,7 @@
   ethan session show <id>         查看某个会话摘要
   ethan session rename <id> <标题> 重命名会话
   ethan session delete <id>       删除会话
+  ethan session cleanup-assets    清理孤儿/重复图片资产（默认 dry-run）
 """
 import asyncio
 from datetime import datetime
@@ -120,3 +121,59 @@ def delete_session(
             raise typer.Exit(1)
 
     asyncio.run(_run())
+
+
+@app.command("cleanup-assets")
+def cleanup_assets_cmd(
+    apply: bool = typer.Option(
+        False, "--apply", help="真正写库并删除文件；不加时只做 dry-run 统计"
+    ),
+) -> None:
+    """清理 assets/images 下的孤儿与内容重复图片，并改写重复引用。
+
+    扫描全部 profile 的主库 + 归档库 + intermediate 过程记录收集引用；
+    未被引用且确实存在的文件视为孤儿，同内容多份只保留一份。
+    """
+    from ethan.core.asset_cleanup import cleanup_assets
+    from ethan.core.config import CONFIG_DIR
+
+    profile_dirs = [CONFIG_DIR]
+    profiles_root = CONFIG_DIR / "profiles"
+    if profiles_root.is_dir():
+        profile_dirs.extend(p for p in sorted(profiles_root.iterdir()) if p.is_dir())
+
+    if apply:
+        from ethan.interface.cli import _find_conflicting_servers
+
+        conflicts = _find_conflicting_servers()
+        if conflicts:
+            pids = ", ".join(str(pid) for pid, _ in conflicts)
+            console.print(
+                f"[red]✗ 检测到正在写入 sessions.db 的服务进程（pid={pids}），"
+                "拒绝执行。请先停服务或先不加 --apply 查看 dry-run。[/red]"
+            )
+            raise typer.Exit(1)
+
+    from ethan.core.assets import IMAGES_DIR
+
+    result = cleanup_assets(
+        images_dir=IMAGES_DIR, profile_dirs=profile_dirs, dry_run=not apply
+    )
+    mode = "apply" if apply else "dry-run"
+    mb = 1024 * 1024
+    console.print(
+        f"[bold]cleanup-assets ({mode})[/bold]\n"
+        f"  库数量: {result['db_count']}，被引用文件: {result['referenced']}\n"
+        f"  资产文件总数: {result['total_files']}\n"
+        f"  孤儿: {result['orphans']} 个 / {result['orphan_bytes'] / mb:.1f} MB\n"
+        f"  重复: {result['duplicates']} 个 / {result['duplicate_bytes'] / mb:.1f} MB"
+    )
+    if apply:
+        stats = result["stats"]
+        console.print(
+            f"  [green]已删除 {stats['files_deleted']} 个文件，"
+            f"改写 {stats['db_rows']} 行库记录 / {stats['md_files']} 个过程记录，"
+            f"共 {stats['refs_rewritten']} 处引用[/green]"
+        )
+    else:
+        console.print("  [dim]未改动任何文件；确认后加 --apply 执行。[/dim]")

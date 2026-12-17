@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ZoomIn } from "lucide-react";
+import { ImageOff, ZoomIn } from "lucide-react";
 import { Lightbox, type LightboxImage } from "./lightbox";
 import { API_URL, assetUrl } from "@/lib/api-base";
 
@@ -16,6 +16,7 @@ export interface ImageCard {
   width: number | null;
   height: number | null;
   size_kb: number | null;
+  expired?: boolean;    // 指向的临时资产（如浏览器截图）已清理，不再尝试加载
 }
 
 interface ImageGalleryProps {
@@ -53,12 +54,26 @@ function getImageSrc(card: ImageCard): string {
 export function ImageGallery({ cards }: ImageGalleryProps) {
   const [open, setOpen] = useState(false);
   const [index, setIndex] = useState(0);
+  const [failed, setFailed] = useState<Record<string, boolean>>({});
 
-  const images: LightboxImage[] = cards.map((c) => ({
-    url: getImageSrc(c),
-    title: c.title,
-    source: c.source,
+  const cardKey = (card: ImageCard, i: number) => `${card.url}-${i}`;
+  const isExpired = (card: ImageCard) => !!card.expired;
+  // 加载失败的图片不进入 Lightbox，避免点开大图又破一次
+  const usable = cards
+    .map((card, i) => ({ card, i }))
+    .filter(({ card, i }) => !isExpired(card) && !failed[cardKey(card, i)]);
+  const images: LightboxImage[] = usable.map(({ card }) => ({
+    url: getImageSrc(card),
+    title: card.title,
+    source: card.source,
   }));
+
+  const openImage = (i: number) => {
+    const pos = usable.findIndex((u) => u.i === i);
+    if (pos < 0) return;
+    setIndex(pos);
+    setOpen(true);
+  };
 
   const isSingle = cards.length === 1;
   const gridClass = isSingle
@@ -72,39 +87,49 @@ export function ImageGallery({ cards }: ImageGalleryProps) {
       <div className={gridClass}>
         {cards.map((card, i) => (
           <div
-            key={`${card.url}-${i}`}
+            key={cardKey(card, i)}
             className={
               isSingle
                 ? "group relative w-fit max-w-full sm:max-w-[360px] rounded-lg overflow-hidden border border-border/50 bg-muted/20"
                 : "group relative aspect-square w-full rounded-lg overflow-hidden border border-border/50 bg-muted/20"
             }
           >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={getImageSrc(card)}
-              alt={card.title || ""}
-              className={
-                isSingle
-                  ? "my-0 block min-w-[140px] min-h-[120px] max-w-full sm:max-w-[360px] max-h-[280px] w-auto h-auto object-cover cursor-zoom-in"
-                  : "my-0 block w-full h-full object-cover cursor-zoom-in transition-transform duration-200 group-hover:scale-[1.03]"
-              }
-              onClick={() => {
-                setIndex(i);
-                setOpen(true);
-              }}
-            />
-            {/* hover 时浮现的「放大查看」按钮 */}
-            <button
-              type="button"
-              onClick={() => {
-                setIndex(i);
-                setOpen(true);
-              }}
-              className="absolute top-1.5 right-1.5 p-1 rounded bg-black/50 text-white opacity-0 group-hover:opacity-100 transition-opacity"
-              aria-label="放大查看"
-            >
-              <ZoomIn className="h-3.5 w-3.5" />
-            </button>
+            {isExpired(card) || failed[cardKey(card, i)] ? (
+              <div
+                className={
+                  isSingle
+                    ? "flex min-w-[140px] min-h-[120px] flex-col items-center justify-center gap-1.5 text-muted-foreground"
+                    : "flex h-full w-full flex-col items-center justify-center gap-1.5 text-muted-foreground"
+                }
+              >
+                <ImageOff className="h-5 w-5" />
+                <span className="text-[11px]">图片已失效</span>
+              </div>
+            ) : (
+              <>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={getImageSrc(card)}
+                  alt={card.title || ""}
+                  className={
+                    isSingle
+                      ? "my-0 block min-w-[140px] min-h-[120px] max-w-full sm:max-w-[360px] max-h-[280px] w-auto h-auto object-cover cursor-zoom-in"
+                      : "my-0 block w-full h-full object-cover cursor-zoom-in transition-transform duration-200 group-hover:scale-[1.03]"
+                  }
+                  onError={() => setFailed((prev) => ({ ...prev, [cardKey(card, i)]: true }))}
+                  onClick={() => openImage(i)}
+                />
+                {/* hover 时浮现的「放大查看」按钮 */}
+                <button
+                  type="button"
+                  onClick={() => openImage(i)}
+                  className="absolute top-1.5 right-1.5 p-1 rounded bg-black/50 text-white opacity-0 group-hover:opacity-100 transition-opacity"
+                  aria-label="放大查看"
+                >
+                  <ZoomIn className="h-3.5 w-3.5" />
+                </button>
+              </>
+            )}
             {/* 已下载标签 */}
             {card.local_path && (
               <span className="absolute bottom-1.5 left-1.5 px-1 py-0.5 rounded bg-black/60 text-white text-[9px] font-medium">
