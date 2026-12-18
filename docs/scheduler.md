@@ -60,7 +60,7 @@ Cron/Interval 是 `schedule_create` 工具与 `POST /api/schedule` 的入口。�
 - `POST /api/schedule` / `PATCH /api/schedule/{id}`：`crons: string[]`（`cron` 仍兼容，单段旧任务不受影响）
 - Web/Desktop 定时规则编辑框：每行一个 cron 表达式，点「添加时间段」新增一行，右侧删除；保存时同时写回 `cron`（换行拼接）与 `crons` 数组
 
-列表接口对每个 cron 任务始终返回 `crons: string[]`（旧任务从 `cron` 兼容拆出）和 `cron`（多段为换行拼接）。任一段非法时整次创建/修改被拒绝且保留原调度；多段共用一个 `end_date`。`trigger` 字段对多段任务为 `or[cron[...], cron[...]]`，Web/Desktop 会格式化为「… / …」。`cron_utils` 的时区迁移也支持 `OrTrigger` 子 trigger。
+列表接口对每个 cron 任务始终返回 `crons: string[]`（旧任务从 `cron` 兼容拆出）和 `cron`（多段为换行拼接）。任一段非法时整次创建/修改被拒绝且保留原调度；多段共用一个 `end_date`。`trigger` 字段对多段任务为 `or[cron[...], cron[...]]`，Web/Desktop 会格式化为「… / …」。启动时的时区迁移（`ethan/scheduler/cron.py`）也支持递归处理 `OrTrigger` 子 trigger。
 
 ```
 # 常用示例
