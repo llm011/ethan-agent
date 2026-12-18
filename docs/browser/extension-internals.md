@@ -212,7 +212,7 @@ flowchart LR
 
 **时间判据只在自动模式生效**,用独立的 `enforceRecency` 布尔量控制,而不是把 `startOfToday` 压成哨兵值:那种写法会被 `openedAt === undefined` 那条早退绕过(没有记录时照样判成「今天」),显式点名就失效了。所以 `rest`/`rest_group`(用户说了算)传 `enforceRecency: false`,今天打开的也能休息;`rest_auto` 传 `true`。
 
-**开关**:按时间自动休息默认开启,popup 里「旧标签自动休息」可关(`chrome.storage.local` 的 `autoRestTabs`,默认 `true`,显式 `false` 才关)。`organizeTabs` 的 dispatch 在调用方没传 `restMode` 时读这个开关,注入 `'yesterday'`(开)或 `'off'`(关);工具侧显式传的 `rest_mode` 优先,可逐次覆盖。`restMode: 'off'` 只拦 `rest_auto`,`rest`/`rest_group` 是显式指令,不受开关影响。
+**开关与定时**:按时间自动休息默认开启,popup 里「旧标签自动休息」可关(`chrome.storage.local` 的 `autoRestTabs`,默认 `true`,显式 `false` 才关)。background 里有一个每 30 分钟的 `ethan-browser-auto-rest` alarm(`AUTO_REST_INTERVAL_MINUTES`)调用 `autoRestIdleTabs()`,扫描全部 tab、按同一套 `decideRest` + `enforceRecency` 判据休息,只 rest 不关闭/分组/折叠;首次创建 alarm 时会立即跑一轮。`organizeTabs` 的 dispatch 在调用方没传 `restMode` 时读这个开关,注入 `'yesterday'`(开)或 `'off'`(关);工具侧显式传的 `rest_mode` 优先,可逐次覆盖。`restMode: 'off'` 只拦 `rest_auto`,`rest`/`rest_group` 是显式指令,不受开关影响。
 
 结果按 `applied.rest.rested` / `restSkipped`(带中文原因) / `restFailed` 三桶上报。另外一个坑:进 `restTabs` 时要先拿到 CDP 占用集合,拿不到就**整批放弃**并把所有 tab 记入 `restFailed` —— 不能猜一个空集合继续动手,那可能把挂着调试器的 tab 给 discard 了。
 
@@ -281,7 +281,7 @@ popup 里用 `keydown` 直接录按键(不是让用户手打组合串),并强制
 
 ## 8. 页面指令:执行、排序与弹窗展示
 
-「页面指令」是短指令(摘要/翻译/润色/生词卡片…),从 **popup 列表、右键菜单、选中工具条**三处触发,结果流式进页面右上角的结果面板。定义存 `chrome.storage.local` 的 `commands`,内置默认集在 `shared/index.ts` 的 `DEFAULT_COMMANDS`(升级后新增的内置项由 `withBuiltinDefaults` 按 id 补齐,不会覆盖用户改动)。
+「页面指令」是短指令(问本页/摘要/就选中提问/润色),从 **popup 列表、右键菜单、选中工具条**三处触发,结果流式进页面右上角的结果面板。定义存 `chrome.storage.local` 的 `commands`,内置默认集在 `shared/index.ts` 的 `DEFAULT_COMMANDS`(升级后新增的内置项由 `withBuiltinDefaults` 按 id 补齐,不会覆盖用户改动)。已下线的旧内置指令(`translate`/`translate-sel`/`explain`/`rewrite`/`expand`/`vocab`)在读取时会被过滤掉;从旧版本升级且确实清理过旧项时,「问本页」会被挪到第一位。
 
 **三件事分得很开,别混**(纯语义在 `shared/command-prefs.ts`,有单测):
 
@@ -291,7 +291,7 @@ popup 里用 `keydown` 直接录按键(不是让用户手打组合串),并强制
 
 `popup` 侧只调 `readPopupCommands()`(读指令 → 读偏好 → 筛选),不在 UI 里自己判断顺序或裁剪。
 
-**弹窗顶部的「打开搜索 Tab」入口**放在「快捷操作」区,和页面指令并列:点击后请 background(`tabPaletteHost` 的 `open`)在当前页面打开标签页搜索面板,再把 popup 收起来(popup 一旦失焦就会关闭,所以必须先派发再 `window.close()`)。按钮右侧会显示当前配置的快捷键,没配置则隐藏,不留空壳。
+**弹窗里的「打开搜索 Tab」入口**和页面指令并列在同一个网格里(固定排在最后),点击后请 background(`tabPaletteHost` 的 `open`)在当前页面打开标签页搜索面板,再把 popup 收起来(popup 一旦失焦就会关闭,所以必须先派发再 `window.close()`)。按钮不再重复展示快捷键(快捷键只在下面「标签页搜索快捷键」卡片里配置)。
 
 **历史 e2e 覆盖**：`browser-extension/scripts/` 下有三个真实浏览器脚本（`npm run e2e`），另有 `npm run e2e:history` 专门验证「含历史」搜索（浏览历史命中、按 URL 去重、点击历史条目重新打开）；下述数量/结果是此前验证记录，不代表本次审计执行，因为「快捷键失效」和「拖动排序」这类问题**只看代码判断不了**,必须在真实 Chromium 里跑:
 

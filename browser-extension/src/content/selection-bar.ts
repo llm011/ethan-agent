@@ -1,7 +1,7 @@
 /* eslint-disable */
 // 选中浮动工具条（经典脚本，声明式 content_scripts 常驻所有页面）。
 //
-// 选中文字 → 选区附近弹小工具条：翻译 / 解释 / 存知识库 / 提问。
+// 选中文字 → 选区附近弹小工具条：存知识库 / 润色 / 提问。
 // 「提问」展开一个输入框（补充 query 可空）→ 发送。所有动作走 background 的
 // run-command（结果流式进右上角结果面板），或 reading:saveKnowledge（存库）。
 //
@@ -88,10 +88,8 @@
       return b;
     };
 
-    bar.appendChild(mkBtn('🌐 翻译', () => runCmd('translate-sel')));
-    bar.appendChild(mkBtn('💡 解释', () => runCmd('explain')));
     bar.appendChild(mkBtn('📌 存', () => saveKnowledge()));
-    bar.appendChild(mkBtn('⋯ 更多', () => showMoreMenu(bar, dark)));
+    bar.appendChild(mkBtn('✨ 润色', () => runCmd('polish')));
     bar.appendChild(mkBtn('❓ 提问', () => showAskInput(bar, dark), true));
 
     // 关闭按钮：永久隐藏工具条
@@ -146,25 +144,6 @@
     bar.appendChild(input);
     bar.appendChild(send);
     input.focus();
-  }
-
-  // 「更多」：写作类 + 生词卡片，换成一排次级按钮
-  function showMoreMenu(bar: HTMLElement, dark: boolean) {
-    bar.innerHTML = '';
-    const items: [string, string][] = [
-      ['✨ 润色', 'polish'],
-      ['🔄 改写', 'rewrite'],
-      ['➕ 扩写', 'expand'],
-      ['📖 生词', 'vocab'],
-    ];
-    for (const [label, id] of items) {
-      const b = document.createElement('button');
-      b.textContent = label;
-      b.style.cssText = btnStyle(dark);
-      b.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
-      b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); runCmd(id); });
-      bar.appendChild(b);
-    }
   }
 
   function runCmd(commandId: string, query?: string) {

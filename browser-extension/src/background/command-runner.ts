@@ -52,36 +52,6 @@ async function getSelectionText(tabId: number): Promise<string> {
   return (results?.[0]?.result as string) || '';
 }
 
-/**
- * 对全文翻译等大 token 消耗的指令，在页面里弹出二次确认：
- * 点「取消」返回 false → runCommand 直接中止不发请求。
- * 用 executeScript 在页面里跑 window.confirm，方便用户直接看到确认弹窗。
- */
-async function confirmHeavyCommand(tabId: number, title: string, message: string): Promise<boolean> {
-  try {
-    const results = await chrome.scripting.executeScript({
-      target: { tabId },
-      func: (t: string, m: string) => window.confirm(`${t}\n\n${m}`),
-      args: [title, message],
-    });
-    return Boolean(results?.[0]?.result);
-  } catch {
-    // 页面不让注入（比如 chrome:// 页面）就默认放行，由下一步 getPageContent 报错
-    return true;
-  }
-}
-
-/** 全文翻译等指令：二次确认的规则表（id 为真就弹）。 */
-function heavyCommandConfirm(cmd: EthanCommand): { title: string; message: string } | null {
-  if (cmd.id === 'translate' && cmd.scope === 'page') {
-    return {
-      title: '全文翻译需要调用模型翻译整页内容',
-      message: '整页翻译可能消耗较多 Token，确定继续吗？\n\n（取消可以改用「翻译选中」只翻译选中的部分）',
-    };
-  }
-  return null;
-}
-
 function fillTemplate(tpl: string, vars: { content?: string; selection?: string; query?: string }): string {
   return tpl
     .replace(/\{content\}/g, (vars.content || '').slice(0, MAX_CONTENT))
@@ -103,13 +73,6 @@ export async function runCommand(
   const cmd = commands.find(c => c.id === commandId);
   if (!cmd) return { ok: false, error: 'command_not_found' };
 
-  // 全文翻译等重指令：先二次确认，用户取消直接返回
-  const confirmCfg = heavyCommandConfirm(cmd);
-  if (confirmCfg) {
-    const ok = await confirmHeavyCommand(tabId, confirmCfg.title, confirmCfg.message);
-    if (!ok) return { ok: false, error: '用户取消' };
-  }
-
   // 取上下文
   let content = '';
   let selection = extra.selectionText || '';
@@ -129,7 +92,7 @@ export async function runCommand(
 
   // 注入结果面板，开一条新结果
   const requestId = genId();
-  // 仅 ask-page 是多轮场景需要 sessionId；单次指令（翻译/摘要/解释）不传，避免服务端无谓持久化
+  // 仅 ask-page 是多轮场景需要 sessionId；单次指令（摘要/润色）不传，避免服务端无谓持久化
   const sessionId = cmd.id === 'ask-page' ? 'cmd-' + genId() : '';
   try {
     await chrome.scripting.executeScript({
@@ -147,7 +110,7 @@ export async function runCommand(
   }
 
   // ask-page 是「首轮塞正文、后续追问」的多轮场景 → 带 sessionId 走多轮；
-  // 单次指令（翻译/摘要/解释）不带 sessionId（btw=true），服务端不持久化 session 历史。
+  // 单次指令（摘要/润色）不带 sessionId（btw=true），服务端不持久化 session 历史。
   // 追问时 sendFollowUp 会带同一个 sessionId（单次指令为空 → 追问也走单轮，不拼历史）。
   void streamChat(tabId, requestId, prompt, {
     uiTarget: 'result',
