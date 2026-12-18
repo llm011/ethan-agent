@@ -246,7 +246,7 @@ popup 里用 `keydown` 直接录按键(不是让用户手打组合串),并强制
 
 `e2e-shortcut.mjs` 里为此有三个「多 iframe」场景(焦点分别在外层/第一个/第二个 iframe),并且断言的是**面板总数恰好为 1** 而不是「至少有一个」——只查「有没有」是查不出这个回归的,顶层那个总会命中。
 
-**搜索面板本体按需注入**（`tab-palette-host.ts::ensurePaletteInjected`），导航后清除 injectedTabs 标记；manifest 的声明式 content_scripts 另有 selection-bar，不是搜索面板。页面内快捷键依赖页面脚本实际已加载，不能因 popup 显示了配置就保证特权页可用。`chrome://`、扩展页、应用商店等特权页无法注入 —— 这种情况**发系统通知说明原因**,而不是静默无反应。过去 popup 也会「转圈没反馈」,这类「不知道在等什么」的问题比慢本身更糟。
+**搜索面板本体常驻注入**：manifest 的 `content_scripts` 声明 `content/tab-palette.js`（`http/https`、`all_frames`、`document_idle`），所以常规页面加载后页面内快捷键立即可用；`tab-palette-host.ts::ensurePaletteInjected` 仍保留按需注入兜底（覆盖扩展安装/重载时已打开的旧页面，以及脚本被干扰的情况），安装/更新/浏览器启动时也会补注入已打开的普通页面，导航后清除 injectedTabs 标记。全局快捷键/popup 触发时焦点可能不在页面里（地址栏、popup 等），各框架 `document.hasFocus()` 都为 false，此时由顶层框架 `force` 模式无条件打开/关闭面板。`chrome://`、扩展页、应用商店等特权页无法注入 —— 这种情况**发系统通知说明原因**,而不是静默无反应。过去 popup 也会「转圈没反馈」,这类「不知道在等什么」的问题比慢本身更糟。
 
 **适用边界**：常规 http(s) 页面可注入，iframe 覆盖仍受权限限制。chrome://、扩展页、应用商店等特权页无法注入搜索面板；扩展层快捷键虽然可由 Chrome 派发，仍不能突破页面注入限制，失败可发系统通知。页面内按键监听器未注入时不能保证收到按键或发出通知。
 

@@ -76,11 +76,12 @@ chrome.tabs.onRemoved.addListener(tabId => {
 });
 
 /**
- * 确保面板已注入目标 tab。
+ * 确保面板脚本已在目标 tab 就绪。
  *
- * 用 content_scripts 声明式注入也行，但那样每个页面加载都要跑一遍脚本；
- * 「按需注入」只有在用户真的按快捷键时才付出成本，页面加载不受影响。
- * 代价是要处理注入失败（chrome:// 等特权页无法注入）。
+ * manifest 已声明 content_scripts 常驻注入（`all_frames: true`），所以常规页面加载后
+ * 这里直接返回；但**扩展刚安装/重载时已打开的页面不会自动补注入**，页面内快捷键
+ * （页面内层）就完全没反应——这正是「按了快捷键组合没弹出」的根因之一。所以这里
+ * 仍保留一次按需注入兜底，并同时覆盖脚本被页面 CSP 干扰等情况。
  *
  * `allFrames: true` 是必须的：页面里键盘焦点落进 iframe 时，外层文档根本收不到
  * keydown，只有 iframe 自己的 content script 才看得到。只注主框架的话，表现就是
@@ -127,6 +128,27 @@ async function requestToggle(tabId: number): Promise<{ responded: boolean; handl
 }
 
 /**
+ * 强制让顶层框架打开/关闭面板。
+ *
+ * 什么时候用：全局快捷键（`chrome.commands`）和 popup 按钮触发时，焦点往往不在
+ * 页面里（在地址栏、扩展 popup、另一个窗口），此时每个框架的 `document.hasFocus()`
+ * 都是 false，正常的 `toggle` 广播没有一层会接手——表现就是「按了快捷键没反应」。
+ * 焦点不在任何框架时，把面板开在顶层框架是唯一正确的选择。
+ */
+async function requestToggleTopFrame(tabId: number): Promise<boolean> {
+  try {
+    const res = (await chrome.tabs.sendMessage(
+      tabId,
+      { target: 'tabPalette', type: 'toggle', force: true },
+      { frameId: 0 },
+    )) as { handled?: boolean } | undefined;
+    return res?.handled === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * 让所有框架关掉自己的面板。
  *
  * `close` 不带 handled 语义——每层都广播一遍，开着的那个自己会关。用途是清理
@@ -148,17 +170,18 @@ export async function openPaletteInTab(tabId: number): Promise<void> {
     await notifyCannotInject(tabId);
     return;
   }
-  // 先把可能残留在别的框架里的面板收掉：面板只该有一份，且它可能正开在
-  // 上次有焦点的那个 iframe 里（用户看不见）。不清的话第二次按键看起来像
-  // 「没反应」——其实关掉的是那个隐藏面板。
-  await requestClose(tabId);
-  // 有框架应答就算成功（它可能出于「焦点不在我这层」而选择不接手）
-  if ((await requestToggle(tabId)).responded) return;
-  // 注入成功但消息发不过去（页面刚导航走）：重试一次注入
-  injectedTabs.delete(tabId);
-  if (await ensurePaletteInjected(tabId)) {
-    await requestToggle(tabId);
+  // 先让「有焦点的那一层」处理：开着就关掉，没开就打开。
+  const res = await requestToggle(tabId);
+  if (res.handled) return;
+  if (!res.responded) {
+    // 注入成功但消息发不过去（页面刚导航走）：重试一次注入
+    injectedTabs.delete(tabId);
+    if (!(await ensurePaletteInjected(tabId))) return;
   }
+  // 没有框架接手（焦点在地址栏 / popup / 别的窗口）→ 顶层框架强制开/关。
+  // 同时清掉可能残留在其它框架里的面板，避免「看不见的面板」吃掉下一次按键。
+  if (res.responded) await requestClose(tabId);
+  await requestToggleTopFrame(tabId);
 }
 
 /**
@@ -388,10 +411,37 @@ export async function openPaletteFromExtensionUI(): Promise<void> {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (tab && typeof tab.id === 'number') {
     const ok = await ensurePaletteInjected(tab.id);
-    if (ok && (await requestToggle(tab.id)).responded) return;
-  }
-  // 活动 tab 是特权页：没法注入，那就让用户看到原因
-  if (tab && typeof tab.id === 'number') {
+    if (ok) {
+      // popup 打开时页面通常已失焦，不能只依赖各框架的 document.hasFocus()
+      const res = await requestToggle(tab.id);
+      if (res.handled) return;
+      await requestToggleTopFrame(tab.id);
+      return;
+    }
     await notifyCannotInject(tab.id);
   }
 }
+
+/** 扩展安装/更新/浏览器启动时，把面板脚本补注入到已经打开的普通页面。 */
+export function injectPaletteIntoOpenTabs(): void {
+  void (async () => {
+    try {
+      const tabs = await chrome.tabs.query({ url: ['http://*/*', 'https://*/*'] });
+      await Promise.allSettled(
+        tabs.map(async tab => {
+          if (typeof tab.id !== 'number') return;
+          await ensurePaletteInjected(tab.id);
+        }),
+      );
+    } catch {
+      /* 没有 tabs 权限或查询失败都不影响后续按需注入 */
+    }
+  })();
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  injectPaletteIntoOpenTabs();
+});
+chrome.runtime.onStartup.addListener(() => {
+  injectPaletteIntoOpenTabs();
+});

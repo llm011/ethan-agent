@@ -702,10 +702,16 @@ type ElProps = Record<string, unknown>;
    * 而是让每层自行判断。只有真正接手的框架会 `sendResponse({ handled: true })`，
    * background 据此确认「有人接住了」。
    */
-  function handleToggleRequest(): boolean {
+  function handleToggleRequest(force = false): boolean {
     // 已经开着面板的那层：这次就是「关掉它」，总是接手
     if (state.open) {
       toggle();
+      return true;
+    }
+    // 强制模式：全局快捷键/popup 触发时焦点可能不在页面里（地址栏、popup 等），
+    // 此时没有任何一层 hasFocus()，必须由顶层框架无条件打开。
+    if (force) {
+      open();
       return true;
     }
     // 焦点在子框架里 → 那层才是主体，让给它
@@ -744,12 +750,12 @@ type ElProps = Record<string, unknown>;
   );
 
   chrome.runtime.onMessage.addListener(
-    (msg: { target?: string; type?: string; combo?: string }, _sender, sendResponse) => {
+    (msg: { target?: string; type?: string; combo?: string; force?: boolean }, _sender, sendResponse) => {
       if (!msg || msg.target !== 'tabPalette') return undefined;
       if (msg.type === 'toggle') {
         // 只有真正接手的那一层报告 handled，background 据此知道「有人开了」，
         // 不至于因为「没一个框架响应」就误判成注入失败
-        sendResponse({ ok: true, handled: handleToggleRequest() });
+        sendResponse({ ok: true, handled: handleToggleRequest(msg.force === true) });
         return undefined;
       }
       if (msg.type === 'close') {
