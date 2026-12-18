@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, type SyntheticEvent } from "react";
 import { useRouter } from "next/navigation";
 import { AudioLines, FileText, FileSpreadsheet, FileArchive, File as FileIcon, Presentation, Download, ImageIcon, Eye, RotateCw, Video, ZoomIn } from "lucide-react";
-import { API_URL, getAuthToken } from "@/lib/api-base";
+import { getApiUrl, getAuthToken } from "@/lib/api-base";
 import { signFileUrl } from "@ethan/shared/ppt/preview";
 import { Lightbox } from "./lightbox";
 import type { FileCard } from "@ethan/shared/chat/types";
@@ -46,11 +46,11 @@ function fmtSize(kb: number | null): string {
 // 直链下载：先换短期签名再触发 <a download>（不再把长效 token 拼进 URL）。
 // 同源部署即便签名失败也靠 cookie 兜底；跨源失败则 401，前端提示重试。
 async function downloadSigned(path: string, sid: string) {
-  const sig = await signFileUrl(API_URL, getAuthToken(), [path]);
+  const sig = await signFileUrl(getApiUrl(), getAuthToken(), [path]);
   const s = sig[path];
   const sigQ = s ? `&user=${encodeURIComponent(s.user)}&sig=${encodeURIComponent(s.sig)}` : "";
   const a = document.createElement("a");
-  a.href = `${API_URL}/files/download?path=${encodeURIComponent(path)}${sid}${sigQ}`;
+  a.href = `${getApiUrl()}/files/download?path=${encodeURIComponent(path)}${sid}${sigQ}`;
   a.download = "";
   document.body.appendChild(a);
   a.click();
@@ -59,10 +59,10 @@ async function downloadSigned(path: string, sid: string) {
 
 // 内联查看媒体的签名 URL（走 /files/view，供图片 Lightbox 与 MP4 播放器共用）
 async function signedViewUrl(path: string, sid: string): Promise<string> {
-  const sig = await signFileUrl(API_URL, getAuthToken(), [path]);
+  const sig = await signFileUrl(getApiUrl(), getAuthToken(), [path]);
   const s = sig[path];
   const sigQ = s ? `&user=${encodeURIComponent(s.user)}&sig=${encodeURIComponent(s.sig)}` : "";
-  return `${API_URL}/files/view?path=${encodeURIComponent(path)}${sid}${sigQ}`;
+  return `${getApiUrl()}/files/view?path=${encodeURIComponent(path)}${sid}${sigQ}`;
 }
 
 // 交付的图片网格：
@@ -87,7 +87,7 @@ export function ImageFileGrid({ cards, sessionId }: { cards: FileCard[]; session
     const batches = Array.from({ length: Math.ceil(paths.length / 100) }, (_, i) =>
       paths.slice(i * 100, (i + 1) * 100),
     );
-    void Promise.all(batches.map((batch) => signFileUrl(API_URL, getAuthToken(), batch)))
+    void Promise.all(batches.map((batch) => signFileUrl(getApiUrl(), getAuthToken(), batch)))
       .then((results) => {
         const sigs = Object.assign({}, ...results);
         if (!alive) return;
@@ -95,7 +95,7 @@ export function ImageFileGrid({ cards, sessionId }: { cards: FileCard[]; session
         for (const p of paths) {
           const s = sigs[p];
           const sigQ = s ? `&user=${encodeURIComponent(s.user)}&sig=${encodeURIComponent(s.sig)}` : "";
-          next[p] = `${API_URL}/files/view?path=${encodeURIComponent(p)}${sid}${sigQ}`;
+          next[p] = `${getApiUrl()}/files/view?path=${encodeURIComponent(p)}${sid}${sigQ}`;
         }
         setUrls(next);
         setFailedPaths({});
