@@ -201,7 +201,7 @@ export function ScheduleView() {
   const openJobDetail = (job: ScheduleJob) => setDetailJobId(job.id);
   const closeJobDetail = () => setDetailJobId("");
 
-  const updateJobFields = async (id: string, patch: { title?: string; scene?: string; tags?: string[]; cron?: string }) => {
+  const updateJobFields = async (id: string, patch: { title?: string; scene?: string; tags?: string[]; cron?: string; crons?: string[] }) => {
     const original = jobs.find(j => j.id === id);
     try {
       await updateSchedule(id, patch);
@@ -211,6 +211,7 @@ export function ScheduleView() {
         ...(patch.scene !== undefined ? { scene: patch.scene } : {}),
         ...(patch.tags !== undefined ? { tags: patch.tags } : {}),
         ...(patch.cron ? { cron: patch.cron } : {}),
+        ...(patch.crons ? { crons: patch.crons } : {}),
       } : j));
       // cron 变了刷新 next_run_time；scene 变了任务会离开当前分类，重新拉取让列表和 tab 对齐
       if (patch.cron || (patch.scene !== undefined && original && patch.scene !== original.scene)) await loadData();

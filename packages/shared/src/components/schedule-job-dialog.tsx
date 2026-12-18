@@ -7,7 +7,9 @@ import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { formatNextRun, formatTrigger } from "../lib/utils";
+import { joinCronSegments, splitCronInput } from "../lib/cron";
 import { scheduleLabels } from "../lib/schedule-tags";
+import { CronSegmentsInput } from "./cron-segments-input";
 import { ScheduleCostSummary, type ScheduleCostLike } from "./schedule-cost-summary";
 import { MdEditor } from "./md-editor";
 import { ScheduleTagChips, ScheduleTagsInput } from "./schedule-tags";
@@ -27,6 +29,7 @@ export interface ScheduleJobLike {
   scene?: string;
   tags?: string[];
   cron?: string;
+  crons?: string[];
 }
 
 export interface ScheduleJobPatch {
@@ -34,6 +37,7 @@ export interface ScheduleJobPatch {
   scene?: string;
   tags?: string[];
   cron?: string;
+  crons?: string[];
 }
 
 export interface ScheduleJobDialogProps {
@@ -70,7 +74,7 @@ export function ScheduleJobDialog({
 }: ScheduleJobDialogProps) {
   const [name, setName] = useState("");
   const [scene, setScene] = useState("work");
-  const [cron, setCron] = useState("");
+  const [cronSegments, setCronSegments] = useState<string[]>([""]);
   const [tags, setTags] = useState<string[]>([]);
   const [prompt, setPrompt] = useState("");
   const [saving, setSaving] = useState(false);
@@ -81,19 +85,25 @@ export function ScheduleJobDialog({
     if (!open || !job) return;
     setName(job.name);
     setScene(job.scene || "work");
-    setCron(job.cron || "");
+    const initialCrons = job.crons?.length ? job.crons : splitCronInput(job.cron);
+    setCronSegments(initialCrons.length > 0 ? initialCrons : [""]);
     setTags(job.tags ?? []);
     setPrompt(job.prompt ?? "");
   }, [open, job?.id]);
 
   if (!job) return null;
 
-  const canSave = !!name.trim() && (!job.cron || !!cron.trim());
+  const crons = splitCronInput(cronSegments);
+  const canSave = !!name.trim() && (!job.cron || crons.length > 0);
 
   const save = async () => {
     if (!canSave || saving || !job) return;
     const patch: ScheduleJobPatch = { title: name.trim(), scene, tags };
-    if (job.cron && cron.trim() && cron.trim() !== job.cron) patch.cron = cron.trim();
+    const joined = joinCronSegments(crons);
+    if (job.cron && joined && joined !== job.cron) {
+      patch.cron = joined;
+      patch.crons = crons;
+    }
     setSaving(true);
     try {
       await onUpdate(job.id, patch);
@@ -190,16 +200,15 @@ export function ScheduleJobDialog({
           {job.cron && (
             <div className="space-y-1.5">
               <label className="text-xs text-muted-foreground">定时规则（cron 表达式，5 段：分 时 日 月 周）</label>
-              <Input
-                aria-label="定时规则"
-                value={cron}
-                onChange={(e) => setCron(e.target.value)}
+              <CronSegmentsInput
+                value={cronSegments}
+                onChange={setCronSegments}
                 placeholder="0 9 * * 1-5"
-                className="font-mono"
-                onKeyDown={(e) => e.key === "Enter" && save()}
+                onEnter={save}
               />
               <p className="text-[11px] text-muted-foreground leading-relaxed">
                 例：<code className="text-foreground">0 9 * * 1-5</code> 表示工作日每天 9:00；周字段 0/7=周日，1=周一 … 6=周六。
+                点「添加时间段」可加多个 cron，各时间段取并集触发（如白天 <code className="text-foreground">*/5 9-18 * * *</code>、晚上 <code className="text-foreground">0 19-23 * * *</code>）。
               </p>
             </div>
           )}

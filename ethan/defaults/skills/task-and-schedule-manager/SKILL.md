@@ -120,12 +120,12 @@ metadata:
 ### 定时任务能力
 
 1. **一次性任务** (`one_off`) — 执行一次后自动删除（如：明天提醒开会）
-2. **周期性任务** (`recurring`) — 按 cron 重复（如：每周五发周报）
+2. **周期性任务** (`recurring`) — 按 cron 重复（如：每周五发周报）；同一任务可用 `crons` 配多个时间段并集触发
 3. **scene 隔离** — 任务归属 `work`/`life` 等 scene，互不干扰
 4. **筛选查询** — `schedule_list` 支持按 scene/category 筛选
 
 **工具**：
-- `schedule_create` — 创建任务（参数：job_id, title, prompt, cron/interval_minutes, category, scene, end_date）
+- `schedule_create` — 创建任务（参数：job_id, title, prompt, cron/crons/interval_minutes, category, scene, end_date）；需要分时段重复（如白天每 5 分钟、晚上每小时）时传 `crons=["*/5 9-18 * * *", "0 19-23 * * *"]` 取并集
 - `schedule_list` — 列出任务（参数：scene, category 筛选）
 - `schedule_delete` — 删除任务
 - `schedule_patch` — 暂停/恢复/重命名/改 prompt

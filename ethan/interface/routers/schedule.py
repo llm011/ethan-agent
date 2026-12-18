@@ -107,9 +107,19 @@ async def get_schedules(user_id: str = Depends(verify_token)):
             "scene": kwargs.get("scene", "work"),
             "tags": normalize_tags(kwargs.get("tags")),
             "cron": kwargs.get("cron", ""),
+            "crons": _job_crons(kwargs),
             "cost": costs.get(job.id),
         })
     return {"jobs": result}
+
+
+def _job_crons(kwargs: dict) -> list[str]:
+    """列表接口返回的多段 cron：优先新字段 crons；旧任务从 cron 字符串兼容拆出。"""
+    crons = kwargs.get("crons")
+    if isinstance(crons, list):
+        return [str(item) for item in crons if str(item).strip()]
+    from ethan.scheduler.cron import split_cron_exprs
+    return split_cron_exprs(kwargs.get("cron", ""))
 
 
 class ScheduleCreateRequest(BaseModel):
@@ -117,6 +127,7 @@ class ScheduleCreateRequest(BaseModel):
     title: str = ""
     prompt: str
     cron: str = ""
+    crons: list[str] | None = None  # 多段 cron（并集触发）；同时给 cron 时 crons 优先
     interval_minutes: int = 0
     end_date: str = ""  # YYYY-MM-DD or YYYY-MM-DD HH:MM; job auto-removed after this date
     session_id: str
@@ -143,12 +154,15 @@ async def create_schedule(req: ScheduleCreateRequest, user_id: str = Depends(ver
 
 async def _create_schedule_for_user(req: ScheduleCreateRequest, job_user_id: str):
     scheduler = get_scheduler()
+    from ethan.scheduler.cron import split_cron_exprs
     from ethan.tools.builtin.schedule import fire_schedule_job
+    # crons 优先，兼容旧的单个 cron 字符串（多行/分号分隔也算多段）
+    cron_exprs = split_cron_exprs(req.crons) or split_cron_exprs(req.cron)
     # category 兜底
-    category = req.category or ("recurring" if req.cron or req.interval_minutes > 0 else "one_off")
+    category = req.category or ("recurring" if cron_exprs or req.interval_minutes > 0 else "one_off")
     # scene 兜底
     scene = req.scene or "work"
-    if not req.cron and req.interval_minutes <= 0:
+    if not cron_exprs and req.interval_minutes <= 0:
         raise HTTPException(400, "Need cron or interval_minutes")
     from ethan.core.config import get_config
     from ethan.memory.session import get_session_store
@@ -169,8 +183,8 @@ async def _create_schedule_for_user(req: ScheduleCreateRequest, job_user_id: str
         tags=req.tags,
     )
     try:
-        if req.cron:
-            scheduler.add_cron(req.job_id, fire_schedule_job, req.cron, end_date=req.end_date or None, name=req.title or req.job_id, **kwargs)
+        if cron_exprs:
+            scheduler.add_cron(req.job_id, fire_schedule_job, cron_exprs, end_date=req.end_date or None, name=req.title or req.job_id, **kwargs)
         elif req.interval_minutes > 0:
             scheduler.add_interval(req.job_id, fire_schedule_job, minutes=req.interval_minutes, end_date=req.end_date or None, name=req.title or req.job_id, **kwargs)
         else:
@@ -211,6 +225,7 @@ class SchedulePatchRequest(BaseModel):
     title: str | None = None
     prompt: str | None = None
     cron: str | None = None
+    crons: list[str] | None = None
     scene: str | None = None  # work / life / ...；修改任务分类
     tags: list[str] | None = None
 
@@ -243,12 +258,13 @@ async def patch_schedule(job_id: str, req: SchedulePatchRequest):
             raise HTTPException(400, "Prompt must not be empty")
         if not scheduler.modify_kwargs(job_id, prompt=new_prompt):
             raise HTTPException(404, "Job not found or could not update prompt")
-    if req.cron is not None:
-        new_cron = req.cron.strip()
-        if not new_cron:
+    if req.cron is not None or req.crons is not None:
+        from ethan.scheduler.cron import split_cron_exprs
+        new_crons = split_cron_exprs(req.crons) or split_cron_exprs(req.cron)
+        if not new_crons:
             raise HTTPException(400, "Cron expression must not be empty")
         try:
-            if not scheduler.modify_cron(job_id, new_cron):
+            if not scheduler.modify_cron(job_id, new_crons):
                 raise HTTPException(404, "Job not found")
         except ValueError as e:
             raise HTTPException(400, f"Invalid cron expression: {e}")

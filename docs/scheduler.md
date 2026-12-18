@@ -54,6 +54,14 @@ Cron/Interval 是 `schedule_create` 工具与 `POST /api/schedule` 的入口。�
 
 5 段 cron 表达式：`分 时 日 月 周`。当前直接调用 APScheduler `CronTrigger.from_crontab`，星期建议使用 mon-fri / sat / sun 名称；源码注释的标准数字星期转换并未在此实现，不能按注释保证 0/7=周日。
 
+**多时间段**：同一个任务可配置多个 cron 表达式（并集触发），底层用 APScheduler `OrTrigger` 组合多个 `CronTrigger`——某一段到点就执行，适合「白天每 5 分钟、晚上每小时」这类分段规则。传入方式：
+
+- `schedule_create` 工具：`crons=["*/5 9-18 * * *", "0 19-23 * * *"]`（也兼容 `cron` 字符串里用换行/分号分隔）
+- `POST /api/schedule` / `PATCH /api/schedule/{id}`：`crons: string[]`（`cron` 仍兼容，单段旧任务不受影响）
+- Web/Desktop 定时规则编辑框：每行一个 cron 表达式，点「添加时间段」新增一行，右侧删除；保存时同时写回 `cron`（换行拼接）与 `crons` 数组
+
+列表接口对每个 cron 任务始终返回 `crons: string[]`（旧任务从 `cron` 兼容拆出）和 `cron`（多段为换行拼接）。任一段非法时整次创建/修改被拒绝且保留原调度；多段共用一个 `end_date`。`trigger` 字段对多段任务为 `or[cron[...], cron[...]]`，Web/Desktop 会格式化为「… / …」。启动时的时区迁移（`ethan/scheduler/cron.py`）也支持递归处理 `OrTrigger` 子 trigger。
+
 ```
 # 常用示例
 0 9 * * *       每天 9:00
@@ -143,9 +151,10 @@ if chat_id:
 | `job_id` | string | 是 | 唯一任务 ID，用于后续管理 |
 | `prompt` | string | 是 | 任务触发时发给 Agent 的完整指令 |
 | `cron` | string | 二选一 | 5 段 cron 表达式 |
+| `crons` | string[] | 可选 | 多段 cron 表达式（并集触发）；与 `cron` 二选一，同时给时 `crons` 优先 |
 | `interval_minutes` | int | 二选一 | 每 N 分钟执行一次 |
 
-应选 `cron` 或正数 `interval_minutes`；当前工具/API 只拒绝两者都缺失，两者同时提供时 cron 优先，并未严格校验“只能一个”。另支持可选 `title`、`end_date`（日期或日期时间）、`category`（one_off/recurring/timeline）、`scene`（默认 work）；API 还接收会话与渠道绑定字段。`category=one_off` 只是分类，不把 cron/interval 自动变成一次性触发。
+应选 `cron` / `crons` 或正数 `interval_minutes`；当前工具/API 只拒绝两者都缺失，同时提供时 `crons` 优先于 `cron`，cron 优先于 interval，并未严格校验“只能一个”。另支持可选 `title`、`end_date`（日期或日期时间）、`category`（one_off/recurring/timeline）、`scene`（默认 work）；API 还接收会话与渠道绑定字段。`category=one_off` 只是分类，不把 cron/interval 自动变成一次性触发。
 
 ---
 
