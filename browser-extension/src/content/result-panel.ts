@@ -12,6 +12,10 @@
 //   { type:'result:chat', requestId, prompt, sessionId }  追问（走多轮）
 //   { type:'reading:saveKnowledge', title, content }       存知识库（复用现有通道）
 
+/* @inline: shared/markdown */
+declare const renderMarkdown: typeof import('../shared/markdown').renderMarkdown;
+declare const escapeHtml: typeof import('../shared/markdown').escapeHtml;
+
 interface ResultItem {
   title: string;       // 指令名，如「摘要」「翻译」
   sessionId: string;   // 多轮追问共用一个 session
@@ -44,31 +48,8 @@ interface EthanResultPanelApi {
   function isDark(): boolean {
     return window.matchMedia('(prefers-color-scheme: dark)').matches;
   }
-  function escapeHtml(s: string): string {
-    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  }
   function genId(): string {
     return Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
-  }
-
-  // 精简 markdown 渲染（标题/加粗/行内代码/无序列表/换行）。
-  // 注：reading-mode 里另有一份 renderMdSimple，暂不统一（未来抽公共）。
-  function renderMd(md: string): string {
-    let h = escapeHtml(md);
-    h = h.replace(/```([\s\S]*?)```/g, (_m, code) =>
-      '<pre style="background:rgba(127,127,127,0.12);padding:8px 10px;border-radius:6px;overflow-x:auto;margin:6px 0"><code>' + code.trim() + '</code></pre>');
-    h = h.replace(/^### (.+)$/gm, '<h4 style="margin:8px 0 4px;font-size:13px;font-weight:600">$1</h4>');
-    h = h.replace(/^## (.+)$/gm, '<h3 style="margin:10px 0 4px;font-size:14px;font-weight:600">$1</h3>');
-    h = h.replace(/^# (.+)$/gm, '<h3 style="margin:10px 0 4px;font-size:15px;font-weight:700">$1</h3>');
-    h = h.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-    h = h.replace(/`([^`]+?)`/g, '<code style="background:rgba(127,127,127,0.15);padding:1px 4px;border-radius:3px">$1</code>');
-    h = h.replace(/^[-*•]\s*(.+)$/gm, '<div style="padding-left:12px;margin:2px 0">• $1</div>');
-    h = h.replace(/^(\d+)\.\s*(.+)$/gm, '<div style="padding-left:12px;margin:2px 0"><span style="color:#0d9488;font-weight:500">$1.</span> $2</div>');
-    h = h.replace(/(<\/(?:h3|h4|div|pre)>)\s*\n+/gi, '$1');
-    h = h.replace(/\n+\s*(<(?:h3|h4|div|pre)[\s>])/gi, '$1');
-    h = h.replace(/\n{2,}/g, '\n');
-    h = h.replace(/\n/g, '<br>');
-    return h;
   }
 
   // ── DOM ──────────────────────────────────────────────────────
@@ -187,7 +168,7 @@ interface EthanResultPanelApi {
       } else if (!it.markdown) {
         body.innerHTML = '<span style="color:#9aa0aa;font-style:italic">思考中…</span>';
       } else {
-        let html = renderMd(it.markdown);
+        let html = renderMarkdown(it.markdown);
         if (it.aborted) html += '<div style="margin-top:8px;color:#9aa0aa;font-size:12px;font-style:italic">— 已停止生成 —</div>';
         body.innerHTML = html;
       }

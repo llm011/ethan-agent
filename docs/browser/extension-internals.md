@@ -281,7 +281,7 @@ popup 里用 `keydown` 直接录按键(不是让用户手打组合串),并强制
 
 ## 8. 页面指令:执行、排序与弹窗展示
 
-「页面指令」是短指令(问本页/就选中提问;原「摘要」已并入「问本页」——首轮先输出结构化摘要，之后可继续追问),从 **popup 列表、右键菜单、选中工具条**三处触发,结果流式进页面右上角的结果面板。定义存 `chrome.storage.local` 的 `commands`,内置默认集在 `shared/index.ts` 的 `DEFAULT_COMMANDS`(升级后新增的内置项由 `withBuiltinDefaults` 按 id 补齐,不会覆盖用户改动)。已下线的旧内置指令(`translate`/`translate-sel`/`explain`/`rewrite`/`expand`/`vocab`/`polish`/`summary`)在读取时会被过滤掉;从旧版本升级且确实清理过旧项时,「问本页」会被挪到第一位。
+「页面指令」是短指令(问本页/就选中提问;原「摘要」已并入「问本页」——首轮先输出结构化摘要，之后可继续追问),从 **popup 列表、右键菜单、选中工具条**三处触发,结果流式进页面右上角的结果面板(高 `40vh`,内容区可滚动)。结果面板的 Markdown 由共享纯函数 `shared/markdown.ts` 渲染(标题/段落/粗斜体/删除线/行内代码/代码块/链接/图片/引用/分隔线/有序无序列表含缩进层级/表格,输出带内联样式,单测覆盖),content script 通过 `@inline` 在构建时内联同一份实现。定义存 `chrome.storage.local` 的 `commands`,内置默认集在 `shared/index.ts` 的 `DEFAULT_COMMANDS`(升级后新增的内置项由 `withBuiltinDefaults` 按 id 补齐,不会覆盖用户改动)。已下线的旧内置指令(`translate`/`translate-sel`/`explain`/`rewrite`/`expand`/`vocab`/`polish`/`summary`)在读取时会被过滤掉;从旧版本升级且确实清理过旧项时,「问本页」会被挪到第一位。
 
 **三件事分得很开,别混**(纯语义在 `shared/command-prefs.ts`,有单测):
 
