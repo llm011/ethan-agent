@@ -11,9 +11,9 @@ const make = (id: string, builtin = true): EthanCommand => ({
 });
 
 describe('内置指令精简', () => {
-  it('默认集只剩 问本页/摘要/就选中提问/润色，问本页排第一', () => {
+  it('默认集只剩 问本页/就选中提问，问本页排第一', () => {
     expect(DEFAULT_COMMANDS.map(c => c.id)).toEqual([
-      'ask-page', 'summary', 'ask-selection', 'polish',
+      'ask-page', 'ask-selection',
     ]);
   });
 
@@ -36,12 +36,12 @@ describe('内置指令精简', () => {
   it('清理过旧项时把问本页挪到第一位，其余用户顺序保留', () => {
     const saved = [make('summary'), make('translate'), make('ask-page'), make('polish')];
     const out = withBuiltinDefaults(saved);
-    expect(out.map(c => c.id)).toEqual(['ask-page', 'summary', 'polish', 'ask-selection']);
+    expect(out.map(c => c.id)).toEqual(['ask-page', 'ask-selection']);
   });
 
   it('没有旧项时不动用户顺序，只补缺失的内置项', () => {
     const saved = [make('polish'), make('summary')];
     const out = withBuiltinDefaults(saved);
-    expect(out.map(c => c.id)).toEqual(['polish', 'summary', 'ask-page', 'ask-selection']);
+    expect(out.map(c => c.id)).toEqual(['ask-page', 'ask-selection']);
   });
 });

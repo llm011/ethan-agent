@@ -78,7 +78,7 @@ interface EthanResultPanelApi {
     const host = document.createElement('div');
     host.id = PANEL_ID;
     host.style.cssText = [
-      'position:fixed', 'top:16px', 'right:16px', 'width:360px', 'max-height:78vh',
+      'position:fixed', 'top:16px', 'right:16px', 'width:360px', 'max-height:40vh',
       'display:flex', 'flex-direction:column', 'z-index:' + Z,
       'font-family:-apple-system,system-ui,"PingFang SC",sans-serif', 'font-size:13px',
       'color:' + (dark ? '#e6e8ec' : '#1f2430'),

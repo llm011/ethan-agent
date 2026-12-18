@@ -137,22 +137,12 @@ export const DEFAULT_COMMANDS: EthanCommand[] = [
   {
     id: 'ask-page', label: '问本页', icon: '💬', scope: 'page', builtin: true,
     promptTemplate:
-      '下面是一篇网页的正文，请阅读后等待我的提问（我接下来会追问）。先用一句话说明你已读完，可以开始提问。\n\n正文如下：\n\n{content}',
+      '下面是一篇网页的正文。请先用中文给出结构化摘要，然后等待我的后续提问。\n\n## 概述\n用 1-2 句话概括主旨。\n\n## 要点\n分条列出 3-6 个关键信息。\n\n正文如下：\n\n{content}',
   },
   {
-    id: 'summary', label: '摘要', icon: '📝', scope: 'page', builtin: true,
-    promptTemplate:
-      '下面是一篇网页的正文，请用中文输出结构化摘要：\n\n## 概述\n用 1-2 句话概括主旨。\n\n## 要点\n分条列出 3-6 个关键信息。\n\n正文如下：\n\n{content}',
-  },
-  {
-    id: 'ask-selection', label: '就选中提问', icon: '❓', scope: 'selection', builtin: true,
+    id: 'ask-selection', label: '就选中提问', icon: '🎯', scope: 'selection', builtin: true,
     promptTemplate:
       '下面是我选中的一段文字：\n\n{selection}\n\n请针对它回答我的问题{query}。',
-  },
-  {
-    id: 'polish', label: '润色', icon: '✨', scope: 'selection', builtin: true,
-    promptTemplate:
-      '请润色下面这段文字，使其更通顺、专业、地道，保持原意与语言不变，只输出润色后的文字{query}：\n\n{selection}',
   },
 ];
 
@@ -167,6 +157,8 @@ export const REMOVED_BUILTIN_COMMAND_IDS = [
   'rewrite',
   'expand',
   'vocab',
+  'polish',
+  'summary',
 ] as const;
 
 function isRemovedBuiltin(cmd: EthanCommand): boolean {

@@ -134,6 +134,27 @@ export function toHistoryEntries(items: RawHistoryItem[]): HistoryTabEntry[] {
   return out;
 }
 
+/**
+ * 浏览历史的去重键：在 dedupeKey 基础上再忽略 query。
+ *
+ * 历史里同一个页面常因 query 参数不同（分页、tab、追踪参数）出现很多条，
+ * 面板又只展示 host 和标题，看起来就是一堆重复项。按「origin + pathname」
+ * 收拢，只保留最近访问的那一条。
+ */
+export function historyDedupeKey(url: string | undefined): string {
+  if (!url) return '';
+  try {
+    const u = new URL(url);
+    u.hash = '';
+    u.search = '';
+    let s = u.toString();
+    if (s.endsWith('/') && u.pathname === '/') s = s.slice(0, -1);
+    return s;
+  } catch {
+    return url;
+  }
+}
+
 /** 把 URL 归一化成去重键：忽略 hash，去掉末尾斜杠差异。 */
 export function dedupeKey(url: string | undefined): string {
   if (!url) return '';
@@ -191,13 +212,13 @@ export function excludeHistoryEntries(
 ): HistoryTabEntry[] {
   const seen = new Set<string>();
   for (const url of seenUrls) {
-    const k = dedupeKey(url);
+    const k = historyDedupeKey(url);
     if (k) seen.add(k);
   }
   const sorted = [...history].sort((a, b) => b.visitedAt - a.visitedAt);
   const out: HistoryTabEntry[] = [];
   for (const h of sorted) {
-    const k = dedupeKey(h.tab.url);
+    const k = historyDedupeKey(h.tab.url);
     if (!k) continue;
     if (seen.has(k)) continue;
     seen.add(k);
@@ -343,7 +364,17 @@ export function searchTabsWithHistory(
   };
 }
 
+function sourceRank(source: MergedMatch['source']): number {
+  return source === 'open' ? 0 : source === 'closed' ? 1 : 2;
+}
+
 function compareMerged(a: MergedMatch, b: MergedMatch): number {
+  // 先按来源分段：还开着的 > 今天已关闭 > 浏览历史。
+  // 浏览历史永远垫底，不会因为访问时间更近而跑到前面。
+  const ra = sourceRank(a.source);
+  const rb = sourceRank(b.source);
+  if (ra !== rb) return ra - rb;
+  // 同来源内按最近使用时间倒序（开着看最近激活，关闭看关闭时间，历史看访问时间）
   const ta = recencyOf(a);
   const tb = recencyOf(b);
   if (tb !== ta) return tb - ta;
@@ -351,10 +382,5 @@ function compareMerged(a: MergedMatch, b: MergedMatch): number {
   const kb = b.matchedKeywords.length;
   if (kb !== ka) return kb - ka;
   if (b.score !== a.score) return b.score - a.score;
-  const sourceRank = (source: MergedMatch['source']): number =>
-    source === 'open' ? 0 : source === 'closed' ? 1 : 2;
-  const ra = sourceRank(a.source);
-  const rb = sourceRank(b.source);
-  if (ra !== rb) return ra - rb;
   return a.tab.tabId - b.tab.tabId;
 }

@@ -92,8 +92,8 @@ try {
   check('「上移」恢复顺序', stored.commands[0].id === firstId && stored.commands[1].id === secondId,
     `now=[${stored.commands.slice(0, 2).map(c => c.id)}]`);
 
-  // 拖动第 3 张卡片到第 1 张的位置
-  const thirdIdBeforeDrag = (await readStorage()).commands[2].id;
+  // 拖动第 2 张卡片到第 1 张的位置
+  const secondIdBeforeDrag = (await readStorage()).commands[1].id;
   // 用真实的 HTML5 拖拽事件序列（Playwright 的 dragTo 对原生 HTML5 DnD 不稳，
   // 会走到我们代码里 onDragStart/onDrop 都不触发的路径上）
   await opt.evaluate(({ fromIdx, toIdx }) => {
@@ -105,13 +105,13 @@ try {
     dst.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
     dst.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
     src.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
-  }, { fromIdx: 2, toIdx: 0 });
+  }, { fromIdx: 1, toIdx: 0 });
   await opt.waitForTimeout(500);
 
   stored = await readStorage();
   const draggedId = stored.commands[0].id;
-  check('拖动把第 3 条搬到首位', draggedId === thirdIdBeforeDrag,
-    `newFirst=${draggedId} expect=${thirdIdBeforeDrag}`);
+  check('拖动把第 2 条搬到首位', draggedId === secondIdBeforeDrag,
+    `newFirst=${draggedId} expect=${secondIdBeforeDrag}`);
 
   // ── 限流：设成只展示 2 条 ──
   await opt.locator('#limitInput').fill('2');

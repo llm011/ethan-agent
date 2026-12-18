@@ -92,7 +92,7 @@ export async function runCommand(
 
   // 注入结果面板，开一条新结果
   const requestId = genId();
-  // 仅 ask-page 是多轮场景需要 sessionId；单次指令（摘要/润色）不传，避免服务端无谓持久化
+  // 仅 ask-page 是多轮场景需要 sessionId；单次指令（摘要等）不传，避免服务端无谓持久化
   const sessionId = cmd.id === 'ask-page' ? 'cmd-' + genId() : '';
   try {
     await chrome.scripting.executeScript({
@@ -110,7 +110,7 @@ export async function runCommand(
   }
 
   // ask-page 是「首轮塞正文、后续追问」的多轮场景 → 带 sessionId 走多轮；
-  // 单次指令（摘要/润色）不带 sessionId（btw=true），服务端不持久化 session 历史。
+  // 单次指令（摘要等）不带 sessionId（btw=true），服务端不持久化 session 历史。
   // 追问时 sendFollowUp 会带同一个 sessionId（单次指令为空 → 追问也走单轮，不拼历史）。
   void streamChat(tabId, requestId, prompt, {
     uiTarget: 'result',

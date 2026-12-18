@@ -369,12 +369,21 @@ describe('浏览历史（chrome.history）合并与去重', () => {
     expect(out[0]!.visitedAt).toBe(TODAY - 60_000);
   });
 
-  it('excludeHistoryEntries：忽略 hash/根末尾斜杠，历史里还开着的去掉', () => {
+  it('excludeHistoryEntries：忽略 hash/根末尾斜杠/query，历史里还开着的去掉', () => {
     const out = excludeHistoryEntries(
-      [hist('https://a.com/#top', 5), hist('https://b.com/x', 5)],
-      ['https://a.com'],
+      [hist('https://a.com/#top', 5), hist('https://a.com/x?tab=1', 5), hist('https://a.com/x?tab=2', 4), hist('https://b.com/x', 5)],
+      ['https://a.com', 'https://a.com/x'],
     );
     expect(out.map(e => e.tab.url)).toEqual(['https://b.com/x']);
+  });
+
+  it('历史里同页不同 query 只留最近一次', () => {
+    const out = excludeHistoryEntries(
+      [hist('https://a.com/settings?tab=1', 10), hist('https://a.com/settings?tab=2', 2), hist('https://a.com/settings', 30)],
+      [],
+    );
+    expect(out).toHaveLength(1);
+    expect(out[0]!.visitedAt).toBe(TODAY - 2 * 60_000);
   });
 
   it('开关打开时浏览历史也参与搜索并标 history + visitedAt', () => {
@@ -429,7 +438,7 @@ describe('浏览历史（chrome.history）合并与去重', () => {
     expect(res.total).toBe(3);
   });
 
-  it('按最近使用时间倒序：开着看最近激活、关闭看关闭时间、历史看访问时间', () => {
+  it('按来源分段：开着 > 今天已关闭 > 浏览历史；同来源内按最近使用时间倒序', () => {
     const res = searchTabsWithHistory(
       [{ ...tab(1, 'https://a.com/x', 'shared'), lastAccessed: TODAY }],
       [{ tab: tab(90, 'https://b.com/x', 'shared'), closedAt: TODAY - 120_000 }],
@@ -438,11 +447,11 @@ describe('浏览历史（chrome.history）合并与去重', () => {
       TODAY,
       [hist('https://c.com/x', 10, 'shared'), hist('https://d.com/x', 1, 'shared')],
     );
-    expect(res.matches.map(m => m.source)).toEqual(['open', 'history', 'closed', 'history']);
+    expect(res.matches.map(m => m.source)).toEqual(['open', 'closed', 'history', 'history']);
     expect(res.matches.map(m => m.tab.url)).toEqual([
       'https://a.com/x',
-      'https://d.com/x',
       'https://b.com/x',
+      'https://d.com/x',
       'https://c.com/x',
     ]);
   });

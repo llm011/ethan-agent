@@ -250,7 +250,7 @@ popup 里用 `keydown` 直接录按键(不是让用户手打组合串),并强制
 
 **适用边界**：常规 http(s) 页面可注入，iframe 覆盖仍受权限限制。chrome://、扩展页、应用商店等特权页无法注入搜索面板；扩展层快捷键虽然可由 Chrome 派发，仍不能突破页面注入限制，失败可发系统通知。页面内按键监听器未注入时不能保证收到按键或发出通知。
 
-**匹配语义**(`session-store/tab-search.ts`,纯函数、有单测):空格切词、**任一命中即匹配(OR)**、大小写不敏感、`title` 权重高于 `url`、词边界区分「完全/前缀/子串」匹配(`hub.docker.com` 搜 `hub` 优于 `github.com`)。`searchTabs`(agent 侧)按「命中词数 → 分数 → 活动优先」排序;命令面板用的 `searchTabsWithHistory` 先取回各批不截断的全部匹配,再**整体按最近使用时间倒序**排——开着看 `lastAccessed`(缺失用账本 `openedAt` 兜底),今天关闭看 `closedAt`,浏览历史看 `visitedAt`;时间相同再按命中词数 → 分数 → 来源优先级 → tabId。
+**匹配语义**(`session-store/tab-search.ts`,纯函数、有单测):空格切词、**任一命中即匹配(OR)**、大小写不敏感、`title` 权重高于 `url`、词边界区分「完全/前缀/子串」匹配(`hub.docker.com` 搜 `hub` 优于 `github.com`)。`searchTabs`(agent 侧)按「命中词数 → 分数 → 活动优先」排序;命令面板用的 `searchTabsWithHistory` 先取回各批不截断的全部匹配,再按**来源分段**(开着 > 今天已关闭 > 浏览历史,浏览历史永远垫底)排,同来源内按**最近使用时间倒序**——开着看 `lastAccessed`(缺失用账本 `openedAt` 兜底),今天关闭看 `closedAt`,浏览历史看 `visitedAt`;时间相同再按命中词数 → 分数 → tabId。
 
 一个易踩的坑:`scoreField` 返回 **`null`** 而不是 `0` 表示未命中 —— 子串命中的加成本来就是 0 分,若用 `0` 兼作「未命中」哨兵,`github.com` 里搜 `hub` 会被当成没命中而漏掉候选。命中与否必须和得分高低分开表达。
 
@@ -268,7 +268,7 @@ popup 里用 `keydown` 直接录按键(不是让用户手打组合串),并强制
 - **今天已关闭只含今天**:按 `sessions.Session.lastModified` 与本地当天 00:00 比较。跨零点时结果自然清空,不需要额外清理任务。这个字段的**单位有分歧**——Chrome 官方文档写「seconds since the epoch」,而 `@types/chrome` 的类型注释写 milliseconds。猜错的后果是「只搜今天」静默失效(按秒当毫秒算成 1970 年,一条都留不下;按毫秒当秒溢出到未来,昨天的也算今天),而且不报错、只是搜不到,极难发现。所以 `normalizeClosedAt` 不赌单位,用**量级判断**(秒级 ≈1.7e9 / 毫秒级 ≈1.7e12,分界取 1e11)。浏览历史的 `lastVisitTime` 用同一个函数归一。
 - **截断在合并之后**:三批各自 `searchTabs` 会各自截到 limit 条,直接并起来等于把上限**翻倍/三倍**(面板一次列出 3×limit 行)。所以合并排序后再按 `clampLimit(params.limit)` 统一切一次,`truncated` 也只看合并后的总数。
 - **去重**:按 URL 去重(`dedupeKey`,忽略 hash,根路径的末尾斜杠也归一)。还开着的 URL 不出现在历史里;今天已关闭里出现过的 URL 不再出现在浏览历史里;每类历史内部同 URL 只留最近一次(已关闭取最近关闭、浏览历史取 `visitedAt` 最大)。
-- **归并排序**:三批各自匹配后合并(各批先不截断,合并后再统一按 `limit` 截),整体按「最近使用时间倒序 → 命中词数 → 分数 → 来源优先级(开着 > 关闭 > 历史) → tabId」排。开着的时间取 `tab.lastAccessed`,缺失时用账本 `openedAt` 兜底;关闭取 `closedAt`;浏览历史取 `visitedAt`。渲染上不再按窗口分段(否则会把刚用过的 tab 用「窗口 N」标题切断),历史条目仍带「今天已关闭」/「浏览历史」小标题,行右侧标 `已关闭 HH:MM` / `访问 HH:MM`。
+- **归并排序**:三批各自匹配后合并(各批先不截断,合并后再统一按 `limit` 截),整体按「来源优先级(开着 > 关闭 > 历史) → 最近使用时间倒序 → 命中词数 → 分数 → tabId」排。开着的时间取 `tab.lastAccessed`,缺失时用账本 `openedAt` 兜底;关闭取 `closedAt`;浏览历史取 `visitedAt`。渲染上不再按窗口分段(否则会把刚用过的 tab 用「窗口 N」标题切断),历史条目仍带「今天已关闭」/「浏览历史」小标题,行右侧标 `已关闭 HH:MM` / `访问 HH:MM`。
 - **打开时长**:命令面板搜索时会把打开时间账本(`tab-open-times.ts` 的 `snapshotOpenTimes`)附到每个开着 tab 的 `openedAt` 上,域名旁显示 `· 打开 N 分钟/小时/天`(纯函数 `shared/open-duration.ts` 的 `formatOpenDuration`,不到 1 分钟显示「刚刚打开」)。账本只记录本版本安装后 `onCreated` 的 tab,存量 tab 没有 `openedAt`,不显示时长;已关闭/浏览历史不显示。
 - **不能用 `toSessionTab` 转历史条目**。它内部走 `getTabId`,而 `id` 缺失时直接 throw。`sessions` 返回的是**已经不存在的** tab —— `id` 基本取不到,`windowId`/`groupId` 也没有意义(实测就是 `Missing Chrome tab id`)。这个异常会被降级逻辑吞掉,表现成「开关点了完全没反应、且毫无线索」。所以历史走独立的 `closedToSessionTab` / `toHistoryEntries`:id 用负数序号兜底(只求唯一键,浏览历史用 `-1000000` 起与已关闭的区分),`windowId` 置 -1,只保留 URL/标题/图标这些真正有用的字段。
 - **打开历史条目**:活着的 tab 走 `updateTab` 切换;已关闭/浏览历史没有活着的 tabId,不能 `updateTab`,改为 `chrome.tabs.create({url, active:true})` 重新打开该 URL(面板 activate 消息里带上 `url` 与 `source`)。
@@ -281,7 +281,7 @@ popup 里用 `keydown` 直接录按键(不是让用户手打组合串),并强制
 
 ## 8. 页面指令:执行、排序与弹窗展示
 
-「页面指令」是短指令(问本页/摘要/就选中提问/润色),从 **popup 列表、右键菜单、选中工具条**三处触发,结果流式进页面右上角的结果面板。定义存 `chrome.storage.local` 的 `commands`,内置默认集在 `shared/index.ts` 的 `DEFAULT_COMMANDS`(升级后新增的内置项由 `withBuiltinDefaults` 按 id 补齐,不会覆盖用户改动)。已下线的旧内置指令(`translate`/`translate-sel`/`explain`/`rewrite`/`expand`/`vocab`)在读取时会被过滤掉;从旧版本升级且确实清理过旧项时,「问本页」会被挪到第一位。
+「页面指令」是短指令(问本页/就选中提问;原「摘要」已并入「问本页」——首轮先输出结构化摘要，之后可继续追问),从 **popup 列表、右键菜单、选中工具条**三处触发,结果流式进页面右上角的结果面板。定义存 `chrome.storage.local` 的 `commands`,内置默认集在 `shared/index.ts` 的 `DEFAULT_COMMANDS`(升级后新增的内置项由 `withBuiltinDefaults` 按 id 补齐,不会覆盖用户改动)。已下线的旧内置指令(`translate`/`translate-sel`/`explain`/`rewrite`/`expand`/`vocab`/`polish`/`summary`)在读取时会被过滤掉;从旧版本升级且确实清理过旧项时,「问本页」会被挪到第一位。
 
 **三件事分得很开,别混**(纯语义在 `shared/command-prefs.ts`,有单测):
 
