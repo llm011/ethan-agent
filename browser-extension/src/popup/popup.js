@@ -338,15 +338,6 @@ function checkRisky(combo) {
   return '';
 }
 
-/** 把当前组合键同步到「快捷操作」区的提示上（没设置就隐藏，不留一个空壳）。 */
-function syncQuickShortcutHint(combo) {
-  const kbd = $('quickSearchKbd');
-  if (!kbd) return;
-  const label = comboToLabel(combo);
-  kbd.textContent = label;
-  kbd.style.display = label ? '' : 'none';
-}
-
 async function loadShortcut() {
   const stored = await chrome.storage.local.get([SHORTCUT_KEY]);
   const combo = resolveShortcut(stored);
@@ -355,7 +346,6 @@ async function loadShortcut() {
     input.value = comboToLabel(combo) || '未设置';
     input.dataset.combo = combo;
   }
-  syncQuickShortcutHint(combo);
   return combo;
 }
 
@@ -366,7 +356,6 @@ async function saveShortcut(combo) {
     input.value = comboToLabel(combo) || '未设置';
     input.dataset.combo = combo;
   }
-  syncQuickShortcutHint(combo);
   const warn = checkRisky(combo);
   setHint(warn || '已保存，所有已打开的网页立即生效', warn ? 'warn' : 'ok');
 }
@@ -417,7 +406,7 @@ function setupShortcutUI() {
     await saveShortcut(DEFAULT_SHORTCUT);
   });
 
-  // 「打开搜索 Tab」入口：放在「快捷操作」区，和页面指令并列。
+  // 「打开搜索 Tab」：和页面指令并列在同一个网格里（固定排在最后一项）。
   // popup 会失焦关闭，所以先派发给 background 再收起窗口。
   $('quickSearchTab')?.addEventListener('click', async () => {
     await openTabPalette();
@@ -474,16 +463,6 @@ async function runCommand(cmd) {
   if (!tab?.id || tab.url?.startsWith('chrome://') || tab.url?.startsWith('chrome-extension://') || tab.url?.startsWith('about:')) {
     setHint('当前页面不支持', 'err');
     return;
-  }
-  // 「全文翻译」会把整页发给模型，token 消耗大：二次确认，用户取消就中止。
-  if (cmd && cmd.id === 'translate' && cmd.scope === 'page') {
-    const ok = window.confirm(
-      '全文翻译会把当前页面整页内容发送给模型，可能消耗较多 Token。\n\n是否继续？',
-    );
-    if (!ok) {
-      setHint('已取消', 'warn');
-      return;
-    }
   }
   const resp = await chrome.runtime.sendMessage({ type: 'run-command', commandId: cmd.id, tabId: tab.id });
   if (resp?.ok) {

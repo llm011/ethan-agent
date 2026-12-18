@@ -108,20 +108,6 @@
         background: rgba(127,127,127,0.07);
         border: 1px dashed #d7dbe5;
       }
-      .quick-btn {
-        display: flex; align-items: center; gap: 8px; width: 100%;
-        padding: 10px 12px; border-radius: 10px; cursor: pointer;
-        font-size: 13px; font-weight: 500; text-align: left;
-        border: 1px solid #eceef3; background: #f7f8fb; color: #1f2430;
-        transition: background 0.15s, border-color 0.15s;
-      }
-      .quick-btn:hover { background: #eef1f8; border-color: #d7dbe5; }
-      .quick-btn .quick-label { flex: 1; }
-      .quick-kbd {
-        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-        font-size: 10px; padding: 2px 6px; border-radius: 5px;
-        background: rgba(127,127,127,0.14); color: #6b7280; flex: none;
-      }
       @media (prefers-color-scheme: dark) {
         .cmd-btn {
           background: #262a33; border-color: #323744; color: #e6e8ec;
@@ -129,9 +115,6 @@
         }
         .cmd-btn:hover { background: #2f343f; border-color: #3d4350; }
         .cmd-empty { border-color: #3a3f4a; color: #8b909a; }
-        .quick-btn { background: #262a33; border-color: #323744; color: #e6e8ec; }
-        .quick-btn:hover { background: #2f343f; border-color: #3d4350; }
-        .quick-kbd { background: rgba(255,255,255,0.1); color: #9aa0aa; }
       }
     </style>
   </head>
@@ -169,16 +152,13 @@
         <span>页面指令</span>
         <a id="manageCommands" href="#" style="font-weight:400;color:#0d9488;text-decoration:none">管理</a>
       </div>
-      <div id="commandList" class="cmd-list"></div>
-    </div>
-
-    <div class="cmd-section">
-      <div class="cmd-title"><span>快捷操作</span></div>
-      <button id="quickSearchTab" class="quick-btn" title="在当前页面打开标签页搜索面板">
-        <span class="cmd-icon">🔎</span>
-        <span class="quick-label">打开搜索 Tab</span>
-        <kbd id="quickSearchKbd" class="quick-kbd"></kbd>
-      </button>
+      <div class="cmd-list">
+        <div id="commandList" style="display:contents"></div>
+        <button id="quickSearchTab" class="cmd-btn" title="在当前页面打开标签页搜索面板">
+          <span class="cmd-icon">🔎</span>
+          <span class="cmd-label">打开搜索 Tab</span>
+        </button>
+      </div>
     </div>
 
     <div class="toggle-row">
@@ -195,7 +175,7 @@
     <div class="toggle-row">
       <div>
         <div class="label">旧标签自动休息</div>
-        <div class="desc">昨天及更早打开的标签释放内存（标题保留，点开时重新加载）。当天打开、正在播放声音或固定住的标签不会被处理。</div>
+        <div class="desc">每 30 分钟检查一次，把昨天及更早打开的标签释放内存（标题保留，点开时重新加载）。当天打开、正在播放声音、固定住或被 Ethan 使用的标签不会被处理。</div>
       </div>
       <label class="switch">
         <input id="autoRestTabs" type="checkbox" />
