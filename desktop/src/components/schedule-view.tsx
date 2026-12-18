@@ -450,7 +450,7 @@ export function ScheduleView() {
             </div>
           ) : viewLayout === "list" ? (
             /* ── Card Grid Layout ── */
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 p-0.5">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 p-0.5">
               {sortedListJobs.map(job => (
                 <Card key={job.id} id={`schedule-job-${job.id}`} data-highlighted={highlightJobId === job.id ? "true" : undefined} className={`flex flex-col shadow-sm border-border/60 ${scheduleTagBackground(job.tags, job.scene)} ${job.status === "paused" ? "opacity-60" : ""} ${highlightJobId === job.id ? "ring-2 ring-primary" : ""}`}>
                   <CardHeader className="pb-3 border-b border-border/30">
