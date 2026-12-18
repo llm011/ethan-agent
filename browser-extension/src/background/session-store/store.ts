@@ -15,6 +15,7 @@ import type {
   BrowserTabOrganizeParams,
   BrowserTabOrganizeResult,
   BrowserTabOrganizeApplied,
+  BrowserTabOrganizeRestApplied,
 } from '../../shared';
 import { createSessionNotFoundError, BrowserExtensionRpcError } from './errors';
 import { BROWSER_RPC_ERROR_CODE } from '../../shared';
@@ -222,18 +223,29 @@ export class BrowserSessionStore extends BrowserSessionStoreTabs {
     await this.persist();
   }
 
+  /**
+   * 定时自动休息：扫描所有窗口的 tab，把「昨天及更早打开」且不在保护名单里的
+   * tab discard 掉。
+   *
+   * 和 organizeTabs 的 rest_auto 共用同一套判据（decideRest + enforceRecency），
+   * 区别只是这里不需要调用方显式点名 group，覆盖面是全部 tab。只休息，不关闭、
+   * 不分组、不折叠。popup 的「旧标签自动休息」开关与时间判据依旧生效。
+   */
+  async autoRestIdleTabs(): Promise<BrowserTabOrganizeRestApplied> {
+    await this.ensureLoaded();
+    const applied = createEmptyOrganizeApplied();
+    const tabs = await queryTabs({});
+    const tabIds = tabs
+      .map(t => t.id)
+      .filter((id): id is number => typeof id === 'number');
+    await this.restTabs(tabIds, applied, /* requireIdle */ true);
+    return applied.rest;
+  }
+
   async organizeTabs(
     params: BrowserTabOrganizeParams,
   ): Promise<BrowserTabOrganizeResult> {
-    const applied: BrowserTabOrganizeApplied = {
-      closed: [],
-      grouped: [],
-      ungrouped: [],
-      collapsed: [],
-      collapseSkipped: [],
-      collapseFailed: [],
-      rest: { rested: [], restSkipped: [], restFailed: [] },
-    };
+    const applied = createEmptyOrganizeApplied();
     const skipped: { tabId: number; reason: string }[] = [];
     // 本次 touch 到的所有 group，收尾时统一折叠（去重）
     const touchedGroupIds = new Set<number>();
@@ -569,6 +581,19 @@ export class BrowserSessionStore extends BrowserSessionStoreTabs {
       }
     }
   }
+}
+
+/** organizeTabs / autoRestIdleTabs 共用的空 applied 账本。 */
+function createEmptyOrganizeApplied(): BrowserTabOrganizeApplied {
+  return {
+    closed: [],
+    grouped: [],
+    ungrouped: [],
+    collapsed: [],
+    collapseSkipped: [],
+    collapseFailed: [],
+    rest: { rested: [], restSkipped: [], restFailed: [] },
+  };
 }
 
 /** 把内部原因码转成给人看的中文说明（会一路出现在工具输出里）。 */

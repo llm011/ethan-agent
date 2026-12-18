@@ -9,6 +9,7 @@ import {
   decideRest,
   isProtectedUrl,
   shouldAutoRest,
+  isScheduledAutoRestEnabled,
   startOfLocalDay,
   type RestCandidateTab,
 } from './tab-rest';
@@ -150,6 +151,20 @@ describe('shouldAutoRest', () => {
 
   it('off 档关闭（只有显式 op 才动手）', () => {
     expect(shouldAutoRest('off')).toBe(false);
+  });
+});
+
+describe('isScheduledAutoRestEnabled', () => {
+  it('默认开启（undefined）', () => {
+    expect(isScheduledAutoRestEnabled(undefined)).toBe(true);
+  });
+
+  it('显式 true 开启', () => {
+    expect(isScheduledAutoRestEnabled(true)).toBe(true);
+  });
+
+  it('显式 false 才关闭', () => {
+    expect(isScheduledAutoRestEnabled(false)).toBe(false);
   });
 });
 

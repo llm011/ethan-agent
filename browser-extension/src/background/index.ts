@@ -9,7 +9,13 @@
 //   4. storage 变化时通知 offscreen 重连
 //   5. alarm 定期确保 offscreen document 存在（兜底）
 
-import { BROWSER_RPC_VERSION, KEEPALIVE_ALARM, readServerConfig } from '../shared';
+import {
+  AUTO_REST_ALARM,
+  AUTO_REST_INTERVAL_MINUTES,
+  BROWSER_RPC_VERSION,
+  KEEPALIVE_ALARM,
+  readServerConfig,
+} from '../shared';
 
 import { BrowserSessionStore } from './session-store';
 import { handleNativeRequest } from './rpc';
@@ -17,6 +23,7 @@ import { BrowserPageController } from './page-controller';
 import { NetworkMonitor } from './network-monitor';
 import { releaseCdpClient } from './cdp-client';
 import { flushOpenTimes, forgetTab, recordTabOpened, reconcileOpenTimes } from './session-store/tab-open-times';
+import { isScheduledAutoRestEnabled } from './session-store/tab-rest';
 import { pushStep, updateStepStatus, removeOverlay } from './overlay-injector';
 import { setupContextMenu, sendToEthan } from './context-menu';
 import {
@@ -581,10 +588,45 @@ chrome.storage.onChanged.addListener((changes, area) => {
 // ── alarm 兜底：确保 offscreen document 存在 ─────────────────
 
 chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 0.5 });
+
+// 定时自动休息：每 30 分钟扫一遍所有 tab，把昨天及更早打开且不在保护名单里的
+// tab discard 掉。只在 alarm 不存在时创建，避免 SW 每次唤醒都重置计时器。
+function ensureAutoRestAlarm(): void {
+  try {
+    chrome.alarms.get(AUTO_REST_ALARM, existing => {
+      if (existing) return;
+      chrome.alarms.create(AUTO_REST_ALARM, {
+        periodInMinutes: AUTO_REST_INTERVAL_MINUTES,
+      });
+      // 首次创建（安装/浏览器重启后的第一次唤醒）先跑一轮，不用等满一个周期
+      void runScheduledAutoRest();
+    });
+  } catch {
+    // alarms API 不可用时不影响扩展其他功能
+  }
+}
+ensureAutoRestAlarm();
+
+async function runScheduledAutoRest(): Promise<void> {
+  try {
+    const { autoRestTabs } = await chrome.storage.local.get('autoRestTabs');
+    if (!isScheduledAutoRestEnabled(autoRestTabs)) return;
+    const rest = await sessionStore.autoRestIdleTabs();
+    if (rest.rested.length) {
+      console.log(`[EthanBrowser] 自动休息了 ${rest.rested.length} 个旧标签`);
+    }
+  } catch (err) {
+    // 定时任务失败不能影响扩展其他功能，也不反复重试
+    console.warn('[EthanBrowser] scheduled auto-rest failed', err);
+  }
+}
+
 chrome.alarms.onAlarm.addListener(alarm => {
   if (alarm.name === KEEPALIVE_ALARM) {
     // 定期确保 offscreen 存在并推送配置（如果 offscreen 已在则 no-op）
     void ensureOffscreenDocument();
+  } else if (alarm.name === AUTO_REST_ALARM) {
+    void runScheduledAutoRest();
   }
 });
 

@@ -9,6 +9,9 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const discarded: number[] = [];
 
+/** storage.local 的假数据。 */
+let STORAGE: Record<string, unknown> = {};
+
 /** 每个 tabId 对应的假 tab。 */
 let TABS: Map<number, Record<string, unknown>> = new Map();
 
@@ -74,7 +77,22 @@ vi.mock('chrome', () => ({}));
   },
   runtime: { lastError: undefined as unknown },
   storage: {
-    local: { get: async () => ({}), set: async () => {} },
+    local: {
+      // 真实代码混用两种风格：store 的 readStoredSessions/persist 走回调，
+      // tab-open-times 走 Promise。两种都要支持，否则 ensureLoaded 永不 resolve。
+      get: (key: unknown, cb?: (result: Record<string, unknown>) => void) => {
+        const keys = Array.isArray(key) ? key : [key];
+        const result: Record<string, unknown> = {};
+        for (const k of keys) if (String(k) in STORAGE) result[String(k)] = STORAGE[String(k)];
+        if (typeof cb === 'function') { cb(result); return; }
+        return Promise.resolve(result);
+      },
+      set: (items: Record<string, unknown>, cb?: () => void) => {
+        Object.assign(STORAGE, items);
+        if (typeof cb === 'function') { cb(); return; }
+        return Promise.resolve();
+      },
+    },
   },
   tabGroups: { query: (_f: unknown, cb: (g: unknown[]) => void) => cb([]) },
   debugger: { onDetach: { addListener: () => {} } },
@@ -103,6 +121,7 @@ const YESTERDAY = Date.now() - 26 * 60 * 60 * 1000;
 beforeEach(() => {
   discarded.length = 0;
   TABS = new Map();
+  STORAGE = {};
 });
 
 describe('organizeTabs rest 分支', () => {
@@ -276,6 +295,70 @@ describe('liveSessionTabIds 按 (groupId, windowId) 定位', () => {
     expect(discarded).toEqual([11]);
     expect(out.applied.rest.restSkipped).toEqual([
       { tabId: 10, reason: '正被 Ethan 会话或调试器使用' },
+    ]);
+  });
+});
+
+describe('定时自动休息（autoRestIdleTabs）', () => {
+  it('只休息昨天及更早打开的普通 tab，今天打开的/受保护的都不动', async () => {
+    const { recordTabOpened, flushOpenTimes } = await import('./tab-open-times');
+    TABS.set(10, makeTab({ id: 10, windowId: 1 }));
+    TABS.set(11, makeTab({ id: 11, windowId: 1 }));
+    TABS.set(12, makeTab({ id: 12, windowId: 1, active: true }));
+    TABS.set(13, makeTab({ id: 13, windowId: 1, audible: true }));
+    TABS.set(14, makeTab({ id: 14, windowId: 1, pinned: true }));
+    TABS.set(15, makeTab({ id: 15, windowId: 1, url: 'chrome://settings' }));
+    TABS.set(16, makeTab({ id: 16, windowId: 1, url: 'http://localhost:3000' }));
+    await recordTabOpened(10, YESTERDAY);
+    await recordTabOpened(11, Date.now());
+    await recordTabOpened(12, YESTERDAY);
+    await recordTabOpened(13, YESTERDAY);
+    await recordTabOpened(14, YESTERDAY);
+    await recordTabOpened(15, YESTERDAY);
+    await recordTabOpened(16, YESTERDAY);
+    await flushOpenTimes();
+    const store = await freshStore();
+
+    const rest = await store.autoRestIdleTabs();
+
+    expect(discarded).toEqual([10]);
+    expect(rest.rested).toEqual([10]);
+    const skipped = new Map(rest.restSkipped.map(x => [x.tabId, x.reason]));
+    expect(skipped.get(11)).toBe('是今天打开的，先不处理');
+    expect(skipped.get(12)).toBe('是当前正在看的标签');
+    expect(skipped.get(13)).toBe('正在播放声音');
+    expect(skipped.get(14)).toBe('已被固定');
+    expect(skipped.get(15)).toBe('受保护的页面（内部页/本地文件/本地服务）');
+    expect(skipped.get(16)).toBe('受保护的页面（内部页/本地文件/本地服务）');
+  });
+
+  it('没有打开时间记录的 tab 视为今天，不动手', async () => {
+    TABS.set(20, makeTab({ id: 20 }));
+    const store = await freshStore();
+
+    const rest = await store.autoRestIdleTabs();
+
+    expect(discarded).toEqual([]);
+    expect(rest.restSkipped).toEqual([
+      { tabId: 20, reason: '是今天打开的，先不处理' },
+    ]);
+  });
+
+  it('正被 session 占用的 tab 不动', async () => {
+    const { recordTabOpened, flushOpenTimes } = await import('./tab-open-times');
+    TABS.set(30, makeTab({ id: 30, groupId: 5 }));
+    TABS.set(31, makeTab({ id: 31, groupId: -1 }));
+    await recordTabOpened(30, YESTERDAY);
+    await recordTabOpened(31, YESTERDAY);
+    await flushOpenTimes();
+    const store = await freshStore();
+    seedSession(store, 5);
+
+    const rest = await store.autoRestIdleTabs();
+
+    expect(discarded).toEqual([31]);
+    expect(rest.restSkipped).toEqual([
+      { tabId: 30, reason: '正被 Ethan 会话或调试器使用' },
     ]);
   });
 });
