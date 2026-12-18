@@ -26,6 +26,10 @@ def _scheduler():
     return sched
 
 
+def _dummy_job(**kw):
+    pass
+
+
 def _next_fires(trigger, start, count=6):
     """从 start 之后连续取 count 个触发时间。"""
     fire = trigger.get_next_fire_time(None, start)
@@ -146,15 +150,12 @@ def test_or_trigger_persists_across_restart(tmp_path):
     """SQLAlchemyJobStore 持久化后重启：OrTrigger 与 crons kwargs 完整恢复。"""
     url = f"sqlite:///{tmp_path / 'jobs.db'}"
 
-    def dummy(**kw):
-        pass
-
     sched = Scheduler.__new__(Scheduler)
     sched._scheduler = BackgroundScheduler(jobstores={"default": SQLAlchemyJobStore(url=url)}, timezone="Asia/Shanghai")
     sched._scheduler.start(paused=True)
     sched._tz = ZoneInfo("Asia/Shanghai")
     try:
-        sched.add_cron("multi", dummy, ["*/5 9-18 * * *", "0 19-23 * * *"])
+        sched.add_cron("multi", _dummy_job, ["*/5 9-18 * * *", "0 19-23 * * *"])
     finally:
         sched._scheduler.shutdown(wait=False)
 
