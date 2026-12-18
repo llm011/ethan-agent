@@ -34,6 +34,7 @@ export interface ScheduleJob {
   scene?: string;
   tags?: string[];
   cron?: string;  // 原始 cron 表达式（仅 recurring 的 cron 任务有；供编辑框预填）
+  crons?: string[];  // 多段 cron（并集触发）；旧任务可能只有 cron 字符串
 }
 
 export async function fetchSchedules(): Promise<ScheduleJob[]> {
@@ -47,6 +48,7 @@ export interface ScheduleCreate {
   title: string;
   prompt: string;
   cron: string;
+  crons?: string[];
   session_id: string;
   scene: string;
   tags: string[];
@@ -114,6 +116,7 @@ export interface ScheduleUpdate {
   tags?: string[];
   scene?: string;
   cron?: string;
+  crons?: string[];
 }
 
 export async function updateSchedule(jobId: string, patch: ScheduleUpdate): Promise<void> {

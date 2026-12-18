@@ -72,7 +72,11 @@ def _dow_compatible(a: str, b: str) -> bool:
 
 def describe_when(job: dict) -> str:
     cron = job.get("cron") or ""
-    return f"cron '{cron}'" if cron else str(job.get("trigger") or "时间未知")
+    if not cron:
+        return str(job.get("trigger") or "时间未知")
+    # 多段 cron 用换行拼接展示为 'a' / 'b'，避免提示里出现裸换行
+    display = " / ".join(part.strip() for part in cron.splitlines() if part.strip())
+    return f"cron '{display}'"
 
 
 @dataclass

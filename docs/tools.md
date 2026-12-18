@@ -79,10 +79,11 @@ knowledge_edit(source="...md", content="...", mode="append")
 ```bash
 schedule_create(job_id="reminder", prompt="提醒我喝水", interval_minutes=30)
 schedule_create(job_id="report", prompt="生成摘要", cron="0 9 * * *")
+schedule_create(job_id="watch", prompt="巡检", crons=["*/5 9-18 * * *", "0 19-23 * * *"])
 schedule_list()
 schedule_remove(job_id="reminder")
 ```
-- 支持 cron 表达式或间隔分钟
+- 支持 cron 表达式（可多个时间段并集触发，`crons`）或间隔分钟
 - 持久化存储，重启后自动恢复
 - 创建时若与已有任务相关（同 scene、标题/正文重合或共同标签），返回值里会附先后/合并建议
 

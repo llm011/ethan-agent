@@ -20,7 +20,29 @@ export function fmtTokens(n: number | undefined | null): string {
 // "interval[0:10:00]" → "每 10 分钟"
 // "cron[minute='0', hour='9', ...]" → "每天 09:00"
 // "cron[hour='*', minute='17']" → "每小时第 17 分"
+// "or[cron[...], cron[...]]" → 多段并集，用「 / 」连接
 export function formatTrigger(trigger: string): string {
+  // 多段 cron 并集（APScheduler OrTrigger 的 str 形式）
+  if (trigger.startsWith("or[") && trigger.endsWith("]")) {
+    const inner = trigger.slice(3, -1)
+    const parts: string[] = []
+    let depth = 0
+    let start = 0
+    for (let i = 0; i < inner.length; i++) {
+      const ch = inner[i]
+      if (ch === "[") depth++
+      else if (ch === "]") depth--
+      else if (ch === "," && depth === 0) {
+        parts.push(inner.slice(start, i).trim())
+        start = i + 1
+      }
+    }
+    const tail = inner.slice(start).trim()
+    if (tail) parts.push(tail)
+    const formatted = parts.map((part) => part && formatTrigger(part)).filter(Boolean)
+    if (formatted.length > 0) return formatted.join(" / ")
+  }
+
   // date[2026-10-15 14:30:00+08:00]
   const dateMatch = trigger.match(/date\[(\d{4}-\d{2}-\d{2})\s+(\d{1,2}:\d{2})/)
   if (dateMatch) {
