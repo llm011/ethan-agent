@@ -23,6 +23,9 @@ interface ResultItem {
   done: boolean;
   error?: string;
   aborted?: boolean;   // 用户点击「停止」中止
+  cached?: boolean;    // 来自本次浏览器会话缓存（未重新请求模型）
+  commandId?: string;  // 整页指令 id，供「刷新」重新生成
+  refreshable?: boolean; // 是否支持「刷新」（整页指令才有缓存可绕过）
 }
 
 interface EthanResultPanelApi {
@@ -86,6 +89,7 @@ interface EthanResultPanelApi {
       '  <div id="' + PANEL_ID + '_actions" style="display:flex;gap:6px;padding:8px 12px;border-top:1px solid ' + (dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)') + ';flex-shrink:0">',
       '    <button id="' + PANEL_ID + '_copy" style="flex:none;padding:5px 10px;border:1px solid ' + (dark ? '#374151' : '#e5e7eb') + ';border-radius:6px;background:none;color:inherit;cursor:pointer;font-size:12px">复制</button>',
       '    <button id="' + PANEL_ID + '_kb" style="flex:none;padding:5px 10px;border:1px solid ' + (dark ? '#374151' : '#e5e7eb') + ';border-radius:6px;background:none;color:inherit;cursor:pointer;font-size:12px">存知识库</button>',
+      '    <button id="' + PANEL_ID + '_refresh" title="页面内容变了？重新生成" style="display:none;flex:none;padding:5px 10px;border:1px solid ' + (dark ? '#374151' : '#e5e7eb') + ';border-radius:6px;background:none;color:inherit;cursor:pointer;font-size:12px">刷新</button>',
       '    <button id="' + PANEL_ID + '_stop" style="display:none;margin-left:auto;flex:none;padding:5px 10px;border:1px solid #b91c1c;border-radius:6px;background:#fef2f2;color:#b91c1c;cursor:pointer;font-size:12px;font-weight:500">停止生成</button>',
       '  </div>',
       '  <div id="' + PANEL_ID + '_followup" style="display:flex;gap:6px;align-items:flex-end;padding:0 12px 12px">',
@@ -127,6 +131,7 @@ interface EthanResultPanelApi {
     (host.querySelector('#' + PANEL_ID + '_copy') as HTMLElement).onclick = copyCur;
     (host.querySelector('#' + PANEL_ID + '_kb') as HTMLElement).onclick = saveKb;
     (host.querySelector('#' + PANEL_ID + '_stop') as HTMLElement).onclick = cancelActive;
+    (host.querySelector('#' + PANEL_ID + '_refresh') as HTMLElement).onclick = refreshCur;
 
     const input = host.querySelector('#' + PANEL_ID + '_input') as HTMLTextAreaElement;
     input.addEventListener('input', () => {
@@ -169,10 +174,17 @@ interface EthanResultPanelApi {
         body.innerHTML = '<span style="color:#9aa0aa;font-style:italic">思考中…</span>';
       } else {
         let html = renderMarkdown(it.markdown);
+        if (it.cached) html += '<div style="margin-top:8px;color:#9aa0aa;font-size:11px;font-style:italic">来自本次会话缓存 · 页面内容有变化可点「刷新」重新总结</div>';
         if (it.aborted) html += '<div style="margin-top:8px;color:#9aa0aa;font-size:12px;font-style:italic">— 已停止生成 —</div>';
         body.innerHTML = html;
       }
       body.scrollTop = body.scrollHeight;
+    }
+    const refreshBtn = el('refresh') as HTMLButtonElement | null;
+    if (refreshBtn) {
+      refreshBtn.style.display = it.refreshable ? 'inline-flex' : 'none';
+      refreshBtn.disabled = !!activeReqId;
+      refreshBtn.style.opacity = activeReqId ? '0.5' : '1';
     }
   }
 
@@ -204,6 +216,23 @@ interface EthanResultPanelApi {
     const old = b.textContent;
     b.textContent = text;
     setTimeout(() => { b.textContent = old; }, 1500);
+  }
+
+  /** 刷新当前整页指令结果：跳过缓存重新生成，原地替换当前条目。 */
+  function refreshCur() {
+    if (cur < 0 || !items[cur]) return;
+    const it = items[cur];
+    if (!it.commandId || !it.refreshable || activeReqId) return;
+    try {
+      chrome.runtime.sendMessage(
+        { type: 'run-command', commandId: it.commandId, refresh: true },
+        (resp: any) => {
+          if (!resp?.ok) flash('refresh', resp?.error || '失败');
+        },
+      );
+    } catch {
+      flash('refresh', '失败');
+    }
   }
 
   /** 切换「停止生成」按钮显示：有流式请求显示、没有就隐藏 */
@@ -252,11 +281,43 @@ interface EthanResultPanelApi {
 
   // ── 对外 API ─────────────────────────────────────────────────
 
-  function newResult(opts: { title: string; sessionId: string; requestId: string }) {
-    activeReqId = opts.requestId;
-    const it: ResultItem = { title: opts.title, sessionId: opts.sessionId, markdown: '', done: false };
+  function newResult(opts: {
+    title: string; sessionId: string; requestId: string;
+    markdown?: string; cached?: boolean; commandId?: string;
+    refreshable?: boolean; replaceCurrent?: boolean;
+  }) {
+    const hasCached = typeof opts.markdown === 'string' && opts.markdown.length > 0;
+    // 同一页面重复点同一条整页指令（命中缓存或点刷新）时复用已有条目，
+    // 避免面板里堆出一排一模一样的摘要。
+    const existingIdx = opts.commandId
+      ? items.findIndex(it => it.commandId === opts.commandId)
+      : -1;
+    if (existingIdx >= 0) {
+      const existing = items[existingIdx]!;
+      existing.title = opts.title;
+      existing.sessionId = opts.sessionId;
+      existing.markdown = opts.markdown || '';
+      existing.done = hasCached;
+      existing.error = undefined;
+      existing.aborted = false;
+      existing.cached = !!opts.cached;
+      existing.refreshable = !!opts.refreshable;
+      cur = existingIdx;
+      activeReqId = hasCached ? '' : opts.requestId;
+      activeItem = hasCached ? null : existing;
+      show();
+      render();
+      syncStopBtn();
+      return;
+    }
+    const it: ResultItem = {
+      title: opts.title, sessionId: opts.sessionId, markdown: opts.markdown || '',
+      done: hasCached, cached: !!opts.cached, commandId: opts.commandId,
+      refreshable: !!opts.refreshable,
+    };
+    activeReqId = hasCached ? '' : opts.requestId;
     pushItem(it);
-    activeItem = it;   // 回填目标锁定到这条，翻页改 cur 也不会串
+    activeItem = hasCached ? null : it;   // 回填目标锁定到这条，翻页改 cur 也不会串
     syncStopBtn();
   }
 
@@ -275,7 +336,11 @@ interface EthanResultPanelApi {
     }
     if (msg.type === 'newResult') {
       // background 注入面板后开一条新结果（无法直接调 window API，走消息）
-      newResult({ title: msg.title, sessionId: msg.sessionId, requestId: msg.requestId });
+      newResult({
+        title: msg.title, sessionId: msg.sessionId, requestId: msg.requestId,
+        markdown: msg.markdown, cached: msg.cached, commandId: msg.commandId,
+        refreshable: msg.refreshable, replaceCurrent: msg.replaceCurrent,
+      });
       // ask-page 等场景：读完正文后让用户直接追问，自动聚焦输入框
       if (msg.focusInput) {
         const input = el('input') as HTMLTextAreaElement | null;

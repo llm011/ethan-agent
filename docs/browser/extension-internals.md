@@ -281,7 +281,7 @@ popup 里用 `keydown` 直接录按键(不是让用户手打组合串),并强制
 
 ## 8. 页面指令:执行、排序与弹窗展示
 
-「页面指令」是短指令(问本页/就选中提问;原「摘要」已并入「问本页」——首轮先输出结构化摘要，之后可继续追问),从 **popup 列表、右键菜单、选中工具条**三处触发,结果流式进页面右上角的结果面板(高 `40vh`,内容区可滚动)。结果面板的 Markdown 由共享纯函数 `shared/markdown.ts` 渲染(标题/段落/粗斜体/删除线/行内代码/代码块/链接/图片/引用/分隔线/有序无序列表含缩进层级/表格,输出带内联样式,单测覆盖),content script 通过 `@inline` 在构建时内联同一份实现。定义存 `chrome.storage.local` 的 `commands`,内置默认集在 `shared/index.ts` 的 `DEFAULT_COMMANDS`(升级后新增的内置项由 `withBuiltinDefaults` 按 id 补齐,不会覆盖用户改动)。已下线的旧内置指令(`translate`/`translate-sel`/`explain`/`rewrite`/`expand`/`vocab`/`polish`/`summary`)在读取时会被过滤掉;旧版默认字段(如 `ask-page` 旧提示词、`ask-selection` 旧图标)按「完全匹配旧默认值才替换」的方式迁移(`migrateBuiltinDefaults`),用户改过的不覆盖;从旧版本升级且确实清理过旧项时,「问本页」会被挪到第一位。
+「页面指令」是短指令(问本页/就选中提问;原「摘要」已并入「问本页」——首轮先输出结构化摘要，之后可继续追问),从 **popup 列表、右键菜单、选中工具条**三处触发,结果流式进页面右上角的结果面板(高 `40vh`,内容区可滚动)。整页指令(如「问本页」)的完整结果会缓存到 `chrome.storage.session` 的 `resultCacheV1`(键为 `commandId::URL`,最多 50 条,超出按 `updatedAt` 淘汰最旧):同一页面在本次浏览器会话内再次点击直接展示缓存、不再请求模型;面板里出现「来自本次会话缓存」提示和「刷新」按钮,点刷新会带 `refresh: true` 跳过缓存重新生成并原地覆盖当前条目与缓存。缓存只写入成功且非空的结果,失败/取消/选区指令不缓存;浏览器关闭后 session storage 自动清空。结果面板的 Markdown 由共享纯函数 `shared/markdown.ts` 渲染(标题/段落/粗斜体/删除线/行内代码/代码块/链接/图片/引用/分隔线/有序无序列表含缩进层级/表格,输出带内联样式,单测覆盖),content script 通过 `@inline` 在构建时内联同一份实现。定义存 `chrome.storage.local` 的 `commands`,内置默认集在 `shared/index.ts` 的 `DEFAULT_COMMANDS`(升级后新增的内置项由 `withBuiltinDefaults` 按 id 补齐,不会覆盖用户改动)。已下线的旧内置指令(`translate`/`translate-sel`/`explain`/`rewrite`/`expand`/`vocab`/`polish`/`summary`)在读取时会被过滤掉;旧版默认字段(如 `ask-page` 旧提示词、`ask-selection` 旧图标)按「完全匹配旧默认值才替换」的方式迁移(`migrateBuiltinDefaults`),用户改过的不覆盖;从旧版本升级且确实清理过旧项时,「问本页」会被挪到第一位。
 
 **三件事分得很开,别混**(纯语义在 `shared/command-prefs.ts`,有单测):
 

@@ -499,6 +499,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       const r = await runCommand(tabId, msg.commandId, {
         selectionText: msg.selectionText,
         query: msg.query,
+        refresh: msg.refresh === true,
       });
       sendResponse(r);
     })();

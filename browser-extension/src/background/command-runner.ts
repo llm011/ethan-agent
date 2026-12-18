@@ -11,6 +11,10 @@
 import { readCommands, bumpCommandUsage, type EthanCommand } from '../shared';
 import { fetchFeishuDocMarkdown } from './reading-injector';
 import { streamChat } from './chat-proxy';
+import {
+  getCachedCommandResult,
+  setCachedCommandResult,
+} from './result-cache';
 
 const MAX_CONTENT = 12000;   // 正文/选区注入模型前的截断上限
 
@@ -63,15 +67,59 @@ function fillTemplate(tpl: string, vars: { content?: string; selection?: string;
 /**
  * 执行一条指令。selectionText/query 可由调用方直接传（选中工具条场景），
  * 不传则 background 自行从页面读取。
+ *
+ * 整页指令（如「问本页」）的结果会缓存到 chrome.storage.session（按 commandId+URL），
+ * 同一页面在本次浏览器会话内再次点击直接复用，不再重新调用模型；传 `refresh: true`
+ * 可跳过缓存重新生成并覆盖（对应结果面板里的「刷新」按钮）。
+ * 选区指令不缓存：同一 URL 下每次选中的文字都不同。
  */
 export async function runCommand(
   tabId: number,
   commandId: string,
-  extra: { selectionText?: string; query?: string } = {},
+  extra: { selectionText?: string; query?: string; refresh?: boolean } = {},
 ): Promise<{ ok: boolean; error?: string }> {
   const commands = await readCommands();
   const cmd = commands.find(c => c.id === commandId);
   if (!cmd) return { ok: false, error: 'command_not_found' };
+
+  // 整页指令的结果缓存：命中时直接展示，不再提取正文/请求模型
+  const cacheable = cmd.scope === 'page' && !extra.query;
+  let pageUrl = '';
+  if (cacheable) {
+    try {
+      const tab = await chrome.tabs.get(tabId);
+      pageUrl = tab?.url || '';
+    } catch {
+      pageUrl = '';
+    }
+  }
+  if (cacheable && pageUrl && !extra.refresh) {
+    const cached = await getCachedCommandResult(cmd.id, pageUrl);
+    if (cached) {
+      const requestId = genId();
+      try {
+        await chrome.scripting.executeScript({
+          target: { tabId },
+          files: ['content/result-panel.js'],
+        });
+        await chrome.tabs.sendMessage(tabId, {
+          target: 'result', type: 'newResult',
+          title: cmd.label,
+          sessionId: cached.sessionId,
+          requestId,
+          focusInput: cmd.id === 'ask-page',
+          markdown: cached.markdown,
+          cached: true,
+          commandId: cmd.id,
+          refreshable: true,
+        });
+      } catch {
+        return { ok: false, error: '面板注入失败（页面可能不允许）' };
+      }
+      void bumpCommandUsage(commandId);
+      return { ok: true };
+    }
+  }
 
   // 取上下文
   let content = '';
@@ -104,6 +152,10 @@ export async function runCommand(
       // content script 侧监听 newResult 消息（见下）
       // ask-page 是「读完正文后我来追问」的场景，让面板自动聚焦追问框
       title: cmd.label, sessionId, requestId, focusInput: cmd.id === 'ask-page',
+      commandId: cmd.id,
+      refreshable: cacheable,
+      // 面板点「刷新」时传 replace，让新结果原地替换旧条目而不是再堆一条
+      replaceCurrent: extra.refresh === true,
     });
   } catch (e: any) {
     return { ok: false, error: '面板注入失败（页面可能不允许）' };
@@ -116,6 +168,17 @@ export async function runCommand(
     uiTarget: 'result',
     model: cmd.model,
     sessionId: sessionId,
+    onComplete: (text, error) => {
+      if (!cacheable || !pageUrl || error || !text) return;
+      void setCachedCommandResult({
+        commandId: cmd.id,
+        url: pageUrl,
+        title: cmd.label,
+        markdown: text,
+        sessionId,
+        updatedAt: Date.now(),
+      });
+    },
   });
   void bumpCommandUsage(commandId);
   return { ok: true };
