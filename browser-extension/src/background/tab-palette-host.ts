@@ -9,12 +9,17 @@
 //
 // 关键：这条链路**只依赖 chrome.tabs / chrome.tabGroups**，不碰 ethan 的 ws。
 // ethan 没起、端口不对、代理拦了 localhost，都不影响 tab 搜索。
-import { searchTabsWithHistory, toClosedEntries } from './session-store/tab-history';
-import type { ClosedTabEntry } from './session-store/tab-history';
+import {
+  searchTabsWithHistory,
+  toClosedEntries,
+  toHistoryEntries,
+} from './session-store/tab-history';
+import type { ClosedTabEntry, HistoryTabEntry } from './session-store/tab-history';
 import {
   getRecentlyClosed,
   queryGroups,
   queryTabs,
+  searchHistory,
   updateTab,
 } from './session-store/chrome-api';
 import { toSessionTab } from './session-store/utils';
@@ -26,6 +31,35 @@ import {
 export { TAB_PALETTE_SHORTCUT_KEY, DEFAULT_TAB_PALETTE_SHORTCUT };
 
 const PALETTE_FILE = 'content/tab-palette.js';
+
+/**
+ * 浏览历史缓存：面板每次按键都会发 search 请求，而 history.search 一次要拉
+ * 上千条记录，不能每次输入都打一遍。面板是短生命周期的浮层，5 秒 TTL 足够
+ * 覆盖一次输入过程，又不会让刚访问的页面长时间搜不到。
+ */
+const HISTORY_CACHE_TTL_MS = 5_000;
+const HISTORY_MAX_RESULTS = 1000;
+let historyCache: { at: number; entries: HistoryTabEntry[] } | null = null;
+let historyInflight: Promise<HistoryTabEntry[]> | null = null;
+
+async function getCachedHistory(): Promise<HistoryTabEntry[]> {
+  const now = Date.now();
+  if (historyCache && now - historyCache.at < HISTORY_CACHE_TTL_MS) {
+    return historyCache.entries;
+  }
+  if (!historyInflight) {
+    historyInflight = searchHistory('', { maxResults: HISTORY_MAX_RESULTS })
+      .then(items => {
+        const entries = toHistoryEntries(items);
+        historyCache = { at: Date.now(), entries };
+        return entries;
+      })
+      .finally(() => {
+        historyInflight = null;
+      });
+  }
+  return historyInflight;
+}
 
 /** 记录已注入面板的 tab，避免重复注入。 */
 const injectedTabs = new Set<number>();
@@ -201,8 +235,9 @@ async function handleSearch(query: string, includeClosed = false) {
     // tabGroups 不可用时降级：不影响搜索本身
   }
 
-  // 只有开关打开时才去取历史：默认路径不碰 sessions，也就不会因缺权限而报错
+  // 只有开关打开时才去取历史：默认路径不碰 sessions/history，也就不会因缺权限而报错
   let closed: ClosedTabEntry[] = [];
+  let history: HistoryTabEntry[] = [];
   let closedError: string | undefined;
   if (includeClosed) {
     try {
@@ -214,6 +249,14 @@ async function handleSearch(query: string, includeClosed = false) {
       closed = [];
       closedError = err instanceof Error ? err.message : String(err);
     }
+    try {
+      // 不在 Chrome 侧按 text 过滤：它的文本查询语义与本地 OR 打分不一致，会漏掉
+      // 只命中一个关键词的候选。取最近一批再和已开/已关闭结果一起本地匹配去重。
+      history = await getCachedHistory();
+    } catch (err) {
+      history = [];
+      closedError = closedError || (err instanceof Error ? err.message : String(err));
+    }
   }
 
   const result = searchTabsWithHistory(
@@ -221,17 +264,34 @@ async function handleSearch(query: string, includeClosed = false) {
     closed,
     { query, limit: 50, includeClosed },
     groups,
+    Date.now(),
+    history,
   );
   // 开关开着却一条历史都没取到、且确实报错了：把原因带回面板，别让它看起来像「就是没有」
-  if (closedError && includeClosed && result.matches.every(m => m.source !== 'closed')) {
+  if (closedError && includeClosed && result.matches.every(m => m.source === 'open')) {
     return { ...result, closedError };
   }
   return result;
 }
 
-/** 面板发来的 activate 请求：切到那个 tab 并聚焦它的窗口。 */
-async function handleActivate(tabId: number, windowId?: number) {
+/**
+ * 面板发来的 activate 请求。
+ *
+ * 活着的 tab 切过去并聚焦窗口；已关闭 / 浏览历史没有活着的 tabId（负数兜底），
+ * 不能走 updateTab，改为按 URL 新开一个 tab（历史条目点开即重新访问）。
+ */
+async function handleActivate(
+  tabId: number,
+  windowId?: number,
+  url?: string,
+  source?: string,
+) {
   try {
+    if (source === 'closed' || source === 'history' || tabId < 0) {
+      if (!url) return { ok: false, error: '该历史条目没有可打开的 URL' };
+      await chrome.tabs.create({ url, active: true });
+      return { ok: true };
+    }
     await updateTab(tabId, { active: true });
     if (typeof windowId === 'number') {
       await chrome.windows.update(windowId, { focused: true });
@@ -276,7 +336,12 @@ export function registerTabPaletteMessages(): void {
     }
 
     if (msg.type === 'activate') {
-      handleActivate(Number(msg.tabId), msg.windowId)
+      handleActivate(
+        Number(msg.tabId),
+        msg.windowId,
+        typeof msg.url === 'string' ? msg.url : undefined,
+        typeof msg.source === 'string' ? msg.source : undefined,
+      )
         .then(res => sendResponse(res))
         .catch(err => sendResponse({ ok: false, error: String(err) }));
       return true;

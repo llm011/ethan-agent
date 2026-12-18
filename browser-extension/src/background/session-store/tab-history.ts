@@ -1,10 +1,14 @@
 /**
- * 「已关闭的 tab」（历史）与当前已打开 tab 的合并、去重。
+ * 「已关闭的 tab」/「浏览历史」与当前已打开 tab 的合并、去重。
  *
- * 数据源是 `chrome.sessions.getRecentlyClosed()` —— 它返回的就是「最近关闭的
- * tab/窗口」，正好对应「已被关掉的页面」这个语义（比 chrome.history 更贴切：
- * history 是「访问过的 URL」，包含没开成 tab 的页面，还要额外申请 history
- * 权限并触发更重的安装警告）。
+ * 两个历史数据源：
+ *   - `chrome.sessions.getRecentlyClosed()`：最近关闭的 tab/窗口（最多 25 条），
+ *     带关闭时间；
+ *   - `chrome.history.search()`：浏览过的 URL（含没开成 tab 的页面），带最近访问
+ *     时间；需要 manifest 的 `history` 权限。
+ *
+ * 去重优先级：还开着的 tab > 已关闭的 tab > 浏览历史；按 URL 归一（忽略 hash，
+ * 根路径末尾斜杠）去重，同一类历史里同 URL 只留最近一次。
  *
  * 本模块是纯函数（不碰 chrome API），方便单测。
  */
@@ -21,6 +25,20 @@ export interface ClosedTabEntry {
   tab: BrowserSessionTab;
   /** 关闭时间（毫秒时间戳）。来源见 normalizeClosedAt 对 lastModified 单位的处理。 */
   closedAt: number;
+}
+
+/** 一条浏览历史 —— 带上最近访问时间。 */
+export interface HistoryTabEntry {
+  tab: BrowserSessionTab;
+  /** 最近访问时间（毫秒时间戳）。 */
+  visitedAt: number;
+}
+
+/** `chrome.history.HistoryItem` 里我们真正用到的部分（放宽类型便于单测构造）。 */
+export interface RawHistoryItem {
+  url?: string;
+  title?: string;
+  lastVisitTime?: number;
 }
 
 /**
@@ -92,6 +110,31 @@ export function toClosedEntries(sessions: RawSession[]): ClosedTabEntry[] {
   return out;
 }
 
+/**
+ * 浏览历史条目转成 PaletteMatch 可用的 HistoryTabEntry。
+ *
+ * 和已关闭的 tab 一样，历史项没有活着的 tab id：用负数区间（-1000000 起）兜底，
+ * 与已关闭条目的 -1..-N 区分开，只求唯一键 + URL/标题可搜可点。
+ */
+export function toHistoryEntries(items: RawHistoryItem[]): HistoryTabEntry[] {
+  const out: HistoryTabEntry[] = [];
+  let seq = 0;
+  for (const item of items) {
+    if (!item || typeof item.url !== 'string' || !item.url) continue;
+    const visitedAt = normalizeClosedAt(item.lastVisitTime);
+    out.push({
+      tab: {
+        tabId: -1_000_000 - ++seq,
+        windowId: -1,
+        url: item.url,
+        title: item.title,
+      },
+      visitedAt,
+    });
+  }
+  return out;
+}
+
 /** 把 URL 归一化成去重键：忽略 hash，去掉末尾斜杠差异。 */
 export function dedupeKey(url: string | undefined): string {
   if (!url) return '';
@@ -137,6 +180,33 @@ export function excludeOpenTabs(
   return out;
 }
 
+/**
+ * 去掉「已开着 / 已关闭」里已出现过的历史条目，并在历史内部按 URL 去重。
+ *
+ * 历史里同一个 URL 可能访问过很多次，只保留最近一次（visitedAt 最大）。传入的
+ * 顺序不保证按时间排，所以先按 visitedAt 降序再收。
+ */
+export function excludeHistoryEntries(
+  history: HistoryTabEntry[],
+  seenUrls: Iterable<string>,
+): HistoryTabEntry[] {
+  const seen = new Set<string>();
+  for (const url of seenUrls) {
+    const k = dedupeKey(url);
+    if (k) seen.add(k);
+  }
+  const sorted = [...history].sort((a, b) => b.visitedAt - a.visitedAt);
+  const out: HistoryTabEntry[] = [];
+  for (const h of sorted) {
+    const k = dedupeKey(h.tab.url);
+    if (!k) continue;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(h);
+  }
+  return out;
+}
+
 /** 只保留「今天」关闭的条目（本地时区）。 */
 export function filterToday(
   closed: ClosedTabEntry[],
@@ -150,10 +220,12 @@ export function filterToday(
 
 /** 合并搜索结果里的一条，附上来源标记。 */
 export interface MergedMatch extends BrowserTabSearchMatch {
-  /** 'open' = 当前还开着；'closed' = 历史（已关闭）。 */
-  source: 'open' | 'closed';
+  /** 'open' = 当前还开着；'closed' = 最近关闭；'history' = 浏览历史。 */
+  source: 'open' | 'closed' | 'history';
   /** 仅 closed：关闭时间（毫秒）。 */
   closedAt?: number;
+  /** 仅 history：最近访问时间（毫秒）。 */
+  visitedAt?: number;
 }
 
 export interface MergedSearchResult {
@@ -177,6 +249,7 @@ export function searchTabsWithHistory(
   params: BrowserTabSearchParams,
   groups: Map<number, { title?: string; color?: string }> = new Map(),
   now: number = Date.now(),
+  historyTabs: HistoryTabEntry[] = [],
 ): MergedSearchResult {
   const openResult: BrowserTabSearchResult = searchTabs(openTabs, params, groups);
 
@@ -195,11 +268,24 @@ export function searchTabsWithHistory(
   const closedTabsOnly = candidates.map(c => c.tab);
   const closedResult = searchTabs(closedTabsOnly, params, groups);
 
-  // 用 URL 回填关闭时间（searchTabs 的返回里没有这个字段）
+  // 浏览历史：去掉已开着和今天已关闭里出现过的 URL（历史优先级最低），
+  // 历史内部同 URL 只留最近一次。
+  const seenUrls: string[] = [];
+  for (const t of openTabs) if (t.url) seenUrls.push(t.url);
+  for (const c of candidates) if (c.tab.url) seenUrls.push(c.tab.url);
+  const historyCandidates = excludeHistoryEntries(historyTabs, seenUrls);
+  const historyResult = searchTabs(historyCandidates.map(h => h.tab), params, groups);
+
+  // 用 URL 回填关闭/访问时间（searchTabs 的返回里没有这些字段）
   const closedAtByKey = new Map<string, number>();
   for (const c of candidates) {
     const k = dedupeKey(c.tab.url);
     if (k && !closedAtByKey.has(k)) closedAtByKey.set(k, c.closedAt);
+  }
+  const visitedAtByKey = new Map<string, number>();
+  for (const h of historyCandidates) {
+    const k = dedupeKey(h.tab.url);
+    if (k && !visitedAtByKey.has(k)) visitedAtByKey.set(k, h.visitedAt);
   }
 
   const merged: MergedMatch[] = [
@@ -213,29 +299,47 @@ export function searchTabsWithHistory(
         ...(typeof at === 'number' ? { closedAt: at } : {}),
       };
     }),
+    ...historyResult.matches.map(m => {
+      const k = dedupeKey(m.tab.url);
+      const at = visitedAtByKey.get(k);
+      return {
+        ...m,
+        source: 'history' as const,
+        ...(typeof at === 'number' ? { visitedAt: at } : {}),
+      };
+    }),
   ];
 
-  // 归并排序：命中词数 → 分数 → 还开着的优先。
+  // 归并排序：命中词数 → 分数 → 还开着的优先 → 最近关闭优先 → 浏览历史。
   // 复用 searchTabs 的排序口径，这里只补最后一层 tie-break。
+  const sourceRank = (source: MergedMatch['source']): number =>
+    source === 'open' ? 0 : source === 'closed' ? 1 : 2;
   merged.sort((a, b) => {
     const ka = a.matchedKeywords.length;
     const kb = b.matchedKeywords.length;
     if (kb !== ka) return kb - ka;
     if (b.score !== a.score) return b.score - a.score;
-    if (a.source !== b.source) return a.source === 'open' ? -1 : 1;
+    const ra = sourceRank(a.source);
+    const rb = sourceRank(b.source);
+    if (ra !== rb) return ra - rb;
+    if (a.source === 'history' && b.source === 'history') {
+      const va = a.visitedAt ?? 0;
+      const vb = b.visitedAt ?? 0;
+      if (vb !== va) return vb - va;
+    }
     return a.tab.tabId - b.tab.tabId;
   });
 
   // 截断在**合并之后**按同一个 limit 做。
-  // 不能沿用两批各自的 matches 长度：那样等于把上限翻倍（两批各留 limit 条），
-  // 面板会一次列出 2×limit 行，而面板要限高滚动。
+  // 不能沿用三批各自的 matches 长度：那样等于把上限翻倍（各留 limit 条），
+  // 面板会一次列出 3×limit 行，而面板要限高滚动。
   const matches = merged.slice(0, clampLimit(params.limit));
 
   return {
     query: openResult.query,
-    total: openResult.total + closedResult.total,
-    scanned: openResult.scanned + closedResult.scanned,
-    // 只看合并后的总数够不够撑满 limit，两批各自的 truncated 在这里没有意义
+    total: openResult.total + closedResult.total + historyResult.total,
+    scanned: openResult.scanned + closedResult.scanned + historyResult.scanned,
+    // 只看合并后的总数够不够撑满 limit，各批自己的 truncated 在这里没有意义
     truncated: merged.length > matches.length,
     matches,
   };

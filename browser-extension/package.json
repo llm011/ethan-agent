@@ -11,6 +11,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "e2e:shortcut": "node scripts/e2e-shortcut.mjs",
+    "e2e:history": "node scripts/e2e-tab-history.mjs",
     "e2e:commands": "node scripts/e2e-commands.mjs",
     "e2e": "npm run build && npm run e2e:shortcut && npm run e2e:commands && npm run e2e:record",
     "e2e:record": "node scripts/e2e-shortcut-record.mjs"

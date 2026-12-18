@@ -59,7 +59,8 @@
     "contextMenus",
     "notifications",
     "clipboardWrite",
-    "sessions"
+    "sessions",
+    "history"
   ],
   "host_permissions": [
     "ws://localhost/*",

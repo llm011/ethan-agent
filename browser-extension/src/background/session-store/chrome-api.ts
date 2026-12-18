@@ -218,6 +218,44 @@ export function getRecentlyClosed(
   });
 }
 
+/**
+ * 浏览历史搜索：返回访问过的页面（按最近访问时间由近到远）。
+ *
+ * 与 sessions 不同，history 包含「根本没开成 tab」的页面，但覆盖面大得多（不只
+ * 今天、也不只 25 条）。需要 manifest 的 `history` 权限，安装时会有较重的权限
+ * 警告。失败时 reject（不要把缺权限静默成「没有历史」），由调用方降级并提示。
+ */
+export function searchHistory(
+  text: string,
+  options: { maxResults?: number; startTime?: number } = {},
+): Promise<chrome.history.HistoryItem[]> {
+  return new Promise((resolve, reject) => {
+    try {
+      if (typeof chrome.history?.search !== 'function') {
+        reject(new Error('chrome.history.search 不可用（缺少 history 权限）'));
+        return;
+      }
+      chrome.history.search(
+        {
+          text,
+          maxResults: options.maxResults ?? 500,
+          ...(typeof options.startTime === 'number' ? { startTime: options.startTime } : {}),
+        },
+        items => {
+          const err = chrome.runtime.lastError;
+          if (err) {
+            reject(new Error(err.message || '读取浏览历史失败'));
+            return;
+          }
+          resolve(items ?? []);
+        },
+      );
+    } catch (err) {
+      reject(err instanceof Error ? err : new Error(String(err)));
+    }
+  });
+}
+
 export function moveTabToIndex(
   tabId: number,
   index: number,

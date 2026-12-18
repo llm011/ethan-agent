@@ -32,10 +32,12 @@ interface PaletteMatch {
     favIconUrl?: string;
   };
   groupTitle?: string;
-  /** 'open' = 当前还开着；'closed' = 历史（今天已关闭）。 */
-  source?: 'open' | 'closed';
+  /** 'open' = 当前还开着；'closed' = 最近关闭（今天）；'history' = 浏览历史。 */
+  source?: 'open' | 'closed' | 'history';
   /** 仅 closed：关闭时间（毫秒）。 */
   closedAt?: number;
+  /** 仅 history：最近访问时间（毫秒）。 */
+  visitedAt?: number;
 }
 
 interface PaletteResults {
@@ -238,13 +240,22 @@ type ElProps = Record<string, unknown>;
     return isEditableTargetIn(target, deep);
   }
 
-  /** 历史条目右侧的标记：能算出时间就显示 HH:MM，否则只写「已关闭」。 */
+  /** 历史条目右侧的标记：今天只显示 HH:MM，更早的带月-日；取不到时间只写来源。 */
   function closedLabel(m: PaletteMatch): string {
-    if (!m.closedAt) return '已关闭';
-    const d = new Date(m.closedAt);
+    const at = m.source === 'history' ? m.visitedAt : m.closedAt;
+    if (!at) return m.source === 'history' ? '历史' : '已关闭';
+    const d = new Date(at);
     const hh = String(d.getHours()).padStart(2, '0');
     const mm = String(d.getMinutes()).padStart(2, '0');
-    return '已关闭 ' + hh + ':' + mm;
+    const now = new Date();
+    const sameDay =
+      d.getFullYear() === now.getFullYear() &&
+      d.getMonth() === now.getMonth() &&
+      d.getDate() === now.getDate();
+    const time = sameDay
+      ? hh + ':' + mm
+      : String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    return (m.source === 'history' ? '访问 ' : '已关闭 ') + time;
   }
 
   function render() {
@@ -276,18 +287,28 @@ type ElProps = Record<string, unknown>;
     }
 
     // 按窗口分组显示（多窗口时一眼能分清）。
-    // 历史条目没有窗口归属，单独归到「已关闭」一段——它排在最后，
-    // 所以「窗口 N」标题只会出现在前面连续的开着的那批里。
+    // 历史条目没有窗口归属，按来源单独归到「今天已关闭」/「浏览历史」两段——
+    // 它们排在最后，所以「窗口 N」标题只会出现在前面连续的开着的那批里。
     let lastWindow: number | undefined;
     let closedHeaderDone = false;
+    let historyHeaderDone = false;
     state.matches.forEach((m, idx) => {
       const tab = m.tab;
       const closed = m.source === 'closed';
+      const historical = m.source === 'history';
+      const history = closed || historical;
       if (closed) {
         if (!closedHeaderDone) {
           closedHeaderDone = true;
           listEl!.appendChild(
             el('div', { class: 'hd', text: '今天已关闭' }),
+          );
+        }
+      } else if (historical) {
+        if (!historyHeaderDone) {
+          historyHeaderDone = true;
+          listEl!.appendChild(
+            el('div', { class: 'hd', text: '浏览历史' }),
           );
         }
       } else if (tab.windowId !== lastWindow) {
@@ -311,7 +332,7 @@ type ElProps = Record<string, unknown>;
           class:
             'row' +
             (idx === state.activeIndex ? ' sel' : '') +
-            (closed ? ' closed' : ''),
+            (history ? ' closed' : ''),
           onmouseenter: () => {
             if (state.activeIndex === idx) return;
             state.activeIndex = idx;
@@ -327,7 +348,7 @@ type ElProps = Record<string, unknown>;
             el('div', { class: 't', text: tab.title || '(无标题)' }),
             el('div', { class: 'url', text: hostOf(tab.url) }),
           ]),
-          closed ? el('span', { class: 'src', text: closedLabel(m) }) : null,
+          history ? el('span', { class: 'src', text: closedLabel(m) }) : null,
           m.groupTitle ? el('span', { class: 'tag', text: m.groupTitle }) : null,
           tab.active ? el('span', { class: 'tag', text: '当前' }) : null,
         ],
@@ -355,7 +376,7 @@ type ElProps = Record<string, unknown>;
     const right = el('span', {}, []);
     if (state.includeClosed) {
       right.appendChild(el('kbd', { text: 'Alt+H' }));
-      right.appendChild(document.createTextNode(' 隐藏已关闭  '));
+      right.appendChild(document.createTextNode(' 隐藏历史  '));
     } else {
       right.appendChild(el('kbd', { text: 'Alt+H' }));
       right.appendChild(document.createTextNode(' 搜历史  '));
@@ -427,6 +448,8 @@ type ElProps = Record<string, unknown>;
         type: 'activate',
         tabId: m.tab.tabId,
         windowId: m.tab.windowId,
+        url: m.tab.url,
+        source: m.source,
       });
     } catch (_) {
       /* 忽略 */
@@ -510,7 +533,7 @@ type ElProps = Record<string, unknown>;
     listEl = list;
     metaEl = meta;
 
-    // 历史开关：默认关（只搜还开着的 tab），点了才把「今天已关闭的」并进来。
+    // 历史开关：默认关（只搜还开着的 tab），点了才把「今天已关闭的 + 浏览历史」并进来。
     // 用 tabindex=-1 而不是 button：输入框要一直保持焦点，否则用户打不了字；
     // 鼠标点它一下仍然会触发 click，键盘上则用 Alt+H 切换。
     const toggle = el(
@@ -519,14 +542,14 @@ type ElProps = Record<string, unknown>;
         class: 'tgl' + (state.includeClosed ? ' on' : ''),
         role: 'button',
         tabindex: '-1',
-        title: '把今天已关闭的标签页也一起搜（Alt+H）',
+        title: '把今天已关闭的标签页和浏览历史也一起搜（Alt+H）',
         onclick: () => {
           toggleClosed();
         },
       },
       [
         el('span', { class: 'sw' }),
-        el('span', { text: '含已关闭' }),
+        el('span', { text: '含历史' }),
       ],
     );
 
@@ -559,7 +582,7 @@ type ElProps = Record<string, unknown>;
     search();
   }
 
-  /** 切换「含已关闭」。开关状态不持久化：每次开面板都从默认关开始。 */
+  /** 切换「含历史」（已关闭 + 浏览历史）。开关状态不持久化：每次开面板都从默认关开始。 */
   function toggleClosed() {
     state.includeClosed = !state.includeClosed;
     // 开关要立刻反映在视觉上，不等 search 回来
