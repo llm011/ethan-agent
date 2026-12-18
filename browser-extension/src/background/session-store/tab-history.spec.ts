@@ -168,9 +168,9 @@ describe('searchTabsWithHistory', () => {
     expect(res.matches).toEqual([]);
   });
 
-  it('同分时还开着的排在历史前面', () => {
+  it('同分时最近用过的排在历史前面', () => {
     const both = [
-      tab(1, 'https://a.com/shared', 'shared page'),
+      { ...tab(1, 'https://a.com/shared', 'shared page'), lastAccessed: TODAY },
       tab(2, 'https://b.com/other', 'other'),
     ];
     const hist = [closed(90, 'https://c.com/shared', 1, 'shared page')];
@@ -429,20 +429,51 @@ describe('浏览历史（chrome.history）合并与去重', () => {
     expect(res.total).toBe(3);
   });
 
-  it('同分时开着 > 关闭 > 浏览历史；同来源历史按最近访问时间降序', () => {
+  it('按最近使用时间倒序：开着看最近激活、关闭看关闭时间、历史看访问时间', () => {
     const res = searchTabsWithHistory(
-      [tab(1, 'https://a.com/x', 'shared')],
-      [{ tab: tab(90, 'https://b.com/x', 'shared'), closedAt: TODAY - 60_000 }],
+      [{ ...tab(1, 'https://a.com/x', 'shared'), lastAccessed: TODAY }],
+      [{ tab: tab(90, 'https://b.com/x', 'shared'), closedAt: TODAY - 120_000 }],
       { query: 'shared', includeClosed: true },
       new Map(),
       TODAY,
       [hist('https://c.com/x', 10, 'shared'), hist('https://d.com/x', 1, 'shared')],
     );
-    expect(res.matches.map(m => m.source)).toEqual(['open', 'closed', 'history', 'history']);
-    expect(res.matches.slice(2).map(m => m.tab.url)).toEqual([
+    expect(res.matches.map(m => m.source)).toEqual(['open', 'history', 'closed', 'history']);
+    expect(res.matches.map(m => m.tab.url)).toEqual([
+      'https://a.com/x',
       'https://d.com/x',
+      'https://b.com/x',
       'https://c.com/x',
     ]);
+  });
+
+  it('最近激活的 tab 排最上面，哪怕它命中词更少', () => {
+    const res = searchTabsWithHistory(
+      [
+        { ...tab(1, 'https://old.com/foo', 'foo bar baz'), lastAccessed: TODAY - 3600_000 },
+        { ...tab(2, 'https://fresh.com/foo', 'foo'), lastAccessed: TODAY - 10_000 },
+        { ...tab(3, 'https://mid.com/foo', 'foo bar'), lastAccessed: TODAY - 600_000 },
+      ],
+      [],
+      { query: 'foo bar', includeClosed: true },
+      new Map(),
+      TODAY,
+    );
+    expect(res.matches.map(m => m.tab.tabId)).toEqual([2, 3, 1]);
+  });
+
+  it('没有最近激活时间时用账本打开时间兜底', () => {
+    const res = searchTabsWithHistory(
+      [
+        { ...tab(1, 'https://a.com/foo', 'foo'), openedAt: TODAY - 7200_000 },
+        { ...tab(2, 'https://b.com/foo', 'foo'), openedAt: TODAY - 60_000 },
+      ],
+      [],
+      { query: 'foo', includeClosed: true },
+      new Map(),
+      TODAY,
+    );
+    expect(res.matches.map(m => m.tab.tabId)).toEqual([2, 1]);
   });
 
   it('合并后的 limit 对三批一起生效', () => {

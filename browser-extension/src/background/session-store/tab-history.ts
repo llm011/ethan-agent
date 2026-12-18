@@ -12,12 +12,11 @@
  *
  * 本模块是纯函数（不碰 chrome API），方便单测。
  */
-import { clampLimit, searchTabs } from './tab-search';
+import { clampLimit, collectTabMatches } from './tab-search';
 import type {
   BrowserSessionTab,
   BrowserTabSearchMatch,
   BrowserTabSearchParams,
-  BrowserTabSearchResult,
 } from '../../shared';
 
 /** 一条已关闭的 tab —— 在 BrowserSessionTab 基础上带上关闭时间。 */
@@ -236,6 +235,14 @@ export interface MergedSearchResult {
   matches: MergedMatch[];
 }
 
+/** 一条候选的「最近使用时间」：开着看最近激活，关闭看关闭时间，历史看访问时间。 */
+function recencyOf(match: MergedMatch): number {
+  if (match.source === 'closed') return match.closedAt ?? 0;
+  if (match.source === 'history') return match.visitedAt ?? 0;
+  // lastAccessed 是最近激活时间；拿不到时退回账本里的打开时间，再不行按 0 垫底
+  return match.tab.lastAccessed ?? match.tab.openedAt ?? 0;
+}
+
 /**
  * 在「当前已打开的 tab」+（可选）「今天关闭的 tab」里搜索。
  *
@@ -251,22 +258,29 @@ export function searchTabsWithHistory(
   now: number = Date.now(),
   historyTabs: HistoryTabEntry[] = [],
 ): MergedSearchResult {
-  const openResult: BrowserTabSearchResult = searchTabs(openTabs, params, groups);
+  const limit = clampLimit(params.limit);
+  const openResult = collectTabMatches(openTabs, params, groups);
 
   if (!params.includeClosed) {
+    const openMatches: MergedMatch[] = openResult.matches.map(m => ({
+      ...m,
+      source: 'open' as const,
+    }));
+    openMatches.sort((a, b) => compareMerged(a, b));
+    const matches = openMatches.slice(0, limit);
     return {
       query: openResult.query,
-      total: openResult.total,
+      total: openResult.matches.length,
       scanned: openResult.scanned,
-      truncated: openResult.truncated,
-      matches: openResult.matches.map(m => ({ ...m, source: 'open' as const })),
+      truncated: openMatches.length > matches.length,
+      matches,
     };
   }
 
   // 历史只取今天关闭的，且不与当前开着的重复
   const candidates = filterToday(excludeOpenTabs(closedTabs, openTabs), now);
   const closedTabsOnly = candidates.map(c => c.tab);
-  const closedResult = searchTabs(closedTabsOnly, params, groups);
+  const closedResult = collectTabMatches(closedTabsOnly, params, groups);
 
   // 浏览历史：去掉已开着和今天已关闭里出现过的 URL（历史优先级最低），
   // 历史内部同 URL 只留最近一次。
@@ -274,7 +288,7 @@ export function searchTabsWithHistory(
   for (const t of openTabs) if (t.url) seenUrls.push(t.url);
   for (const c of candidates) if (c.tab.url) seenUrls.push(c.tab.url);
   const historyCandidates = excludeHistoryEntries(historyTabs, seenUrls);
-  const historyResult = searchTabs(historyCandidates.map(h => h.tab), params, groups);
+  const historyResult = collectTabMatches(historyCandidates.map(h => h.tab), params, groups);
 
   // 用 URL 回填关闭/访问时间（searchTabs 的返回里没有这些字段）
   const closedAtByKey = new Map<string, number>();
@@ -310,37 +324,37 @@ export function searchTabsWithHistory(
     }),
   ];
 
-  // 归并排序：命中词数 → 分数 → 还开着的优先 → 最近关闭优先 → 浏览历史。
-  // 复用 searchTabs 的排序口径，这里只补最后一层 tie-break。
-  const sourceRank = (source: MergedMatch['source']): number =>
-    source === 'open' ? 0 : source === 'closed' ? 1 : 2;
-  merged.sort((a, b) => {
-    const ka = a.matchedKeywords.length;
-    const kb = b.matchedKeywords.length;
-    if (kb !== ka) return kb - ka;
-    if (b.score !== a.score) return b.score - a.score;
-    const ra = sourceRank(a.source);
-    const rb = sourceRank(b.source);
-    if (ra !== rb) return ra - rb;
-    if (a.source === 'history' && b.source === 'history') {
-      const va = a.visitedAt ?? 0;
-      const vb = b.visitedAt ?? 0;
-      if (vb !== va) return vb - va;
-    }
-    return a.tab.tabId - b.tab.tabId;
-  });
+  // 命令面板的排序口径：**按最近使用时间倒序**（刚用过的排最上面）。
+  // 时间相同再按相关度（命中词数 → 分数）→ 还开着的优先 → tabId 稳定排序。
+  merged.sort((a, b) => compareMerged(a, b));
 
   // 截断在**合并之后**按同一个 limit 做。
   // 不能沿用三批各自的 matches 长度：那样等于把上限翻倍（各留 limit 条），
   // 面板会一次列出 3×limit 行，而面板要限高滚动。
-  const matches = merged.slice(0, clampLimit(params.limit));
+  const matches = merged.slice(0, limit);
 
   return {
     query: openResult.query,
-    total: openResult.total + closedResult.total + historyResult.total,
+    total: openResult.matches.length + closedResult.matches.length + historyResult.matches.length,
     scanned: openResult.scanned + closedResult.scanned + historyResult.scanned,
     // 只看合并后的总数够不够撑满 limit，各批自己的 truncated 在这里没有意义
     truncated: merged.length > matches.length,
     matches,
   };
+}
+
+function compareMerged(a: MergedMatch, b: MergedMatch): number {
+  const ta = recencyOf(a);
+  const tb = recencyOf(b);
+  if (tb !== ta) return tb - ta;
+  const ka = a.matchedKeywords.length;
+  const kb = b.matchedKeywords.length;
+  if (kb !== ka) return kb - ka;
+  if (b.score !== a.score) return b.score - a.score;
+  const sourceRank = (source: MergedMatch['source']): number =>
+    source === 'open' ? 0 : source === 'closed' ? 1 : 2;
+  const ra = sourceRank(a.source);
+  const rb = sourceRank(b.source);
+  if (ra !== rb) return ra - rb;
+  return a.tab.tabId - b.tab.tabId;
 }

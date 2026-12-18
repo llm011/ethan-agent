@@ -5,12 +5,12 @@
  * （vite.config.ts 里用 ts.transpileModule，module=None），不能 import；
  * 它靠构建时内联这个字面量。放这里至少让「谁在用同一个默认值」一眼可见，
  * 避免 popup 有兜底、content script 没有而导致两边不一致
- * （表现是 popup 显示 ⌘⇧K 但快捷键不生效）。
+ * （表现是 popup 显示 ⌘⇧U 但快捷键不生效）。
  */
 export const TAB_PALETTE_SHORTCUT_KEY = 'tabPaletteShortcut';
 
 /** 平台无关写法：mod = mac 的 Cmd / 其它平台的 Ctrl。 */
-export const DEFAULT_TAB_PALETTE_SHORTCUT = 'mod+shift+k';
+export const DEFAULT_TAB_PALETTE_SHORTCUT = 'mod+shift+u';
 
 /**
  * 从 storage 读到的对象里解析出最终生效的组合串。

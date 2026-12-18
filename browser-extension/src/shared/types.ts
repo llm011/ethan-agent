@@ -89,6 +89,10 @@ export interface BrowserSessionTab {
   active?: boolean;
   /** 仅命令面板用：页面图标。agent 侧用不到，但不影响序列化。 */
   favIconUrl?: string;
+  /** 仅命令面板用：最近一次被激活/访问的时间（毫秒）。对应 chrome.tabs.Tab.lastAccessed。 */
+  lastAccessed?: number;
+  /** 仅命令面板用：扩展账本记录的打开时间（毫秒）。存量 tab 可能没有记录。 */
+  openedAt?: number;
 }
 
 export type BrowserSessionListParams = Record<string, never>;

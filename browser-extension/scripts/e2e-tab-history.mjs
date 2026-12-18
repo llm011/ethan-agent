@@ -61,7 +61,7 @@ try {
     });
   }
   await inject();
-  await page.keyboard.press('Meta+Shift+K', { timeout: 6000 });
+  await page.keyboard.press('Meta+Shift+U', { timeout: 6000 });
   await page.waitForTimeout(300);
   const panel = page.locator('#__ethan_tab_palette');
   check('面板打开', (await panel.count()) === 1);
@@ -69,15 +69,21 @@ try {
 
   const q = page.locator('#__ethan_tab_palette .q');
   await q.fill('alpha');
-  await page.keyboard.press('Alt+h');
   await page.waitForTimeout(500);
   const rows = page.locator('#__ethan_tab_palette .row');
   const texts = await rows.allTextContents();
   check(
-    '含历史时能搜到仅存在于浏览历史的页面',
+    '默认含历史：能搜到仅存在于浏览历史的页面',
     texts.some(t => t.includes('History Alpha Page') && t.includes('访问')),
     JSON.stringify(texts),
   );
+  // Alt+H 应能临时关掉历史，再按一次恢复
+  await page.keyboard.press('Alt+h');
+  await page.waitForTimeout(500);
+  const offTexts = await rows.allTextContents();
+  check('Alt+H 可临时关掉历史', !offTexts.some(t => t.includes('History Alpha Page')), JSON.stringify(offTexts));
+  await page.keyboard.press('Alt+h');
+  await page.waitForTimeout(500);
   const headers = await page.locator('#__ethan_tab_palette .hd').allTextContents();
   check('历史分组有「浏览历史」小标题', headers.includes('浏览历史'), JSON.stringify(headers));
 
@@ -93,10 +99,9 @@ try {
   await page.bringToFront();
   await page.goto(`${BASE}/b`, { timeout: TIMEOUT });
   await inject();
-  await page.keyboard.press('Meta+Shift+K', { timeout: 6000 });
+  await page.keyboard.press('Meta+Shift+U', { timeout: 6000 });
   await page.waitForTimeout(300);
   await page.locator('#__ethan_tab_palette .q').fill('beta');
-  await page.keyboard.press('Alt+h');
   await page.waitForTimeout(500);
   const betaRows = await page.locator('#__ethan_tab_palette .row').allTextContents();
   const betaHist = await page.locator('#__ethan_tab_palette .row .src').allTextContents();
@@ -104,6 +109,22 @@ try {
     '开着的页面不重复出现在历史里',
     betaRows.filter(t => t.includes('Open Beta Page')).length === 1,
     JSON.stringify({ betaRows, betaHist }),
+  );
+
+  // 3) 空查询：按最近激活时间倒序 + 域名旁显示打开时长
+  const q2 = page.locator('#__ethan_tab_palette .q');
+  await q2.fill('');
+  await page.waitForTimeout(500);
+  const openRows = await page.locator('#__ethan_tab_palette .row:not(.closed)').allTextContents();
+  check(
+    '空查询时刚激活的页面排最上面',
+    openRows.length >= 1 && openRows[0].includes('Open Beta Page'),
+    JSON.stringify(openRows),
+  );
+  check(
+    '开着的 tab 在域名旁显示打开时长',
+    openRows.some(t => t.includes('打开') || t.includes('刚刚打开')),
+    JSON.stringify(openRows),
   );
 } finally {
   log('--- summary ---');

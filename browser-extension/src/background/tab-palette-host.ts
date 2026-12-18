@@ -23,6 +23,7 @@ import {
   updateTab,
 } from './session-store/chrome-api';
 import { toSessionTab } from './session-store/utils';
+import { snapshotOpenTimes } from './session-store/tab-open-times';
 import {
   TAB_PALETTE_SHORTCUT_KEY,
   DEFAULT_TAB_PALETTE_SHORTCUT,
@@ -222,7 +223,19 @@ export async function getShortcut(): Promise<string> {
 
 /** 面板发来的 search 请求：在扩展侧匹配，只回命中的几条。 */
 async function handleSearch(query: string, includeClosed = false) {
-  const tabs = (await queryTabs({})).map(tab => toSessionTab(tab));
+  const [rawTabs, openedTimes] = await Promise.all([
+    queryTabs({}),
+    snapshotOpenTimes().catch(() => new Map<number, number>()),
+  ]);
+  const tabs = rawTabs.map(tab => {
+    const base = toSessionTab(tab);
+    const openedAt = typeof tab.id === 'number' ? openedTimes.get(tab.id) : undefined;
+    return {
+      ...base,
+      ...(typeof tab.lastAccessed === 'number' ? { lastAccessed: tab.lastAccessed } : {}),
+      ...(typeof openedAt === 'number' ? { openedAt } : {}),
+    };
+  });
   const groups = new Map<number, { title?: string; color?: string }>();
   try {
     for (const g of await queryGroups({})) {

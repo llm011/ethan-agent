@@ -263,7 +263,7 @@ $('autoRestTabs').addEventListener('change', async (e) => {
 
 const IS_MAC = /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent || '');
 
-/** 内部格式 "mod+shift+k" → 展示用 "⌘⇧K" / "Ctrl+Shift+K" */
+/** 内部格式 "mod+shift+u" → 展示用 "⌘⇧U" / "Ctrl+Shift+U" */
 function comboToLabel(combo) {
   if (!combo) return '';
   const parts = combo.split('+').filter(Boolean);
