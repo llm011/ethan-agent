@@ -94,7 +94,7 @@ function CardRenderer({ cards, sessionId }: { cards: CardData[]; sessionId?: str
 
 // 运行中「补充信息」输入框：点击按钮内联展开（非弹窗），提交后塞入当前 run 的 inbox，
 // agent loop 下一轮调模型前会 append 到 working 末尾（prompt 结尾）。
-function InjectBox({ onInject }: { onInject: (content: string) => Promise<{ ok: boolean; error?: string }> }) {
+function InjectBox({ onInject, onOpenChange }: { onInject: (content: string) => Promise<{ ok: boolean; error?: string }>; onOpenChange?: (open: boolean) => void }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const [status, setStatus] = useState<{ kind: "ok" | "err"; msg: string } | null>(null);
@@ -114,6 +114,10 @@ function InjectBox({ onInject }: { onInject: (content: string) => Promise<{ ok: 
     const t = setTimeout(() => setStatus(null), status.kind === "ok" ? 2500 : 5000);
     return () => clearTimeout(t);
   }, [status]);
+
+  useEffect(() => {
+    onOpenChange?.(open);
+  }, [open, onOpenChange]);
 
   const handleSubmit = async () => {
     const content = text.trim();
@@ -246,6 +250,7 @@ interface MessageBubbleProps {
 
 export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuote, onCardAction, onRead, onShare, onDelete, onInject, pendingInjected, onRemoveInjected, onCancelTool, onActionConfirm, onResume, onRefresh, annotations }: MessageBubbleProps) {
   const [highlightedStep, setHighlightedStep] = useState<number | undefined>(undefined);
+  const [injectOpen, setInjectOpen] = useState(false);
   // 思考过程（thought）默认展开，用户可手动折叠
   const [thoughtOpen, setThoughtOpen] = useState(true);
   // 过程记录（intermediateOutput）默认折叠：流式中展开显示，出结果后自动折叠
@@ -640,8 +645,8 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
             <div className="flex items-center mt-2 gap-1.5 text-[10px] text-muted-foreground/40 tabular-nums flex-wrap">
               {/* 「补充信息」放在底部行最左侧；展开时编辑器占满整行 */}
               {isStreaming && isLast && onInject && (
-                <div className="flex min-w-0 items-center">
-                  <InjectBox onInject={onInject} />
+                <div className={injectOpen ? "w-full basis-full min-w-0" : "flex min-w-0 items-center"}>
+                  <InjectBox onInject={onInject} onOpenChange={setInjectOpen} />
                 </div>
               )}
               <div className="ml-auto flex items-center gap-1.5 flex-wrap justify-end">
