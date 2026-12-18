@@ -1085,10 +1085,11 @@
       "source_paths": [
         "ethan/scheduler/cost.py",
         "ethan/interface/routers/schedule.py",
+        "packages/shared/src/components/schedule-cost-summary.tsx",
         "web/components/schedule-cost-summary.tsx",
         "desktop/src/components/schedule-cost-summary.tsx"
       ],
-      "summary": "核对精确消息归因与滚动窗口；修正缺库零聚合和示例SQL类型/空状态；区分历史验收",
+      "summary": "核对精确消息归因与滚动窗口；修正缺库零聚合和示例SQL类型/空状态；区分历史验收；双端成本组件统一到 shared",
       "report": "docs-audit-automation.json"
     },
     {
@@ -1096,10 +1097,14 @@
       "status": "updated",
       "source_paths": [
         "packages/shared/src/lib/schedule-filter.ts",
+        "packages/shared/src/lib/schedule-session.ts",
+        "packages/shared/src/components/schedule-job-dialog.tsx",
         "web/components/schedule-view.tsx",
-        "desktop/src/components/schedule-view.tsx"
+        "desktop/src/components/schedule-view.tsx",
+        "web/components/chat/chat-header.tsx",
+        "desktop/src/components/chat/chat-header.tsx"
       ],
-      "summary": "双端前端字面过滤一致；补源码和鉴权列表边界",
+      "summary": "双端前端字面过滤一致；补源码和鉴权列表边界；定时会话顶部定位、共享详情弹窗与 ?job= 列表高亮",
       "report": "docs-audit-automation.json"
     },
     {

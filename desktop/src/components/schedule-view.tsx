@@ -1,5 +1,5 @@
-import { useEffect, useState, useCallback, useMemo } from "react";
-import { useNavigate } from "react-router-dom"
+import { useEffect, useState, useCallback, useMemo, useRef } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom"
 import {
   ScheduleJob, createSchedule, fetchSchedules, deleteSchedule, patchSchedule, updateSchedulePrompt, updateSchedule, triggerSchedule,
   fetchSessions, SessionInfo, isScheduledSession, scheduledSessionTitle,
@@ -13,22 +13,13 @@ import { Loader2, RefreshCw, Play, Pause, Trash2, MessageSquare, ChevronDown, Ch
 import { ConfirmDialog } from "@ethan/shared/components/confirm-dialog";
 import { toast } from "@ethan/shared/components/toaster";
 import { formatTrigger, formatNextRun } from "@/lib/utils";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@ethan/shared/ui/dialog";
 import { Input } from "@ethan/shared/ui/input";
-import { Textarea } from "@ethan/shared/ui/textarea";
-import { MdEditor } from "@ethan/shared/components/md-editor";
 import { ScheduleCostSummary } from "./schedule-cost-summary";
 import { filterScheduleJobs } from "@ethan/shared/lib/schedule-filter";
 import { filterPausedSchedules, filterScheduleTags, scheduleLabels, scheduleSceneLabel, scheduleTagBackground } from "@ethan/shared/lib/schedule-tags";
-import { ScheduleTagChips, ScheduleTagsInput } from "@ethan/shared/components/schedule-tags";
+import { ScheduleTagChips } from "@ethan/shared/components/schedule-tags";
 import { ScheduleCreateDialog } from "@ethan/shared/components/schedule-create-dialog";
+import { ScheduleJobDialog, type ScheduleJobLike } from "@ethan/shared/components/schedule-job-dialog";
 import { HeaderFillet } from "@/components/header-fillet";
 import { handleHeaderWindowMouseDown } from "@/lib/header-window-drag";
 
@@ -107,24 +98,29 @@ function inTodayWindow(j: ScheduleJob): boolean {
 
 export function ScheduleView() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const targetJobId = searchParams.get("job") || "";
   const [jobs, setJobs] = useState<ScheduleJob[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const searching = searchQuery.trim().length > 0;
-  const [showPaused, setShowPaused] = useState(false);
+  const [showPaused, setShowPaused] = useState(() => !!targetJobId);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
   const filteredJobs = useMemo(() => filterPausedSchedules(filterScheduleJobs(jobs, searchQuery), showPaused), [jobs, searchQuery, showPaused]);
-  const [viewMode, setViewMode] = useState<"today" | "all">("today");
-  const [viewLayout, setViewLayout] = useState<"timeline" | "list">("timeline");
-  const [expandAll, setExpandAll] = useState(false); // all 模式下点「展开」后不再按时间窗截断，保证与 tab badge 数一致
+  const [viewMode, setViewMode] = useState<"today" | "all">(() => (targetJobId ? "all" : "today"));
+  const [viewLayout, setViewLayout] = useState<"timeline" | "list">(() => (targetJobId ? "list" : "timeline"));
+  const [expandAll, setExpandAll] = useState(() => !!targetJobId); // all 模式下点「展开」后不再按时间窗截断，保证与 tab badge 数一致
   const [confirmState, setConfirmState] = useState<{ open: boolean; id: string }>({ open: false, id: "" });
   const [scheduledSessions, setScheduledSessions] = useState<SessionInfo[]>([]);
   const [sessionsExpanded, setSessionsExpanded] = useState(false);
   const [heartbeatSessions, setHeartbeatSessions] = useState<SessionInfo[]>([]);
   const [heartbeatExpanded, setHeartbeatExpanded] = useState(false);
-  const [editDialog, setEditDialog] = useState<{ open: boolean; id: string; name: string; scene: string; cron: string; tags: string[] }>({ open: false, id: "", name: "", scene: "work", cron: "", tags: [] });
-  const [promptDialog, setPromptDialog] = useState<{ open: boolean; id: string; currentPrompt: string }>({ open: false, id: "", currentPrompt: "" });
+  // 从定时会话顶部跳转过来时，用 ?job= 定位并高亮对应任务
+  const [highlightJobId, setHighlightJobId] = useState(targetJobId);
+  const scrolledJobRef = useRef("");
+  const [detailJobId, setDetailJobId] = useState("");
+  const detailJob = useMemo(() => jobs.find(j => j.id === detailJobId) ?? null, [jobs, detailJobId]);
 
   // ── Scene 维度：work / life 预置 + 动态发现 ──
   const scenes = useMemo(() => {
@@ -173,7 +169,7 @@ export function ScheduleView() {
       .catch(e => console.error("Failed to load heartbeat sessions", e));
   }, [loadData]);
 
-  const toggleStatus = async (job: ScheduleJob) => {
+  const toggleStatus = async (job: ScheduleJobLike) => {
     const newState = job.status === "active" ? "paused" : "active";
     setJobs(prev => prev.map(j => j.id === job.id ? { ...j, status: newState } : j));
     try {
@@ -202,49 +198,66 @@ export function ScheduleView() {
     }
   };
 
-  const openEditJob = (job: ScheduleJob) => {
-    setEditDialog({ open: true, id: job.id, name: job.name, scene: job.scene || "work", cron: job.cron || "", tags: job.tags ?? [] });
-  };
+  const openJobDetail = (job: ScheduleJob) => setDetailJobId(job.id);
+  const closeJobDetail = () => setDetailJobId("");
 
-  const doEditJob = async (data: { name: string; scene: string; cron: string; tags: string[] }) => {
-    const id = editDialog.id;
-    const originalCron = editDialog.cron;
-    const originalScene = editDialog.scene;
-    setEditDialog({ open: false, id: "", name: "", scene: "work", cron: "", tags: [] });
-    setJobs(prev => prev.map(j => j.id === id ? { ...j, name: data.name, scene: data.scene, tags: data.tags, ...(j.cron ? { cron: data.cron } : {}) } : j));
+  const updateJobFields = async (id: string, patch: { title?: string; scene?: string; tags?: string[]; cron?: string }) => {
+    const original = jobs.find(j => j.id === id);
     try {
-      const patch: { title: string; scene: string; cron?: string; tags: string[] } = { title: data.name, scene: data.scene, tags: data.tags };
-      if (originalCron && data.cron && data.cron !== originalCron) patch.cron = data.cron;
-      const changedScene = data.scene !== originalScene;
       await updateSchedule(id, patch);
-      // cron 变了刷新 next_run_time；scene 变了任务会离开当前 tab，重新拉取让列表和 tab 对齐
-      if (patch.cron || changedScene) await loadData();
+      setJobs(prev => prev.map(j => j.id === id ? {
+        ...j,
+        ...(patch.title !== undefined ? { name: patch.title } : {}),
+        ...(patch.scene !== undefined ? { scene: patch.scene } : {}),
+        ...(patch.tags !== undefined ? { tags: patch.tags } : {}),
+        ...(patch.cron ? { cron: patch.cron } : {}),
+      } : j));
+      // cron 变了刷新 next_run_time；scene 变了任务会离开当前分类，重新拉取让列表和 tab 对齐
+      if (patch.cron || (patch.scene !== undefined && original && patch.scene !== original.scene)) await loadData();
     } catch (e) {
       console.error("Failed to update schedule", e);
-      alert(e instanceof Error ? e.message : "修改定时任务失败");
-      await loadData();
+      toast.error(e instanceof Error ? e.message : "修改定时任务失败");
+      throw e;
     }
   };
 
-  const openEditPrompt = (job: ScheduleJob) => {
-    setPromptDialog({ open: true, id: job.id, currentPrompt: job.prompt });
-  };
-
-  const doEditPrompt = async (newPrompt: string) => {
-    const id = promptDialog.id;
-    setPromptDialog({ open: false, id: "", currentPrompt: "" });
-    setJobs(prev => prev.map(j => j.id === id ? { ...j, prompt: newPrompt } : j));
+  const updateJobPrompt = async (id: string, newPrompt: string) => {
     try {
       await updateSchedulePrompt(id, newPrompt);
+      setJobs(prev => prev.map(j => j.id === id ? { ...j, prompt: newPrompt } : j));
     } catch (e) {
       console.error("Failed to update schedule prompt", e);
-      await loadData();
+      toast.error(e instanceof Error ? e.message : "修改任务内容失败");
+      throw e;
     }
   };
 
+  // ?job= 定位：展开全部并切到列表，高亮几秒后恢复；数据加载完成后滚动到目标卡片
+  useEffect(() => {
+    if (!targetJobId) return;
+    setViewMode("all");
+    setViewLayout("list");
+    setExpandAll(true);
+    setShowPaused(true);
+    setSearchQuery("");
+    setSelectedTags([]);
+    setHighlightJobId(targetJobId);
+    const clear = setTimeout(() => setHighlightJobId(""), 4000);
+    return () => clearTimeout(clear);
+  }, [targetJobId]);
+
+  useEffect(() => {
+    if (!targetJobId || scrolledJobRef.current === targetJobId) return;
+    if (!jobs.some(j => j.id === targetJobId)) return;
+    const timer = setTimeout(() => {
+      scrolledJobRef.current = targetJobId;
+      document.getElementById(`schedule-job-${targetJobId}`)?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [targetJobId, jobs]);
 
   const [triggeringId, setTriggeringId] = useState<string>("");
-  const triggerJob = async (job: ScheduleJob) => {
+  const triggerJob = async (job: ScheduleJobLike) => {
     setTriggeringId(job.id);
     try {
       await triggerSchedule(job.id);
@@ -304,110 +317,6 @@ export function ScheduleView() {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
   }
 
-  function EditJobDialog({ open, currentName, currentScene, currentCron, currentTags, onConfirm, onCancel }: {
-    open: boolean; currentName: string; currentScene: string; currentCron: string; currentTags: string[];
-    onConfirm: (data: { name: string; scene: string; cron: string; tags: string[] }) => void; onCancel: () => void
-  }) {
-    const [name, setName] = useState(currentName);
-    const [scene, setScene] = useState(currentScene);
-    const [cron, setCron] = useState(currentCron);
-    const [tags, setTags] = useState(currentTags);
-    useEffect(() => {
-      if (open) { setName(currentName); setScene(currentScene); setCron(currentCron); setTags(currentTags); }
-    }, [open, currentName, currentScene, currentCron, currentTags]);
-    const canSubmit = !!name.trim() && (!currentCron || !!cron.trim());
-    return (
-      <Dialog open={open} onOpenChange={(o: boolean) => !o && onCancel()}>
-        <DialogContent showCloseButton={false}>
-          <DialogHeader>
-            <DialogTitle>编辑定时任务</DialogTitle>
-            <DialogDescription className="mt-1">修改任务的名称、分类和定时规则。</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 py-2">
-            <div className="space-y-1.5">
-              <label className="text-xs text-muted-foreground">名称</label>
-              <Input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="任务名称"
-                onKeyDown={(e) => e.key === "Enter" && canSubmit && onConfirm({ name: name.trim(), scene, tags, cron: currentCron ? cron.trim() : "" })}
-                autoFocus
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-xs text-muted-foreground">分类</label>
-              <div className="flex gap-2">
-                {(["work", "life"] as const).map((s) => (
-                  <Button
-                    key={s}
-                    type="button"
-                    variant={scene === s ? "default" : "outline"}
-                    size="sm"
-                    className="h-7 px-4"
-                    onClick={() => setScene(s)}
-                  >
-                    {s === "work" ? "工作" : "生活"}
-                  </Button>
-                ))}
-              </div>
-            </div>
-            <ScheduleTagsInput tags={tags} onChange={setTags} />
-            {currentCron && (
-              <div className="space-y-1.5">
-                <label className="text-xs text-muted-foreground">定时规则（cron 表达式，5 段：分 时 日 月 周）</label>
-                <Input
-                  value={cron}
-                  onChange={(e) => setCron(e.target.value)}
-                  placeholder="0 9 * * 1-5"
-                  className="font-mono"
-                  onKeyDown={(e) => e.key === "Enter" && canSubmit && onConfirm({ name: name.trim(), scene, tags, cron: cron.trim() })}
-                />
-                <p className="text-[11px] text-muted-foreground leading-relaxed">
-                  例：<code className="text-foreground">0 9 * * 1-5</code> 表示工作日每天 9:00；周字段 0/7=周日，1=周一 … 6=周六。
-                </p>
-              </div>
-            )}
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={onCancel}>取消</Button>
-            <Button onClick={() => canSubmit && onConfirm({ name: name.trim(), scene, tags, cron: currentCron ? cron.trim() : "" })} disabled={!canSubmit}>保存</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    );
-  }
-
-  function EditPromptDialog({ open, currentPrompt, onConfirm, onCancel }: {
-    open: boolean; currentPrompt: string; onConfirm: (prompt: string) => void; onCancel: () => void
-  }) {
-    const [inputValue, setInputValue] = useState(currentPrompt);
-    useEffect(() => {
-      if (open) setInputValue(currentPrompt);
-    }, [open, currentPrompt]);
-    return (
-      <Dialog open={open} onOpenChange={(o: boolean) => !o && onCancel()}>
-        <DialogContent showCloseButton={false} className="max-w-3xl h-[70vh] flex flex-col">
-          <DialogHeader className="shrink-0">
-            <DialogTitle>编辑任务内容</DialogTitle>
-            <DialogDescription className="mt-1">修改定时任务执行时发送的 prompt（支持 Markdown）：</DialogDescription>
-          </DialogHeader>
-          <div className="flex-1 min-h-0 py-2">
-            <MdEditor
-              value={inputValue}
-              onChange={setInputValue}
-              placeholder="输入任务内容"
-              defaultMode="edit"
-            />
-          </div>
-          <DialogFooter className="shrink-0">
-            <Button variant="outline" onClick={onCancel}>取消</Button>
-            <Button onClick={() => inputValue.trim() && onConfirm(inputValue.trim())} disabled={!inputValue.trim()}>确认</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    );
-  }
-
   return (
     <TooltipProvider delay={0}>
     <div className="flex flex-col h-full bg-background text-foreground">
@@ -419,23 +328,19 @@ export function ScheduleView() {
         onConfirm={doRemoveJob}
         onCancel={() => setConfirmState({ open: false, id: "" })}
       />
-      <EditJobDialog
-        open={editDialog.open}
-        currentName={editDialog.name}
-        currentScene={editDialog.scene}
-        currentCron={editDialog.cron}
-        currentTags={editDialog.tags}
-        onConfirm={doEditJob}
-        onCancel={() => setEditDialog({ open: false, id: "", name: "", scene: "work", cron: "", tags: [] })}
+      <ScheduleJobDialog
+        open={!!detailJob}
+        job={detailJob}
+        onOpenChange={(o) => { if (!o) closeJobDetail(); }}
+        onUpdate={updateJobFields}
+        onUpdatePrompt={updateJobPrompt}
+        onToggleStatus={toggleStatus}
+        onTrigger={triggerJob}
+        triggering={!!detailJob && triggeringId === detailJob.id}
+        onOpenSession={(job) => { closeJobDetail(); navigate(`/chat/${job.session_id}`); }}
       />
       <ScheduleCreateDialog open={createOpen} scene={selectedTags.find(key => key.startsWith("scene:"))?.slice(6) || "work"}
         onCancel={() => setCreateOpen(false)} onCreate={async data => { await createSchedule(data); await loadData(); }} />
-      <EditPromptDialog
-        open={promptDialog.open}
-        currentPrompt={promptDialog.currentPrompt}
-        onConfirm={doEditPrompt}
-        onCancel={() => setPromptDialog({ open: false, id: "", currentPrompt: "" })}
-      />
       <header onMouseDown={handleHeaderWindowMouseDown} className="relative h-12 border-b border-border bg-sidebar flex items-center px-4 justify-between shrink-0">
         <HeaderFillet />
         <h1 className="font-semibold text-lg">定时任务 (Schedules)</h1>
@@ -547,10 +452,10 @@ export function ScheduleView() {
             /* ── Card Grid Layout ── */
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 p-0.5">
               {sortedListJobs.map(job => (
-                <Card key={job.id} className={`flex flex-col shadow-sm border-border/60 ${scheduleTagBackground(job.tags, job.scene)} ${job.status === "paused" ? "opacity-60" : ""}`}>
+                <Card key={job.id} id={`schedule-job-${job.id}`} data-highlighted={highlightJobId === job.id ? "true" : undefined} className={`flex flex-col shadow-sm border-border/60 ${scheduleTagBackground(job.tags, job.scene)} ${job.status === "paused" ? "opacity-60" : ""} ${highlightJobId === job.id ? "ring-2 ring-primary" : ""}`}>
                   <CardHeader className="pb-3 border-b border-border/30">
                     <div className="flex justify-between items-start gap-2">
-                      <CardTitle className="text-sm font-semibold leading-tight line-clamp-2 flex-1 cursor-pointer hover:text-primary/70 transition-colors" onClick={() => openEditJob(job)} title="点击编辑">
+                      <CardTitle className="text-sm font-semibold leading-tight line-clamp-2 flex-1 cursor-pointer hover:text-primary/70 transition-colors" onClick={() => openJobDetail(job)} title="点击编辑">
                         {job.name}
                       </CardTitle>
                       <div className="flex items-center gap-1 shrink-0">
@@ -572,7 +477,7 @@ export function ScheduleView() {
                     <div className="space-y-2">
                       <div className="flex items-start gap-2 text-xs">
                         <TerminalSquare className="h-3.5 w-3.5 shrink-0 text-muted-foreground mt-0.5" />
-                        <p className="text-muted-foreground line-clamp-3 leading-relaxed flex-1 cursor-pointer hover:text-foreground/70 transition-colors" onClick={() => openEditPrompt(job)} title="点击编辑内容">
+                        <p className="text-muted-foreground line-clamp-3 leading-relaxed flex-1 cursor-pointer hover:text-foreground/70 transition-colors" onClick={() => openJobDetail(job)} title="点击编辑内容">
                           {job.prompt}
                         </p>
                       </div>
@@ -591,7 +496,7 @@ export function ScheduleView() {
                       <TooltipContent>手动触发</TooltipContent>
                     </Tooltip>
                     <Tooltip>
-                      <TooltipTrigger render={<Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => openEditJob(job)} />}>
+                      <TooltipTrigger render={<Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => openJobDetail(job)} />}>
                         <Pencil className="h-3 w-3" />
                       </TooltipTrigger>
                       <TooltipContent>编辑</TooltipContent>
@@ -668,9 +573,9 @@ export function ScheduleView() {
                             </span>
 
                             {/* Compact card */}
-                            <div className={`flex-1 min-w-0 max-w-[520px] border border-border/50 rounded-lg px-3 py-2 transition-colors hover:border-border ${scheduleTagBackground(job.tags, job.scene)} ${
+                            <div id={`schedule-job-${job.id}`} data-highlighted={highlightJobId === job.id ? "true" : undefined} className={`flex-1 min-w-0 max-w-[520px] border border-border/50 rounded-lg px-3 py-2 transition-colors hover:border-border ${scheduleTagBackground(job.tags, job.scene)} ${
                               job.status === "paused" ? "opacity-60" : ""
-                            }`}>
+                            } ${highlightJobId === job.id ? "ring-2 ring-primary" : ""}`}>
                               <div className="flex items-center justify-between gap-2">
                                 <div className="flex items-center gap-2 min-w-0">
                                   <span className="text-sm font-medium truncate">{job.name}</span>
@@ -690,7 +595,7 @@ export function ScheduleView() {
                                     <TooltipContent>手动触发</TooltipContent>
                                   </Tooltip>
                                   <Tooltip>
-                                    <TooltipTrigger render={<Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => openEditJob(job)} />}>
+                                    <TooltipTrigger render={<Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => openJobDetail(job)} />}>
                                       <Pencil className="h-3 w-3" />
                                     </TooltipTrigger>
                                     <TooltipContent>编辑</TooltipContent>
@@ -723,7 +628,7 @@ export function ScheduleView() {
                                 </div>
                                 <p
                                   className="whitespace-pre-wrap break-words line-clamp-2 cursor-pointer hover:text-foreground/70 transition-colors"
-                                  onClick={() => openEditPrompt(job)}
+                                  onClick={() => openJobDetail(job)}
                                   title="点击编辑内容"
                                 >{job.prompt}</p>
                                 <ScheduleCostSummary cost={job.cost} />

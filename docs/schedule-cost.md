@@ -2,6 +2,8 @@
 
 Web / Desktop 的定时任务列表卡片和时间轴均展示近 7 天（滚动 604800 秒）的运行次数、真实输入 token、缓存 token、命中率和平均工具步数。`GET /api/schedule` 为每个认证用户自己的 job 返回 `cost`；查询异常时为 `null`，UI 显示不可用。当前实现若活跃库文件不存在，则返回零运行聚合；不能把这一情况写成 `null`。
 
+双端成本展示组件已统一到 `packages/shared/src/components/schedule-cost-summary.tsx`，两端同路径文件仅做 re-export。
+
 ## 统计口径
 
 - **一条最终落库 assistant 消息代表一次运行**，包括最终记录的失败；`running` / `pending` 进度占位行不计。无最终落库行的尝试不计，网络重试不额外计。轮转阈值使用 user 消息数，与这里的成本运行数不是同一指标。

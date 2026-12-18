@@ -6,9 +6,9 @@ vi.mock("@/lib/api", async importOriginal => ({
   ...await importOriginal<typeof import("@/lib/api")>(),
   fetchSchedules: mocks.list, fetchSessions: vi.fn(async () => []), updateSchedule: mocks.update, createSchedule: mocks.create,
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
-vi.mock("../../../web/node_modules/next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
-vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), useSearchParams: () => new URLSearchParams() }));
+vi.mock("../../../web/node_modules/next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), useSearchParams: () => new URLSearchParams() }));
+vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn(), useSearchParams: () => [new URLSearchParams(), vi.fn()] }));
 vi.mock("@/components/header-fillet", () => ({ HeaderFillet: () => null }));
 vi.mock("@ethan/shared/components/md-editor", () => ({ MdEditor: () => null }));
 import { ScheduleView as Desktop } from "../components/schedule-view";
