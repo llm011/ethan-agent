@@ -14,4 +14,8 @@ Web 与 Desktop 顶部搜索框输入即按任务名称或完整内容做字面�
 - 工作淡蓝、生活淡绿；有其它自定义标签时优先使用自定义色，多自定义标签按 Unicode code-point 排序首个计算稳定 hash。工作/生活同名标签（中文或 work/life）不覆盖基础色。无自定义标签的其它 scene 使用工作基础色。
 - light 背景 alpha 10%，dark alpha 15%，文字保留主题前景色，不使用深色实心背景。相同自定义标签组在两端及不同 scene 得到相同背景。
 
-实现：共享 `schedule-filter.ts`、`schedule-tags.ts`、标签输入/chips 与创建 dialog；两端 `schedule-view.tsx` 保持路由适配差异。数据仍来自已认证 `/api/schedule`，不增加额外权限或后端全文检索。
+实现：共享 `schedule-filter.ts`、`schedule-tags.ts`、`schedule-session.ts`、标签输入/chips、创建 dialog 与任务详情/编辑 dialog（`schedule-job-dialog.tsx`）；两端 `schedule-view.tsx` 和 `chat-header.tsx` 保持路由适配差异（Web 用 `useRouter`/`useSearchParams`，Desktop 用 `useNavigate`/`useSearchParams`），Web 的 `schedule/page.tsx` 因 `useSearchParams` 包在 `Suspense` 内。数据仍来自已认证 `/api/schedule`，不增加额外权限或后端全文检索。
+
+## 定时会话定位
+
+定时会话顶部条按 `session_id` 优先匹配任务，失败回退标题（剥离 `[定时]` 前缀后的任务 id/名称）；找不到任务时仍显示“查看定时任务列表”入口。顶部条可打开任务详情弹窗，或跳转 `/schedule?job=<id>`：列表页读取该参数后切到“全部”+“列表视图”+展开全部+显示已暂停，高亮 4 秒并在加载后滚动到对应卡片（`#schedule-job-<id>`）。

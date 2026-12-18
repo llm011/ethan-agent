@@ -133,7 +133,7 @@ Agenda on Web/Desktop supports ordered multi-tags, project-colored reminders, ta
 
 Scheduled jobs, heartbeat maintenance, external event triggers and immediate background tasks have different lifecycles and controls. Defaults in source are not the same as a user's saved settings. Sleeping machines cannot execute scheduled work.
 
-Web/Desktop schedules support creating/editing multiple labels and OR label filtering (work/life remain built-in labels). Paused tasks are hidden by default, with a “show paused” switch. Custom labels determine stable pale card colors, overriding the work/life base colors. See [schedule search and labels](docs/schedule-filter.md).
+Web/Desktop schedules support creating/editing multiple labels and OR label filtering (work/life remain built-in labels). Paused tasks are hidden by default, with a “show paused” switch. Custom labels determine stable pale card colors, overriding the work/life base colors. See [schedule search and labels](docs/schedule-filter.md). Scheduled sessions show a task banner in the chat header that opens the full task detail dialog (view all fields, edit name/scene/tags/cron/content, pause/resume/trigger) and links back to the highlighted task in `/schedule?job=<id>`.
 
 See [interface](docs/interface.md), [Lark cards](docs/lark-progress-cards.md), [scheduler](docs/scheduler.md), [heartbeat](docs/heartbeat.md), [background tasks](docs/background-tasks.md), and [event triggers](docs/event-triggers.md).
 

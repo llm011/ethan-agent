@@ -105,6 +105,7 @@ export function ChatViewLayout({ state, actions, send }: { state: ChatState; act
         isScheduled={sessionIsScheduled}
         usage={sessionUsage}
         schedules={schedules}
+        onSchedulesChange={setSchedules}
         pinnedAt={sessionPinnedAt}
         kernelSessionId={kernelSessionId}
         kernelKind={kernelKind}
