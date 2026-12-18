@@ -247,7 +247,7 @@ export function ScheduleJobDialog({
                 {savingPrompt ? "保存中…" : "保存内容"}
               </Button>
             </div>
-            <div className="flex flex-col h-[400px] max-h-[45vh] min-h-[220px]">
+            <div className="flex flex-col h-[400px]">
               <MdEditor
                 value={prompt}
                 onChange={setPrompt}
