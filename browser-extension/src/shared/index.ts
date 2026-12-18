@@ -161,6 +161,47 @@ export const REMOVED_BUILTIN_COMMAND_IDS = [
   'summary',
 ] as const;
 
+/**
+ * 旧版内置指令的默认字段值 → 新版默认值。
+ *
+ * 只做「完全匹配」的迁移：用户自己改过的提示词/图标不动，避免升级覆盖用户定制。
+ * 背景：`ask-page` 的默认提示词从「读完等提问」改成了「先输出结构化摘要再等提问」，
+ * 但升级时 `withBuiltinDefaults` 只补缺失项、不会更新已存在的内置项，导致老用户
+ * 点了「问本页」还是只回一句「已读完」。
+ */
+export const LEGACY_BUILTIN_FIELDS: Record<
+  string,
+  Array<{ field: 'promptTemplate' | 'icon' | 'label'; from: string; to: string }>
+> = {
+  'ask-page': [
+    {
+      field: 'promptTemplate',
+      from:
+        '下面是一篇网页的正文，请阅读后等待我的提问（我接下来会追问）。先用一句话说明你已读完，可以开始提问。\n\n正文如下：\n\n{content}',
+      to: DEFAULT_COMMANDS[0]!.promptTemplate,
+    },
+  ],
+  'ask-selection': [
+    { field: 'icon', from: '❓', to: '🎯' },
+  ],
+};
+
+/** 把旧版默认值迁移到新版（只迁移完全匹配旧默认值的字段）。 */
+export function migrateBuiltinDefaults(saved: EthanCommand[]): EthanCommand[] {
+  return saved.map(cmd => {
+    if (cmd.builtin !== true) return cmd;
+    const rules = LEGACY_BUILTIN_FIELDS[cmd.id];
+    if (!rules) return cmd;
+    let next = cmd;
+    for (const rule of rules) {
+      if (next[rule.field] !== rule.from) continue;
+      if (next === cmd) next = { ...cmd };
+      next[rule.field] = rule.to;
+    }
+    return next;
+  });
+}
+
 function isRemovedBuiltin(cmd: EthanCommand): boolean {
   return (
     cmd.builtin === true &&
@@ -173,7 +214,7 @@ function isRemovedBuiltin(cmd: EthanCommand): boolean {
  * 保证扩展升级后新增的内置指令会自动出现，同时保留用户对已有指令的改动。
  */
 export function withBuiltinDefaults(saved: EthanCommand[]): EthanCommand[] {
-  const cleaned = saved.filter(c => !isRemovedBuiltin(c));
+  const cleaned = migrateBuiltinDefaults(saved).filter(c => !isRemovedBuiltin(c));
   const removedAny = cleaned.length !== saved.length;
   let ordered = cleaned;
   // 从旧版本升级过来（脚本里删掉了旧内置项）时，把「问本页」挪到第一位；
