@@ -90,9 +90,17 @@ class RunRecoveryQueue:
             db.close()
 
     def _target(self, db, message_id):
-        return db.execute("""SELECT m.*, s.source AS channel, s.mode,
+        return db.execute("""SELECT m.*, s.source AS channel, s.mode, s.title AS session_title,
             COALESCE(NULLIF(m.model,''),s.model) AS original_model
             FROM messages m JOIN sessions s ON s.id=m.session_id WHERE m.id=?""", (message_id,)).fetchone()
+
+    def _is_scheduled(self, db, target):
+        """定时任务由调度器按计划触发，不参与持久恢复队列（避免误续跑高频任务）。"""
+        if target["channel"] == "schedule" or (target["session_title"] or "").startswith("[定时]"):
+            return True
+        schedule = db.execute("SELECT 1 FROM sqlite_master WHERE name='schedule_message_attribution'").fetchone()
+        return bool(schedule and db.execute(
+            "SELECT 1 FROM schedule_message_attribution WHERE message_id=?", (target["id"],)).fetchone())
 
     def _safety(self, db, target):
         if target is None:
@@ -101,6 +109,8 @@ class RunRecoveryQueue:
             return "cancelled", "用户已停止本轮任务"
         if target["status"] == "completed":
             return "completed", "目标已经完成"
+        if self._is_scheduled(db, target):
+            return "cancelled", "定时任务不参与自动恢复；请等待下次调度或手动触发任务"
         if target["role"] != "assistant" or target["status"] != "interrupted":
             return "needs_confirmation", "目标不是可恢复的中断 assistant"
         # Check EVERY later message, not merely the last assistant: user input supersedes a goal.
@@ -119,9 +129,6 @@ class RunRecoveryQueue:
             return "needs_confirmation", "缺少有效运行检查点"
         if checkpoint.get("phase") in {"stopped", "cancelled"}:
             return "cancelled", "用户已停止本轮任务"
-        schedule = db.execute("SELECT 1 FROM sqlite_master WHERE name='schedule_message_attribution'").fetchone()
-        if schedule and db.execute("SELECT 1 FROM schedule_message_attribution WHERE message_id=?", (target["id"],)).fetchone():
-            return "needs_confirmation", "定时任务需沿原调度来源恢复；当前版本不支持，请确认任务状态后处理"
         if target["channel"] not in SUPPORTED_CHANNELS:
             return "needs_confirmation", f"{target['channel']} 来源尚不支持安全派发恢复，请在原渠道确认执行结果；不会转为普通聊天"
         inflight = checkpoint.get("inflight", [])
