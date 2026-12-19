@@ -643,6 +643,10 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
                 )}
               </div>
             )}
+            {msg.role === "assistant" && isStreaming && isLast && hasVisibleText(msg.content) && (
+              // 已有正文仍在生成：统一用三点指示，放在时间/元信息行上方。
+              <ThinkingIndicator showLabel={false} className="mt-1" />
+            )}
             <div className="flex items-center mt-2 gap-1.5 text-[10px] text-muted-foreground/40 tabular-nums flex-wrap">
               {/* 「补充信息」放在底部行最左侧；展开时编辑器占满整行 */}
               {isStreaming && isLast && onInject && (
@@ -683,10 +687,6 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
               </div>
             </div>
           </>
-        )}
-        {msg.role === "assistant" && isStreaming && isLast && hasVisibleText(msg.content) && (
-          // 已有正文：贴在文末的平滑光标；空正文的思考指示已在内容起始处渲染
-          <span className="inline-block w-1.5 h-4 rounded-full bg-primary/60 ml-0.5 align-text-bottom animate-pulse" />
         )}
         </div>
       </div>
