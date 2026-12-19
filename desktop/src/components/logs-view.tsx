@@ -1,6 +1,14 @@
 import React, { useState, useEffect, useRef } from "react";
 import { fetchLogs } from "@/lib/api";
 import { RefreshCw, Search, Terminal } from "lucide-react";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ethan/shared/ui/select";
+
+const LINE_OPTIONS = [
+  { value: "100", label: "100 lines" },
+  { value: "500", label: "500 lines" },
+  { value: "1000", label: "1000 lines" },
+  { value: "0", label: "All (Warning)" },
+];
 
 export function LogsView() {
   const [logType, setLogType] = useState<"backend" | "frontend">("backend");
@@ -79,16 +87,27 @@ export function LogsView() {
             />
           </form>
           
-          <select 
-            value={lines}
-            onChange={(e) => setLines(Number(e.target.value))}
-            className="bg-slate-900 border border-slate-700 text-white py-1 px-2 rounded-md text-sm"
+          <Select
+            value={String(lines)}
+            items={LINE_OPTIONS}
+            onValueChange={(v) => {
+              if (v != null) setLines(Number(v));
+            }}
           >
-            <option value={100}>100 lines</option>
-            <option value={500}>500 lines</option>
-            <option value={1000}>1000 lines</option>
-            <option value={0}>All (Warning)</option>
-          </select>
+            <SelectTrigger
+              aria-label="日志行数"
+              className="h-8 w-[130px] border-slate-700 bg-slate-900 text-sm text-white hover:bg-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {LINE_OPTIONS.map((o) => (
+                <SelectItem key={o.value} value={o.value}>
+                  {o.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
 
           <button
             onClick={loadLogs}

@@ -99,7 +99,11 @@ export function DataTab() {
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="flex items-center gap-3">
-            <Select value={String(days)} onValueChange={(v) => setDays(Number(v))}>
+            <Select
+              value={String(days)}
+              items={DAY_OPTIONS.map((o) => ({ value: String(o.days), label: o.label }))}
+              onValueChange={(v) => setDays(Number(v))}
+            >
               <SelectTrigger className="w-[160px]">
                 <SelectValue />
               </SelectTrigger>

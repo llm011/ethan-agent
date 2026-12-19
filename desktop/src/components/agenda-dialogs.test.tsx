@@ -27,7 +27,13 @@ describe("Agenda fields", () => {
   it("clears weekly days when switching to a one-off event", () => {
     const change = vi.fn();
     render(<AgendaFields value={{ title: "会议", when: "2030-01-01 09:00", repeat: "weekly", weekdays: [1] }} onChange={change} {...props} />);
-    fireEvent.change(screen.getByLabelText("重复"), { target: { value: "none" } });
+    const trigger = screen.getByRole("combobox", { name: "重复" });
+    expect(trigger.textContent).toContain("每周");
+    fireEvent.click(trigger);
+    const option = screen.getByRole("option", { name: "单次" });
+    fireEvent.pointerDown(option);
+    fireEvent.pointerUp(option);
+    fireEvent.click(option);
     expect(change).toHaveBeenCalledWith(expect.objectContaining({ repeat: "none", weekdays: [] }));
   });
   it("shows availability and retains an unavailable explicitly selected channel", () => {

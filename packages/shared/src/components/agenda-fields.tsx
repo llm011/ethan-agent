@@ -4,8 +4,15 @@ import { useState } from "react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import type { AgendaPayload, AgendaNotificationChannel, AgendaNotificationAvailability } from "../lib/agenda";
 import { orderedTags, tagColorClass } from "../lib/agenda";
+
+const REPEAT_OPTIONS: { value: NonNullable<AgendaPayload["repeat"]>; label: string }[] = [
+  { value: "none", label: "单次" },
+  { value: "daily", label: "每天" },
+  { value: "weekly", label: "每周" },
+];
 
 export function AgendaTagPicker({ value, tags, onChange }: { value: string[]; tags: string[]; onChange: (tags: string[]) => void }) {
   const [newTag, setNewTag] = useState("");
@@ -54,7 +61,28 @@ export function AgendaFields({ value, onChange, tags, availability, onSettings }
   return <div className="space-y-3">
     <Input aria-label="日程标题" placeholder="要做什么？" value={value.title} onChange={e => patch({ title: e.target.value })} />
     <Input aria-label="提醒时间" type="datetime-local" value={value.when.replace(" ", "T").slice(0, 16)} onChange={e => patch({ when: e.target.value.replace("T", " ") })} />
-    <label className="flex items-center gap-2 text-xs">重复<select aria-label="重复" className="rounded border bg-background p-2" value={value.repeat || "none"} onChange={e => patch({ repeat: e.target.value as AgendaPayload["repeat"], weekdays: e.target.value === "weekly" ? value.weekdays || [] : [] })}><option value="none">单次</option><option value="daily">每天</option><option value="weekly">每周</option></select></label>
+    <div className="flex items-center gap-2 text-xs">
+      <label htmlFor="agenda-repeat">重复</label>
+      <Select
+        value={value.repeat || "none"}
+        items={REPEAT_OPTIONS}
+        onValueChange={(next) => {
+          if (next == null) return;
+          patch({ repeat: next, weekdays: next === "weekly" ? value.weekdays || [] : [] });
+        }}
+      >
+        <SelectTrigger id="agenda-repeat" size="sm" className="w-[92px]">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {REPEAT_OPTIONS.map((o) => (
+            <SelectItem key={o.value} value={o.value} className="text-xs">
+              {o.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
     {value.repeat === "weekly" && <div className="flex gap-2">{["一", "二", "三", "四", "五", "六", "日"].map((day, i) => <label key={day} className="text-xs"><input type="checkbox" checked={(value.weekdays || []).includes(i + 1)} onChange={e => patch({ weekdays: e.target.checked ? [...(value.weekdays || []), i + 1] : (value.weekdays || []).filter(d => d !== i + 1) })} />{day}</label>)}</div>}
     <Textarea aria-label="日程描述" placeholder="描述（可选）" value={value.note || ""} onChange={e => patch({ note: e.target.value })} />
     <AgendaTagPicker value={value.tags || []} tags={tags} onChange={tags => patch({ tags })} />

@@ -566,6 +566,7 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                       <label className="text-sm font-medium">语言</label>
                       <Select
                         value={agentForm.language}
+                        items={[{ value: "zh", label: "中文" }, { value: "en", label: "English" }]}
                         onValueChange={(val) => setAgentForm({ ...agentForm, language: val || "" })}
                       >
                         <SelectTrigger>
@@ -875,6 +876,7 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                     />
                     <Select
                       value={newModel.provider}
+                      items={Object.keys(providerForm).map((p) => ({ value: p, label: p }))}
                       onValueChange={(v) => setNewModel({ ...newModel, provider: v || "" })}
                     >
                       <SelectTrigger className="w-[160px]"><SelectValue placeholder="选择 provider" /></SelectTrigger>
@@ -1039,6 +1041,7 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                               <label className="text-xs text-muted-foreground">协议类型</label>
                               <Select
                                 value={config.type}
+                                items={[{ value: "anthropic", label: "anthropic" }, { value: "openai_compat", label: "openai_compat" }]}
                                 onValueChange={(v) => setProviderForm({
                                   ...providerForm,
                                   [key]: { ...config, type: (v || config.type) as ProviderType }
@@ -1055,6 +1058,7 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                               <label className="text-xs text-muted-foreground">禁用 Prompt Cache</label>
                               <Select
                                 value={config.disable_prompt_cache ? "true" : "false"}
+                                items={[{ value: "false", label: "否" }, { value: "true", label: "是" }]}
                                 onValueChange={(v) => setProviderForm({
                                   ...providerForm,
                                   [key]: { ...config, disable_prompt_cache: v === "true" }
@@ -1419,6 +1423,7 @@ Content-Type: application/json
                 <label className="text-xs text-muted-foreground">协议类型</label>
                 <Select
                   value={newProvider.type}
+                  items={[{ value: "anthropic", label: "anthropic" }, { value: "openai_compat", label: "openai_compat" }]}
                   onValueChange={(v) => setNewProvider({ ...newProvider, type: (v || newProvider.type) as ProviderType })}
                 >
                   <SelectTrigger><SelectValue /></SelectTrigger>
@@ -1432,6 +1437,7 @@ Content-Type: application/json
                 <label className="text-xs text-muted-foreground">禁用 Prompt Cache</label>
                 <Select
                   value={newProvider.disable_prompt_cache ? "true" : "false"}
+                  items={[{ value: "false", label: "否" }, { value: "true", label: "是" }]}
                   onValueChange={(v) => setNewProvider({ ...newProvider, disable_prompt_cache: v === "true" })}
                 >
                   <SelectTrigger><SelectValue /></SelectTrigger>
@@ -1477,7 +1483,7 @@ Content-Type: application/json
           <div className="space-y-3">
             <div className="grid gap-2">
               <label className="text-xs text-muted-foreground">所属 Provider</label>
-              <Select value={batchAddProvider} onValueChange={(v) => setBatchAddProvider(v || "")}>
+              <Select value={batchAddProvider} items={Object.keys(providerForm).map((p) => ({ value: p, label: p }))} onValueChange={(v) => setBatchAddProvider(v || "")}>
                 <SelectTrigger><SelectValue placeholder="选择 provider" /></SelectTrigger>
                 <SelectContent>
                   {Object.keys(providerForm).map((p) => (
