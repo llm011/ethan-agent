@@ -4,3 +4,5 @@ export * from './lib/utils';
 export * from './lib/reading';
 export * from './lib/memory-paging';
 export * from './chat/history';
+
+export * from './components/wysiwyg-markdown-editor';
