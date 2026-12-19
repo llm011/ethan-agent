@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Calendar, Clock, ListTree, Loader2, MessageSquare, Pause, Play, TerminalSquare, Zap } from "lucide-react";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -8,11 +8,10 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "../ui/input";
 import { formatNextRun, formatTrigger } from "../lib/utils";
 import { joinCronSegments, splitCronInput } from "../lib/cron";
-import { scheduleLabels } from "../lib/schedule-tags";
 import { CronSegmentsInput } from "./cron-segments-input";
 import { ScheduleCostSummary, type ScheduleCostLike } from "./schedule-cost-summary";
 import { MdEditor } from "./md-editor";
-import { ScheduleTagChips, ScheduleTagsInput } from "./schedule-tags";
+import { ScheduleTagsInput } from "./schedule-tags";
 
 export interface ScheduleJobLike {
   id: string;
@@ -55,10 +54,22 @@ export interface ScheduleJobDialogProps {
   triggering?: boolean;
 }
 
+function InfoTile({ icon, label, value }: { icon: ReactNode; label: string; value: ReactNode }) {
+  return (
+    <div className="min-w-0 space-y-0.5">
+      <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+        {icon}
+        {label}
+      </div>
+      <div className="text-xs break-words">{value}</div>
+    </div>
+  );
+}
+
 /**
  * 定时任务详情/编辑弹窗：会话顶部与定时任务列表共用。
- * 展示任务全部信息（触发规则、下次执行、分类/标签、来源、成本、内容），
- * 并允许编辑名称、分类、标签、cron 与 prompt。
+ * 展示任务全部信息（触发规则、下次执行、场景/自定义标签、来源、成本、内容），
+ * 并允许编辑名称、场景（点击场景标签切换）、自定义标签、cron 与 prompt。
  */
 export function ScheduleJobDialog({
   open,
@@ -142,59 +153,45 @@ export function ScheduleJobDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent showCloseButton={false} className="max-w-3xl max-h-[85vh] flex flex-col">
-        <DialogHeader className="shrink-0">
-          <DialogTitle>编辑定时任务</DialogTitle>
-          <DialogDescription className="mt-1">
-            查看任务全部信息，并编辑名称、分类、标签、定时规则与任务内容。
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="flex-1 min-h-0 overflow-y-auto space-y-4 py-2 pr-1">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
+      <DialogContent showCloseButton={false} className="max-w-5xl sm:max-w-5xl max-h-[90vh] flex flex-col">
+        <DialogHeader className="-mx-4 -mt-4 shrink-0 space-y-1.5 border-b border-border/50 bg-muted/30 px-4 py-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <DialogTitle className="text-base">编辑定时任务</DialogTitle>
             <Badge variant={job.status === "active" ? "default" : "secondary"}>
               {job.status === "active" ? "运行中" : "已暂停"}
             </Badge>
             {job.source_phase && <Badge variant="outline">{job.source_phase}</Badge>}
-            {job.category && <Badge variant="outline">{job.category}</Badge>}
-            <span className="text-muted-foreground font-mono">ID: {job.id}</span>
           </div>
+          <DialogDescription className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11px]">
+            <span className="break-all text-muted-foreground">ID: {job.id}</span>
+            {job.category && <span className="font-sans text-muted-foreground/80">· {job.category}</span>}
+          </DialogDescription>
+        </DialogHeader>
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <label className="text-xs text-muted-foreground">名称</label>
-              <Input
-                aria-label="名称"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="任务名称"
-                onKeyDown={(e) => e.key === "Enter" && save()}
-                autoFocus
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-xs text-muted-foreground">分类</label>
-              <div className="flex gap-2">
-                {(["work", "life"] as const).map((s) => (
-                  <Button
-                    key={s}
-                    type="button"
-                    variant={scene === s ? "default" : "outline"}
-                    size="sm"
-                    className="h-7 px-4"
-                    onClick={() => setScene(s)}
-                  >
-                    {s === "work" ? "工作" : "生活"}
-                  </Button>
-                ))}
-              </div>
-            </div>
+        {/* -mx-1 px-1：给焦点 ring 和输入框边框留出位置，避免被滚动容器裁掉 */}
+        <div className="flex-1 min-h-0 overflow-y-auto space-y-4 py-2 -mx-1 px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="space-y-1.5">
+            <label className="text-xs text-muted-foreground">名称</label>
+            <Input
+              aria-label="名称"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="任务名称"
+              onKeyDown={(e) => e.key === "Enter" && save()}
+              autoFocus
+            />
           </div>
 
           <div className="space-y-1.5">
             <label className="text-xs text-muted-foreground">标签</label>
-            <ScheduleTagChips tags={scheduleLabels(job)} />
-            <ScheduleTagsInput tags={tags} onChange={setTags} />
+            <ScheduleTagsInput
+              tags={tags}
+              onChange={setTags}
+              scene={scene}
+              onSceneChange={setScene}
+              sceneOptions={Array.from(new Set(["work", "life", job.scene || "work"]))}
+              label={false}
+            />
           </div>
 
           {job.cron && (
@@ -213,30 +210,18 @@ export function ScheduleJobDialog({
             </div>
           )}
 
-          <div className="grid gap-2 rounded-lg border border-border/50 bg-muted/20 p-3 text-xs sm:grid-cols-2">
-            <div className="flex items-center gap-1.5">
-              <Clock className="h-3.5 w-3.5 text-muted-foreground" />
-              <span className="text-muted-foreground">触发规则:</span>
-              <span>{formatTrigger(job.trigger)}</span>
+          <div className="space-y-3 rounded-lg border border-border/50 bg-muted/20 p-3">
+            <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
+              <InfoTile icon={<Clock className="h-3.5 w-3.5" />} label="触发规则" value={formatTrigger(job.trigger)} />
+              <InfoTile icon={<Calendar className="h-3.5 w-3.5" />} label="下次执行" value={job.next_run_time ? formatNextRun(job.next_run_time) : "暂无下次执行"} />
+              {job.source_timeline && <InfoTile icon={<ListTree className="h-3.5 w-3.5" />} label="来源时间线" value={job.source_timeline} />}
+              <InfoTile
+                icon={<MessageSquare className="h-3.5 w-3.5" />}
+                label="对话"
+                value={<code className="font-mono break-all">{job.session_id || "—"}</code>}
+              />
             </div>
-            <div className="flex items-center gap-1.5">
-              <Calendar className="h-3.5 w-3.5 text-muted-foreground" />
-              <span className="text-muted-foreground">下次执行:</span>
-              <span>{job.next_run_time ? formatNextRun(job.next_run_time) : "暂无下次执行"}</span>
-            </div>
-            {job.source_timeline && (
-              <div className="flex items-center gap-1.5 sm:col-span-2">
-                <ListTree className="h-3.5 w-3.5 text-muted-foreground" />
-                <span className="text-muted-foreground">来源时间线:</span>
-                <span>{job.source_timeline}</span>
-              </div>
-            )}
-            <div className="flex items-center gap-1.5 sm:col-span-2">
-              <MessageSquare className="h-3.5 w-3.5 text-muted-foreground" />
-              <span className="text-muted-foreground">对话:</span>
-              <code className="font-mono break-all">{job.session_id || "—"}</code>
-            </div>
-            <div className="sm:col-span-2">
+            <div className="border-t border-border/50 pt-3">
               <ScheduleCostSummary cost={job.cost} />
             </div>
           </div>
@@ -266,7 +251,7 @@ export function ScheduleJobDialog({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 border-t border-border/50 pt-3">
             <Button type="button" variant="outline" size="sm" onClick={toggle} disabled={toggling}>
               {job.status === "active" ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
               {toggling ? "处理中…" : job.status === "active" ? "暂停" : "恢复"}

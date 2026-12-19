@@ -58,8 +58,9 @@ for (const [name, Component] of [["Desktop", Desktop], ["Web", Web]] as const) {
       fireEvent.click(screen.getByText("active-work"));
       await screen.findByText("编辑定时任务");
       fireEvent.click(screen.getByLabelText("移除标签 alpha"));
+      fireEvent.click(screen.getByLabelText("添加标签"));
       fireEvent.change(screen.getByLabelText("新增任务标签"), { target: { value: "new" } });
-      fireEvent.click(screen.getByText("添加"));
+      fireEvent.keyDown(screen.getByLabelText("新增任务标签"), { key: "Enter" });
       fireEvent.click(screen.getByText("保存"));
       await waitFor(() => expect(mocks.update).toHaveBeenCalledWith("a", expect.objectContaining({ tags: ["beta", "new"], scene: "work" })));
       expect(screen.getByText("new")).toBeTruthy();
