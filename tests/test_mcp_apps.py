@@ -71,6 +71,18 @@ def test_chart_template_is_self_contained_without_cdn():
     assert "重试" in html
 
 
+def test_chart_error_state_resets_previous_chart():
+    """Invalid config after a valid chart must clear the chart/signature so a retry can recover."""
+    import ethan.tools.builtin.chart  # noqa: F401
+    from ethan.tools.ui_resources import get_ui_registry
+
+    html = get_ui_registry().get("ui://ethan/chart").read_html()
+    show_error = html[html.index("function showError"):]
+    assert "chartInstance.destroy()" in show_error
+    assert "lastSignature = null" in show_error
+    assert "canvas.style.display = 'none'" in show_error
+
+
 def test_registry_register_list_read():
     reg = UIResourceRegistry()
     res = UIResource(

@@ -110,6 +110,15 @@ canvas {
   }
 
   function showError(title, detail) {
+    // 清理旧图与签名：否则先成功后失败时 canvas 仍显示旧图，且再次收到
+    // 同一份之前成功过的配置会被 renderChart 的幂等早退拦截，错误态无法恢复。
+    if (chartInstance) {
+      try { chartInstance.destroy(); } catch (e) {}
+      chartInstance = null;
+    }
+    lastSignature = null;
+    canvas.style.display = 'none';
+    container.style.height = '';
     placeholder.style.display = 'flex';
     placeholder.textContent = '';
 
