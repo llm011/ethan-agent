@@ -64,7 +64,9 @@ def test_threaded_tools_preserve_all_writes(backends, monkeypatch, operation):
     for n in range(8):
         assert text.count(f"TOKEN_{n:02d}") == 1
     if operation == "add":
-        assert len(set(results)) == 8
+        # Same title merges into one note; every write must still survive.
+        assert len(set(results)) == 1
+        assert sorted(p.name for p in first._dir.glob("*.md")) == ["original.md", "same.md"]
 
 
 @pytest.mark.parametrize("operation", ["add", "update", "delete", "append"])
@@ -155,8 +157,9 @@ def test_http_add_and_tool_add_share_backend_protection(backends, monkeypatch):
     results = asyncio.run(run())
     sources = [r["source"] if isinstance(r, dict) else r.removeprefix("Saved to knowledge base: ")
                for r in results]
-    assert len(set(sources)) == 12
-    text = "\n".join(Path(p).read_text() for p in sources)
+    # Same title merges into one note instead of scattering numbered copies.
+    assert len(set(sources)) == 1
+    text = "\n".join(Path(p).read_text() for p in set(sources))
     for n in range(12):
         assert (f"HTTP_{n}" if n % 2 else f"TOOL_{n}") in text
 
@@ -169,3 +172,15 @@ def test_write_error_releases_lock(backends, monkeypatch):
     with ThreadPoolExecutor(max_workers=1) as pool:
         source = pool.submit(second.add, "Second", "TWO").result(timeout=5)
     assert Path(source).read_text().endswith("TWO")
+
+
+def test_repeated_add_merges_instead_of_numbered_copies(backends):
+    """A daily sync reusing one title must grow the same note, not scatter copies."""
+    first, _ = backends
+    paths = [first.add("群同步", f"第{n}天内容", tags=["life"]) for n in range(3)]
+    assert len(set(paths)) == 1
+    assert list(first._dir.rglob("*.md")) == [Path(paths[0])]
+    text = Path(paths[0]).read_text(encoding="utf-8")
+    for n in range(3):
+        assert text.count(f"第{n}天内容") == 1
+    assert text.count("# 群同步") == 1
