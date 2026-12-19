@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 from contextvars import ContextVar
+from types import SimpleNamespace
 from typing import Any, AsyncIterator, Callable, Optional
 from urllib.parse import urlparse
 
@@ -558,6 +559,7 @@ class OpenAICompatProvider(BaseProvider):
                 aiter = resp_iter.__aiter__()
                 continue
             delta = chunk.choices[0].delta if chunk.choices else None
+            finish_reason = chunk.choices[0].finish_reason if chunk.choices else None
 
             # Usage comes in the final chunk (with empty choices or after finish)
             if chunk.usage:
@@ -572,7 +574,15 @@ class OpenAICompatProvider(BaseProvider):
                     continue
 
             if delta is None:
-                continue
+                # 有些网关最后一个 chunk 只带 finish_reason + usage、没有 delta 字段
+                #（如 minimax-code 的 anthropic→openai 转换），SDK 解析后 delta=None。
+                # 不能直接跳过：下面 finish_reason 分支还要汇总 tool_calls 并发出
+                # final chunk，跳过会让整轮工具调用静默丢失，表现为模型只回了思考。
+                if finish_reason not in ("tool_calls", "stop"):
+                    continue
+                delta = SimpleNamespace(
+                    reasoning_content=None, content=None, tool_calls=None, model_extra={},
+                )
 
             # 思考内容（reasoning_content）：deepseek-reasoner 等 reasoning 模型，以及部分中转把
             # 思考放在 delta.reasoning_content（或 model_extra 里）。与正文分流，避免漏进最终回答。
@@ -630,7 +640,7 @@ class OpenAICompatProvider(BaseProvider):
                         if tc_delta.function.arguments:
                             tool_calls_acc[idx]["args_raw"] += tc_delta.function.arguments
 
-            if chunk.choices and chunk.choices[0].finish_reason in ("tool_calls", "stop"):
+            if finish_reason in ("tool_calls", "stop"):
                 # 处理缓冲区中可能的文本 tool calls。三种格式**顺序、非互斥**地处理：
                 # 同一段 content 可能混排多种标记（如 <tool_call>{...}</tool_call> 与
                 # <invoke> 同时出现），若写成互斥 elif，先命中的分支会让后面的块既不被
