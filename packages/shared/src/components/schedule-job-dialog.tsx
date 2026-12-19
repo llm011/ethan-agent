@@ -8,11 +8,11 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "../ui/input";
 import { formatNextRun, formatTrigger } from "../lib/utils";
 import { joinCronSegments, splitCronInput } from "../lib/cron";
-import { scheduleLabels } from "../lib/schedule-tags";
+import { scheduleSceneLabel } from "../lib/schedule-tags";
 import { CronSegmentsInput } from "./cron-segments-input";
 import { ScheduleCostSummary, type ScheduleCostLike } from "./schedule-cost-summary";
 import { MdEditor } from "./md-editor";
-import { ScheduleTagChips, ScheduleTagsInput } from "./schedule-tags";
+import { ScheduleTagsInput } from "./schedule-tags";
 
 export interface ScheduleJobLike {
   id: string;
@@ -142,7 +142,7 @@ export function ScheduleJobDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent showCloseButton={false} className="max-w-3xl max-h-[85vh] flex flex-col">
+      <DialogContent showCloseButton={false} className="max-w-5xl max-h-[90vh] flex flex-col">
         <DialogHeader className="shrink-0">
           <DialogTitle>编辑定时任务</DialogTitle>
           <DialogDescription className="mt-1">
@@ -150,7 +150,8 @@ export function ScheduleJobDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex-1 min-h-0 overflow-y-auto space-y-4 py-2 pr-1">
+        {/* -mx-1 px-1：给焦点 ring 和输入框边框留出位置，避免被滚动容器裁掉 */}
+        <div className="flex-1 min-h-0 overflow-y-auto space-y-4 py-2 -mx-1 px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <Badge variant={job.status === "active" ? "default" : "secondary"}>
               {job.status === "active" ? "运行中" : "已暂停"}
@@ -193,8 +194,7 @@ export function ScheduleJobDialog({
 
           <div className="space-y-1.5">
             <label className="text-xs text-muted-foreground">标签</label>
-            <ScheduleTagChips tags={scheduleLabels(job)} />
-            <ScheduleTagsInput tags={tags} onChange={setTags} />
+            <ScheduleTagsInput tags={tags} onChange={setTags} leadingTags={[scheduleSceneLabel(scene)]} label={false} />
           </div>
 
           {job.cron && (

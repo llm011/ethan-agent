@@ -23,9 +23,21 @@ export function scheduleTagBackground(tags: string[] = [], scene = "work"): stri
   // Custom labels override the two built-in scene colors; locale-independent sort.
   const first = normalizeScheduleTags(tags).filter(tag => !["工作", "生活", "work", "life"].includes(tag)).sort()[0];
   if (!first) return scene === "life" ? TAG_BACKGROUNDS[1] : TAG_BACKGROUNDS[0];
+  return tagHashBackground(first);
+}
+
+function tagHashBackground(tag: string): string {
   let hash = 2166136261;
-  for (const char of first) hash = Math.imul(hash ^ char.codePointAt(0)!, 16777619);
+  for (const char of tag) hash = Math.imul(hash ^ char.codePointAt(0)!, 16777619);
   return TAG_BACKGROUNDS[(hash >>> 0) % TAG_BACKGROUNDS.length];
+}
+
+/** 每个标签 chip 自己的背景色：工作/生活用固定色，自定义标签按名字稳定 hash。 */
+export function scheduleTagColor(tag: string): string {
+  const normalized = tag.trim();
+  if (["生活", "life"].includes(normalized)) return TAG_BACKGROUNDS[1];
+  if (["工作", "work"].includes(normalized)) return TAG_BACKGROUNDS[0];
+  return tagHashBackground(normalized);
 }
 
 export function scheduleSceneLabel(scene = "work"): string {

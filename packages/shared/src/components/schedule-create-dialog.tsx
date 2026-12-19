@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { ScheduleTagsInput } from "./schedule-tags";
 import { CronSegmentsInput } from "./cron-segments-input";
 import { joinCronSegments, splitCronInput } from "../lib/cron";
+import { scheduleSceneLabel } from "../lib/schedule-tags";
 
 export interface ScheduleCreateData {
   job_id: string;
@@ -48,7 +49,7 @@ export function ScheduleCreateDialog({ open, scene, onCancel, onCreate }: {
       <CronSegmentsInput value={cronSegments} onChange={setCronSegments} />
       <p className="text-xs text-muted-foreground">Cron：分 时 日 月 周，例如 0 9 * * mon-fri；多个时间段取并集触发（如白天每 5 分钟、晚上每小时）；分类：{taskScene}</p>
       <div className="flex gap-2">{Array.from(new Set(["work", "life", scene])).map(value => <Button key={value} size="sm" variant={taskScene === value ? "default" : "outline"} onClick={() => setTaskScene(value)}>{value === "work" ? "工作" : value === "life" ? "生活" : value}</Button>)}</div>
-      <ScheduleTagsInput tags={tags} onChange={setTags} />
+      <ScheduleTagsInput tags={tags} onChange={setTags} leadingTags={[scheduleSceneLabel(taskScene)]} />
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
       <DialogFooter>
         <Button variant="outline" onClick={onCancel} disabled={saving}>取消</Button>

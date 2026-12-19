@@ -10,9 +10,9 @@ Web 与 Desktop 顶部搜索框输入即按任务名称或完整内容做字面�
 
 - 工作/生活（及已有其它 scene）作为内置标签；默认选中工作以兼容旧入口。内置 scene 标签单选（再次点击可取消），搜索旁自定义标签可多选，与所选内置标签一起 **OR** 匹配；点“全部标签”清除筛选，显示当前鉴权用户全部场景的任务。不是跨用户查询。
 - `scene` 保留为后端分类、时间线目录/生命周期维度，原数据与同步不变；任意 `tags` 是附加展示标签，不改变 scene 与权限。内置筛选键 `scene:...` 与自定义键 `tag:...` 隔离，避免重名混淆。
-- 创建/编辑可添加和移除标签，所有 chip 显示，不只显示决定颜色的标签。输入 Enter 或点击添加加入标签后保存。
-- 工作淡蓝、生活淡绿；有其它自定义标签时优先使用自定义色，多自定义标签按 Unicode code-point 排序首个计算稳定 hash。工作/生活同名标签（中文或 work/life）不覆盖基础色。无自定义标签的其它 scene 使用工作基础色。
-- light 背景 alpha 10%，dark alpha 15%，文字保留主题前景色，不使用深色实心背景。相同自定义标签组在两端及不同 scene 得到相同背景。
+- 创建/编辑可添加和移除标签，所有 chip 显示，不只显示决定颜色的标签。标签行末尾有一个虚线「+」chip，点击后原地展开输入框，Enter 或打勾提交、✕ 或 Escape 取消；与已有标签（含内置场景标签）重名时 toast 提示且不提交。
+- 每个标签 chip 各自带背景色：工作淡蓝、生活淡绿；自定义标签按名字 Unicode code-point 稳定 hash 在蓝/绿/琥珀/紫/玫红/青中取色。卡片整卡背景仍取自定义标签排序首个（无自定义标签取当前 scene 基础色）。
+- light 背景 alpha 10%，dark alpha 15%，文字保留主题前景色，不使用深色实心背景。同一标签在两端及不同 scene 得到相同背景。
 
 实现：共享 `schedule-filter.ts`、`schedule-tags.ts`、`schedule-session.ts`、标签输入/chips、创建 dialog 与任务详情/编辑 dialog（`schedule-job-dialog.tsx`）；两端 `schedule-view.tsx` 和 `chat-header.tsx` 保持路由适配差异（Web 用 `useRouter`/`useSearchParams`，Desktop 用 `useNavigate`/`useSearchParams`），Web 的 `schedule/page.tsx` 因 `useSearchParams` 包在 `Suspense` 内。数据仍来自已认证 `/api/schedule`，不增加额外权限或后端全文检索。
 
