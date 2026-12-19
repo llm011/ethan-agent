@@ -136,7 +136,7 @@ Web/Desktop 日程支持有序多标签、项目背景色、标签筛选，以�
 
 Web/Desktop 定时任务支持创建/编辑多个标签与 OR 标签筛选（工作/生活保留为内置标签）。已暂停任务默认隐藏，可打开“显示已暂停”。自定义标签决定稳定淡色卡片背景，优先于工作/生活基础色。详见[定时任务搜索与标签](docs/schedule-filter.md)。定时会话顶部显示对应任务条，点击打开完整详情弹窗（查看全部字段，编辑名称/分类/标签/cron/内容，暂停/恢复/立即触发），并可跳回 `/schedule?job=<id>` 定位高亮该任务。
 
-定时任务还支持一个任务配置多个 cron 时间段（`crons` 取并集，如白天每 5 分钟、晚上每小时）；Web/Desktop 编辑弹窗点「添加时间段」新增一行，单个 cron 用法不变。
+定时任务还支持一个任务配置多个 cron 时间段（`crons` 取并集，如白天每 5 分钟、晚上每小时）；Web/Desktop 弹窗点「添加时间段」新增一行，多个时间段之间不能重叠（存在共同触发时刻会被后端 400 拒绝，弹窗即时提示并禁用保存），单个 cron 用法不变。
 
 详见 [接口层](docs/interface.md)、[飞书卡片](docs/lark-progress-cards.md)、[调度器](docs/scheduler.md)、[心跳](docs/heartbeat.md)、[后台任务](docs/background-tasks.md)、[事件触发](docs/event-triggers.md)。
 

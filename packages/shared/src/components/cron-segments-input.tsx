@@ -3,6 +3,7 @@
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { validateCronSegments } from "../lib/cron";
 
 export interface CronSegmentsInputProps {
   value: string[];
@@ -25,6 +26,7 @@ export function CronSegmentsInput({
   onEnter,
 }: CronSegmentsInputProps) {
   const segments = value.length > 0 ? value : [""];
+  const validation = validateCronSegments(segments);
 
   const update = (index: number, next: string) => {
     onChange(segments.map((item, i) => (i === index ? next : item)));
@@ -36,30 +38,48 @@ export function CronSegmentsInput({
 
   return (
     <div className="space-y-1.5">
-      {segments.map((segment, index) => (
-        <div key={index} className="flex items-center gap-1.5">
-          <Input
-            aria-label={index === 0 ? firstAriaLabel : `${firstAriaLabel} ${index + 1}`}
-            value={segment}
-            onChange={(e) => update(index, e.target.value)}
-            placeholder={placeholder}
-            className="font-mono"
-            onKeyDown={(e) => e.key === "Enter" && onEnter?.()}
-          />
-          {segments.length > 1 && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={`删除时间段 ${index + 1}`}
-              title="删除这个时间段"
-              onClick={() => remove(index)}
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </Button>
-          )}
+      {segments.map((segment, index) => {
+        const patternError = validation.errors[index];
+        return (
+          <div key={index} className="space-y-1">
+            <div className="flex items-center gap-1.5">
+              <Input
+                aria-label={index === 0 ? firstAriaLabel : `${firstAriaLabel} ${index + 1}`}
+                value={segment}
+                onChange={(e) => update(index, e.target.value)}
+                placeholder={placeholder}
+                className="font-mono"
+                aria-invalid={!!patternError}
+                onKeyDown={(e) => e.key === "Enter" && onEnter?.()}
+              />
+              {segments.length > 1 && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`删除时间段 ${index + 1}`}
+                  title="删除这个时间段"
+                  onClick={() => remove(index)}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </Button>
+              )}
+            </div>
+            {patternError && (
+              <p className="text-xs text-destructive">
+                时间段 {index + 1}：{patternError}
+              </p>
+            )}
+          </div>
+        );
+      })}
+      {validation.overlaps.length > 0 && (
+        <div role="alert" className="space-y-0.5 text-xs text-destructive">
+          {validation.overlaps.map((overlap) => (
+            <p key={`${overlap.a}-${overlap.b}`}>{overlap.message}</p>
+          ))}
         </div>
-      ))}
+      )}
       <Button
         type="button"
         variant="outline"
