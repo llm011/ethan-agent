@@ -22,6 +22,7 @@ export function ThinkingIndicator({
     <span
       role="status"
       aria-live="polite"
+      aria-label={showLabel ? undefined : label}
       className={cn("inline-flex items-center gap-2 py-1 select-none", className)}
     >
       <span className="inline-flex items-center gap-1" aria-hidden>
