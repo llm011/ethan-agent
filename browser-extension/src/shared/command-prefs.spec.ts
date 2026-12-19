@@ -99,6 +99,8 @@ describe('resolveCommandPrefs', () => {
     // 老用户：只要写过任一键，就必须按他自己的来，不能被新默认值覆盖
     expect(hasExistingCommandPrefs({ [HIDDEN_COMMAND_IDS_KEY]: [] })).toBe(true);
     expect(hasExistingCommandPrefs({ [POPUP_COMMAND_LIMIT_KEY]: 0 })).toBe(true);
+    // 改过 commands 的老用户也算
+    expect(hasExistingCommandPrefs({ commands: [{ id: 'summary' }] })).toBe(true);
   });
 
   it('读出真实存的值', () => {

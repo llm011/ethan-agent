@@ -10,6 +10,8 @@ import {
   POPUP_COMMAND_LIMIT_KEY,
   HIDDEN_COMMAND_IDS_KEY,
   DEFAULT_COMMAND_PREFS,
+  DEFAULT_HIDDEN_COMMAND_IDS,
+  DEFAULT_POPUP_COMMAND_LIMIT,
   hasExistingCommandPrefs,
   normalizeLimit,
   normalizeHiddenIds,
@@ -216,8 +218,8 @@ export async function saveCommands(commands: EthanCommand[]): Promise<void> {
 export async function resetCommands(): Promise<void> {
   await chrome.storage.local.set({
     commands: DEFAULT_COMMANDS,
-    [HIDDEN_COMMAND_IDS_KEY]: [],
-    [POPUP_COMMAND_LIMIT_KEY]: 0,
+    [HIDDEN_COMMAND_IDS_KEY]: [...DEFAULT_HIDDEN_COMMAND_IDS],
+    [POPUP_COMMAND_LIMIT_KEY]: DEFAULT_POPUP_COMMAND_LIMIT,
   });
 }
 
@@ -230,7 +232,7 @@ export async function resetCommands(): Promise<void> {
  */
 export async function readCommandPrefs(): Promise<CommandPrefs> {
   const stored = await chrome.storage.local.get([
-    POPUP_COMMAND_LIMIT_KEY, HIDDEN_COMMAND_IDS_KEY,
+    'commands', POPUP_COMMAND_LIMIT_KEY, HIDDEN_COMMAND_IDS_KEY,
   ]);
   if (!hasExistingCommandPrefs(stored)) return { ...DEFAULT_COMMAND_PREFS };
   return resolveCommandPrefs(stored);

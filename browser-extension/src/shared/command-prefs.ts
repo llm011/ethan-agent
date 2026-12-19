@@ -62,7 +62,8 @@ export function hasExistingCommandPrefs(stored: unknown): boolean {
   const obj = stored as Record<string, unknown>;
   return (
     Array.isArray(obj[HIDDEN_COMMAND_IDS_KEY]) ||
-    obj[POPUP_COMMAND_LIMIT_KEY] !== undefined
+    obj[POPUP_COMMAND_LIMIT_KEY] !== undefined ||
+    Array.isArray(obj['commands'])
   );
 }
 
