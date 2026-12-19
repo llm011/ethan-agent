@@ -126,6 +126,41 @@ def test_modify_cron_invalid_keeps_old_trigger():
         sched._scheduler.shutdown(wait=False)
 
 
+def test_add_cron_rejects_overlapping_segments():
+    sched = _scheduler()
+    try:
+        with pytest.raises(ValueError, match="时间段 1.*时间段 2.*重叠"):
+            sched.add_cron("overlap", lambda **kw: None, ["*/5 9-18 * * *", "0 9-18 * * *"])
+        assert sched._scheduler.get_job("overlap") is None
+        # 星期语义边界：0 与 mon 相同；1-5 是周二~周六，与 mon-fri 有交集；不存在的日期不算重叠
+        sched.add_cron("ok-weekday", lambda **kw: None, ["0 9 * * mon", "0 9 * * tue"])
+        sched.add_cron("ok-last", lambda **kw: None, ["0 9 last 2 *", "0 9 1 3 *"])
+        sched.add_cron("ok-empty-day", lambda **kw: None, ["0 0 31 2 *", "0 0 1 1 *"])
+        with pytest.raises(ValueError):
+            sched.add_cron("overlap-last", lambda **kw: None, ["0 9 last 2 *", "0 9 29 2 *"])
+        with pytest.raises(ValueError):
+            sched.add_cron("overlap-dow", lambda **kw: None, ["0 9 * * 0", "0 9 * * mon"])
+        with pytest.raises(ValueError):
+            sched.add_cron("overlap-15", lambda **kw: None, ["0 9 * * 1-5", "0 9 * * mon-fri"])
+        assert sched._scheduler.get_job("overlap-15") is None
+    finally:
+        sched._scheduler.shutdown(wait=False)
+
+
+def test_modify_cron_rejects_overlap_keeps_old_trigger():
+    sched = _scheduler()
+    try:
+        sched.add_cron("keep", lambda **kw: None, "0 9 * * *")
+        with pytest.raises(ValueError, match="重叠"):
+            sched.modify_cron("keep", ["0 9-18 * * *", "0 12 * * *"])
+        job = sched._scheduler.get_job("keep")
+        assert isinstance(job.trigger, CronTrigger)
+        assert job.kwargs["cron"] == "0 9 * * *"
+        assert job.kwargs["crons"] == ["0 9 * * *"]
+    finally:
+        sched._scheduler.shutdown(wait=False)
+
+
 def test_migrate_or_trigger_timezone():
     sched = _scheduler()
     try:
@@ -247,6 +282,19 @@ def test_api_multi_cron_create_list_patch(api):
     assert isinstance(sched._scheduler.get_job("multi").trigger, CronTrigger)
     assert client.post("/schedule", json={**body, "job_id": "bad", "crons": ["bad"]}).status_code == 400
     assert client.patch("/schedule/multi", json={"crons": []}).status_code == 400
+
+    # 重叠时间段：POST 返回 400 且不创建 job；PATCH 返回 400 且保留原 trigger
+    overlap_body = {**body, "job_id": "overlap", "crons": ["*/5 9-18 * * *", "0 10 * * *"]}
+    res = client.post("/schedule", json=overlap_body)
+    assert res.status_code == 400
+    assert "重叠" in res.json()["detail"]
+    assert sched._scheduler.get_job("overlap") is None
+    res = client.patch("/schedule/multi", json={"crons": ["0 8 * * *", "0 8 * * mon"]})
+    assert res.status_code == 400
+    assert "重叠" in res.json()["detail"]
+    job = sched._scheduler.get_job("multi")
+    assert isinstance(job.trigger, CronTrigger)
+    assert job.kwargs["crons"] == ["0 8 * * 1-5"]
 
 
 def test_tool_exposes_crons_and_sends_it(monkeypatch):

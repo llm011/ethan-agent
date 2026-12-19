@@ -7,7 +7,7 @@ import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { formatNextRun, formatTrigger } from "../lib/utils";
-import { joinCronSegments, splitCronInput } from "../lib/cron";
+import { joinCronSegments, splitCronInput, validateCronSegments } from "../lib/cron";
 import { CronSegmentsInput } from "./cron-segments-input";
 import { ScheduleCostSummary, type ScheduleCostLike } from "./schedule-cost-summary";
 import { MdEditor } from "./md-editor";
@@ -105,7 +105,8 @@ export function ScheduleJobDialog({
   if (!job) return null;
 
   const crons = splitCronInput(cronSegments);
-  const canSave = !!name.trim() && (!job.cron || crons.length > 0);
+  const cronValidation = validateCronSegments(cronSegments);
+  const canSave = !!name.trim() && (!job.cron || (crons.length > 0 && !cronValidation.hasErrors));
 
   const save = async () => {
     if (!canSave || saving || !job) return;
@@ -200,12 +201,12 @@ export function ScheduleJobDialog({
               <CronSegmentsInput
                 value={cronSegments}
                 onChange={setCronSegments}
-                placeholder="0 9 * * 1-5"
+                placeholder="0 9 * * mon-fri"
                 onEnter={save}
               />
               <p className="text-[11px] text-muted-foreground leading-relaxed">
-                例：<code className="text-foreground">0 9 * * 1-5</code> 表示工作日每天 9:00；周字段 0/7=周日，1=周一 … 6=周六。
-                点「添加时间段」可加多个 cron，各时间段取并集触发（如白天 <code className="text-foreground">*/5 9-18 * * *</code>、晚上 <code className="text-foreground">0 19-23 * * *</code>）。
+                例：<code className="text-foreground">0 9 * * mon-fri</code> 表示工作日每天 9:00；周字段用 mon-sun 名称，数字 0=周一 … 6=周日（7 不支持）。
+                点「添加时间段」可加多个 cron，各时间段取并集触发（如白天 <code className="text-foreground">*/5 9-18 * * *</code>、晚上 <code className="text-foreground">0 19-23 * * *</code>）；多个时间段之间不能重叠，否则无法保存。
               </p>
             </div>
           )}
@@ -251,7 +252,10 @@ export function ScheduleJobDialog({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 border-t border-border/50 pt-3">
+        </div>
+
+        <DialogFooter className="shrink-0">
+          <div className="flex flex-wrap items-center gap-2 sm:mr-auto">
             <Button type="button" variant="outline" size="sm" onClick={toggle} disabled={toggling}>
               {job.status === "active" ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
               {toggling ? "处理中…" : job.status === "active" ? "暂停" : "恢复"}
@@ -273,9 +277,6 @@ export function ScheduleJobDialog({
               </Button>
             )}
           </div>
-        </div>
-
-        <DialogFooter className="shrink-0">
           <Button variant="outline" onClick={() => onOpenChange(false)}>取消</Button>
           <Button onClick={save} disabled={!canSave || saving}>{saving ? "保存中…" : "保存"}</Button>
         </DialogFooter>

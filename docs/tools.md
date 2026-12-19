@@ -83,7 +83,7 @@ schedule_create(job_id="watch", prompt="巡检", crons=["*/5 9-18 * * *", "0 19-
 schedule_list()
 schedule_remove(job_id="reminder")
 ```
-- 支持 cron 表达式（可多个时间段并集触发，`crons`）或间隔分钟
+- 支持 cron 表达式（可多个时间段并集触发，`crons`；多段之间不能重叠，否则接口返回 400、工具返回创建失败）或间隔分钟
 - 持久化存储，重启后自动恢复
 - 创建时若与已有任务相关（同 scene、标题/正文重合或共同标签），返回值里会附先后/合并建议
 

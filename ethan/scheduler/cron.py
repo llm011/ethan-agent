@@ -12,6 +12,7 @@ from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
 from ethan.core.config import CONFIG_DIR
+from ethan.scheduler.cron_overlap import validate_cron_overlap
 from ethan.scheduler.wakeup import WakefulBackgroundScheduler
 
 _DB_DIR = CONFIG_DIR / "db"
@@ -165,9 +166,9 @@ class Scheduler:
         支持传入多个表达式（列表，或换行/分号分隔的字符串）：每段各自是一个
         CronTrigger，用 OrTrigger 取并集触发，适合「白天每 5 分钟、晚上每小时」。
 
-        统一走 from_crontab 解析，使用标准 cron 数字约定（0/7=周日，1=周一 … 5=周五，6=周六），
-        而非 APScheduler 原生 CronTrigger 构造器（0=周一）——两者 day_of_week 含义不同，
-        手动拆分传入会导致 '1-5' 被解释为 周二~周六。
+        统一走 from_crontab 解析：其星期数字遵循 APScheduler 约定（0=周一 … 6=周日，
+        7 不接受），并非标准 crontab 的 0/7=周日；数字 1-5 实际是周二~周六，建议使用
+        mon-fri 等名称。多段之间取并集，存在共同触发时刻的组合会被拒绝（ValueError）。
         end_date：到期后 APScheduler 自动不再触发并删除 job。
         """
         exprs = split_cron_exprs(cron_expr)
@@ -180,6 +181,7 @@ class Scheduler:
             if parsed_end_date:
                 child.end_date = parsed_end_date
             children.append(child)
+        validate_cron_overlap(exprs, children)
         trigger = children[0] if len(children) == 1 else OrTrigger(children)
 
         # 把 cron 字符串同步进 kwargs，供 GET /schedule 回显编辑框
@@ -329,9 +331,9 @@ class Scheduler:
     def modify_cron(self, job_id: str, cron_expr: str | list[str]) -> bool:
         """修改 cron 定时任务的触发时间（保留原 end_date）。
 
-        用与 add_cron 相同的 from_crontab 约定（0/7=周日，1=周一…）重建 trigger，
+        用与 add_cron 相同的 from_crontab 约定（星期数字 0=周一…6=周日，7 不接受）重建 trigger，
         并把最新的 cron 字符串同步进 kwargs，供 GET /schedule 回显编辑框。
-        cron_expr 非法时抛 ValueError，交由上层转 400。
+        cron_expr 非法或多段之间存在重叠触发时刻时抛 ValueError，交由上层转 400。
         """
         job = self._scheduler.get_job(job_id)
         if not job:
@@ -341,6 +343,7 @@ class Scheduler:
             raise ValueError("cron expression must not be empty")
         # 先全部解析成功，再修改 job，避免多段里某段非法导致部分生效。
         children = [CronTrigger.from_crontab(expr, timezone=self._tz) for expr in exprs]
+        validate_cron_overlap(exprs, children)
         end_date = _first_end_date(job.trigger)
         if end_date:
             for child in children:
