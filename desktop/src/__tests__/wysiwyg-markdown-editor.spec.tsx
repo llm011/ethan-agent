@@ -29,4 +29,14 @@ describe("WysiwygMarkdownEditor", () => {
     const textbox = await screen.findByRole("textbox", { name: "编辑内容" });
     await waitFor(() => expect(textbox.querySelector("h2")).toHaveTextContent("标题"));
   });
+
+  it("does not clear initial content on undo and supports external value sync", async () => {
+    const changed = vi.fn();
+    const { rerender } = render(<WysiwygMarkdownEditor value="原内容" onChange={changed} ariaLabel="编辑内容" />);
+    const textbox = await screen.findByRole("textbox", { name: "编辑内容" });
+    await waitFor(() => expect(textbox).toHaveTextContent("原内容"));
+    expect(screen.getByRole("button", { name: "撤销" })).toBeDisabled();
+    rerender(<WysiwygMarkdownEditor value="新内容" onChange={changed} ariaLabel="编辑内容" />);
+    await waitFor(() => expect(textbox).toHaveTextContent("新内容"));
+  });
 });

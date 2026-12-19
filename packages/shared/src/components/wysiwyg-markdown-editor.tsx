@@ -58,8 +58,6 @@ export function WysiwygMarkdownEditor({
       latest.current.onChange(next);
     },
   });
-  const editorRef = useRef(editor);
-  editorRef.current = editor;
 
   const toolbar = useEditorState({
     editor,
@@ -88,7 +86,7 @@ export function WysiwygMarkdownEditor({
 
   useEffect(() => {
     if (!editor || value === lastEmitted.current) return;
-    editor.commands.setContent(value, { contentType: "markdown", emitUpdate: false });
+    editor.chain().setContent(value, { contentType: "markdown", emitUpdate: false }).setMeta("addToHistory", false).run();
     lastEmitted.current = value;
   }, [editor, value]);
 
