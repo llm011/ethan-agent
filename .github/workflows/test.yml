@@ -34,6 +34,7 @@ jobs:
           tests/test_structured_memory.py
           tests/test_extraction_wiring.py
           tests/test_memory_enhancements.py
+          tests/test_memory_timeframe.py
           tests/test_dream_e2e.py
           tests/test_provider_fallback.py
           tests/test_is_local.py

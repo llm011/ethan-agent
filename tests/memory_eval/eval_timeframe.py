@@ -478,7 +478,6 @@ def main() -> int:
 
     hit_a, hit_b = _rate(stats["A"], "hit", "miss"), _rate(stats["B"], "hit", "miss")
     leak_a, leak_b = _rate(stats["A"], "time_leak", "time_noleak"), _rate(stats["B"], "time_leak", "time_noleak")
-    noise_a, noise_b = _rate(stats["A"], "noise_leak", "noise_noleak"), _rate(stats["B"], "noise_leak", "noise_noleak")
     prec_a = 100.0 * stats["A"]["target_injected"] / max(stats["A"]["injected"], 1)
     prec_b = 100.0 * stats["B"]["target_injected"] / max(stats["B"]["injected"], 1)
 

@@ -35,10 +35,6 @@ from unittest.mock import patch
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent))
 
-import ethan.core.paths as paths  # noqa: E402
-from ethan.core.context import ETHAN_USER_ID  # noqa: E402
-from ethan.memory.store import MemoryStore  # noqa: E402
-
 from eval_timeframe import (  # noqa: E402
     DAY,
     MAX_ITEMS,
@@ -50,6 +46,10 @@ from eval_timeframe import (  # noqa: E402
     _seed_record,
     run_case,
 )
+
+import ethan.core.paths as paths  # noqa: E402
+from ethan.core.context import ETHAN_USER_ID  # noqa: E402
+from ethan.memory.store import MemoryStore  # noqa: E402
 
 # deep 族的池子规模。向量 KNN k = MAX_ITEMS*2*overfetch(4) = 64，池子必须 >> 64
 # 才能让「窗内候选掉出 top-k」成为可能。240 留了充足余量。

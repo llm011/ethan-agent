@@ -194,11 +194,23 @@ def _n_units_ago(now: datetime, match: re.Match) -> tuple[float, float] | None:
 
 
 def _recent_n_days(now: datetime, match: re.Match) -> tuple[float, float] | None:
-    """「最近 N 天」「近 N 天」「过去 N 天」—— 滚动窗口，锚在 now。"""
+    """「最近/近/过去 N 天|周|个月|小时」—— 滚动窗口，锚在 now。
+
+    「个月」走自然月对齐（与「N 个月前」同口径），其余按单位滚动。
+    """
     n = _to_int(match.group("n"))
     if n is None or n <= 0:
         return None
-    return (now - timedelta(days=n)).timestamp(), now.timestamp()
+    unit = match.group("unit")
+    if unit in ("天", "日"):
+        return (now - timedelta(days=n)).timestamp(), now.timestamp()
+    if unit in ("周", "星期", "礼拜"):
+        return (now - timedelta(weeks=n)).timestamp(), now.timestamp()
+    if unit in ("个月", "月"):
+        return _month_bounds(now, -n)[0], now.timestamp()
+    if unit == "小时":
+        return (now - timedelta(hours=n)).timestamp(), now.timestamp()
+    return None
 
 
 def _abs_month_day(now: datetime, match: re.Match) -> tuple[float, float] | None:
@@ -220,7 +232,7 @@ _RULES: list[tuple[re.Pattern[str], object]] = [
     (re.compile(r"(?P<month>\d{1,2}|[一二三四五六七八九十]{1,2})\s*月\s*(?P<day>\d{1,2}|[一二三四五六七八九十]{1,2})\s*[日号]"), _abs_month_day),
     # 「N 天前」类必须排在「今天/昨天」之前吗？不需要——两者不重叠。
     # 但「最近 N 天」必须排在「最近」相关的宽泛规则之前（本模块没有宽泛「最近」规则）。
-    (re.compile(r"(?:最近|近|过去)\s*" + _NUM + r"\s*(?P<unit>天|日|周|星期|个月|小时)"), _recent_n_days),
+    (re.compile(r"(?:最近|近|过去)\s*" + _NUM + r"\s*(?P<unit>天|日|周|星期|礼拜|个月|月|小时)"), _recent_n_days),
     (re.compile(_NUM + r"\s*(?P<unit>天|日|周|星期|礼拜|个月|月|小时)\s*前"), _n_units_ago),
     # 长词优先：「上上周」必须在「上周」之前匹配，否则正则会先吃掉「上周」，
     # 剩下孤立的「上」。同理「大前天」先于「前天」，「上上个月」先于「上个月」。
