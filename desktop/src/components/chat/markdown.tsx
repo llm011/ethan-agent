@@ -1,6 +1,6 @@
 import ReactMarkdown from "react-markdown";
+import { markdownRemarkPlugins } from "@ethan/shared/lib/markdown";
 import type { Components } from "react-markdown";
-import remarkGfm from "remark-gfm";
 import "katex/dist/katex.min.css";
 import { CodeBlock } from "@ethan/shared/components/code-block";
 import { PlainCodeBlock } from "@ethan/shared/components/plain-code-block";
@@ -302,7 +302,7 @@ export const MarkdownContent = forwardRef<
   // 缓存 markdown 解析结果：解析用的 content 不变时不重新解析（react-markdown 解析是同步阻塞主线程的昂贵操作）
   const parsed = useMemo(
     () => (
-      <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath as never]} components={components}>
+      <ReactMarkdown remarkPlugins={markdownRemarkPlugins([remarkMath as never])} components={components}>
         {fixBold(deferredContent)}
       </ReactMarkdown>
     ),

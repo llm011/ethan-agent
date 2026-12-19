@@ -14,7 +14,7 @@ import { registerPrismLanguages } from "./prism-languages";
 const SyntaxHighlighter = registerPrismLanguages();
 import { oneDark } from "react-syntax-highlighter/dist/esm/styles/prism";
 import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { markdownRemarkPlugins } from "@ethan/shared/lib/markdown";
 import type { SearchResultCard } from "../chat/search-card-carousel";
 
 export interface SubStep {
@@ -665,7 +665,7 @@ function StepRow({ step, isLast, highlight, fallbackCards, onCancelTool, session
               <div className="px-3 py-2 border-b border-border/50">
                 <div className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1">思考</div>
                 <div className="text-sm text-foreground/80 leading-relaxed prose prose-sm prose-neutral dark:prose-invert max-w-none">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{step.thought}</ReactMarkdown>
+                  <ReactMarkdown remarkPlugins={markdownRemarkPlugins()}>{step.thought}</ReactMarkdown>
                 </div>
               </div>
             )}
