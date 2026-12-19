@@ -2,8 +2,6 @@
 
 import { useState, useEffect, useRef, useCallback, memo } from "react";
 import Image from "next/image";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { Quote as QuoteIcon, BookOpen as BookOpenIcon, Share2 as ShareIcon, Plus as PlusIcon, Send as SendIcon, Trash2 as TrashIcon, RotateCcw as RotateCcwIcon, X as XIcon, RefreshCw as RefreshCwIcon } from "lucide-react";
 import { ToolTimeline } from "@ethan/shared/components/tool-timeline";
 import { ThinkingIndicator, hasVisibleText } from "@ethan/shared/components/thinking-indicator";

@@ -1,11 +1,43 @@
 import { StarterKit } from "@tiptap/starter-kit";
-import { Markdown } from "@tiptap/markdown";
+import { Markdown, MarkdownManager } from "@tiptap/markdown";
+import { Marked, type Tokens } from "marked";
 import { TableKit } from "@tiptap/extension-table";
 import { TaskList } from "@tiptap/extension-task-list";
 import { TaskItem } from "@tiptap/extension-task-item";
 import type { Editor } from "@tiptap/react";
 
+// Tiptap 3.34 序列化时会把所有 `~` 转义成 `\~`。单波浪线现在不是 Markdown 语法，
+// 原样保留即可；只有连续两个以上的 `~` 需要转义，避免纯文本被重新解析成删除线。
+let singleTildeEscapePatched = false;
+function patchTiptapTildeEscaping() {
+  if (singleTildeEscapePatched) return;
+  singleTildeEscapePatched = true;
+  const proto = MarkdownManager.prototype as unknown as { escapeMarkdownSyntax?: (text: string) => string };
+  if (typeof proto.escapeMarkdownSyntax !== "function") return;
+  proto.escapeMarkdownSyntax = (text: string) =>
+    text.replace(/([\\`*_\[\]])/g, "\\$1").replace(/~{2,}/g, (run) => "\\~".repeat(run.length));
+}
+
+// 只把双波浪线 `~~text~~` 当删除线；单波浪线在中文区间写法（1~2、10~20）里很常见，
+// 不能让 marked 把成对的单个 `~` 当成删除线。
+function createMarkedInstance() {
+  const instance = new Marked({ gfm: true, breaks: false });
+  instance.use({
+    tokenizer: {
+      del(src: string, maskedSrc: string, prevChar?: string): Tokens.Del | undefined {
+        if (!src.startsWith("~~")) return undefined;
+        const proto = Object.getPrototypeOf(this) as {
+          del?: (this: unknown, s: string, m: string, p?: string) => Tokens.Del | undefined;
+        };
+        return proto.del?.call(this, src, maskedSrc, prevChar);
+      },
+    },
+  });
+  return instance;
+}
+
 export function shareMarkdownExtensions() {
+  patchTiptapTildeEscaping();
   return [
     StarterKit.configure({
       underline: false,
@@ -15,7 +47,7 @@ export function shareMarkdownExtensions() {
     TableKit.configure({ table: { resizable: false, renderWrapper: true } }),
     TaskList,
     TaskItem.configure({ nested: true }),
-    Markdown.configure({ markedOptions: { gfm: true, breaks: false } }),
+    Markdown.configure({ marked: createMarkedInstance() as unknown as typeof import("marked").marked }),
   ];
 }
 

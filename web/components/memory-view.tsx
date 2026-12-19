@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { markdownRemarkPlugins } from "@ethan/shared/lib/markdown";
 import {
   DailySummary,
   StructuredMemory,
@@ -186,7 +186,7 @@ function MemoryCard({
           <InlineEditor initialValue={memory.content} onSave={onSave} onCancel={onEdit} />
         ) : (
           <div className="prose prose-sm dark:prose-invert max-w-none">
-            <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+            <ReactMarkdown remarkPlugins={markdownRemarkPlugins()} components={markdownComponents}>
               {fixBold(memory.content || "*Empty*")}
             </ReactMarkdown>
           </div>
@@ -210,7 +210,7 @@ function DailySummaryCard({ summary }: { summary: DailySummary }) {
       </CardHeader>
       <CardContent className="pt-0">
         <div className="prose prose-sm dark:prose-invert max-w-none">
-          <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+          <ReactMarkdown remarkPlugins={markdownRemarkPlugins()} components={markdownComponents}>
             {fixBold(summary.summary_text || "*Empty*")}
           </ReactMarkdown>
         </div>

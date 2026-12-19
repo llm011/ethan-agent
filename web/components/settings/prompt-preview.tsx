@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import { Button } from "@ethan/shared/ui/button";
 import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { markdownRemarkPlugins } from "@ethan/shared/lib/markdown";
 import { fetchSystemPromptPreview, SystemPromptPreview } from "@/lib/api";
 
 export function PromptPreview() {
@@ -153,7 +153,7 @@ export function PromptPreview() {
                 </div>
               )}
               <div className="px-4 py-3 prose prose-sm dark:prose-invert max-w-none">
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>{section.content}</ReactMarkdown>
+                <ReactMarkdown remarkPlugins={markdownRemarkPlugins()}>{section.content}</ReactMarkdown>
               </div>
             </div>
           )) : (
