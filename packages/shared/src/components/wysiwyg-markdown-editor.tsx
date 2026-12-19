@@ -6,7 +6,7 @@ import {
   Bold, Italic, Strikethrough, Heading1, Heading2, Heading3,
   List, ListOrdered, ListTodo, Quote, Code, Link2, Undo2, Redo2,
 } from "lucide-react";
-import { isSafeMarkdownLink, shareMarkdownExtensions } from "./share-markdown-format";
+import { isSafeMarkdownLink, markdownSourceReason, shareMarkdownExtensions } from "./share-markdown-format";
 
 export interface WysiwygMarkdownEditorProps {
   value: string;
@@ -34,6 +34,8 @@ export function WysiwygMarkdownEditor({
 }: WysiwygMarkdownEditorProps) {
   const [linkOpen, setLinkOpen] = useState(false);
   const [link, setLink] = useState("");
+  const [sourceMode, setSourceMode] = useState(false);
+  const [reason, setReason] = useState<string | null>(null);
   const latest = useRef({ value, onChange, disabled });
   latest.current = { value, onChange, disabled };
   const lastEmitted = useRef<string | null>(null);
@@ -86,6 +88,13 @@ export function WysiwygMarkdownEditor({
 
   useEffect(() => {
     if (!editor || value === lastEmitted.current) return;
+    const warning = markdownSourceReason(editor, value);
+    setReason(warning);
+    if (warning) {
+      setSourceMode(true);
+      lastEmitted.current = value;
+      return;
+    }
     editor.chain().setContent(value, { contentType: "markdown", emitUpdate: false }).setMeta("addToHistory", false).run();
     lastEmitted.current = value;
   }, [editor, value]);
@@ -142,8 +151,30 @@ export function WysiwygMarkdownEditor({
         <span className="mx-1 h-4 w-px bg-border" />
         {action("撤销", <Undo2 className="h-3.5 w-3.5" />, () => editor?.chain().focus().undo().run(), false, !toolbar?.undo)}
         {action("重做", <Redo2 className="h-3.5 w-3.5" />, () => editor?.chain().focus().redo().run(), false, !toolbar?.redo)}
+        <span className="mx-1 h-4 w-px bg-border" />
+        <button
+          type="button"
+          aria-pressed={sourceMode}
+          disabled={disabled || !editor}
+          onClick={() => {
+            if (!editor) return;
+            if (!sourceMode) { setSourceMode(true); setLinkOpen(false); return; }
+            const warning = markdownSourceReason(editor, value);
+            setReason(warning);
+            if (warning) return;
+            editor.chain().setContent(value, { contentType: "markdown", emitUpdate: false }).setMeta("addToHistory", false).run();
+            setSourceMode(false);
+            lastEmitted.current = value;
+          }}
+          className={`rounded-md px-2 py-1 text-xs transition-colors ${
+            sourceMode ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:bg-background/80 hover:text-foreground"
+          } disabled:opacity-40`}
+        >
+          {sourceMode ? "所见即所得" : "源码"}
+        </button>
       </div>
-      {linkOpen && (
+      {reason && <p role="status" className="border-b border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">{reason}</p>}
+      {linkOpen && !sourceMode && (
         <form
           className="flex items-center gap-2 border-b border-border bg-muted/20 px-2 py-1.5"
           onSubmit={(event) => {
@@ -169,12 +200,28 @@ export function WysiwygMarkdownEditor({
           <button type="button" onClick={() => setLinkOpen(false)} className="rounded-md px-2 py-1 text-xs text-muted-foreground hover:text-foreground">取消</button>
         </form>
       )}
-      <div className="relative">
-        {!value && (
-          <span className="pointer-events-none absolute left-4 top-3 text-sm text-muted-foreground">{placeholder}</span>
-        )}
-        <EditorContent editor={editor} />
-      </div>
+      {sourceMode ? (
+        <textarea
+          value={value}
+          disabled={disabled}
+          aria-label={`${ariaLabel}（Markdown 源码）`}
+          placeholder={placeholder}
+          onChange={(event) => {
+            lastEmitted.current = event.target.value;
+            onChange(event.target.value);
+            if (editor) setReason(markdownSourceReason(editor, event.target.value));
+          }}
+          style={{ minHeight }}
+          className="w-full resize-y bg-transparent p-3 font-mono text-[13px] leading-relaxed outline-none"
+        />
+      ) : (
+        <div className="relative">
+          {!value && (
+            <span className="pointer-events-none absolute left-4 top-3 text-sm text-muted-foreground">{placeholder}</span>
+          )}
+          <EditorContent editor={editor} />
+        </div>
+      )}
       <style>{`
         .wysiwyg-md-content { padding: 12px 16px; font-size: 14px; line-height: 1.65; outline: none; overflow-wrap: anywhere; }
         .wysiwyg-md-content > :first-child { margin-top: 0; }

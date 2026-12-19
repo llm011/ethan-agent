@@ -30,6 +30,13 @@ describe("WysiwygMarkdownEditor", () => {
     await waitFor(() => expect(textbox.querySelector("h2")).toHaveTextContent("标题"));
   });
 
+  it("keeps unsupported markdown in source mode instead of dropping it", async () => {
+    render(<WysiwygMarkdownEditor value="![图](https://example.com/a.png) 和 $x^2$" onChange={vi.fn()} ariaLabel="编辑内容" />);
+    const source = await screen.findByRole("textbox", { name: /Markdown 源码/ });
+    expect(source).toHaveValue("![图](https://example.com/a.png) 和 $x^2$");
+    expect(screen.getByRole("status")).toHaveTextContent("保留原文");
+  });
+
   it("does not clear initial content on undo and supports external value sync", async () => {
     const changed = vi.fn();
     const { rerender } = render(<WysiwygMarkdownEditor value="原内容" onChange={changed} ariaLabel="编辑内容" />);
