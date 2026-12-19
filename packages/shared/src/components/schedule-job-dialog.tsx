@@ -142,7 +142,7 @@ export function ScheduleJobDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent showCloseButton={false} className="max-w-5xl max-h-[90vh] flex flex-col">
+      <DialogContent showCloseButton={false} className="max-w-5xl sm:max-w-5xl max-h-[90vh] flex flex-col">
         <DialogHeader className="shrink-0">
           <DialogTitle>编辑定时任务</DialogTitle>
           <DialogDescription className="mt-1">
