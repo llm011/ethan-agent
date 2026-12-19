@@ -1,6 +1,4 @@
 import { useState, useEffect, useRef, useCallback, memo } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { Quote as QuoteIcon, BookOpen as BookOpenIcon, Share2 as ShareIcon, Plus as PlusIcon, Send as SendIcon, Trash2 as TrashIcon, RotateCcw as RotateCcwIcon, X as XIcon, RefreshCw as RefreshCwIcon } from "lucide-react";
 import { ToolTimeline } from "@ethan/shared/components/tool-timeline";
 import { ThinkingIndicator, hasVisibleText } from "@ethan/shared/components/thinking-indicator";
@@ -94,7 +92,7 @@ function CardRenderer({ cards, sessionId }: { cards: CardData[]; sessionId?: str
 
 // 运行中「补充信息」输入框：点击按钮内联展开（非弹窗），提交后塞入当前 run 的 inbox，
 // agent loop 下一轮调模型前会 append 到 working 末尾（prompt 结尾）。
-function InjectBox({ onInject }: { onInject: (content: string) => Promise<{ ok: boolean; error?: string }> }) {
+function InjectBox({ onInject, onOpenChange }: { onInject: (content: string) => Promise<{ ok: boolean; error?: string }>; onOpenChange?: (open: boolean) => void }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const [status, setStatus] = useState<{ kind: "ok" | "err"; msg: string } | null>(null);
@@ -114,6 +112,10 @@ function InjectBox({ onInject }: { onInject: (content: string) => Promise<{ ok: 
     const t = setTimeout(() => setStatus(null), status.kind === "ok" ? 2500 : 5000);
     return () => clearTimeout(t);
   }, [status]);
+
+  useEffect(() => {
+    onOpenChange?.(open);
+  }, [open, onOpenChange]);
 
   const handleSubmit = async () => {
     const content = text.trim();
@@ -139,8 +141,10 @@ function InjectBox({ onInject }: { onInject: (content: string) => Promise<{ ok: 
   if (!open) {
     return (
       <button
+        type="button"
         onClick={() => { setOpen(true); setTimeout(() => taRef.current?.focus(), 30); }}
-        className="mt-1 mb-1 text-xs text-muted-foreground/60 hover:text-muted-foreground inline-flex items-center gap-1 transition-colors"
+        title="给运行中的任务补充信息，下一轮调用模型时读取"
+        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/25 bg-primary/[0.07] px-2 py-0.5 text-[11px] font-medium text-primary/80 transition-colors hover:border-primary/40 hover:bg-primary/[0.14] hover:text-primary"
       >
         <PlusIcon className="h-3 w-3" /> 补充信息
       </button>
@@ -148,7 +152,7 @@ function InjectBox({ onInject }: { onInject: (content: string) => Promise<{ ok: 
   }
 
   return (
-    <div className="mt-1 mb-2 rounded-lg border border-border/50 bg-background/50 px-2.5 py-1.5">
+    <div className="mt-1 mb-1 w-full basis-full rounded-lg border border-primary/25 bg-primary/[0.04] px-2.5 py-1.5">
       <textarea
         ref={taRef}
         className="w-full bg-transparent text-sm resize-none focus:outline-none placeholder:text-muted-foreground/40 leading-relaxed"
@@ -247,6 +251,7 @@ interface MessageBubbleProps {
 
 export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuote, onCardAction, onRead, onShare, onDelete, onInject, pendingInjected, onRemoveInjected, onCancelTool, onActionConfirm, onResume, onRefresh, annotations, fetchIntermediate: fetchIntermediateProp, fetchToolRaw: fetchToolRawProp }: MessageBubbleProps) {
   const [highlightedStep, setHighlightedStep] = useState<number | undefined>(undefined);
+  const [injectOpen, setInjectOpen] = useState(false);
   // 思考过程（thought）默认展开，用户可手动折叠
   const [thoughtOpen, setThoughtOpen] = useState(true);
   // 过程记录（intermediateOutput）默认折叠：流式中展开显示，出结果后自动折叠
@@ -587,10 +592,6 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
                 <div className="text-[10px] text-muted-foreground/50">下一轮调用模型时读取；点 × 可在处理前删除</div>
               </div>
             )}
-            {/* 运行中「补充信息」入口：仅在最后一条 assistant 消息流式生成中显示。 */}
-            {isStreaming && isLast && onInject && (
-              <InjectBox onInject={onInject} />
-            )}
             {onActionConfirm && msg.role === "assistant" && (
               <ActionConfirmBar
                 content={msg.content}
@@ -642,7 +643,14 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
                 )}
               </div>
             )}
-            <div className="flex justify-end items-center mt-2 gap-1.5 text-[10px] text-muted-foreground/40 tabular-nums flex-wrap">
+            <div className="flex items-center mt-2 gap-1.5 text-[10px] text-muted-foreground/40 tabular-nums flex-wrap">
+              {/* 「补充信息」放在底部行最左侧；展开时编辑器占满整行 */}
+              {isStreaming && isLast && onInject && (
+                <div className={injectOpen ? "w-full basis-full min-w-0" : "flex min-w-0 items-center"}>
+                  <InjectBox onInject={onInject} onOpenChange={setInjectOpen} />
+                </div>
+              )}
+              <div className="ml-auto flex items-center gap-1.5 flex-wrap justify-end">
               {msg.model && (
                 <span className="inline-flex items-center rounded-full bg-slate-500/8 text-slate-600/50 dark:text-slate-400/50 px-1.5 py-px font-normal proportional-nums">
                   {msg.model.split('/').pop() || msg.model}
@@ -672,6 +680,7 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
                   生成 {(msg.total_ms - msg.ttfb_ms) < 1000 ? `${msg.total_ms - msg.ttfb_ms}ms` : (msg.total_ms - msg.ttfb_ms) < 60000 ? `${((msg.total_ms - msg.ttfb_ms) / 1000).toFixed(1)}s` : `${Math.floor((msg.total_ms - msg.ttfb_ms) / 60000)}m${Math.round(((msg.total_ms - msg.ttfb_ms) % 60000) / 1000)}s`}
                 </span>
               )}
+              </div>
             </div>
           </>
         )}

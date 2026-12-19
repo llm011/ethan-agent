@@ -10,11 +10,11 @@ vi.mock("@/lib/api", async importOriginal => ({
   fetchModes: vi.fn(async () => []),
   fetchPoll: vi.fn(async () => ({ sessions: [] })),
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), usePathname: () => "/chat/new" }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), usePathname: () => "/chat/new", useSearchParams: () => new URLSearchParams() }));
 vi.mock("next/image", () => ({ default: () => null }));
 vi.mock("../../../web/node_modules/next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), usePathname: () => "/chat/new" }));
 vi.mock("../../../web/node_modules/next/image", () => ({ default: () => null }));
-vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn(), useLocation: () => ({ pathname: "/chat/new" }) }));
+vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn(), useLocation: () => ({ pathname: "/chat/new", search: "" }) }));
 vi.mock("@/components/layout-shell", () => ({ useSidebar: () => ({ setSidebarOpen: vi.fn() }) }));
 vi.mock("../../../web/app/layout-shell", () => ({ useSidebar: () => ({ setSidebarOpen: vi.fn() }) }));
 vi.mock("@/lib/use-server-health", () => ({ useServerHealth: () => ({ status: "up" }) }));

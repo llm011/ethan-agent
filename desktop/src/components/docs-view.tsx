@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useNavigate } from "react-router-dom"
 import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { markdownRemarkPlugins } from "@ethan/shared/lib/markdown";
 import { fetchDoc, resolveDocsImageUrl } from "@/lib/api";
 import { DOC_NAV } from "@/lib/docs-nav";
 import { CodeBlock } from "@ethan/shared/components/code-block";
@@ -174,7 +174,7 @@ export function DocsView({ initialSlug }: DocsViewProps = {}) {
         ) : content ? (
           <div className="max-w-3xl mx-auto px-8 py-8">
             <ReactMarkdown
-              remarkPlugins={[remarkGfm]}
+              remarkPlugins={markdownRemarkPlugins()}
               components={{
                 h1: makeHeading("h1", "text-2xl font-bold mt-0 mb-4 pb-2 border-b border-border"),
                 h2: makeHeading("h2", "text-xl font-semibold mt-8 mb-3"),

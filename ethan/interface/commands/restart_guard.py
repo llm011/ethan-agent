@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import plistlib
 import sqlite3
+import time
 import urllib.request
 from contextlib import closing
 from pathlib import Path
@@ -80,24 +81,39 @@ def _session_databases(root: Path) -> list[Path]:
     return sorted({path.resolve() for path in paths if path.is_file()})
 
 
+def _read_counts(path: Path) -> tuple[int, int]:
+    # mode=ro avoids creating a DB or migrating its schema. Do not use
+    # immutable=1: it would ignore live WAL changes. timeout=5 tolerates the
+    # short write locks of normal traffic; a persistent lock still fails closed.
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
+        db.execute("PRAGMA query_only=ON")
+        db.execute("BEGIN")  # one consistent snapshot for both counts
+        counts = []
+        for table in ("messages", "background_tasks"):
+            columns = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+            # Old schemas may not yet have this table/status column.
+            counts.append(
+                db.execute(f"SELECT COUNT(*) FROM {table} WHERE status='running'").fetchone()[0]
+                if "status" in columns else 0
+            )
+        return counts[0], counts[1]
+
+
 def _running_counts(root: Path) -> tuple[int, int]:
     messages = tasks = 0
     for path in _session_databases(root):
-        # mode=ro avoids creating a DB or migrating its schema. Do not use
-        # immutable=1: it would ignore live WAL changes.
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
-            db.execute("PRAGMA query_only=ON")
-            db.execute("BEGIN")  # one consistent snapshot for both counts
-            counts = []
-            for table in ("messages", "background_tasks"):
-                columns = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
-                # Old schemas may not yet have this table/status column.
-                counts.append(
-                    db.execute(f"SELECT COUNT(*) FROM {table} WHERE status='running'").fetchone()[0]
-                    if "status" in columns else 0
-                )
-            messages += counts[0]
-            tasks += counts[1]
+        for attempt in range(3):
+            try:
+                message_count, task_count = _read_counts(path)
+                break
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc).lower() and "busy" not in str(exc).lower():
+                    raise
+                if attempt == 2:
+                    raise
+                time.sleep(0.5)
+        messages += message_count
+        tasks += task_count
     return messages, tasks
 
 

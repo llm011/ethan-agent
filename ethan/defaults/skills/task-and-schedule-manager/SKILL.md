@@ -120,12 +120,12 @@ metadata:
 ### 定时任务能力
 
 1. **一次性任务** (`one_off`) — 执行一次后自动删除（如：明天提醒开会）
-2. **周期性任务** (`recurring`) — 按 cron 重复（如：每周五发周报）
+2. **周期性任务** (`recurring`) — 按 cron 重复（如：每周五发周报）；同一任务可用 `crons` 配多个时间段并集触发
 3. **scene 隔离** — 任务归属 `work`/`life` 等 scene，互不干扰
 4. **筛选查询** — `schedule_list` 支持按 scene/category 筛选
 
 **工具**：
-- `schedule_create` — 创建任务（参数：job_id, title, prompt, cron/interval_minutes, category, scene, end_date）
+- `schedule_create` — 创建任务（参数：job_id, title, prompt, cron/crons/interval_minutes, category, scene, end_date）；需要分时段重复（如白天每 5 分钟、晚上每小时）时传 `crons=["*/5 9-18 * * *", "0 19-23 * * *"]` 取并集，多个时间段不能重叠（存在共同触发时刻会被拒绝）
 - `schedule_list` — 列出任务（参数：scene, category 筛选）
 - `schedule_delete` — 删除任务
 - `schedule_patch` — 暂停/恢复/重命名/改 prompt
@@ -254,7 +254,8 @@ metadata:
 
 ## ⚠️ 约束
 
-- **cron 周几用名称**：APScheduler 的数字 weekday 约定与标准 cron 不同，用 `mon-sun` 而非 `1-5`
+- **cron 周几用名称**：APScheduler 的数字 weekday 约定与标准 cron 不同（0=周一 … 6=周日，7 不接受），用 `mon-sun` 而非 `1-5`
+- **多段 cron 不得重叠**：`crons` 多段取并集，若两段存在共同触发时刻会被前端和后端拒绝（400），应拆成互不重叠的时间段
 - **时间线配置需校验**：导入或手动编辑 timelines.yaml 后，Engine 会校验格式（anchor 合法、offset_start <= offset_end 等）
 - **不越权**：Agent 不自行修改用户已确认的 DDL 或取消任务
 - **路由优先**：本技能是路由入口，先判断路径再执行，不要跳过路由直接用 schedule_create

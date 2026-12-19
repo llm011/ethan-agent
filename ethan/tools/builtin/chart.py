@@ -11,19 +11,18 @@ import time
 import httpx
 
 from ethan.tools.base import BaseTool, ToolResult
-from ethan.tools.ui_resources import UIResource, UIResourceMeta, register_ui_resource
+from ethan.tools.ui_resources import UIResource, register_ui_resource
 
 _QUICKCHART = "https://quickchart.io/chart"
 
-# 注册 chart UI 资源（工具 UI 模板，按 uri 拉取）
+# 注册 chart UI 资源（工具 UI 模板，按 uri 拉取）。
+# Chart.js 以 vendor 文件形式内联进模板（ui_resources 的 INCLUDE 机制），
+# 模板不再请求任何外网脚本，因此无需 script-src CSP 授权。
 _CHART_RESOURCE = UIResource(
     uri="ui://ethan/chart",
     name="Interactive Chart",
     description="Interactive Chart.js chart rendered in iframe sandbox",
     template_file="chart.html",
-    meta=UIResourceMeta(
-        csp={"script-src": ["https://cdn.jsdelivr.net"]},
-    ),
 )
 register_ui_resource(_CHART_RESOURCE)
 

@@ -79,10 +79,9 @@ def _strip_state_media(raw: str) -> tuple[str, int, int]:
 class SessionMaintenanceMixin:
     async def cleanup_empty(self) -> int:
         """删除没有任何消息的空 session，返回删除数量。"""
-        cursor = await self._db.execute(
+        cursor = await self._write(
             "DELETE FROM sessions WHERE id NOT IN (SELECT DISTINCT session_id FROM messages)"
         )
-        await self._db.commit()
         return cursor.rowcount
 
 
@@ -141,8 +140,7 @@ class SessionMaintenanceMixin:
 
         if deleted_ids:
             placeholders = ",".join("?" * len(deleted_ids))
-            await self._db.execute(f"DELETE FROM sessions WHERE id IN ({placeholders})", deleted_ids)
-            await self._db.commit()
+            await self._write(f"DELETE FROM sessions WHERE id IN ({placeholders})", deleted_ids)
 
         return len(deleted_ids), deleted_ids
 
@@ -203,6 +201,9 @@ class SessionMaintenanceMixin:
         archived_sessions = 0
         archived_messages = 0
         remove_sql = "updated_at < ? AND pinned_at = 0"
+        final_path = None
+        placed = False
+        committed = False
         try:
             # ── 1. 原子快照整库到临时文件（VACUUM INTO 不能在事务内跑） ──
             # 清除可能残留的旧 tmp（同毫秒极少见，删掉保证 VACUUM INTO 目标不存在）
@@ -243,7 +244,16 @@ class SessionMaintenanceMixin:
                 tmp_path.unlink(missing_ok=True)
                 return False
 
-            # ── 3. 主库按同一谓词删除（期间重新活跃/置顶的会话自动留下） ──
+            # ── 3. 归档先命名落位，再删主库：避免主库已删后 rename/stat 失败丢数据 ──
+            final_path = archive_dir / f"sessions.{start_date}~{end_date}.db"
+            counter = 1
+            while final_path.exists():
+                final_path = archive_dir / f"sessions.{start_date}~{end_date}.{counter}.db"
+                counter += 1
+            tmp_path.rename(final_path)
+            placed = True
+
+            # ── 4. 主库按同一谓词删除（期间重新活跃/置顶的会话自动留下） ──
             async with self._db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='inline_image_migration_skipped'"
             ) as cur:
@@ -258,32 +268,34 @@ class SessionMaintenanceMixin:
             await self._db.execute(
                 f"DELETE FROM sessions WHERE {remove_sql}", (cutoff,)
             )
-            await self._db.commit()
-
-            # ── 4. 命名 + 落位：sessions.{start}~{end}.db，重名加序号 ──
-            archive_path = archive_dir / f"sessions.{start_date}~{end_date}.db"
-            counter = 1
-            while archive_path.exists():
-                archive_path = archive_dir / f"sessions.{start_date}~{end_date}.{counter}.db"
-                counter += 1
-            tmp_path.rename(archive_path)
+            await self._commit_write()
+            committed = True
         except Exception:
-            # 任一步失败：回滚主库残留事务，清理临时快照（回滚失败时保留快照记日志）
+            # 任一步失败：回滚主库残留事务。主库删除未提交成功时数据仍在主库，
+            # 可安全清理临时/已落位归档；回滚失败则保留快照并记日志，宁可多个文件不可丢数据。
             try:
                 await self._db.rollback()
             except Exception:
                 import logging
 
                 logging.getLogger(__name__).exception(
-                    "[SessionStore] 轮转失败且主库回滚失败，临时快照保留在 %s", tmp_path
+                    "[SessionStore] 轮转失败且主库回滚失败，临时快照保留在 %s",
+                    final_path or tmp_path,
                 )
                 raise
-            try:
-                tmp_path.unlink(missing_ok=True)
-                for ext in ("-wal", "-shm", "-journal"):
-                    Path(str(tmp_path) + ext).unlink(missing_ok=True)
-            except OSError:
-                pass
+            if not committed:
+                stales = [tmp_path]
+                if placed:
+                    stales.append(final_path)
+                for stale in stales:
+                    if stale is None:
+                        continue
+                    try:
+                        stale.unlink(missing_ok=True)
+                        for ext in ("-wal", "-shm", "-journal"):
+                            Path(str(stale) + ext).unlink(missing_ok=True)
+                    except OSError:
+                        pass
             raise
 
         # 回收空间（VACUUM 需要无事务，可能因并发连接失败 — 失败也无妨，空页会被复用）
@@ -297,10 +309,10 @@ class SessionMaintenanceMixin:
         logging.getLogger(__name__).info(
             "[SessionStore] Rotated sessions.db (%.1f MB → %s): archived %d sessions / %d messages, archive: %s",
             size / 1024 / 1024,
-            archive_path.name,
+            final_path.name,
             archived_sessions,
             archived_messages,
-            archive_path,
+            final_path,
         )
         return True
 

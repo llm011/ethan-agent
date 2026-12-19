@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useRef, useCallback } from "react";
+import { useSearchParams } from "next/navigation";
 import { format } from "date-fns";
 import { zhCN } from "date-fns/locale";
 import { SessionInfo, fetchSessions, isScheduledSession, scheduledSessionTitle, fetchSession, renameSession, deleteSession, deleteSessionsBatch, toggleDoneSessionsBatch, cleanupTrivialSessions, fetchModes, pinSession, unpinSession, listArchives, fetchArchiveSessions, fetchArchiveSession, searchAllSessions, fetchArchiveMessageIntermediate, fetchArchiveToolRaw, type ModeEntry, type ArchiveEntry } from "@/lib/api";
@@ -36,6 +37,7 @@ interface AllSessionsViewProps {
 }
 
 export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
+  const searchParams = useSearchParams();
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -72,6 +74,29 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
   const [archiveLoading, setArchiveLoading] = useState(false);
   const [archiveMsg, setArchiveMsg] = useState("");
   const limit = 21;
+
+  // 侧栏分类入口通过 URL 参数进入：?category=scheduled|heartbeat|images 或 ?source=browser-extension。
+  // 每次切换都先清空旧筛选再应用，避免残留上次选的渠道/模式导致结果为空。
+  const applyCategoryFilter = useCallback((cat: string, src: string) => {
+    setCategoryFilter(cat === "scheduled" || cat === "heartbeat" || cat === "images" ? cat : "");
+    setFilterSource(src);
+    setFilterMode("__all__");
+  }, []);
+
+  const filterParamsKey = searchParams.toString();
+  useEffect(() => {
+    const params = new URLSearchParams(filterParamsKey);
+    applyCategoryFilter(params.get("category") || "", params.get("source") || "");
+  }, [filterParamsKey, applyCategoryFilter]);
+
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const d = (e as CustomEvent).detail || {};
+      applyCategoryFilter(d.category || "", d.source || "");
+    };
+    window.addEventListener("sessions:apply-filter", handler);
+    return () => window.removeEventListener("sessions:apply-filter", handler);
+  }, [applyCategoryFilter]);
 
   useEffect(() => {
     fetchModes().then(setModes).catch(() => {});
@@ -441,13 +466,14 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
           <Select value={filterSource || "__all__"} onValueChange={(v) => { if (v) setFilterSource(v === "__all__" ? "" : v); }}>
             <SelectTrigger className="h-8 text-xs w-auto min-w-[88px] gap-1">
               <SelectValue placeholder="渠道">
-                {(v: string) => ({ __all__: "全部渠道", web: "Web", lark: "飞书", repl: "命令行", cli: "CLI", api: "API", heartbeat: "心跳", codex: "Codex", claude: "Claude Code", opencode: "OpenCode" }[v] ?? "渠道")}
+                {(v: string) => ({ __all__: "全部渠道", web: "Web", desktop: "桌面端", lark: "飞书", repl: "命令行", cli: "CLI", api: "API", heartbeat: "心跳", codex: "Codex", claude: "Claude Code", opencode: "OpenCode", "browser-extension": "浏览器插件" }[v] ?? "渠道")}
               </SelectValue>
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="__all__" className="text-xs">全部渠道</SelectItem>
               <SelectItem value="web" className="text-xs">Web</SelectItem>
               <SelectItem value="desktop" className="text-xs">桌面端</SelectItem>
+              <SelectItem value="browser-extension" className="text-xs">浏览器插件</SelectItem>
               <SelectItem value="lark" className="text-xs">飞书</SelectItem>
               <SelectItem value="repl" className="text-xs">命令行</SelectItem>
               <SelectItem value="cli" className="text-xs">CLI</SelectItem>
@@ -562,7 +588,7 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
             {[...sessions, ...archivedSessions].map((session) => {
-              const sourceLabel: Record<string, string> = { lark: "飞书", repl: "命令行", cli: "CLI", api: "API", web: "Web", desktop: "桌面端", heartbeat: "心跳", codex: "Codex", claude: "Claude Code", opencode: "OpenCode" };
+              const sourceLabel: Record<string, string> = { lark: "飞书", repl: "命令行", cli: "CLI", api: "API", web: "Web", desktop: "桌面端", heartbeat: "心跳", codex: "Codex", claude: "Claude Code", opencode: "OpenCode", "browser-extension": "浏览器插件" };
               const sourceColor: Record<string, string> = {
                 lark: "bg-blue-500/15 text-blue-600 dark:text-blue-400",
                 repl: "bg-purple-500/15 text-purple-600 dark:text-purple-400",

@@ -55,3 +55,5 @@ timeout。用户主动停止写 `stopped`，系统取消写 `interrupted + error
   图片 base64。没有 wire 回退行的旧数据保留 transcript 供回退，同样只剥离图片。
 - 幂等；单次释放 ≥5MB 时 best-effort `VACUUM`，任何用户清理失败只记 warning，不阻塞
   其他心跳任务。清理不会把 `running` 标成终态，也不删除消息行。
+
+共享单例连接写库失败的回滚契约（2026-12-17 锁事故）：`SessionSchemaMixin._write`/`_commit_write` 在 execute 或 commit 抛错（含 `database is locked`）时立即 rollback，绝不留下持 RESERVED 锁和 `-journal` 的未提交隐式事务。事故链：定时任务 `save_message` 的 `BEGIN IMMEDIATE` 写锁撞上残留 journal → `update_title` 共享连接 commit 失败未回滚 → 热 journal 使全库所有连接读写都 `database is locked` → 心跳 `_rotate_session_dbs` 每 tick `init()` 的 `PRAGMA journal_mode=DELETE` 再抢写锁、`restart_guard` 1s 只读 timeout 报「无法确认在途状态」。修复后 heartbeat 未达阈值不打开 store；restart_guard 只读 timeout 5s 并重试短暂锁，持续锁定仍 fail-closed。迁移 `_migrate_inline_image_cards` 的逐行 UPDATE 同样走 `_write`（单行撞锁即回滚、不残留隐式事务），`delete_message_by_id` 先删 blob 索引与删消息同处一个 try/rollback 内。回归见 `tests/test_session_db_lock_recovery.py`。

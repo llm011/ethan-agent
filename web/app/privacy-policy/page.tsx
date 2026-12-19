@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { markdownRemarkPlugins } from "@ethan/shared/lib/markdown";
 
 const BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH || "";
 const DOCS_BASE = process.env.NEXT_PUBLIC_DOCS_BASE || `${BASE_PATH}/docs-data`;
@@ -30,7 +30,7 @@ export default function PrivacyPolicyPage() {
   return (
     <div className="min-h-screen bg-white dark:bg-zinc-950 py-12 px-4">
       <article className="mx-auto max-w-3xl prose prose-zinc dark:prose-invert prose-headings:scroll-mt-20">
-        <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown>
+        <ReactMarkdown remarkPlugins={markdownRemarkPlugins()}>{content}</ReactMarkdown>
       </article>
     </div>
   );

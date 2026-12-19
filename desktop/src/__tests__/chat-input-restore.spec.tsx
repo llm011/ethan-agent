@@ -62,3 +62,20 @@ describe("ChatInput restoreInput", () => {
     expect(typeof ref.current!.restoreInput).toBe("function");
   });
 });
+
+describe("ChatInput 停止按钮（跨端任务）", () => {
+  it("本端无 SSE 但服务端该会话在跑时，也显示停止按钮并回调 onStop", async () => {
+    const onStop = vi.fn();
+    const ref = createRef<ChatInputHandle>();
+    render(<ChatInput ref={ref} {...defaultProps()} streaming={false} serverRunning onStop={onStop} />);
+    const btn = screen.getByTitle("停止生成");
+    act(() => { btn.click(); });
+    expect(onStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("本地流式与服务端运行都为假时不显示停止按钮", () => {
+    const ref = createRef<ChatInputHandle>();
+    render(<ChatInput ref={ref} {...defaultProps()} streaming={false} serverRunning={false} />);
+    expect(screen.queryByTitle("停止生成")).toBeNull();
+  });
+});

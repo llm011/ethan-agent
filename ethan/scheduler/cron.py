@@ -6,11 +6,13 @@ from typing import Callable
 from uuid import uuid4
 
 from apscheduler.jobstores.sqlalchemy import SQLAlchemyJobStore
+from apscheduler.triggers.combining import OrTrigger
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
 from ethan.core.config import CONFIG_DIR
+from ethan.scheduler.cron_overlap import validate_cron_overlap
 from ethan.scheduler.wakeup import WakefulBackgroundScheduler
 
 _DB_DIR = CONFIG_DIR / "db"
@@ -30,6 +32,35 @@ if _OLD_DB.exists() and not DB_PATH.exists():
 AGENDA_JOB_PREFIX = "agenda:"
 """日程（agenda）job 的 id 前缀。共用同一个 APScheduler 实例做调度内核，
 但通过该前缀与定时任务做命名空间隔离（列表 API 各自过滤，互不混淆）。"""
+
+
+def split_cron_exprs(cron_expr: str | list[str] | tuple[str, ...] | None) -> list[str]:
+    """把单个/多个 cron 表达式统一成去空白的列表。
+
+    支持传列表，或用换行/分号分隔的字符串（旧接口只有 cron 字符串）。
+    不在这里校验语法；调用方用 CronTrigger.from_crontab 校验并转 ValueError。
+    """
+    import re
+
+    if cron_expr is None:
+        return []
+    if isinstance(cron_expr, (list, tuple)):
+        parts = [str(item).strip() for item in cron_expr]
+    else:
+        parts = [item.strip() for item in re.split(r"[\n;]+", str(cron_expr))]
+    return [item for item in parts if item]
+
+
+def _first_end_date(trigger):
+    """取旧 trigger 的 end_date：单 cron 直接返回，组合 trigger 取第一个非空。"""
+    if isinstance(trigger, CronTrigger):
+        return getattr(trigger, "end_date", None)
+    if isinstance(trigger, OrTrigger):
+        for child in trigger.triggers:
+            end_date = _first_end_date(child)
+            if end_date:
+                return end_date
+    return None
 
 
 class Scheduler:
@@ -63,27 +94,43 @@ class Scheduler:
         import logging
         logger = logging.getLogger(__name__)
         tz_name = getattr(self._tz, "key", None) or str(self._tz)
-        for job in self._scheduler.get_jobs():
-            trigger = job.trigger
+
+        def migrate_trigger(trigger):
+            """递归迁移 CronTrigger / OrTrigger 的子 trigger，返回新 trigger（无需迁移返回 None）。"""
+            if isinstance(trigger, OrTrigger):
+                migrated = [migrate_trigger(child) for child in trigger.triggers]
+                if any(item is not None for item in migrated):
+                    return OrTrigger([
+                        item if item is not None else child
+                        for item, child in zip(migrated, trigger.triggers)
+                    ])
+                return None
             if not isinstance(trigger, CronTrigger):
-                continue
+                return None
             trigger_tz = getattr(trigger, "timezone", None)
             trigger_tz_name = getattr(trigger_tz, "key", None) or str(trigger_tz) if trigger_tz else "UTC"
             if trigger_tz_name == tz_name:
+                return None
+            fields = {}
+            for field in trigger.fields:
+                expr = str(field)
+                if expr != "*":
+                    fields[field.name] = expr
+            new_trigger = CronTrigger(timezone=self._tz, **fields)
+            if getattr(trigger, "end_date", None):
+                new_trigger.end_date = trigger.end_date
+            return new_trigger
+
+        for job in self._scheduler.get_jobs():
+            trigger = job.trigger
+            if not isinstance(trigger, (CronTrigger, OrTrigger)):
                 continue
-            # 从现有 trigger 提取 cron 字段，用正确时区重建
             try:
-                fields = {}
-                for field in trigger.fields:
-                    expr = str(field)
-                    if expr != "*":
-                        fields[field.name] = expr
-                new_trigger = CronTrigger(timezone=self._tz, **fields)
-                # 保留 end_date
-                if hasattr(trigger, "end_date") and trigger.end_date:
-                    new_trigger.end_date = trigger.end_date
+                new_trigger = migrate_trigger(trigger)
+                if new_trigger is None:
+                    continue
                 self._scheduler.reschedule_job(job.id, trigger=new_trigger)
-                logger.info("Migrated job %s timezone: %s → %s", job.id, trigger_tz_name, tz_name)
+                logger.info("Migrated job %s timezone: → %s", job.id, tz_name)
             except Exception:
                 logger.warning("Failed to migrate timezone for job %s", job.id, exc_info=True)
 
@@ -109,31 +156,37 @@ class Scheduler:
         self,
         job_id: str,
         func: Callable,
-        cron_expr: str,
+        cron_expr: str | list[str],
         end_date: str | None = None,
         name: str | None = None,
         **kwargs,
     ) -> None:
         """添加 cron 定时任务。cron_expr 格式：'分 时 日 月 周' 或标准 cron。
 
-        统一走 from_crontab 解析，使用标准 cron 数字约定（0/7=周日，1=周一 … 5=周五，6=周六），
-        而非 APScheduler 原生 CronTrigger 构造器（0=周一）——两者 day_of_week 含义不同，
-        手动拆分传入会导致 '1-5' 被解释为 周二~周六。
+        支持传入多个表达式（列表，或换行/分号分隔的字符串）：每段各自是一个
+        CronTrigger，用 OrTrigger 取并集触发，适合「白天每 5 分钟、晚上每小时」。
+
+        统一走 from_crontab 解析：其星期数字遵循 APScheduler 约定（0=周一 … 6=周日，
+        7 不接受），并非标准 crontab 的 0/7=周日；数字 1-5 实际是周二~周六，建议使用
+        mon-fri 等名称。多段之间取并集，存在共同触发时刻的组合会被拒绝（ValueError）。
         end_date：到期后 APScheduler 自动不再触发并删除 job。
         """
-        # APScheduler 的 CronTrigger.from_crontab 在某些老版本或特定实现中可能不支持 end_date 关键字参数，
-        # 我们需要在实例化 CronTrigger 之后手动或通过其他方式设置，或者在 add_job 时直接传，
-        # 更好的做法是在实例化后，直接作为 CronTrigger 的属性或者通过 add_job 参数传递。
-        # 事实上，CronTrigger 对象的属性有 end_date。
-        # 为了兼容性，我们可以实例化之后单独赋值。
-        trigger = CronTrigger.from_crontab(cron_expr, timezone=self._tz)
-        if end_date:
-            parsed_end_date = self._parse_end_date(end_date)
+        exprs = split_cron_exprs(cron_expr)
+        if not exprs:
+            raise ValueError("cron expression must not be empty")
+        children = []
+        parsed_end_date = self._parse_end_date(end_date) if end_date else None
+        for expr in exprs:
+            child = CronTrigger.from_crontab(expr, timezone=self._tz)
             if parsed_end_date:
-                trigger.end_date = parsed_end_date
+                child.end_date = parsed_end_date
+            children.append(child)
+        validate_cron_overlap(exprs, children)
+        trigger = children[0] if len(children) == 1 else OrTrigger(children)
 
         # 把 cron 字符串同步进 kwargs，供 GET /schedule 回显编辑框
-        kwargs["cron"] = cron_expr
+        kwargs["cron"] = "\n".join(exprs)
+        kwargs["crons"] = exprs
         # job_id 注入 kwargs：fire_schedule_job 据此在 session 轮转时
         # 回写新 session_id 到 job（modify_kwargs），否则轮转无法生效
         kwargs["job_id"] = job_id
@@ -275,26 +328,32 @@ class Scheduler:
         except Exception:
             return False
 
-    def modify_cron(self, job_id: str, cron_expr: str) -> bool:
+    def modify_cron(self, job_id: str, cron_expr: str | list[str]) -> bool:
         """修改 cron 定时任务的触发时间（保留原 end_date）。
 
-        用与 add_cron 相同的 from_crontab 约定（0/7=周日，1=周一…）重建 trigger，
+        用与 add_cron 相同的 from_crontab 约定（星期数字 0=周一…6=周日，7 不接受）重建 trigger，
         并把最新的 cron 字符串同步进 kwargs，供 GET /schedule 回显编辑框。
-        cron_expr 非法时抛 ValueError，交由上层转 400。
+        cron_expr 非法或多段之间存在重叠触发时刻时抛 ValueError，交由上层转 400。
         """
         job = self._scheduler.get_job(job_id)
         if not job:
             return False
-        # from_crontab 解析失败会抛 ValueError，让调用方转 400
-        new_trigger = CronTrigger.from_crontab(cron_expr, timezone=self._tz)
-        # 保留原 trigger 的 end_date（到期自动删除的语义不能因改时间而丢失）
-        old_trigger = job.trigger
-        if isinstance(old_trigger, CronTrigger) and getattr(old_trigger, "end_date", None):
-            new_trigger.end_date = old_trigger.end_date
+        exprs = split_cron_exprs(cron_expr)
+        if not exprs:
+            raise ValueError("cron expression must not be empty")
+        # 先全部解析成功，再修改 job，避免多段里某段非法导致部分生效。
+        children = [CronTrigger.from_crontab(expr, timezone=self._tz) for expr in exprs]
+        validate_cron_overlap(exprs, children)
+        end_date = _first_end_date(job.trigger)
+        if end_date:
+            for child in children:
+                child.end_date = end_date
+        new_trigger = children[0] if len(children) == 1 else OrTrigger(children)
         self._scheduler.reschedule_job(job_id, trigger=new_trigger)
         # 同步 kwargs.cron，供列表接口回显（modify_job 单独调，reschedule 不动 kwargs）
         merged = dict(job.kwargs or {})
-        merged["cron"] = cron_expr
+        merged["cron"] = "\n".join(exprs)
+        merged["crons"] = exprs
         self._scheduler.modify_job(job_id, kwargs=merged)
         return True
 

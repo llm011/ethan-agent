@@ -62,7 +62,10 @@ def _is_browser_shot(p: Path) -> bool:
 
         if not p.name.startswith("shot-"):
             return False
-        return p.resolve().parent == shot_mod.SHOTS_DIR.resolve()
+        resolved = p.resolve()
+        root = shot_mod.SHOTS_DIR.resolve()
+        # 截图按用户分目录（root/<user>/shot-*），兼容旧顶层文件
+        return resolved.parent == root or resolved.parent.parent == root
     except Exception:
         return False
 

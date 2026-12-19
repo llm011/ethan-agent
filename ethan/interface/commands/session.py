@@ -144,9 +144,11 @@ def cleanup_assets_cmd(
         profile_dirs.extend(p for p in sorted(profiles_root.iterdir()) if p.is_dir())
 
     if apply:
+        from ethan.core.asset_cleanup import _iter_dbs
         from ethan.interface.cli import _find_conflicting_servers
 
-        conflicts = _find_conflicting_servers()
+        target_dbs = [db for d in profile_dirs for db in _iter_dbs(d)]
+        conflicts = _find_conflicting_servers(db_paths=target_dbs)
         if conflicts:
             pids = ", ".join(str(pid) for pid, _ in conflicts)
             console.print(
@@ -202,8 +204,15 @@ def cleanup_archives_cmd(
 
     if apply:
         from ethan.interface.cli import _find_conflicting_servers
+        from ethan.memory.session_archive_cleanup import _archive_files
 
-        conflicts = _find_conflicting_servers()
+        target_dbs = []
+        for d in profile_dirs:
+            target_dbs.extend(_archive_files(d / "archive"))
+            main_db = d / "db" / "sessions.db"
+            if main_db.is_file():
+                target_dbs.append(main_db)
+        conflicts = _find_conflicting_servers(db_paths=target_dbs)
         if conflicts:
             pids = ", ".join(str(pid) for pid, _ in conflicts)
             console.print(

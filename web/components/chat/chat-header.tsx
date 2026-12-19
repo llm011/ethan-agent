@@ -1,16 +1,20 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Pencil, Check, X, RefreshCw, Pin, PinOff, Copy } from "lucide-react";
 import { Clock, Calendar } from "lucide-react";
 import { Button } from "@ethan/shared/ui/button";
-import { isScheduledSession, scheduledSessionTitle, renameSession, regenSessionTitle } from "@/lib/api";
+import { isScheduledSession, scheduledSessionTitle, renameSession, regenSessionTitle, fetchSchedules, updateSchedule, updateSchedulePrompt, patchSchedule, triggerSchedule, type ScheduleJob } from "@/lib/api";
 import { HeaderFillet } from "@/components/header-fillet";
 import { fmtTokens } from "@/lib/utils";
 import { formatTrigger, formatNextRun } from "@/lib/utils";
 import { ThemePicker } from "./theme-picker";
 import { ServerStatusBadge } from "@/components/server-status-badge";
 import type { Usage } from "@ethan/shared/chat/types";
+import { ScheduleJobDialog, type ScheduleJobLike, type ScheduleJobPatch } from "@ethan/shared/components/schedule-job-dialog";
+import { findScheduleJob, scheduleJobLink } from "@ethan/shared/lib/schedule-session";
+import { toast } from "@ethan/shared/components/toaster";
 
 interface ChatHeaderProps {
   sessionId: string | null;
@@ -18,7 +22,7 @@ interface ChatHeaderProps {
   source: string;
   isScheduled?: boolean;
   usage: Usage;
-  schedules: any[];
+  schedules: ScheduleJob[];
   pinnedAt?: number;
   /**
    * 外部内核自己的 session id（DSH 的 `session-xxx` / Claude 的 UUID）。
@@ -31,6 +35,8 @@ interface ChatHeaderProps {
   kernelKind?: string;
   onTitleChange: (title: string) => void;
   onTogglePin?: () => void;
+  /** 刷新后的定时任务列表回写父组件，保证顶部 banner 与列表一致。 */
+  onSchedulesChange?: (schedules: ScheduleJob[]) => void;
 }
 
 const SOURCE_LABEL: Record<string, string> = { lark: "飞书", repl: "命令行", web: "Web", desktop: "桌面端", heartbeat: "心跳" };
@@ -42,11 +48,71 @@ const SOURCE_COLOR: Record<string, string> = {
   heartbeat: "bg-orange-500/15 text-orange-600 dark:text-orange-400",
 };
 
-export function ChatHeader({ sessionId, title, source, isScheduled, usage, schedules, pinnedAt, kernelSessionId, kernelKind, onTitleChange, onTogglePin }: ChatHeaderProps) {
+export function ChatHeader({ sessionId, title, source, isScheduled, usage, schedules, pinnedAt, kernelSessionId, kernelKind, onTitleChange, onTogglePin, onSchedulesChange }: ChatHeaderProps) {
   const [isEditing, setIsEditing] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   const [editingTitle, setEditingTitle] = useState("");
   const [copied, setCopied] = useState(false);
+  const [detailJobId, setDetailJobId] = useState("");
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [triggeringId, setTriggeringId] = useState("");
+  // 本地副本：保存/暂停/触发后立即刷新顶部 banner 与弹窗，不依赖父组件重渲染。
+  const [localSchedules, setLocalSchedules] = useState<ScheduleJob[]>(schedules);
+  useEffect(() => { setLocalSchedules(schedules); }, [schedules]);
+
+  const router = useRouter();
+  const go = (path: string) => router.push(path);
+
+  const refreshSchedules = async () => {
+    try {
+      const next = await fetchSchedules();
+      setLocalSchedules(next);
+      onSchedulesChange?.(next);
+    } catch (e) {
+      console.error("Failed to refresh schedules", e);
+    }
+  };
+
+  const handleUpdate = async (id: string, patch: ScheduleJobPatch) => {
+    try {
+      await updateSchedule(id, patch);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "修改定时任务失败");
+      throw e;
+    }
+    await refreshSchedules();
+  };
+
+  const handleUpdatePrompt = async (id: string, prompt: string) => {
+    try {
+      await updateSchedulePrompt(id, prompt);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "修改任务内容失败");
+      throw e;
+    }
+    await refreshSchedules();
+  };
+
+  const handleToggleStatus = async (job: ScheduleJobLike) => {
+    try {
+      await patchSchedule(job.id, job.status === "active" ? "paused" : "active");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "切换任务状态失败");
+    }
+    await refreshSchedules();
+  };
+
+  const handleTrigger = async (job: ScheduleJobLike) => {
+    setTriggeringId(job.id);
+    try {
+      await triggerSchedule(job.id);
+      toast.success(`已触发「${job.name}」，任务将在后台执行`);
+    } catch (e) {
+      toast.error(`触发「${job.name}」失败：${e instanceof Error ? e.message : "未知错误"}`);
+    } finally {
+      setTriggeringId("");
+    }
+  };
 
   const startEdit = () => {
     setEditingTitle(title);
@@ -66,19 +132,51 @@ export function ChatHeader({ sessionId, title, source, isScheduled, usage, sched
 
   const cancelEdit = () => setIsEditing(false);
 
-  const scheduleBanner = isScheduledSession({ title, source, is_scheduled: isScheduled }) ? (() => {
-    const jobId = scheduledSessionTitle(title).trim();
-    const job = schedules.find(j => j.id === jobId || j.name === jobId);
-    if (!job) return null;
+  const scheduled = isScheduledSession({ title, source, is_scheduled: isScheduled });
+  const matchJob = scheduled ? findScheduleJob(localSchedules, sessionId, title) : undefined;
+  const detailJob = detailJobId ? localSchedules.find(j => j.id === detailJobId) ?? null : null;
+  const currentJob = matchJob ? localSchedules.find(j => j.id === matchJob.id) ?? matchJob : undefined;
+
+  const scheduleBanner = scheduled ? (() => {
+    if (!currentJob) {
+      return (
+        <div className="mt-2 text-xs bg-muted/50 rounded-md p-2 flex items-center justify-between gap-4 text-muted-foreground border border-border/50">
+          <span className="flex items-center gap-1"><Clock className="h-3 w-3" /> 定时任务</span>
+          <button
+            type="button"
+            className="text-primary hover:underline cursor-pointer"
+            onClick={() => go("/schedule")}
+          >查看定时任务列表</button>
+        </div>
+      );
+    }
     return (
-      <div className="mt-2 text-xs bg-muted/50 rounded-md p-2 flex items-center gap-4 text-muted-foreground border border-border/50">
-        <div className="flex items-center gap-1"><Clock className="h-3 w-3" /> <span>{formatTrigger(job.trigger)}</span></div>
-        <div className="flex items-center gap-1"><Calendar className="h-3 w-3" /> <span>下次执行: {formatNextRun(job.next_run_time)}</span></div>
+      <div className="mt-2 text-xs bg-muted/50 rounded-md p-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground border border-border/50">
+        <button
+          type="button"
+          className="flex flex-wrap items-center gap-x-4 gap-y-1 text-left hover:text-foreground transition-colors cursor-pointer min-w-0"
+          onClick={() => { setDetailJobId(currentJob.id); setDetailOpen(true); }}
+          aria-label={`查看定时任务详情：${currentJob.name}`}
+          title="查看定时任务详情"
+        >
+          <span className="font-medium text-foreground truncate max-w-[240px]">{currentJob.name}</span>
+          <span className={currentJob.status === "active" ? "text-green-600 dark:text-green-400" : ""}>
+            {currentJob.status === "active" ? "运行中" : "已暂停"}
+          </span>
+          <span className="flex items-center gap-1"><Clock className="h-3 w-3" /> {formatTrigger(currentJob.trigger)}</span>
+          <span className="flex items-center gap-1"><Calendar className="h-3 w-3" /> 下次执行: {currentJob.next_run_time ? formatNextRun(currentJob.next_run_time) : "暂无下次执行"}</span>
+        </button>
+        <button
+          type="button"
+          className="ml-auto text-primary hover:underline cursor-pointer shrink-0"
+          onClick={() => go(scheduleJobLink(currentJob.id))}
+        >在列表中查看</button>
       </div>
     );
   })() : null;
 
   return (
+    <>
     <header className="relative h-auto min-h-14 border-b border-border bg-sidebar flex flex-col justify-center px-4 py-2 shrink-0">
       <HeaderFillet />
       <div className="flex items-center gap-3 w-full">
@@ -186,5 +284,18 @@ export function ChatHeader({ sessionId, title, source, isScheduled, usage, sched
 
       {scheduleBanner}
     </header>
+    <ScheduleJobDialog
+      open={detailOpen}
+      job={detailJob}
+      onOpenChange={(o) => { setDetailOpen(o); if (!o) setDetailJobId(""); }}
+      onUpdate={handleUpdate}
+      onUpdatePrompt={handleUpdatePrompt}
+      onToggleStatus={handleToggleStatus}
+      onTrigger={handleTrigger}
+      triggering={!!detailJob && triggeringId === detailJob.id}
+      onOpenSession={(job) => { setDetailOpen(false); setDetailJobId(""); go(`/chat/${job.session_id}`); }}
+      onFindInList={(job) => { setDetailOpen(false); setDetailJobId(""); go(scheduleJobLink(job.id)); }}
+    />
+    </>
   );
 }

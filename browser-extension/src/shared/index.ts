@@ -9,6 +9,10 @@ import {
   type CommandPrefs,
   POPUP_COMMAND_LIMIT_KEY,
   HIDDEN_COMMAND_IDS_KEY,
+  DEFAULT_COMMAND_PREFS,
+  DEFAULT_HIDDEN_COMMAND_IDS,
+  DEFAULT_POPUP_COMMAND_LIMIT,
+  hasExistingCommandPrefs,
   normalizeLimit,
   normalizeHiddenIds,
   resolveCommandPrefs,
@@ -214,16 +218,23 @@ export async function saveCommands(commands: EthanCommand[]): Promise<void> {
 export async function resetCommands(): Promise<void> {
   await chrome.storage.local.set({
     commands: DEFAULT_COMMANDS,
-    [HIDDEN_COMMAND_IDS_KEY]: [],
-    [POPUP_COMMAND_LIMIT_KEY]: 0,
+    [HIDDEN_COMMAND_IDS_KEY]: [...DEFAULT_HIDDEN_COMMAND_IDS],
+    [POPUP_COMMAND_LIMIT_KEY]: DEFAULT_POPUP_COMMAND_LIMIT,
   });
 }
 
-/** 读「popup 展示偏好」：顺序即 `commands` 次序，这里只读移出集合与展示数量。 */
+/**
+ * 读「popup 展示偏好」：顺序即 `commands` 次序，这里只读移出集合与展示数量。
+ *
+ * 全新安装（storage 里还没写过这两个键）回落到 DEFAULT_COMMAND_PREFS——那是
+ * 「弹窗里只留问本页」的默认排布。老用户已有其中一个键，就完全按他们自己的来，
+ * 不能被这次默认值变更悄悄改掉。
+ */
 export async function readCommandPrefs(): Promise<CommandPrefs> {
   const stored = await chrome.storage.local.get([
-    POPUP_COMMAND_LIMIT_KEY, HIDDEN_COMMAND_IDS_KEY,
+    'commands', POPUP_COMMAND_LIMIT_KEY, HIDDEN_COMMAND_IDS_KEY,
   ]);
+  if (!hasExistingCommandPrefs(stored)) return { ...DEFAULT_COMMAND_PREFS };
   return resolveCommandPrefs(stored);
 }
 

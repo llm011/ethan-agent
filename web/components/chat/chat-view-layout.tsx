@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { stopGeneration, retryNowGeneration, updateSessionMode, pinSession, unpinSession } from "@/lib/api";
-import { fetchRecoveryRuns, cancelRecoveryRun, resumeRecoveryRun } from "@/lib/api-chat";
+import { fetchRecoveryRuns, cancelRecoveryRun, resumeRecoveryRun, dismissRecoveryRun } from "@/lib/api-chat";
 import { RunRecoveryPanel } from "@ethan/shared/chat/run-recovery-panel";
 
 import { isPersistedId } from "@ethan/shared/chat/history";
@@ -63,7 +63,7 @@ function RetryNowButton({ sessionId }: { sessionId: string | null }) {
 export function ChatViewLayout({ state, actions, send }: { state: ChatState; actions: ChatActions; send: ChatSend }) {
   const {
     initialSessionId, router, pathname, messages, setMessages,
-    messagesRef, streaming, setStreaming, hasOlder, setHasOlder,
+    messagesRef, streaming, setStreaming, serverActiveSessions, hasOlder, setHasOlder,
     loadingOlder, setLoadingOlder, olderReqSessionRef, streamingRef, _setStreaming,
     streamAbortRef, refreshChainRef, sessionLoadRef, lastLoadedSessionRef, displayedSessionRef,
     activeSessionRef, setActiveSessionBoth, lastRouteSessionRef, routeSessionId, sessionActiveChecker,
@@ -103,6 +103,7 @@ export function ChatViewLayout({ state, actions, send }: { state: ChatState; act
         isScheduled={sessionIsScheduled}
         usage={sessionUsage}
         schedules={schedules}
+        onSchedulesChange={setSchedules}
         pinnedAt={sessionPinnedAt}
         kernelSessionId={kernelSessionId}
         kernelKind={kernelKind}
@@ -131,7 +132,7 @@ export function ChatViewLayout({ state, actions, send }: { state: ChatState; act
       <RunRecoveryPanel
         key={initialSessionId ?? activeSession ?? "new"}
         sessionId={initialSessionId ?? activeSession}
-        deps={{ fetchRecoveryRuns, cancelRecoveryRun, resumeRecoveryRun, onUpdate: handleRefreshSession }}
+        deps={{ fetchRecoveryRuns, cancelRecoveryRun, resumeRecoveryRun, dismissRecoveryRun, onUpdate: handleRefreshSession }}
       />
 
       {/* 后台任务条：这些任务的会话不在侧边栏/全部会话里，从主会话这里进详情 */}
@@ -235,6 +236,7 @@ export function ChatViewLayout({ state, actions, send }: { state: ChatState; act
         )}
         <ChatInput
           streaming={streaming}
+          serverRunning={!!activeSession && serverActiveSessions.has(activeSession)}
           models={models}
           selectedModel={selectedModel}
           pendingFiles={pendingFiles}
@@ -246,7 +248,13 @@ export function ChatViewLayout({ state, actions, send }: { state: ChatState; act
             if (activeSession && !stopping) {
               setStopping(true);
               setConsentRequest(null);
-              stopGeneration(activeSession).catch(() => { setStopping(false); });
+              stopGeneration(activeSession)
+                .catch(() => {})
+                .finally(() => {
+                  // 本端有 SSE 时由流结束复位；其它端发起的任务本端没有 SSE，
+                  // 停止请求返回后自己复位，避免按钮永远卡在「正在停止…」。
+                  setStopping(false);
+                });
             }
           }}
           stopping={stopping}

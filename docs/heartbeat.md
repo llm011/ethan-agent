@@ -22,7 +22,7 @@
 
 文件：`ethan/core/services/heartbeat.py`
 
-会话库轮转检查 `_rotate_session_dbs()` 按用户打开独立 `SessionStore`；`init()` 仅初始化连接/schema，不能把正在运行的消息或后台任务标为中断。sessions.db 超过 500 MB 时只把 7 天前（`ROTATE_KEEP_DAYS`）未更新且未置顶的会话快照进 `archive/sessions.{start}~{end}.db` 并从主库移除，最近 7 天活跃会话与置顶会话保留在主库。崩溃恢复在 API lifespan 启动心跳前显式执行，见 [启动恢复](session-startup-recovery.md)。
+会话库轮转检查 `_rotate_session_dbs()` 先按用户 stat `sessions.db`，未达 `SESSION_DB_SIZE_THRESHOLD`（默认 500 MB）直接跳过，不为检查而 `init()` 写库；达到阈值才打开独立 `SessionStore`，只把 7 天前（`ROTATE_KEEP_DAYS`）未更新且未置顶的会话快照进 `archive/sessions.{start}~{end}.db` 并从主库移除，最近 7 天活跃会话与置顶会话保留在主库。`init()` 仅初始化连接/schema，不能把正在运行的消息或后台任务标为中断。崩溃恢复在 API lifespan 启动心跳前显式执行，见 [启动恢复](session-startup-recovery.md)。
 
 ![心跳机制架构](./images/heartbeat-arch.jpg)
 <!-- diagram-source

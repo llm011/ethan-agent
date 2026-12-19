@@ -16,9 +16,10 @@ import {
   isEditableTarget,
   parseComboSpec,
   isEditableTargetIn,
+  keyFromCode,
 } from './shortcut-match';
 
-const ev = (o: Partial<{ key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }>) => ({
+const ev = (o: Partial<{ key: string; code: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }>) => ({
   key: 'k', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...o,
 });
 
@@ -253,5 +254,59 @@ describe('isEditableTarget', () => {
     expect(comboMatches(parsed, ev({ ctrlKey: true }), true)).toBe(false);
     expect(comboMatches(parsed, ev({ ctrlKey: true }), false)).toBe(true);
     expect(comboMatches(parsed, ev({ metaKey: true }), false)).toBe(false);
+  });
+});
+
+// ── 输入法（IME）下的主键判定 ──────────────────────────────
+// 用户实测：mac 中文输入法开着时 ⌘⇧K 在所有浏览器里都没反应。根因是此时
+// `e.key` 不是 'k' 而是 'Process'（macOS 把键入交给输入法处理），
+// `normalizeEventKey(e.key) !== parsed.key` 永远不成立。物理键位 e.code 不受影响。
+describe('IME / 非拉丁输入法下的快捷键', () => {
+  it('经典脚本用的别名 keyFromCode 能正确派生字母/数字', () => {
+    expect(keyFromCode('KeyK')).toBe('k');
+    expect(keyFromCode('Digit5')).toBe('5');
+    expect(keyFromCode('Numpad3')).toBe('3');
+    expect(keyFromCode('Slash')).toBe('');
+    expect(keyFromCode(undefined)).toBe('');
+  });
+
+  it('mac 中文输入法：e.key="Process" 时靠 e.code 命中 ⌘⇧K', () => {
+    const parsed = parseCombo('mod+shift+k');
+    expect(
+      comboMatches(parsed, ev({ key: 'Process', code: 'KeyK', metaKey: true, shiftKey: true }), true),
+    ).toBe(true);
+  });
+
+  it('e.key="Unidentified" 同样兜住', () => {
+    const parsed = parseCombo('mod+shift+k');
+    expect(
+      comboMatches(
+        parsed,
+        ev({ key: 'Unidentified', code: 'KeyK', metaKey: true, shiftKey: true }),
+        true,
+      ),
+    ).toBe(true);
+  });
+
+  it('物理键位不同则不命中（别把任意 IME 按键都当成快捷键）', () => {
+    const parsed = parseCombo('mod+shift+k');
+    expect(
+      comboMatches(parsed, ev({ key: 'Process', code: 'KeyJ', metaKey: true, shiftKey: true }), true),
+    ).toBe(false);
+  });
+
+  it('无真修饰键时不吃 IME 的处理键（避免抢走输入法自己的按键）', () => {
+    // shift+k 这类组合若在某些布局下也报 Process，不应被当成快捷键
+    const parsed = parseCombo('shift+k');
+    expect(
+      comboMatches(parsed, ev({ key: 'Process', code: 'KeyK', shiftKey: true }), true),
+    ).toBe(false);
+  });
+
+  it('e.key 是正常 k 时行为不变（回归）', () => {
+    const parsed = parseCombo('mod+shift+k');
+    expect(
+      comboMatches(parsed, ev({ key: 'k', code: 'KeyK', metaKey: true, shiftKey: true }), true),
+    ).toBe(true);
   });
 });

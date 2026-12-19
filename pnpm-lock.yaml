@@ -230,6 +230,9 @@ importers:
       lucide-react:
         specifier: '>=1'
         version: 1.25.0(react@19.2.7)
+      marked:
+        specifier: ^17.0.1
+        version: 17.0.6
       mermaid:
         specifier: '>=11'
         version: 11.16.0

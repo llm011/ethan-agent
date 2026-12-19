@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { ImageOff, ZoomIn } from "lucide-react";
 import { Lightbox, type LightboxImage } from "./lightbox";
-import { API_URL, assetUrl } from "@/lib/api-base";
+import { assetUrl, getApiUrl } from "@/lib/api-base";
 
 // 图片卡片数据结构（image_search 工具产出）
 export interface ImageCard {
@@ -40,7 +40,7 @@ function getImageSrc(card: ImageCard): string {
   if (card.local_path) {
     const filename = card.local_path.split("/").pop() || "";
     if (filename) {
-      return `${API_URL}/images/${filename}`;
+      return `${getApiUrl()}/images/${filename}`;
     }
   }
   return card.url;

@@ -85,12 +85,18 @@ serve_app = typer.Typer(help="管理 API 服务")
 app.add_typer(serve_app, name="serve")
 
 
-def _find_conflicting_servers(extra_exclude_pids: set[int] | None = None) -> list[tuple[int, str]]:
+def _find_conflicting_servers(
+    extra_exclude_pids: set[int] | None = None,
+    db_paths: list | None = None,
+) -> list[tuple[int, str]]:
     """找出正在运行、且会写入同一个 sessions.db 的 serve 进程。
 
     冲突的本质是抢同一个 SQLite 文件（单写者模型），不是抢端口——两个实例用不同
     端口照样互锁。所以判据取「进程实际打开的 sessions.db 路径」与当前进程目标路径
     是否一致，而不是端口是否相同。
+
+    ``db_paths``：要检查的目标库路径列表。默认只查当前 profile 的 sessions.db；
+    跨 profile 的离线清理命令需要传入本次会写入的全部主库/归档库路径。
 
     返回 [(pid, db_path), ...]，不含当前进程自身，也不含 ``extra_exclude_pids``。
 
@@ -107,11 +113,20 @@ def _find_conflicting_servers(extra_exclude_pids: set[int] | None = None) -> lis
 
     exclude = set(extra_exclude_pids or ())
 
-    try:
-        from ethan.core.paths import user_sessions_db_path
+    if db_paths is None:
+        try:
+            from ethan.core.paths import user_sessions_db_path
 
-        my_db = user_sessions_db_path().resolve()
-    except Exception:
+            db_paths = [user_sessions_db_path()]
+        except Exception:
+            return []
+    target_paths: set = set()
+    for p in db_paths:
+        try:
+            target_paths.add(Path(p).resolve())
+        except Exception:
+            continue
+    if not target_paths:
         return []
 
     me = os.getpid()
@@ -142,16 +157,20 @@ def _find_conflicting_servers(extra_exclude_pids: set[int] | None = None) -> lis
         except Exception:
             continue
         for lline in lr.stdout.splitlines():
-            if "sessions.db" not in lline:
+            parts = lline.split()
+            if not parts:
                 continue
-            # lsof 最后一列是路径；-journal/-wal 附属文件要归一化回主库
-            path = lline.split()[-1]
+            # lsof 最后一列是路径；-journal/-wal/-shm 附属文件要归一化回主库
+            path = parts[-1]
+            if not path.endswith((".db", ".db-journal", ".db-wal", ".db-shm")):
+                continue
             for suffix in ("-journal", "-wal", "-shm"):
                 if path.endswith(suffix):
                     path = path[: -len(suffix)]
             try:
-                if Path(path).resolve() == my_db:
-                    conflicts.append((pid, str(my_db)))
+                resolved = Path(path).resolve()
+                if resolved in target_paths:
+                    conflicts.append((pid, str(resolved)))
                     break
             except Exception:
                 continue

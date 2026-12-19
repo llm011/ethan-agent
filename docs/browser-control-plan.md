@@ -148,12 +148,12 @@ WS 路由挂到现有 `ethan/interface/api.py`;3 个工具在 `ethan/core/agent_
   - 实现时先确认现有 agent 如何把上下文传给工具,再定具体接法。
 
 ### screenshot 回传(Q5)
-- CDP 截图返回 base64 → 工具落盘到 `/tmp/ethan-browser-shots/` 临时目录。
+- CDP 截图返回 base64 → 工具落盘到 `/tmp/ethan-browser-shots/<user>/` 临时目录（按用户隔离）。
   - 进程内自管清理：idle sweep 按龄删 30min 前文件 + 200 张总量上限，不依赖系统清理。
 - 飞书:复用现有 `send_lark_image(chat_id, image_path)`(只认本地路径),零改动。
 - Web:新增 `/api/browser/shot/{id}` 文件路由读该目录。
 - 清理:复用现有 scheduler,删超过 N 分钟(建议 30min)的截图 + 设总量上限。文件需活到飞书上传完成,故不能「跑完立删」。
-- 长期资产:截图只存 `/tmp/ethan-browser-shots` 临时目录，`file_read` 卡片用 `browser/shot/<name>` 引用，不复制进 `assets/images`；过期后前端自然显示失效占位。
+- 长期资产:截图只存 `/tmp/ethan-browser-shots/<user>` 临时目录，`file_read` 卡片用 `browser/shot/<name>` 引用，不复制进 `assets/images`；过期后前端自然显示失效占位。
 
 ### snapshot 体积控制(Q7)
 - **默认参数交给模型**(B):interactive/compact/depth 由模型按 SKILL.md 引导决定。

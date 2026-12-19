@@ -150,7 +150,7 @@ Desktop 替换地址用 `navigate(path, { replace: true })`，不要直接 `wind
 - 流式收尾、静默刷新和续接应保留已翻出的更早前缀；临时消息用 `tmp:` id，不可把它发给只接受落库 id 的接口。共享规则在 `packages/shared/src/chat/history.ts`。
 - Web IndexedDB / Desktop localStorage 的缓存是体验补偿；分页结果合并进已有完整缓存，不能把完整缓存覆盖成最近 30 条。
 - idle 刷新由两端 `use-live-sessions.ts` 轮询 `/api/poll` 的 `updated_at`；不能只依赖瞬时 `active_sessions`。
-- 图片尽量落 `assets/images/<session_id>/`，卡片存相对路径，不重复内联 base64 到消息及 tool_steps。**浏览器截图例外**：`/tmp/ethan-browser-shots/shot-*` 是 30min/200 张自动清理的临时文件，`file_read` 读它时卡片只用 `browser/shot/<name>` 引用，不再复制进 `assets/images`；过期后前端显示失效占位。存量孤儿/重复图片资产可用 `ethan session cleanup-assets`（默认 dry-run，`--apply` 需先停服务）清理。图片认证恢复见 [图片认证](image-auth-recovery.md)。
+- 图片尽量落 `assets/images/<session_id>/`，卡片存相对路径，不重复内联 base64 到消息及 tool_steps。**浏览器截图例外**：`/tmp/ethan-browser-shots/<user>/shot-*` 是按用户隔离、30min/200 张自动清理的临时文件，`file_read` 读它时卡片只用 `browser/shot/<name>` 引用，不再复制进 `assets/images`；过期后前端显示失效占位。存量孤儿/重复图片资产可用 `ethan session cleanup-assets`（默认 dry-run，`--apply` 需先停服务）清理。图片认证恢复见 [图片认证](image-auth-recovery.md)。
 
 ### 聊天附件
 

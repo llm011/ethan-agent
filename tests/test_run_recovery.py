@@ -54,7 +54,7 @@ def test_startup_only_captures_this_boot_and_persists(tmp_path):
     ({"inflight": [{"name": "shell"}]}, "web", "needs_confirmation"),
     ({"inflight": [{"name": "browser"}]}, "web", "needs_confirmation"),
     ({"inflight": []}, "lark", "needs_confirmation"),
-    ({"inflight": []}, "schedule", "needs_confirmation"),
+    ({"inflight": []}, "schedule", "cancelled"),
     ({"phase": "stopped"}, "web", "cancelled"),
 ])
 def test_conservative_safety(tmp_path, checkpoint, source, expected):
@@ -65,10 +65,42 @@ def test_conservative_safety(tmp_path, checkpoint, source, expected):
         await store._db.commit()
         mid = await target(store, checkpoint=checkpoint)
         queue = RunRecoveryQueue(path, "alice")
-        assert (await queue.enqueue(mid))["status"] == expected
+        row = await queue.enqueue(mid)
+        assert row["status"] == expected
         assert bool(await queue.claim(mid)) == (expected == "waiting")
         if source in {"lark", "schedule"}:
             assert await queue.claim(mid, confirmed=True) is None
+        if source == "schedule":
+            assert "定时任务" in row["last_error"]
+        await store.close()
+    asyncio.run(run())
+
+
+def test_scheduled_sessions_never_auto_enqueue(tmp_path):
+    async def run():
+        path = tmp_path / "sessions.db"
+        store = await fixture_store(path)
+        # 标题带 [定时] 但 source 未标注：同样跳过自动恢复。
+        await store._db.execute("UPDATE sessions SET source='web', title='[定时] 每分钟任务'")
+        await store._db.commit()
+        titled = await target(store, "running")
+        queue = RunRecoveryQueue(path, "alice")
+        assert await queue.startup() == []
+        assert await queue.get(titled) is None
+        # 有 schedule_message_attribution 归属的任何会话都不进入自动恢复队列。
+        await store._db.execute("UPDATE sessions SET source='web', title='普通标题'")
+        await store._db.commit()
+        attributed = await target(store, "running")
+        await store._db.execute(
+            "CREATE TABLE IF NOT EXISTS schedule_message_attribution ("
+            "message_id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, "
+            "job_id TEXT NOT NULL, user_id TEXT NOT NULL)")
+        await store._db.execute(
+            "INSERT INTO schedule_message_attribution(message_id,session_id,job_id,user_id) VALUES(?,?,?,?)",
+            (attributed, "s", "job-1", "alice"))
+        await store._db.commit()
+        assert await queue.startup() == []
+        assert await queue.get(attributed) is None
         await store.close()
     asyncio.run(run())
 
@@ -467,5 +499,29 @@ def test_manual_resume_uses_interactive_consent_but_worker_stays_readonly(tmp_pa
         worker = await scenario("worker", False, False, True)
         assert worker["auto_consent"] is False
         assert isinstance(worker["consent_var"], resume.RecoveryConsentProvider)
+
+    asyncio.run(run())
+
+
+def test_dismiss_persists_and_ui_list_hides_terminal_rows(tmp_path):
+    async def run():
+        path = tmp_path / "sessions.db"
+        store = await fixture_store(path)
+        mid = await target(store)
+        queue = RunRecoveryQueue(path, "alice")
+        await queue.enqueue(mid)
+        claim = await queue.claim(mid)
+        assert claim
+        # 完成它，形成终态行
+        await queue.finish(mid, claim["lease_token"], "completed")
+        # 默认列表（恢复器用）仍能看到
+        assert len(await queue.list()) == 1
+        # UI 列表：刚完成的终态行在 TTL 内仍展示
+        assert len(await queue.list(ui_only=True)) == 1
+        # 用户点关闭 → 持久标记，UI 列表不再返回；普通列表（恢复器）不受影响
+        await queue.dismiss(mid)
+        assert (await queue.list(ui_only=True)) == []
+        assert len(await queue.list()) == 1
+        await store.close()
 
     asyncio.run(run())

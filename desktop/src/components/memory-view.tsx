@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { markdownRemarkPlugins } from "@ethan/shared/lib/markdown";
 import {
   DailySummary,
   StructuredMemory,
@@ -17,6 +17,7 @@ import { ScrollArea } from "@ethan/shared/ui/scroll-area";
 import { Button } from "@ethan/shared/ui/button";
 import { Badge } from "@ethan/shared/ui/badge";
 import { ConfirmDialog } from "@ethan/shared/components/confirm-dialog";
+import { WysiwygMarkdownEditor } from "@ethan/shared/components/wysiwyg-markdown-editor";
 import { HeaderFillet } from "@/components/header-fillet";
 import {
   MEMORY_PAGE_SIZE,
@@ -74,22 +75,15 @@ function InlineEditor({ initialValue, onSave, onCancel }: InlineEditorProps) {
   };
 
   return (
-    <div className="mt-3 border border-primary/40 rounded-xl overflow-hidden">
-      <div className="grid grid-cols-1 md:grid-cols-2 md:divide-x divide-border/60 min-h-[160px]">
-        <textarea
-          className="p-3 text-sm bg-muted/20 resize-none focus:outline-none font-mono text-foreground"
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          placeholder="输入 Markdown 内容..."
-          rows={8}
-        />
-        <div className="p-3 text-sm prose prose-sm dark:prose-invert max-w-none overflow-auto border-t md:border-t-0 border-border/60">
-          <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
-            {fixBold(draft || "*预览为空*")}
-          </ReactMarkdown>
-        </div>
-      </div>
-      <div className="flex gap-2 justify-end p-2 bg-muted/10 border-t border-border/60">
+    <div className="mt-3 rounded-xl border border-primary/40 p-2 bg-muted/10">
+      <WysiwygMarkdownEditor
+        value={draft}
+        onChange={setDraft}
+        placeholder="输入 Markdown 内容..."
+        ariaLabel="编辑记忆内容"
+        minHeight={180}
+      />
+      <div className="flex gap-2 justify-end p-2 pt-3">
         <Button size="sm" variant="ghost" onClick={onCancel} disabled={saving}>
           <X className="h-3.5 w-3.5 mr-1" /> 取消
         </Button>
@@ -190,7 +184,7 @@ function MemoryCard({
           <InlineEditor initialValue={memory.content} onSave={onSave} onCancel={onEdit} />
         ) : (
           <div className="prose prose-sm dark:prose-invert max-w-none">
-            <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+            <ReactMarkdown remarkPlugins={markdownRemarkPlugins()} components={markdownComponents}>
               {fixBold(memory.content || "*Empty*")}
             </ReactMarkdown>
           </div>
@@ -214,7 +208,7 @@ function DailySummaryCard({ summary }: { summary: DailySummary }) {
       </CardHeader>
       <CardContent className="pt-0">
         <div className="prose prose-sm dark:prose-invert max-w-none">
-          <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+          <ReactMarkdown remarkPlugins={markdownRemarkPlugins()} components={markdownComponents}>
             {fixBold(summary.summary_text || "*Empty*")}
           </ReactMarkdown>
         </div>
@@ -397,12 +391,14 @@ export function MemoryView() {
       <header className="relative h-12 border-b border-border bg-sidebar flex items-center px-4 gap-3 shrink-0">
         <HeaderFillet />
         <div className="flex-1 overflow-x-auto">
-          <div className="flex gap-4 min-w-max pr-2">
+          <div className="inline-flex items-center gap-0.5 rounded-lg bg-muted/60 p-1 min-w-max">
             {TABS.map(tab => (
               <button
                 key={tab.key}
-                className={`text-sm font-medium transition-colors hover:text-primary whitespace-nowrap ${
-                  activeTab === tab.key ? "text-primary" : "text-muted-foreground"
+                className={`rounded-md px-3 py-1 text-sm font-medium transition-colors whitespace-nowrap ${
+                  activeTab === tab.key
+                    ? "bg-background text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
                 }`}
                 onClick={() => handleTabClick(tab.key)}
                 title="双击回到顶部"

@@ -52,7 +52,15 @@ Cron/Interval 是 `schedule_create` 工具与 `POST /api/schedule` 的入口。�
 
 ### Cron（定时）
 
-5 段 cron 表达式：`分 时 日 月 周`。当前直接调用 APScheduler `CronTrigger.from_crontab`，星期建议使用 mon-fri / sat / sun 名称；源码注释的标准数字星期转换并未在此实现，不能按注释保证 0/7=周日。
+5 段 cron 表达式：`分 时 日 月 周`。当前直接调用 APScheduler `CronTrigger.from_crontab`：星期字段的数字遵循 APScheduler 约定 **0=周一 … 6=周日，7 不接受**，并非标准 crontab 的 0/7=周日；数字 `1-5` 实际表示周二~周六，因此星期建议使用 `mon-fri` / `sat` / `sun` 等名称。月字段支持 `jan`~`dec` 名称，日字段支持 `last`。
+
+**多时间段**：同一个任务可配置多个 cron 表达式（并集触发），底层用 APScheduler `OrTrigger` 组合多个 `CronTrigger`——某一段到点就执行，适合「白天每 5 分钟、晚上每小时」这类分段规则。传入方式：
+
+- `schedule_create` 工具：`crons=["*/5 9-18 * * *", "0 19-23 * * *"]`（也兼容 `cron` 字符串里用换行/分号分隔）
+- `POST /api/schedule` / `PATCH /api/schedule/{id}`：`crons: string[]`（`cron` 仍兼容，单段旧任务不受影响）
+- Web/Desktop 定时规则编辑框：每行一个 cron 表达式，点「添加时间段」新增一行，右侧删除；保存时同时写回 `cron`（换行拼接）与 `crons` 数组
+
+列表接口对每个 cron 任务始终返回 `crons: string[]`（旧任务从 `cron` 兼容拆出）和 `cron`（多段为换行拼接）。任一段非法时整次创建/修改被拒绝且保留原调度；多段共用一个 `end_date`。**多个时间段之间不得重叠**：只要存在共同触发时刻（日期、小时、分钟均可能同时命中），`add_cron` / `modify_cron` 会抛 ValueError，API 返回 400（错误消息标明重叠的时间段编号与表达式），且不创建/不修改 job；判定与 APScheduler 语义一致（含 `last`、闰年 2/29、星期数字 0=周一）。Web/Desktop 编辑框与创建弹窗会即时校验并禁用保存/创建，提示重叠的两段。`trigger` 字段对多段任务为 `or[cron[...], cron[...]]`，Web/Desktop 会格式化为「… / …」。启动时的时区迁移（`ethan/scheduler/cron.py`）也支持递归处理 `OrTrigger` 子 trigger。
 
 ```
 # 常用示例
@@ -143,9 +151,10 @@ if chat_id:
 | `job_id` | string | 是 | 唯一任务 ID，用于后续管理 |
 | `prompt` | string | 是 | 任务触发时发给 Agent 的完整指令 |
 | `cron` | string | 二选一 | 5 段 cron 表达式 |
+| `crons` | string[] | 可选 | 多段 cron 表达式（并集触发）；与 `cron` 二选一，同时给时 `crons` 优先 |
 | `interval_minutes` | int | 二选一 | 每 N 分钟执行一次 |
 
-应选 `cron` 或正数 `interval_minutes`；当前工具/API 只拒绝两者都缺失，两者同时提供时 cron 优先，并未严格校验“只能一个”。另支持可选 `title`、`end_date`（日期或日期时间）、`category`（one_off/recurring/timeline）、`scene`（默认 work）；API 还接收会话与渠道绑定字段。`category=one_off` 只是分类，不把 cron/interval 自动变成一次性触发。
+应选 `cron` / `crons` 或正数 `interval_minutes`；当前工具/API 只拒绝两者都缺失，同时提供时 `crons` 优先于 `cron`，cron 优先于 interval，并未严格校验“只能一个”。另支持可选 `title`、`end_date`（日期或日期时间）、`category`（one_off/recurring/timeline）、`scene`（默认 work）；API 还接收会话与渠道绑定字段。`category=one_off` 只是分类，不把 cron/interval 自动变成一次性触发。
 
 ---
 
@@ -183,7 +192,7 @@ ethan schedule pause <id>        # 暂停（保留记录，不执行）
 ethan schedule resume <id>       # 恢复暂停的任务
 ```
 
-Web UI 的 `/schedule` 页面提供相同操作，额外显示上次执行时间和执行结果摘要。
+Web UI 的 `/schedule` 页面提供相同操作，额外显示上次执行时间和执行结果摘要。定时会话顶部显示对应任务条（按 `session_id` 匹配，找不到时回退标题），点击打开共享详情弹窗查看全部字段并编辑名称/分类/标签/cron/任务内容、暂停/恢复/立即触发；弹窗和顶部条都可跳转到 `/schedule?job=<id>`，列表页会展开全部、高亮并滚动到该任务。
 
 ---
 

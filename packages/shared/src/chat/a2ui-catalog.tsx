@@ -5,7 +5,7 @@
 
 import { Fragment, type ReactNode, type CSSProperties } from "react";
 import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { markdownRemarkPlugins } from "@ethan/shared/lib/markdown";
 import * as Lucide from "lucide-react";
 import { Catalog } from "@a2ui/web_core/v0_9";
 import {
@@ -70,7 +70,7 @@ const Text = createComponentImplementation(BasicText, ({ props }: any) => {
   // body：渲染 markdown（粗体/列表/链接），用紧凑 prose
   return (
     <div className="prose prose-sm dark:prose-invert max-w-none text-sm leading-relaxed [&>:first-child]:mt-0 [&>:last-child]:mb-0" style={weightStyle(props.weight)}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
+      <ReactMarkdown remarkPlugins={markdownRemarkPlugins()}>{text}</ReactMarkdown>
     </div>
   );
 });

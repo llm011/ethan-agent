@@ -1,10 +1,11 @@
 import ReactMarkdown from "react-markdown";
+import { markdownRemarkPlugins } from "@ethan/shared/lib/markdown";
 import type { Components } from "react-markdown";
-import remarkGfm from "remark-gfm";
 import "katex/dist/katex.min.css";
 import { CodeBlock } from "@ethan/shared/components/code-block";
 import { PlainCodeBlock } from "@ethan/shared/components/plain-code-block";
 import { MermaidBlock } from "@ethan/shared/components/mermaid-block";
+import { CalloutBlock } from "@ethan/shared/components/callout";
 import { Children, forwardRef, isValidElement, useMemo, useState, useEffect } from "react";
 import { Lightbox, type LightboxImage } from "./lightbox";
 import { splitSpeakSentences } from "@ethan/shared/lib/speak";
@@ -147,6 +148,8 @@ export const markdownComponents: Components = {
       <table>{children}</table>
     </div>
   ),
+  // `> [!NOTE]` 等渲染成 callout；普通引用保持 blockquote 默认样式
+  blockquote: ({ node, children }) => <CalloutBlock node={node}>{children}</CalloutBlock>,
   // 桌面端 webview 内部点击外链会被顶走（回不去），所有 http(s)/mailto 链接
   // 都改走系统默认浏览器打开。锚点链接（#xxx）保持默认行为。
   a: ({ href, children }) => (
@@ -302,7 +305,7 @@ export const MarkdownContent = forwardRef<
   // 缓存 markdown 解析结果：解析用的 content 不变时不重新解析（react-markdown 解析是同步阻塞主线程的昂贵操作）
   const parsed = useMemo(
     () => (
-      <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath as never]} components={components}>
+      <ReactMarkdown remarkPlugins={markdownRemarkPlugins([remarkMath as never])} components={components}>
         {fixBold(deferredContent)}
       </ReactMarkdown>
     ),

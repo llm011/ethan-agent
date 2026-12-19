@@ -429,8 +429,9 @@ async def _tick() -> None:
 
 
 async def _rotate_session_dbs() -> None:
-    """遍历所有用户，sessions.db 超过 500 MB 时归档 keep_days 天前的未置顶会话。
+    """遍历所有用户，sessions.db 超过阈值时归档 keep_days 天前的未置顶会话。
 
+    先按用户 stat sessions.db，未达阈值直接跳过，不为此 init() 写库。
     最近 7 天活跃会话与置顶会话保留在主库；归档文件写入 ~/.ethan/archive/。
     """
     try:
@@ -442,11 +443,23 @@ async def _rotate_session_dbs() -> None:
         for uid in get_user_store().all_user_ids():
             token = ETHAN_USER_ID.set(uid)
             try:
+                db_path = user_sessions_db_path()
+                threshold = SessionStore.SESSION_DB_SIZE_THRESHOLD
+                # 未达阈值时不要 init()：init 会做 PRAGMA journal_mode=DELETE 等写库操作，
+                # 每个心跳 tick 都开一次独立连接写库，会在主连接写入时制造锁竞争。
+                try:
+                    if not db_path.exists() or db_path.stat().st_size < threshold:
+                        continue
+                except OSError:
+                    logger.warning(
+                        "[Heartbeat] sessions.db rotation check failed: stat %s", db_path, exc_info=True
+                    )
+                    continue
                 # VACUUM 需要排他锁，使用独立连接避免阻塞主单例
-                store = SessionStore(db_path=user_sessions_db_path())
+                store = SessionStore(db_path=db_path)
                 await store.init()
                 try:
-                    rotated = await store.rotate_if_needed()
+                    rotated = await store.rotate_if_needed(threshold=threshold)
                 finally:
                     await store.close()
                 if rotated:

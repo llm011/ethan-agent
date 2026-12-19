@@ -72,12 +72,50 @@ export interface KeyLike {
   metaKey: boolean;
   altKey: boolean;
   shiftKey: boolean;
+  /** 物理键位（布局无关），如 'KeyK'。用来兜住非拉丁输入法下的主键。 */
+  code?: string;
+}
+
+/**
+ * 从 `KeyboardEvent.code`（物理键位）推一个布局无关的主键字符。
+ *
+ * 为什么需要：macOS 中文/日文输入法开着时，`e.key` 是输入法给的**处理键**——
+ * 实测中文拼音输入法下按 ⌘⇧K 拿到的是 `e.key === 'Process'`（或大写 'K' 被
+ * 某些实现改写成别的字符），不是 'k'。组合串里存的是用户按下的物理键 'k'，
+ * 于是 `normalizeEventKey(e.key) !== parsed.key` 直接不匹配，页面内快捷键
+ * 在所有中文输入法环境里一起失效——这正是「组合键在所有浏览器里都没反应」的头号嫌疑。
+ *
+ * 派生规则只覆盖「主键是单个字母/数字」的情形；其它主键仍回落到 `e.key`。
+ */
+export function keyFromCode(code?: string): string {
+  if (!code) return '';
+  const letter = /^Key([A-Z])$/.exec(code);
+  if (letter) return letter[1].toLowerCase();
+  const digit = /^Digit([0-9])$/.exec(code);
+  if (digit) return digit[1];
+  const num = /^Numpad([0-9])$/.exec(code);
+  if (num) return num[1];
+  return '';
 }
 
 /** 某个真实按键事件是否命中这个组合。 */
 export function comboMatches(parsed: ParsedCombo | null, e: KeyLike, isMac: boolean): boolean {
   if (!parsed) return false;
-  if (normalizeEventKey(e.key) !== parsed.key) return false;
+  // 主键判定：优先用 e.key，但 e.key 认不出物理键时改用物理键位。
+  //
+  // 中文/日文输入法开着时，macOS 上 e.key 会变成 'Process' / 'Unidentified'，
+  // 或者被改写成别的字符，`e.key === parsed.key` 就永远不成立。带真修饰键时
+  // （⌘/Ctrl/Alt+字母）真正按下的是物理键，用 `e.code` 兜住最稳。
+  const pressed = normalizeEventKey(e.key);
+  const knownKey = pressed !== 'process' && pressed !== 'unidentified' && pressed !== '';
+  if (!knownKey) {
+    if (!hasRealModifier(parsed)) return false;
+    if (keyFromCode(e.code) !== parsed.key) return false;
+  } else if (pressed !== parsed.key) {
+    // e.key 是个真字符但不是我们要的主键；再给物理键位一次机会（某些键盘布局
+    // 下同一物理键会产出不同字符，用户记的是「我按的是 K」）。
+    if (!hasRealModifier(parsed) || keyFromCode(e.code) !== parsed.key) return false;
+  }
   if (!!e.shiftKey !== parsed.shift) return false;
   if (!!e.altKey !== parsed.alt) return false;
   const wantMeta = parsed.meta || (parsed.mod && isMac);

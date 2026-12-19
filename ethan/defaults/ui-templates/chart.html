@@ -1,15 +1,14 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta http-equiv="Content-Type" content="text/html;profile=mcp-app">
 <title>MCP Chart</title>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
 <style>
 * { margin: 0; padding: 0; box-sizing: border-box; }
 body {
-  font-family: system-ui, -apple-system, sans-serif;
+  font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
   background: #fff;
   display: flex;
   align-items: center;
@@ -24,12 +23,35 @@ body {
 }
 #placeholder {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  height: 300px;
+  gap: 10px;
+  min-height: 300px;
+  padding: 24px;
   color: #9ca3af;
   font-size: 14px;
+  text-align: center;
 }
+#placeholder .error-title { color: #dc2626; font-weight: 600; }
+#placeholder .error-detail {
+  color: #6b7280;
+  font-size: 12px;
+  line-height: 1.6;
+  max-width: 560px;
+  word-break: break-word;
+}
+#retry {
+  margin-top: 4px;
+  border: 1px solid #d1d5db;
+  background: #fff;
+  color: #374151;
+  border-radius: 8px;
+  padding: 6px 18px;
+  font-size: 13px;
+  cursor: pointer;
+}
+#retry:hover { background: #f9fafb; }
 canvas {
   width: 100% !important;
   max-height: 480px;
@@ -38,12 +60,20 @@ canvas {
 </head>
 <body>
 <div id="container">
-  <div id="placeholder">waiting for data...</div>
+  <div id="placeholder"><span id="placeholder-text">等待图表数据…</span></div>
   <canvas id="chart" style="display:none;"></canvas>
 </div>
 <script>
+/* Chart.js v4.4.7 (MIT, (c) 2024 Chart.js Contributors) — vendored locally.
+   The /*__INCLUDE__ marker is expanded server-side by ethan.tools.ui_resources
+   into the full UMD bundle so the srcdoc iframe needs no network access. */
+/*__INCLUDE:vendor/chart.umd.js__*/
+</script>
+<script>
 (function() {
-  const DEFAULT_COLORS = [
+  "use strict";
+
+  var DEFAULT_COLORS = [
     'rgb(59,130,246)',
     'rgb(16,185,129)',
     'rgb(245,158,11)',
@@ -52,48 +82,136 @@ canvas {
     'rgb(20,184,166)'
   ];
 
-  let chartInstance = null;
+  var placeholder = document.getElementById('placeholder');
+  var placeholderText = document.getElementById('placeholder-text');
+  var canvas = document.getElementById('chart');
+  var container = document.getElementById('container');
+
+  var chartInstance = null;
+  var lastSignature = null;
+  var lastConfig = null;
+  var chartWaitTimer = null;
 
   function getColor(index) {
     return DEFAULT_COLORS[index % DEFAULT_COLORS.length];
   }
 
-  function buildChartJsConfig(config) {
-    // If it's already a full Chart.js config object (has type + data)
-    if (config.type && config.data) {
-      // Ensure tooltips are enabled
-      config.options = config.options || {};
-      config.options.plugins = config.options.plugins || {};
-      config.options.plugins.tooltip = config.options.plugins.tooltip || { enabled: true };
-      config.options.responsive = true;
-      config.options.maintainAspectRatio = false;
-      return config;
+  function hasOwn(obj, key) {
+    return Object.prototype.hasOwnProperty.call(obj, key);
+  }
+
+  function setWaiting(text) {
+    placeholder.style.display = 'flex';
+    placeholder.textContent = '';
+    var span = document.createElement('span');
+    span.id = 'placeholder-text';
+    span.textContent = text || '等待图表数据…';
+    placeholder.appendChild(span);
+  }
+
+  function showError(title, detail) {
+    // 清理旧图与签名：否则先成功后失败时 canvas 仍显示旧图，且再次收到
+    // 同一份之前成功过的配置会被 renderChart 的幂等早退拦截，错误态无法恢复。
+    if (chartInstance) {
+      try { chartInstance.destroy(); } catch (e) {}
+      chartInstance = null;
+    }
+    lastSignature = null;
+    canvas.style.display = 'none';
+    container.style.height = '';
+    placeholder.style.display = 'flex';
+    placeholder.textContent = '';
+
+    var titleEl = document.createElement('div');
+    titleEl.className = 'error-title';
+    titleEl.textContent = title;
+    placeholder.appendChild(titleEl);
+
+    if (detail) {
+      var detailEl = document.createElement('div');
+      detailEl.className = 'error-detail';
+      detailEl.textContent = detail;
+      placeholder.appendChild(detailEl);
     }
 
-    // Build from simplified format: { chartType, labels, datasets, title }
-    let chartType = config.chartType || 'bar';
-    const labels = config.labels || [];
-    const datasets = (config.datasets || []).map(function(ds, i) {
-      const color = ds.color || getColor(i);
+    var retryBtn = document.createElement('button');
+    retryBtn.id = 'retry';
+    retryBtn.type = 'button';
+    retryBtn.textContent = '重试';
+    retryBtn.addEventListener('click', function() {
+      if (lastConfig) renderChart(lastConfig, true);
+    });
+    placeholder.appendChild(retryBtn);
+  }
+
+  // Chart.js v4 已移除 horizontalBar 控制器，归一化为 bar + indexAxis:'y'。
+  // 不修改调用方传入的原始 config。
+  function normalizeFullConfig(config) {
+    var out = {};
+    Object.keys(config).forEach(function(key) {
+      out[key] = config[key];
+    });
+
+    var srcOptions = config.options || {};
+    var options = {};
+    Object.keys(srcOptions).forEach(function(key) {
+      options[key] = srcOptions[key];
+    });
+
+    if (out.type === 'horizontalBar') {
+      out.type = 'bar';
+      options.indexAxis = 'y';
+    }
+
+    options.responsive = true;
+    options.maintainAspectRatio = false;
+
+    var plugins = {};
+    var srcPlugins = options.plugins || {};
+    Object.keys(srcPlugins).forEach(function(key) {
+      plugins[key] = srcPlugins[key];
+    });
+    plugins.tooltip = Object.assign({ enabled: true }, plugins.tooltip || {});
+    options.plugins = plugins;
+
+    out.options = options;
+    return out;
+  }
+
+  function buildChartJsConfig(config) {
+    if (!config || typeof config !== 'object') {
+      throw new Error('图表配置为空或格式不正确');
+    }
+
+    // 已是完整 Chart.js config（含 type + data）
+    if (config.type && config.data) {
+      return normalizeFullConfig(config);
+    }
+
+    // 简化格式：{ chartType, labels, datasets, title }
+    var chartType = config.chartType || config.type || 'bar';
+    var labels = config.labels || [];
+    var datasets = (config.datasets || []).map(function(ds, i) {
+      var color = ds.color || getColor(i);
       return {
         label: ds.label || ('Dataset ' + (i + 1)),
         data: ds.data || [],
         backgroundColor: color,
         borderColor: color,
         borderWidth: chartType === 'line' || chartType === 'radar' ? 2 : 1,
-        fill: chartType === 'radar' ? true : false,
+        fill: chartType === 'radar',
         tension: 0.3
       };
     });
 
-    // Handle horizontalBar -> bar with indexAxis
-    let indexAxis;
+    // 简化格式同样兼容 horizontalBar
+    var indexAxis = null;
     if (chartType === 'horizontalBar') {
       chartType = 'bar';
       indexAxis = 'y';
     }
 
-    const options = {
+    var options = {
       responsive: true,
       maintainAspectRatio: false,
       plugins: {
@@ -104,10 +222,7 @@ canvas {
         }
       }
     };
-
-    if (indexAxis) {
-      options.indexAxis = indexAxis;
-    }
+    if (indexAxis) options.indexAxis = indexAxis;
 
     return {
       type: chartType,
@@ -116,40 +231,123 @@ canvas {
     };
   }
 
-  function renderChart(config) {
-    const chartConfig = buildChartJsConfig(config);
+  function safeSignature(config) {
+    try {
+      return JSON.stringify(config);
+    } catch (e) {
+      return null;
+    }
+  }
 
-    document.getElementById('placeholder').style.display = 'none';
-    const canvas = document.getElementById('chart');
-    canvas.style.display = 'block';
+  // Chart.js 对未注册类型的报错时机不稳定：datasets 非空时构造函数同步抛错，
+  // datasets 为空时可能静默返回空图。这里显式校验，保证两种情况都给出错误态。
+  function isRegisteredChartType(type) {
+    try {
+      if (typeof Chart === 'undefined' || !Chart.registry || typeof Chart.registry.getController !== 'function') {
+        return true; // 无法判断时交给 new Chart 兜底
+      }
+      Chart.registry.getController(type);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
 
-    if (chartInstance) {
-      chartInstance.destroy();
+  function renderChart(rawConfig, force) {
+    lastConfig = rawConfig;
+
+    if (typeof Chart === 'undefined') {
+      // vendor 是内联同步脚本，正常情况下此时 Chart 已存在；
+      // 兜底等待，避免极端解析时序下直接报失败。
+      if (!chartWaitTimer) {
+        setWaiting('图表库加载中…');
+        var tries = 0;
+        chartWaitTimer = setInterval(function() {
+          tries += 1;
+          if (typeof Chart !== 'undefined') {
+            clearInterval(chartWaitTimer);
+            chartWaitTimer = null;
+            renderChart(rawConfig, force);
+          } else if (tries >= 40) {
+            clearInterval(chartWaitTimer);
+            chartWaitTimer = null;
+            showError('图表库加载失败', '本地 Chart.js 未就绪，请点击重试。');
+          }
+        }, 50);
+      }
+      return;
     }
 
-    canvas.parentElement.style.height = '420px';
-    chartInstance = new Chart(canvas.getContext('2d'), chartConfig);
+    var chartConfig;
+    try {
+      chartConfig = buildChartJsConfig(rawConfig);
+    } catch (e) {
+      showError('图表配置无效', e && e.message ? e.message : String(e));
+      return;
+    }
+
+    if (!isRegisteredChartType(chartConfig.type)) {
+      showError('图表类型不受支持', '图表类型 “' + chartConfig.type + '” 未在当前 Chart.js 中注册，请更换类型后重试。');
+      return;
+    }
+
+    var signature = safeSignature(chartConfig);
+    if (!force && signature && signature === lastSignature && chartInstance) {
+      return; // 相同配置的重复 init（ready/load/兜底重发），幂等忽略
+    }
+
+    try {
+      if (chartInstance) {
+        chartInstance.destroy();
+        chartInstance = null;
+      }
+      container.style.height = '420px';
+      canvas.style.display = 'block';
+      placeholder.style.display = 'none';
+
+      chartInstance = new Chart(canvas.getContext('2d'), chartConfig);
+      lastSignature = signature;
+    } catch (e) {
+      chartInstance = null;
+      canvas.style.display = 'none';
+      container.style.height = '';
+      showError('图表渲染失败', e && e.message ? e.message : String(e));
+    }
+  }
+
+  function isEmptyConfig(config) {
+    if (config === null || config === undefined) return true;
+    if (typeof config !== 'object') return false;
+    return Object.keys(config).length === 0;
   }
 
   function handleMessage(event) {
-    let msg;
-    try {
-      msg = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
-    } catch (e) {
-      return;
+    var msg = event.data;
+    if (typeof msg === 'string') {
+      try { msg = JSON.parse(msg); } catch (e) { return; }
     }
     if (!msg || typeof msg !== 'object') return;
+    if (msg.method !== 'init') return;
 
-    // MCP host 通过 postMessage 发 JSON-RPC init，params 即工具结果里的 data。
-    // data 形如 { chartConfig: {...} }，也兼容直接传 Chart.js config。
-    if (msg.method === 'init' && msg.params) {
-      const params = msg.params;
-      const config = params.chartConfig || params;
-      renderChart(config);
+    var params = msg.params;
+    if (params === null || params === undefined) return;
+
+    // data 形如 { chartConfig: {...} }，也兼容 { config: {...} } 或直接传 config。
+    var config = params.chartConfig || params.config || params;
+    if (isEmptyConfig(config)) {
+      setWaiting('等待图表数据…');
+      return;
     }
+    renderChart(config);
   }
 
   window.addEventListener('message', handleMessage);
+
+  // 通知父窗口：模板的 message 监听已注册，可以发送 init。
+  // 父端也会在 iframe load 时补发，这里只是更快的握手路径。
+  try {
+    window.parent.postMessage({ jsonrpc: '2.0', method: 'ready' }, '*');
+  } catch (e) { /* 无父窗口（独立打开）时忽略 */ }
 })();
 </script>
 </body>

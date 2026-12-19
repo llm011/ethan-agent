@@ -297,3 +297,35 @@ def test_archive_cleans_skipped_and_children_in_both_dbs(store, tmp_path):
         assert db.execute(
             "SELECT message_id FROM inline_image_migration_skipped"
         ).fetchall() == [(old_id,)]
+
+
+def test_archive_rename_failure_keeps_main_data_and_cleans_tmp(store, tmp_path, monkeypatch):
+    """归档文件落位失败时，主库删除尚未执行，数据必须完好且清理临时快照。"""
+    now = time.time()
+    old_ts = now - 100 * 86400
+    _mk_session(store, "old1", n_msgs=3, updated_at=old_ts)
+    _mk_session(store, "fresh", updated_at=now)
+
+    from pathlib import Path
+
+    real_rename = Path.rename
+
+    def fail_rename(self, target):
+        if self.name.startswith(".archive-tmp-"):
+            raise OSError("rename boom")
+        return real_rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", fail_rename)
+    with pytest.raises(OSError, match="rename boom"):
+        asyncio.run(archive_old_sessions(store, 90))
+
+    async def _count():
+        async with store._db.execute(
+            "SELECT COUNT(*) FROM messages WHERE session_id='old1'"
+        ) as cur:
+            return (await cur.fetchone())[0]
+
+    assert asyncio.run(_count()) == 3
+    archive_dir = tmp_path / "archive"
+    assert list(archive_dir.glob("sessions.*.db")) == []
+    assert list(archive_dir.glob("*")) == []

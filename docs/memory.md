@@ -127,7 +127,7 @@ heartbeat 午夜遍历 profile 调度 `run_nightly_consolidation`，默认处理
 
 `memory.db` schema v4：`memories` 七态 candidate/active/disputed/superseded/expired/dormant/forgotten；`memory_candidates` 四态 pending/admitted/merged/rejected；`memory_evidence`、`consolidation_jobs`、`daily_summaries`、`memory_fts`、meta，另有 `vec_items/vec_index`（memory 索引、fact_sync 镜像、insight）。merged/rejected/pending 是候选处理状态，不是 memories 状态。
 
-`sessions.db` 为 DELETE journal；检查点用独立短连接、busy_timeout 5s、整体约 15s 重试预算。会话结束备份 10s 防抖、成功备份间隔至少 5min，冷却命中排到窗口结束补跑；quick_check、SQLite backup、保留最近两份。会话快照、history、archive 和备份的生命周期与长期事实遗忘不同。
+`sessions.db` 为 DELETE journal；检查点用独立短连接、busy_timeout 5s、整体约 15s 重试预算。共享单例连接的写方法经 `_write`/`_commit_write` 执行，execute 或 commit 失败会立即 rollback 释放锁，避免热 journal 锁死全库；`init()` 以 timeout=30 打开并在失败时回滚、关闭连接、清空 `_db`（2026-12-17 线上锁事故，见 [run-checkpoints](run-checkpoints.md)）。会话结束备份 10s 防抖、成功备份间隔至少 5min，冷却命中排到窗口结束补跑；quick_check、SQLite backup、保留最近两份。会话快照、history、archive 和备份的生命周期与长期事实遗忘不同。
 
 ## 历史与验证来源
 

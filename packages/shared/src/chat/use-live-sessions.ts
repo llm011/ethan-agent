@@ -1,11 +1,15 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 /** 本 hook 只依赖这一个后端调用，由调用方注入（两端各自的 lib/api 路径不同）。 */
 export interface LiveSessionsDeps {
   fetchPoll: (
     hideHeartbeat?: boolean,
     hideScheduled?: boolean,
-  ) => Promise<{ sessions?: { id: string; updated_at: number }[] }>;
+  ) => Promise<{
+    sessions?: { id: string; updated_at: number }[];
+    /** 服务端 RunManager 里「还在产出」的会话（含别的端/渠道/定时任务发起的）。 */
+    active_sessions?: string[];
+  }>;
 }
 
 /**
@@ -97,16 +101,20 @@ export function collectChangedSessions(
  * 而消费方那侧可能正开着一条被过滤掉的会话。两边口径一旦不一致，基线就会永久地
  * 一边刷个不停、一边永远不刷。只比「本次与上一次」的相对变化，则与过滤口径完全无关。
  */
-export function useLiveSessions(deps: LiveSessionsDeps): void {
+export function useLiveSessions(deps: LiveSessionsDeps): Set<string> {
   // deps 常在调用方写成对象字面量，身份每帧都变。用 ref 读最新值、依赖数组留空，
   // 否则轮询会被反复清掉重建（刚建立的基线也一起丢，然后永远停在「第一次建基线」）。
   const depsRef = useRef(deps);
   depsRef.current = deps;
 
+  // 服务端当前正在产出（任何端/渠道发起）的会话集合；供输入框旁的停止按钮用。
+  const [activeSessions, setActiveSessions] = useState<Set<string>>(() => new Set());
+
   useEffect(() => {
     let timer: ReturnType<typeof setInterval> | null = null;
     const baseline: LivePollBaseline = { updatedAt: new Map() };
     let primed = false;
+    let lastActiveKey = "";
 
     const tick = async () => {
       // 隐藏标签页不轮询：用户看不见，刷新纯属浪费；重新可见那一刻会立刻补一次。
@@ -123,6 +131,14 @@ export function useLiveSessions(deps: LiveSessionsDeps): void {
         return;
       }
       const sessions = data.sessions || [];
+
+      // 正在运行的集合每轮都刷新（含第一次），只在内容变化时 setState 避免无谓重渲染。
+      const nextActive = data.active_sessions || [];
+      const activeKey = nextActive.join(",");
+      if (activeKey !== lastActiveKey) {
+        lastActiveKey = activeKey;
+        setActiveSessions(new Set(nextActive));
+      }
 
       // 第一次只用来建立基线（此时基线全空，比出来的「变化」全是假变化）。
       if (!primed) {
@@ -160,4 +176,6 @@ export function useLiveSessions(deps: LiveSessionsDeps): void {
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, []);
+
+  return activeSessions;
 }

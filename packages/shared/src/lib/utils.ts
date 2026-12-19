@@ -20,7 +20,29 @@ export function fmtTokens(n: number | undefined | null): string {
 // "interval[0:10:00]" → "每 10 分钟"
 // "cron[minute='0', hour='9', ...]" → "每天 09:00"
 // "cron[hour='*', minute='17']" → "每小时第 17 分"
+// "or[cron[...], cron[...]]" → 多段并集，用「 / 」连接
 export function formatTrigger(trigger: string): string {
+  // 多段 cron 并集（APScheduler OrTrigger 的 str 形式）
+  if (trigger.startsWith("or[") && trigger.endsWith("]")) {
+    const inner = trigger.slice(3, -1)
+    const parts: string[] = []
+    let depth = 0
+    let start = 0
+    for (let i = 0; i < inner.length; i++) {
+      const ch = inner[i]
+      if (ch === "[") depth++
+      else if (ch === "]") depth--
+      else if (ch === "," && depth === 0) {
+        parts.push(inner.slice(start, i).trim())
+        start = i + 1
+      }
+    }
+    const tail = inner.slice(start).trim()
+    if (tail) parts.push(tail)
+    const formatted = parts.map((part) => part && formatTrigger(part)).filter(Boolean)
+    if (formatted.length > 0) return formatted.join(" / ")
+  }
+
   // date[2026-10-15 14:30:00+08:00]
   const dateMatch = trigger.match(/date\[(\d{4}-\d{2}-\d{2})\s+(\d{1,2}:\d{2})/)
   if (dateMatch) {
@@ -61,9 +83,10 @@ export function formatTrigger(trigger: string): string {
     const dom = p.day ?? "*"
     const month = p.month ?? "*"
 
+    // APScheduler 的星期数字：0=周一 … 6=周日（7 不接受），名称 mon-sun。
     const dayNames: Record<string, string> = {
-      "0": "周日", "1": "周一", "2": "周二", "3": "周三",
-      "4": "周四", "5": "周五", "6": "周六", "7": "周日",
+      "0": "周一", "1": "周二", "2": "周三", "3": "周四",
+      "4": "周五", "5": "周六", "6": "周日",
       "mon": "周一", "tue": "周二", "wed": "周三", "thu": "周四",
       "fri": "周五", "sat": "周六", "sun": "周日",
     }
@@ -83,8 +106,10 @@ export function formatTrigger(trigger: string): string {
     const formatDow = (d: string) => {
       const lower = d.trim().toLowerCase()
       if (isWild(lower)) return ""
-      if (lower === "mon-fri" || lower === "1-5") return "工作日"
-      if (["sat,sun", "sun,sat", "6,0", "0,6", "6,7", "7,6"].includes(lower)) return "周末"
+      if (lower === "mon-fri" || lower === "0-4") return "工作日"
+      if (["sat,sun", "sun,sat", "sat-sun", "5,6", "6,5", "5-6"].includes(lower)) return "周末"
+      const range = lower.match(/^([0-6])-([0-6])$/)
+      if (range) return `${dayNames[range[1]]}至${dayNames[range[2]]}`
       return lower.split(",").map(x => dayNames[x.trim()] ?? x.trim()).join("、")
     }
 
@@ -96,7 +121,7 @@ export function formatTrigger(trigger: string): string {
     }
 
     const dowStr = formatDow(dow)
-    const dowPrefix = !dowStr ? "" : ["工作日", "周末"].includes(dowStr) ? `${dowStr} ` : `每 ${dowStr} `
+    const dowPrefix = !dowStr ? "" : (["工作日", "周末"].includes(dowStr) || dowStr.includes("至")) ? `${dowStr} ` : `每 ${dowStr} `
 
     // 1. 每 N 分钟
     if (minute.startsWith("*/")) {

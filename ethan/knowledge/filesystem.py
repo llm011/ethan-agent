@@ -5,7 +5,7 @@ from pathlib import Path
 from ._helpers import _safe_subpath, _strip_redundant_title_line
 from .contracts import KnowledgeBase, KnowledgeItem
 from .local import LocalIndexMixin
-from .write_lock import create_note, local_write
+from .write_lock import create_or_merge, local_write
 
 
 class FilesystemKnowledgeBase(LocalIndexMixin, KnowledgeBase):
@@ -36,7 +36,17 @@ class FilesystemKnowledgeBase(LocalIndexMixin, KnowledgeBase):
                 target_dir.mkdir(parents=True, exist_ok=True)
         tag_line = f"\ntags: {', '.join(tags)}" if tags else ""
         content = _strip_redundant_title_line(title, content)
-        path = create_note(target_dir, slug, f"# {title}{tag_line}\n\n{content}")
+
+        def merge(path: Path) -> None:
+            # 同名条目已存在：追加正文而不是新建 <slug>-1.md 副本，
+            # 让每天重跑的同步任务继续长在同一条笔记上。
+            existing = self._parse_file(path)
+            if existing is None:
+                return
+            merged = (existing.content.rstrip() + "\n\n" + content).strip()
+            self.update(str(path), title, merged, tags=tags)
+
+        path = create_or_merge(target_dir, slug, f"# {title}{tag_line}\n\n{content}", merge)
         self._invalidate_index()
         return str(path)
 

@@ -1,6 +1,6 @@
 """Browser HTTP 路由 —— Web 端读取截图文件 + 清理确认。
 
-挂在 /api 前缀下:GET /api/browser/shot/{name} 返回 /tmp/ethan-browser-shots 下的图片；
+挂在 /api 前缀下:GET /api/browser/shot/{name} 返回当前用户 /tmp/ethan-browser-shots/<user>/ 下的图片；
 POST /api/browser/cleanup/{request_id} 响应清理确认卡片。
 飞书侧不走这里(直接用 send_lark_image 的本地路径)。
 """
@@ -43,10 +43,16 @@ async def get_shot(name: str, user_id: str = Depends(_verify_shot_access)):
     if "/" in name or "\\" in name or not name.startswith("shot-"):
         raise HTTPException(status_code=400, detail="invalid name")
     from ethan.browser.screenshot import shots_dir
-    path = shots_dir() / name
-    if not path.is_file():
+
+    base = shots_dir(user_id)
+    path = base / name
+    try:
+        resolved = path.resolve()
+    except OSError:
         raise HTTPException(status_code=404, detail="not found")
-    return FileResponse(path)
+    if resolved.parent != base.resolve() or not resolved.is_file():
+        raise HTTPException(status_code=404, detail="not found")
+    return FileResponse(resolved)
 
 
 class CleanupResponse(BaseModel):

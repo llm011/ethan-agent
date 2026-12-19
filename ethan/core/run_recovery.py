@@ -75,7 +75,12 @@ class RunRecoveryQueue:
                 status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
                 next_retry_at REAL NOT NULL DEFAULT 0, lease_until REAL NOT NULL DEFAULT 0,
                 lease_token TEXT NOT NULL DEFAULT '', last_error TEXT NOT NULL DEFAULT '',
+                dismissed_at REAL NOT NULL DEFAULT 0,
                 created_at REAL NOT NULL, updated_at REAL NOT NULL)""")
+            # 老库升级：补上持久「用户已关闭提示」标记列。
+            cols = {r[1] for r in db.execute("PRAGMA table_info(run_recovery)")}
+            if "dismissed_at" not in cols:
+                db.execute("ALTER TABLE run_recovery ADD COLUMN dismissed_at REAL NOT NULL DEFAULT 0")
             yield db
             db.commit()
         except BaseException:
@@ -85,9 +90,17 @@ class RunRecoveryQueue:
             db.close()
 
     def _target(self, db, message_id):
-        return db.execute("""SELECT m.*, s.source AS channel, s.mode,
+        return db.execute("""SELECT m.*, s.source AS channel, s.mode, s.title AS session_title,
             COALESCE(NULLIF(m.model,''),s.model) AS original_model
             FROM messages m JOIN sessions s ON s.id=m.session_id WHERE m.id=?""", (message_id,)).fetchone()
+
+    def _is_scheduled(self, db, target):
+        """定时任务由调度器按计划触发，不参与持久恢复队列（避免误续跑高频任务）。"""
+        if target["channel"] == "schedule" or (target["session_title"] or "").startswith("[定时]"):
+            return True
+        schedule = db.execute("SELECT 1 FROM sqlite_master WHERE name='schedule_message_attribution'").fetchone()
+        return bool(schedule and db.execute(
+            "SELECT 1 FROM schedule_message_attribution WHERE message_id=?", (target["id"],)).fetchone())
 
     def _safety(self, db, target):
         if target is None:
@@ -96,6 +109,8 @@ class RunRecoveryQueue:
             return "cancelled", "用户已停止本轮任务"
         if target["status"] == "completed":
             return "completed", "目标已经完成"
+        if self._is_scheduled(db, target):
+            return "cancelled", "定时任务不参与自动恢复；请等待下次调度或手动触发任务"
         if target["role"] != "assistant" or target["status"] != "interrupted":
             return "needs_confirmation", "目标不是可恢复的中断 assistant"
         # Check EVERY later message, not merely the last assistant: user input supersedes a goal.
@@ -114,9 +129,6 @@ class RunRecoveryQueue:
             return "needs_confirmation", "缺少有效运行检查点"
         if checkpoint.get("phase") in {"stopped", "cancelled"}:
             return "cancelled", "用户已停止本轮任务"
-        schedule = db.execute("SELECT 1 FROM sqlite_master WHERE name='schedule_message_attribution'").fetchone()
-        if schedule and db.execute("SELECT 1 FROM schedule_message_attribution WHERE message_id=?", (target["id"],)).fetchone():
-            return "needs_confirmation", "定时任务需沿原调度来源恢复；当前版本不支持，请确认任务状态后处理"
         if target["channel"] not in SUPPORTED_CHANNELS:
             return "needs_confirmation", f"{target['channel']} 来源尚不支持安全派发恢复，请在原渠道确认执行结果；不会转为普通聊天"
         inflight = checkpoint.get("inflight", [])
@@ -189,15 +201,44 @@ class RunRecoveryQueue:
             return False
         return True
 
-    async def list(self, session_id=None):
+    # 终态行在界面上只保留很短的反馈窗口；更早的历史终态行不再下发给 UI
+    # （服务端永久保存，恢复器也不依赖它们）。避免老 cancelled 行在每个会话里
+    # 反复出现、前端内存隐藏又被轮询/重挂载推翻。
+    UI_TERMINAL_TTL_SECONDS = 30 * 60
+
+    async def list(self, session_id=None, ui_only=False):
         def run():
+            now = time.time()
             with self._db() as db:
                 rows = [dict(r) for r in db.execute("SELECT * FROM run_recovery WHERE user_id=? ORDER BY created_at DESC", (self.user_id,))]
                 for row in rows:
                     if row["status"] not in TERMINAL and (row["status"] != "recovering" or row["lease_until"] <= time.time()):
                         self._recheck(db, row)
                 rows = [dict(r) for r in db.execute("SELECT * FROM run_recovery WHERE user_id=? ORDER BY created_at DESC", (self.user_id,))]
-                return [r for r in rows if session_id is None or r["session_id"] == session_id]
+                out = []
+                for r in rows:
+                    if session_id is not None and r["session_id"] != session_id:
+                        continue
+                    if ui_only:
+                        if r.get("dismissed_at", 0):
+                            # 用户明确关掉过：除非之后又产生了「新的」安全确认，否则不再下发。
+                            if not (r["status"] == "needs_confirmation" and r["updated_at"] > r["dismissed_at"]):
+                                continue
+                        elif r["status"] in TERMINAL and now - r["updated_at"] > self.UI_TERMINAL_TTL_SECONDS:
+                            continue
+                    out.append(r)
+                return out
+        return await asyncio.to_thread(run)
+
+    async def dismiss(self, message_id):
+        """持久记录「用户已关闭这条提示」。只隐藏横幅，不取消后台恢复。"""
+        def run():
+            with self._db() as db:
+                db.execute(
+                    "UPDATE run_recovery SET dismissed_at=? WHERE message_id=? AND user_id=?",
+                    (time.time(), message_id, self.user_id),
+                )
+                return self._get(db, message_id)
         return await asyncio.to_thread(run)
 
     async def claim(self, message_id, confirmed=False):

@@ -22,8 +22,11 @@ def client_and_shots(tmp_path, monkeypatch):
 
     shots = tmp_path / "browser-shots"
     shots.mkdir(parents=True)
-    (shots / "shot-1.webp").write_bytes(b"webp-bytes")
-    monkeypatch.setattr(screenshot, "shots_dir", lambda: shots)
+    monkeypatch.setattr(screenshot, "SHOTS_DIR", shots)
+    u1_dir = screenshot.shots_dir("u1")
+    (u1_dir / "shot-1.webp").write_bytes(b"webp-bytes")
+    u2_dir = screenshot.shots_dir("u2")
+    (u2_dir / "shot-other.webp").write_bytes(b"other-user-bytes")
 
     app = FastAPI()
     app.include_router(http_route.router, prefix="/api")
@@ -94,3 +97,51 @@ def test_missing_shot_404(client_and_shots):
         "/api/browser/shot/shot-missing.webp",
         headers={"Authorization": "Bearer tok-u1"},
     ).status_code == 404
+
+
+def test_cross_user_shot_404(client_and_shots):
+    client, _ = client_and_shots
+    r = client.get(
+        "/api/browser/shot/shot-other.webp",
+        headers={"Authorization": "Bearer tok-u1"},
+    )
+    assert r.status_code == 404
+
+
+def test_save_and_read_current_user_shot(tmp_path, monkeypatch):
+    import base64
+
+    from ethan.core import context as ctx
+
+    shots = tmp_path / "browser-shots"
+    monkeypatch.setattr(screenshot, "SHOTS_DIR", shots)
+    monkeypatch.setattr(screenshot, "save_screenshot", screenshot.save_screenshot)
+    result = {"screenshot": {"data": base64.b64encode(b"webp-bytes").decode(), "format": "webp"}}
+    token = ctx.ETHAN_USER_ID.set("u1")
+    try:
+        import asyncio, json
+
+        saved = json.loads(asyncio.run(screenshot.save_screenshot(result)))
+    finally:
+        ctx.ETHAN_USER_ID.reset(token)
+    assert saved["path"] == str(shots / "u1" / saved["name"])
+    assert (shots / "u1" / saved["name"]).is_file()
+    assert not list((shots / "default").glob("shot-*")) if (shots / "default").exists() else True
+
+
+def test_cleanup_shots_only_current_user(tmp_path, monkeypatch):
+    import os, time
+
+    shots = tmp_path / "browser-shots"
+    monkeypatch.setattr(screenshot, "SHOTS_DIR", shots)
+    old = time.time() - screenshot._MAX_AGE_SECONDS - 10
+    a = screenshot.shots_dir("u1") / "shot-old-a.webp"
+    b = screenshot.shots_dir("u2") / "shot-old-b.webp"
+    for p in (a, b):
+        p.write_bytes(b"x")
+        os.utime(p, (old, old))
+    screenshot.cleanup_shots("u1")
+    assert not a.exists()
+    assert b.exists()
+    screenshot.cleanup_shots()
+    assert not b.exists()

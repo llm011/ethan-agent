@@ -2,8 +2,8 @@
 
   - 飞书:复用 send_lark_image(只认本地路径),零改动。
   - Web:经 /api/browser/shot/{name} 文件路由读取。
-截图是过程性临时文件，落 /tmp/ethan-browser-shots；idle sweep 按龄清理并控制总量上限，
-不在用户数据目录留长期文件。
+截图是过程性临时文件，落 /tmp/ethan-browser-shots/<user>/；idle sweep 按用户清理
+超龄截图并控制总量上限，不在用户数据目录留长期文件。
 """
 from __future__ import annotations
 
@@ -22,9 +22,19 @@ SHOTS_DIR = Path("/tmp/ethan-browser-shots")
 PDFS_DIR = Path("/tmp/ethan-browser-pdfs")
 
 
-def shots_dir() -> Path:
-    SHOTS_DIR.mkdir(parents=True, exist_ok=True)
-    return SHOTS_DIR
+def _safe_user_segment(user_id: str | None) -> str:
+    from ethan.core.context import get_user_id
+
+    uid = get_user_id() if user_id is None else user_id
+    cleaned = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in (uid or ""))
+    return cleaned or "default"
+
+
+def shots_dir(user_id: str | None = None) -> Path:
+    """当前（或指定）用户的截图目录，按用户隔离，避免跨 profile 读取/误删。"""
+    d = SHOTS_DIR / _safe_user_segment(user_id)
+    d.mkdir(parents=True, exist_ok=True)
+    return d
 
 
 def pdfs_dir() -> Path:
@@ -61,12 +71,7 @@ async def save_screenshot(result: dict | None) -> str:
     return json.dumps({"path": str(path), "name": name, "format": fmt}, ensure_ascii=False)
 
 
-def cleanup_shots() -> None:
-    """删超龄截图 + 超出总量上限的最旧文件。由 idle sweep 调用。"""
-    try:
-        d = shots_dir()
-    except Exception:
-        return
+def _cleanup_dir(d: Path) -> None:
     now = time.time()
     files = sorted(d.glob("shot-*"), key=lambda p: p.stat().st_mtime)
     for p in list(files):
@@ -83,3 +88,31 @@ def cleanup_shots() -> None:
             p.unlink(missing_ok=True)
         except OSError:
             pass
+
+
+def cleanup_shots(user_id: str | None = None) -> None:
+    """删超龄截图 + 超出总量上限的最旧文件。
+
+    ``user_id`` 指定时只清该用户；不指定时由后台 idle sweep 调用，逐用户目录清理
+    并只清理「未归属到任何现有用户」的旧顶层文件（兼容升级前的旧目录布局）。
+    """
+    if user_id is not None:
+        try:
+            _cleanup_dir(shots_dir(user_id))
+        except Exception:
+            return
+        return
+    try:
+        root = SHOTS_DIR
+        if not root.is_dir():
+            return
+        # 兼容升级前未分目录的顶层 shot-* 文件（glob 不会匹配用户子目录）
+        _cleanup_dir(root)
+        for child in root.iterdir():
+            if child.is_dir():
+                try:
+                    _cleanup_dir(child)
+                except Exception:
+                    continue
+    except Exception:
+        return

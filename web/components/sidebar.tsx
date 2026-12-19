@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import Image from "next/image";
-import { Plus, Trash2, Search, Settings, Book, BookOpen, Pencil, Check, X, List, Wrench, RefreshCw, Loader2, Pin, PinOff, FileText } from "lucide-react";
+import { Plus, Trash2, Search, Settings, Book, BookOpen, Pencil, Check, X, Home, Wrench, RefreshCw, Loader2, Pin, PinOff, FileText } from "lucide-react";
 import { Clock, Database, CalendarDays } from "lucide-react";
 import { Ellipsis, CircleCheck } from "lucide-react";
 import { ConfirmDialog } from "@ethan/shared/components/confirm-dialog";
@@ -58,6 +58,19 @@ export function Sidebar() {
   const navigate = (path: string) => {
     router.push(path);
     if (window.innerWidth < 768) setSidebarOpen(false);
+  };
+
+  // 分类的全部列表：进入「全部对话」并自动应用对应筛选
+  const openAllSessions = (params?: { category?: string; source?: string }) => {
+    // 已停留在 /sessions 时 URL 可能不变，用事件保证每次都重新应用筛选
+    window.dispatchEvent(new CustomEvent("sessions:apply-filter", {
+      detail: { category: params?.category || "", source: params?.source || "" },
+    }));
+    if (!params) { navigate("/sessions"); return; }
+    const q = new URLSearchParams();
+    if (params.category) q.set("category", params.category);
+    if (params.source) q.set("source", params.source);
+    navigate(`/sessions?${q.toString()}`);
   };
 
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
@@ -617,11 +630,25 @@ export function Sidebar() {
 
       <div className="flex-1 p-2 flex flex-col gap-2 overflow-y-auto">
         <div className="flex flex-col">
-          {/* Search */}
-          <div className="px-3 py-2">
-            <div className="relative">
+          {/* Search + All Sessions：同一行，Home 图标在搜索框前，避免像提交按钮 */}
+          <div className="pl-2 pr-1 py-2 flex items-center gap-2">
+            <Button
+              variant="ghost"
+              size="icon"
+              className={`h-8 w-8 shrink-0 ${
+                pathname === "/sessions"
+                  ? "bg-accent text-accent-foreground"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+              onClick={() => navigate("/sessions")}
+              title="全部对话 (All Sessions)"
+              aria-label="全部对话"
+            >
+              <Home className="h-4 w-4" />
+            </Button>
+            <div className="relative flex-1 min-w-0">
               <Search
-                className={`absolute left-2.5 top-2.5 h-3.5 w-3.5 ${
+                className={`absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 ${
                   searchLoading
                     ? "text-primary animate-pulse"
                     : "text-muted-foreground"
@@ -636,27 +663,14 @@ export function Sidebar() {
             </div>
           </div>
 
-          {/* All Sessions button */}
-          <Button
-            variant="ghost"
-            className={`w-full justify-start h-9 px-3 ${
-              pathname === "/sessions"
-                ? "bg-accent text-accent-foreground"
-                : "text-muted-foreground"
-            }`}
-            onClick={() => navigate("/sessions")}
-          >
-            <List className="h-4 w-4 mr-2" /> 全部对话 (All Sessions)
-          </Button>
-
           {/* Session list */}
-          <div className="pl-6 pr-1 flex flex-col gap-1">
+          <div className="pr-1 flex flex-col gap-1">
             {!sessionSearch && (
               <>
                 {normalPinnedSessions.length > 0 && (
                   <>
-                    <div className="flex items-center justify-between py-1 mt-1 text-muted-foreground">
-                      <span className="text-sm font-semibold flex items-center gap-1">
+                    <div className="flex items-center justify-between h-7 mt-1 px-2 text-muted-foreground/70">
+                      <span className="text-[11px] font-medium tracking-wide flex items-center gap-1">
                         <Pin className="h-3 w-3" />置顶
                       </span>
                     </div>
@@ -664,12 +678,18 @@ export function Sidebar() {
                   </>
                 )}
                 <div
-                  className="flex items-center justify-between py-1 mt-1 cursor-pointer text-muted-foreground hover:text-foreground"
+                  className="flex items-center justify-between mt-2 rounded-md cursor-pointer h-7 px-2 text-[11px] font-medium tracking-wide text-muted-foreground/70 hover:text-foreground/90 transition-colors"
                   onClick={() => setNormalExpanded(!normalExpanded)}
                 >
-                  <span className="text-sm font-semibold">最新对话</span>
-                  <span className="text-[10px]">
-                    {normalExpanded ? "▼" : "▶"}
+                  <span>最新对话</span>
+                  <span className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      className="text-[10px] font-normal text-muted-foreground/60 hover:text-primary px-1 rounded"
+                      onClick={(e) => { e.stopPropagation(); openAllSessions(); }}
+                      title="查看全部对话"
+                    >全部</button>
+                    <span className="text-[9px] opacity-70">{normalExpanded ? "▼" : "▶"}</span>
                   </span>
                 </div>
                 {normalExpanded && normalSessions.slice(0, 5).map(renderSession)}
@@ -677,16 +697,22 @@ export function Sidebar() {
                 {extensionSessions.length > 0 && (
                   <>
                     <div
-                      className="flex items-center justify-between py-1 mt-2 cursor-pointer text-muted-foreground hover:text-foreground"
+                      className="flex items-center justify-between mt-2 rounded-md cursor-pointer h-7 px-2 text-[11px] font-medium tracking-wide text-muted-foreground/70 hover:text-foreground/90 transition-colors"
                       onClick={() => setExtensionExpanded(prev => {
                         const next = !prev;
                         try { localStorage.setItem("ethan_sidebar_extension_expanded", next ? "1" : "0"); } catch {}
                         return next;
                       })}
                     >
-                      <span className="text-sm font-semibold">浏览器插件</span>
-                      <span className="text-[10px]">
-                        {extensionExpanded ? "▼" : "▶"}
+                      <span>浏览器插件</span>
+                      <span className="flex items-center gap-1 shrink-0">
+                        <button
+                      type="button"
+                      className="text-[10px] font-normal text-muted-foreground/60 hover:text-primary px-1 rounded"
+                      onClick={(e) => { e.stopPropagation(); openAllSessions({ source: "browser-extension" }); }}
+                      title="查看浏览器插件全部对话"
+                    >全部</button>
+                        <span className="text-[9px] opacity-70">{extensionExpanded ? "▼" : "▶"}</span>
                       </span>
                     </div>
                     {extensionExpanded && extensionSessions.slice(0, 5).map(renderSession)}
@@ -694,7 +720,7 @@ export function Sidebar() {
                 )}
 
                 <div
-                  className="flex items-center justify-between py-1 mt-2 cursor-pointer text-muted-foreground hover:text-foreground"
+                  className="flex items-center justify-between mt-2 rounded-md cursor-pointer h-7 px-2 text-[11px] font-medium tracking-wide text-muted-foreground/70 hover:text-foreground/90 transition-colors"
                   onClick={() => {
                     setScheduleExpanded(prev => {
                       const next = !prev;
@@ -715,7 +741,7 @@ export function Sidebar() {
                     }
                   }}
                 >
-                  <span className="text-sm font-semibold flex items-center gap-1">
+                  <span className="flex items-center gap-1">
                     定时任务(对话)
                     {scheduleUnreadCount > 0 && !scheduleExpanded && (
                       <span className="bg-red-500 text-white text-[9px] px-1.5 py-0.2 rounded-full">
@@ -723,24 +749,36 @@ export function Sidebar() {
                       </span>
                     )}
                   </span>
-                  <span className="text-[10px]">
-                    {scheduleExpanded ? "▼" : "▶"}
+                  <span className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      className="text-[10px] font-normal text-muted-foreground/60 hover:text-primary px-1 rounded"
+                      onClick={(e) => { e.stopPropagation(); openAllSessions({ category: "scheduled" }); }}
+                      title="查看定时任务全部对话"
+                    >全部</button>
+                    <span className="text-[9px] opacity-70">{scheduleExpanded ? "▼" : "▶"}</span>
                   </span>
                 </div>
                 {scheduleExpanded &&
                   scheduleSessions.slice(0, 5).map(renderSession)}
 
                 <div
-                  className="flex items-center justify-between py-1 mt-2 cursor-pointer text-muted-foreground hover:text-foreground"
+                  className="flex items-center justify-between mt-2 rounded-md cursor-pointer h-7 px-2 text-[11px] font-medium tracking-wide text-muted-foreground/70 hover:text-foreground/90 transition-colors"
                   onClick={() => setHeartbeatExpanded(prev => {
                     const next = !prev;
                     try { localStorage.setItem("ethan_sidebar_heartbeat_expanded", next ? "1" : "0"); } catch {}
                     return next;
                   })}
                 >
-                  <span className="text-sm font-semibold">心跳(对话)</span>
-                  <span className="text-[10px]">
-                    {heartbeatExpanded ? "▼" : "▶"}
+                  <span>心跳(对话)</span>
+                  <span className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      className="text-[10px] font-normal text-muted-foreground/60 hover:text-primary px-1 rounded"
+                      onClick={(e) => { e.stopPropagation(); openAllSessions({ category: "heartbeat" }); }}
+                      title="查看心跳任务全部对话"
+                    >全部</button>
+                    <span className="text-[9px] opacity-70">{heartbeatExpanded ? "▼" : "▶"}</span>
                   </span>
                 </div>
                 {heartbeatExpanded &&
@@ -822,7 +860,7 @@ export function Sidebar() {
         </Button>
         <Button
           variant="ghost"
-          className="w-full justify-start h-9 px-3 text-muted-foreground"
+          className="w-full justify-start h-9 px-3 text-foreground/80 hover:text-foreground"
           onClick={() => window.open("https://llm011.github.io/ethan-agent/", "_blank")}
         >
           <BookOpen className="h-4 w-4 mr-2" /> 使用手册 (Docs)
