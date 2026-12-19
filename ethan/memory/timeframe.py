@@ -214,7 +214,13 @@ def _recent_n_days(now: datetime, match: re.Match) -> tuple[float, float] | None
 
 
 def _abs_month_day(now: datetime, match: re.Match) -> tuple[float, float] | None:
-    """「12 月 5 日」「3月5号」—— 当年，不跨年。"""
+    """「12 月 5 日」「3月5号」—— 当年，不跨年。
+
+    带年份的写法（「2025 年 3 月 5 日」）不支持，也不允许退化成「当年」：
+    正则只吃到「3 月 5 日」的话会静默把 2025 解析成今年，宁可返回 None。
+    """
+    if re.search(r"(?:19|20)\d{2}\s*年\s*$", match.string[: match.start()]):
+        return None
     month, day = _to_int(match.group("month")), _to_int(match.group("day"))
     if month is None or day is None:
         return None

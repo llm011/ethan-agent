@@ -64,6 +64,8 @@ def test_parse_timeframe_expressions(query, start, end):
         "之前说过的方案",
         "2 月 30 日的事",
         "2025 年 3 月的记录",
+        "2025 年 3 月 5 日的记录",
+        "2024年12月5号的事",
         "没有时间词的普通问题",
     ],
 )
