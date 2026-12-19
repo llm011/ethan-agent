@@ -54,6 +54,35 @@ INJECT_MAX = int(os.environ.get("ETHAN_MEMORY_INJECT_MAX", "6"))
 # ∞ = 关闭（等价改造前行为）。默认 ∞，等 1200-case 扫参确认 recall 仍 100% 后再开。
 REL_GAP = float(os.environ.get("ETHAN_MEMORY_RECALL_REL_GAP", "inf"))
 
+# ── 时间轴召回（timeframe channel）──────────────────────────────────────
+#
+# 召回的两条通道都只看「像不像」「词对不对」，问「上周那个决定」和「上个月」结果
+# 完全一样。`rank_decay_factor` 是软降权，且对 Tier A（user scope / identity /
+# preference / relationship / companion 域）恒返回 1.0 —— 实测库里绝大多数记忆是
+# user scope，等于根本不参与衰减。所以时间维度是缺的。
+#
+# `timeframe.parse_timeframe` 把 query 里的时间表达式解析成窗口；解析不出返回
+# None，行为与改造前**逐位一致**（回归 case 的硬保证）。
+#
+# 向量通道**不下推**时间窗：`vector_store.search` 的 filter 是「取 limit*10 再
+# 后过滤」，窗口一窄候选会被滤光，召回直接塌。所以窗口在 `_collect` 里逐条施加，
+# 向量侧只做 over-fetch 补偿。
+def timeframe_enabled() -> bool:
+    """时间轴召回开关。**每次调用读 env**，方便评测在同一进程内跑 A/B。"""
+    return os.environ.get("ETHAN_MEMORY_TIMEFRAME", "1") == "1"
+
+
+def timeframe_overfetch() -> int:
+    """有时间窗时向量通道的 over-fetch 倍数（默认 4）。
+
+    窗口内候选可能只占全库一小部分，向量侧多取一些才够后过滤。多取只影响
+    sqlite-vec 的 KNN k，不改变排序语义。
+    """
+    try:
+        return max(1, int(os.environ.get("ETHAN_MEMORY_TIMEFRAME_OVERFETCH", "4")))
+    except ValueError:
+        return 4
+
 _TYPE_LABELS = {
     "personal_information": "个人信息",
     "preference": "偏好",
@@ -94,10 +123,29 @@ def _collect(
     两通道都空时回退 importance top-N，保证身份类事实始终可用。
 
     intent: query intent,用于召回层 role 过滤。intent → role 映射见 INTENT_ROLE_MAP。
+
+    **时间轴通道**：query 里有时间表达式（「上周」「3 天前」）时解析出时间窗，
+    两条通道都只保留 created_at 落在窗内的记忆。窗口在**各通道内部**施加而不是
+    融合后统一砍 —— 融合后砍等于白花 RRF 融合的力气，而且砍完可能剩不够
+    max_items 条，top-`max_items` 的语义就丢了。FTS/LIKE 侧走 SQL 下推（安全，
+    全表扫后取 limit）；向量侧只能后过滤，靠 over-fetch 补候选。
     """
     from ethan.memory.classifier import INTENT_ROLE_MAP
 
     role_filter = INTENT_ROLE_MAP.get(intent)
+
+    timeframe = None
+    if timeframe_enabled():
+        try:
+            from ethan.memory.timeframe import parse_timeframe
+
+            timeframe = parse_timeframe(query)
+        except Exception:
+            logger.debug("structured recall: timeframe parse failed", exc_info=True)
+            timeframe = None
+    if timeframe is not None:
+        logger.debug("[Recall] timeframe %r matched %r", query[:40], timeframe.matched)
+
     # 时间衰减软降权（ETHAN_MEMORY_RANK_DECAY，默认开）：factor 只影响排序，
     # 不改状态。Tier A 恒 1.0；RANK_DECAY=0 时恒 1.0——乘以 1.0 不改变任何
     # 比较结果，排序与旧实现逐位一致（回归测试的硬断言）。
@@ -112,15 +160,33 @@ def _collect(
         fts_hits = [
             memory
             for memory in store.search_memories(
-                query, memory_domain=domain, memory_role=role_filter, statuses=statuses, limit=max_items
+                query, memory_domain=domain, memory_role=role_filter, statuses=statuses, limit=max_items,
+                created_after=timeframe.start if timeframe else None,
+                created_before=timeframe.end if timeframe else None,
             )
             if memory.sensitivity != "restricted"
         ]
         from ethan.memory.memory_vectors import recall_neighbors
+
+        # 有时间窗时 over-fetch：向量 filter 是后过滤，窗口内候选占比低，
+        # 不多取会被滤到只剩零星几条。
+        vec_limit = max_items * 2 * (timeframe_overfetch() if timeframe else 1)
         vec_hits = recall_neighbors(
-            query=query, memory_domain=domain, db_path=store.db_path, limit=max_items * 2,
+            query=query, memory_domain=domain, db_path=store.db_path, limit=vec_limit,
             memory_role=role_filter,
         )
+        if timeframe is not None:
+            # 向量层给不出 created_at（metadata 里没有），只能逐条 get_memory 判定。
+            # 只对已经通过距离阈值的候选做，不影响 recall_neighbors 的截断语义。
+            filtered: list[tuple[str, float]] = []
+            for memory_id, distance in vec_hits:
+                memory = store.get_memory(memory_id)
+                if memory is None:
+                    continue
+                if not timeframe.contains(memory.created_at):
+                    continue
+                filtered.append((memory_id, distance))
+            vec_hits = filtered
 
     if not fts_hits and not vec_hits:
         # 双通道皆空时按 importance 兜底。role_filter 与搜索层一致——已知 intent
@@ -133,6 +199,8 @@ def _collect(
             for memory in store.list_memories(
                 memory_domain=domain, status=MemoryStatus.ACTIVE.value,
                 memory_role=role_filter, limit=max_items * 3,
+                created_after=timeframe.start if timeframe else None,
+                created_before=timeframe.end if timeframe else None,
             )
             if memory.sensitivity != "restricted"
         ]

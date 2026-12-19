@@ -90,6 +90,8 @@ observed 的一致 session 计数读取同身份 pending 候选，并计入既�
 
 基础召回 `recall.py`：规则 intent → role 筛选，FTS5 bm25（CJK bigram、ASCII 整词；零命中 LIKE）+ `type=memory` 向量近邻，RRF `k=60`，乘 tier 时间因子，以 importance/confidence 决胜。向量 L2 上限 `ETHAN_MEMORY_RECALL_L2=1.3`；向量项返回后复查 memories 的 active/sensitivity/有效期。两路皆空从 active 最近更新候选池中兜底；默认按 importance×衰减再排序，关闭 rank decay 时保留 updated_at 顺序，并不是全库恒定 importance top-N。
 
+时间轴通道 `timeframe.py`：纯规则解析 query 里的相对/绝对中文时间表达式（今天/昨天/前天/大前天、本周/上周/上上周、本月/上个月/上上个月、今年/去年、N 天/周/月/小时前、最近/近/过去 N 天/周/月/小时、N 月 N 日/号），得到 `[start, end)` 左闭右开窗口，按 `created_at` 过滤。解析不出返回 None，退化为现状；不引入 LLM 或新依赖。FTS/LIKE 与 fallback 走 SQL 下推 `created_after/created_before`；向量通道因为 filter 是后过滤，改为 over-fetch（`ETHAN_MEMORY_TIMEFRAME_OVERFETCH`，默认 4 倍）后逐条 `get_memory` 按窗口过滤。开关 `ETHAN_MEMORY_TIMEFRAME=1`（默认开），设为 `0` 时行为与改造前逐位一致。离线 A/B 评测见 `tests/memory_eval/eval_timeframe{,_hard}.py`。
+
 - general 始终查询，companion 仅陪伴模式查询；已知 intent 的 role 在 FTS/向量/fallback 三路过滤，unknown 不过滤。
 - 同步首轮快照调用 `max_items=6`：每域最多 6，不调用 LLM 分类或重排。
 - `recall_memory` 异步候选预算每域 20；无重排时逐域截为 `ETHAN_MEMORY_INJECT_MAX=6`。陪伴模式可返回两域合计最多 12，并非总上限 6。
@@ -133,6 +135,6 @@ heartbeat 午夜遍历 profile 调度 `run_nightly_consolidation`，默认处理
 
 flat-facts、Episode、daily JSONL、success_patterns/反写链路已退役；仍保留迁移代码、手写 profile、procedures 和 WorkingMemory。融合取舍和旧实验保留在 [历史融合方案](memory/unification.md)，提取调优轨迹见 [extraction-tuning](memory/extraction-tuning.md)。历史的 99.4% 噪声、成本降幅、P/R、延迟等是当时实验记录，不能当当前 HEAD 或生产指标。
 
-本仓离线回归：`tests/test_structured_memory.py`、`test_memory_enhancements.py`、`test_memory_classifier.py`、`test_memory_reranker.py`、`test_memory_decay.py`、`test_session_memory.py`、`test_session_memory_followup.py`、`test_experience_recall.py`。检索评测工具在 `tests/memory_eval/`，golden 数据仍由外部仓和 `ETHAN_MEMORY_TRAIN_DATA` 提供；未带数据/模型/代码版本的历史命中率不能替代新评测。
+本仓离线回归：`tests/test_structured_memory.py`、`test_memory_enhancements.py`、`test_memory_classifier.py`、`test_memory_reranker.py`、`test_memory_decay.py`、`test_memory_timeframe.py`、`test_session_memory.py`、`test_session_memory_followup.py`、`test_experience_recall.py`。检索评测工具在 `tests/memory_eval/`，golden 数据仍由外部仓和 `ETHAN_MEMORY_TRAIN_DATA` 提供；未带数据/模型/代码版本的历史命中率不能替代新评测。
 
 源码入口：[tasks](../ethan/interface/routers/tasks.py)、[extractors](../ethan/memory/extractors.py)、[admission](../ethan/memory/admission.py)、[recall](../ethan/memory/recall.py)、[decay](../ethan/memory/decay.py)、[store](../ethan/memory/store.py)、[paths](../ethan/core/paths.py)、[system_prompt](../ethan/core/system_prompt.py)。
