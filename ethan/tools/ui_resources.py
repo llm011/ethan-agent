@@ -7,12 +7,38 @@
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 # 内置 UI 模板目录
 _TEMPLATES_DIR = Path(__file__).parent.parent / "defaults" / "ui-templates"
+
+# 模板内联指令：/*__INCLUDE:vendor/chart.umd.js__*/
+# srcdoc iframe 无法用相对 URL 加载子资源，因此服务端把 vendor 文件直接内联进 HTML。
+_INCLUDE_RE = re.compile(r"/\*__INCLUDE:([A-Za-z0-9_./-]+)__\*/")
+_SCRIPT_CLOSE_RE = re.compile(r"</script>", re.IGNORECASE)
+
+
+def _inline_includes(html: str, base_dir: Path) -> str:
+    """把模板里的 include 指令替换为同目录下的本地文件内容。
+
+    只允许引用 base_dir 之内的文件，防止路径逃逸；并转义 ``</script>``，
+    避免被内联的第三方脚本提前闭合当前 <script> 标签。
+    """
+    base_resolved = base_dir.resolve()
+
+    def _replace(match: re.Match[str]) -> str:
+        rel = match.group(1)
+        target = (base_resolved / rel).resolve()
+        if target != base_resolved and base_resolved not in target.parents:
+            raise ValueError(f"UI template include escapes template directory: {rel}")
+        code = target.read_text(encoding="utf-8")
+        # HTML 对 </script> 的大小写不敏感，统一转义所有变体，避免提前闭合标签。
+        return _SCRIPT_CLOSE_RE.sub(lambda _m: "<\\/script>", code)
+
+    return _INCLUDE_RE.sub(_replace, html)
 
 
 @dataclass
@@ -36,11 +62,12 @@ class UIResource:
     meta: UIResourceMeta = field(default_factory=UIResourceMeta)
 
     def read_html(self) -> str:
-        """读取 HTML 内容。"""
+        """读取 HTML 内容，并把 /*__INCLUDE:rel/path__*/ 指令内联为本地文件内容。"""
         if self.template_file:
             path = _TEMPLATES_DIR / self.template_file
             if path.exists():
-                return path.read_text(encoding="utf-8")
+                html = path.read_text(encoding="utf-8")
+                return _inline_includes(html, path.parent)
         return self.html
 
     def to_mcp_resource(self) -> dict[str, Any]:
