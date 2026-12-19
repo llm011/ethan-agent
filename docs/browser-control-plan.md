@@ -148,11 +148,12 @@ WS 路由挂到现有 `ethan/interface/api.py`;3 个工具在 `ethan/core/agent_
   - 实现时先确认现有 agent 如何把上下文传给工具,再定具体接法。
 
 ### screenshot 回传(Q5)
-- CDP 截图返回 base64 → 工具落盘到**专属目录**(ethan 数据目录下 `browser-shots/`,**不用 /tmp**)。
-  - macOS `/tmp` 默认不自动清,Docker 容器内 `/tmp` 更无清理 → 必须自管。
+- CDP 截图返回 base64 → 工具落盘到 `/tmp/ethan-browser-shots/<user>/` 临时目录（按用户隔离）。
+  - 进程内自管清理：idle sweep 按龄删 30min 前文件 + 200 张总量上限，不依赖系统清理。
 - 飞书:复用现有 `send_lark_image(chat_id, image_path)`(只认本地路径),零改动。
 - Web:新增 `/api/browser/shot/{id}` 文件路由读该目录。
 - 清理:复用现有 scheduler,删超过 N 分钟(建议 30min)的截图 + 设总量上限。文件需活到飞书上传完成,故不能「跑完立删」。
+- 长期资产:截图只存 `/tmp/ethan-browser-shots/<user>` 临时目录，`file_read` 卡片用 `browser/shot/<name>` 引用，不复制进 `assets/images`；过期后前端自然显示失效占位。
 
 ### snapshot 体积控制(Q7)
 - **默认参数交给模型**(B):interactive/compact/depth 由模型按 SKILL.md 引导决定。
@@ -210,7 +211,7 @@ BrowserHub 与扩展之间使用统一的方法命名空间(扩展侧 dispatch �
 | Q2 | 并发模型 | **单进程 uvicorn + per-session asyncio.Lock**(不改多 worker) |
 | Q3 | 实施方式 | 完整做,边做边调;保活前置验证 |
 | Q4 | 连接策略 | **last-wins**(新连接顶掉旧的) |
-| Q5 | 截图回传 | **落专属目录 + 定时按龄清理**(不用 /tmp) |
+| Q5 | 截图回传 | **落 /tmp 专属目录 + 定时按龄清理**；不复制进长期资产 |
 | Q6 | 授权粒度 | **会话级一次性授权**(覆盖含 eval 的全部 browser 操作) |
 | Q7 | snapshot | 参数交给模型 + 硬截断安全网 + `no_compress=True` |
 | Q8 | 清理 | idle 30min **release**(保留 tab,非 close) |

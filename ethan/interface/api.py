@@ -41,6 +41,7 @@ from ethan.interface.routers import (
     releases,
     run_recovery,
     schedule,
+    session_archives,
     sessions,
     settings,
     skills,
@@ -116,6 +117,7 @@ _SERVER_BIND: tuple[str, int] = ("0.0.0.0", 8900)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     import logging
+
     # 日志按天轮转：ethan logger 挂 TimedRotatingFileHandler（uvicorn 的 access
     # log 由 run_server 传 log_config 覆盖，见 logging_setup）。lifespan 跑在
     # uvicorn 配好 logging 之后，所以这里直接换 handler 即可。
@@ -275,6 +277,7 @@ app.add_middleware(
 app.include_router(events.router, prefix="/api")
 app.include_router(chat.router, prefix="/api")
 app.include_router(run_recovery.router, prefix="/api")
+app.include_router(session_archives.router, prefix="/api")  # /api/sessions/search 与 /sessions/archives/{file}/... 必须先于 /sessions/{id}
 app.include_router(sessions.router, prefix="/api")
 app.include_router(settings.router, prefix="/api")
 app.include_router(memory.router, prefix="/api")

@@ -45,9 +45,12 @@ interface MessageListProps {
   /** 正在加载更早一页（显示加载指示器，并防止并发重复请求）。 */
   loadingOlder?: boolean;
   annotationsByMessage?: Record<number, Annotation[]>;
+  /** 归档预览注入的只读取数器；不传则走主库接口。 */
+  fetchIntermediate?: (sessionId: string, messageId: number) => Promise<string>;
+  fetchToolRaw?: (sessionId: string, messageId: number, index: number, field?: "args" | "result" | "both", toolCallId?: string) => Promise<{ args?: string; result?: string }>;
 }
 
-export function MessageList({ find, messages, streaming, sessionId, onQuote, onCardAction, onRead, onShare, onDelete, onInject, pendingInjected, onRemoveInjected, onCancelTool, onActionConfirm, onResume, onRefresh, onLoadOlder, hasOlder, loadingOlder, annotationsByMessage }: MessageListProps) {
+export function MessageList({ find, messages, streaming, sessionId, onQuote, onCardAction, onRead, onShare, onDelete, onInject, pendingInjected, onRemoveInjected, onCancelTool, onActionConfirm, onResume, onRefresh, onLoadOlder, hasOlder, loadingOlder, annotationsByMessage, fetchIntermediate, fetchToolRaw: fetchToolRawProp }: MessageListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const findStyle = useRenderedConversationFind(scrollRef, find);
   const sentinelRef = useRef<HTMLDivElement>(null);
@@ -383,6 +386,8 @@ export function MessageList({ find, messages, streaming, sessionId, onQuote, onC
             onResume={onResume}
             onRefresh={onRefresh}
             annotations={isPersistedId(msg.id) ? annotationsByMessage?.[msg.id] : undefined}
+            fetchIntermediate={fetchIntermediate}
+            fetchToolRaw={fetchToolRawProp}
           />
           </div>
         ))}

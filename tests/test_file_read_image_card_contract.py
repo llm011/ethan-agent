@@ -66,3 +66,50 @@ def test_file_read_image_asset_file_exists(tmp_path):
     url = result.cards[0]["url"]
     rel = url[len("assets/images/"):]
     assert image_file_path(rel).is_file(), f"资产文件不存在: {rel}"
+
+
+def test_file_read_browser_shot_is_not_copied_into_assets(tmp_path, monkeypatch):
+    """浏览器截图（/tmp/ethan-browser-shots/shot-*）只引用临时 HTTP 路径，不复制进长期资产。
+
+    截图本身 30min/200 张自动清理；若 file_read 再复制一份到 assets/images，
+    浏览器操作密集型会话会堆出大量长期垃圾文件。
+    """
+    import ethan.browser.screenshot as shot_mod
+    import ethan.core.assets as assets_mod
+
+    monkeypatch.setattr(assets_mod, "IMAGES_DIR", tmp_path / "assets" / "images")
+    shots = tmp_path / "ethan-browser-shots"
+    shots.mkdir(parents=True)
+    monkeypatch.setattr(shot_mod, "SHOTS_DIR", shots)
+    p = shots / "shot-123456.webp"
+    p.write_bytes(base64.b64decode(_PNG_B64))
+
+    token = ctx.ETHAN_SESSION_ID.set("sess_shot_1")
+    try:
+        result = asyncio.run(FileReadTool().run(str(p)))
+    finally:
+        ctx.ETHAN_SESSION_ID.reset(token)
+
+    card = result.cards[0]
+    assert card["url"] == "browser/shot/shot-123456.webp"
+    assert card.get("local_path", "") == ""
+    assert "assets/images" not in card["url"]
+    images_dir = tmp_path / "assets" / "images"
+    assert not images_dir.exists() or not any(images_dir.rglob("*"))
+
+
+def test_save_image_dedupes_identical_content_within_session(tmp_path, monkeypatch):
+    """同 session 同内容图重复保存时复用同一文件，不堆多份副本。"""
+    import ethan.core.assets as assets_mod
+
+    monkeypatch.setattr(assets_mod, "IMAGES_DIR", tmp_path / "assets" / "images")
+    first = assets_mod.save_image("s_dedupe", 0, _PNG_B64, "image/png")
+    second = assets_mod.save_image("s_dedupe", 1, _PNG_B64, "image/png")
+    assert first[0][0] == second[0][0]
+    session_dir = tmp_path / "assets" / "images" / "s_dedupe"
+    assert len(list(session_dir.iterdir())) == 1
+
+    # 不同 session 目录各自保留一份
+    other = assets_mod.save_image("s_other", 0, _PNG_B64, "image/png")
+    assert other[0][0] != first[0][0]
+    assert other[0][0].startswith("s_other/")

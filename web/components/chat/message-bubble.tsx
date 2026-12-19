@@ -247,9 +247,12 @@ interface MessageBubbleProps {
   onResume?: (msg: Message) => void;
   onRefresh?: () => void;
   annotations?: Annotation[];
+  /** 归档预览等只读场景注入的取数器；默认走主库接口。 */
+  fetchIntermediate?: (sessionId: string, messageId: number) => Promise<string>;
+  fetchToolRaw?: (sessionId: string, messageId: number, index: number, field?: "args" | "result" | "both", toolCallId?: string) => Promise<{ args?: string; result?: string }>;
 }
 
-export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuote, onCardAction, onRead, onShare, onDelete, onInject, pendingInjected, onRemoveInjected, onCancelTool, onActionConfirm, onResume, onRefresh, annotations }: MessageBubbleProps) {
+export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuote, onCardAction, onRead, onShare, onDelete, onInject, pendingInjected, onRemoveInjected, onCancelTool, onActionConfirm, onResume, onRefresh, annotations, fetchIntermediate: fetchIntermediateProp, fetchToolRaw: fetchToolRawProp }: MessageBubbleProps) {
   const [highlightedStep, setHighlightedStep] = useState<number | undefined>(undefined);
   const [injectOpen, setInjectOpen] = useState(false);
   // 思考过程（thought）默认展开，用户可手动折叠
@@ -305,7 +308,7 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
     setIntermediateLoading(true);
     setIntermediateError(null);
     try {
-      const content = await fetchMessageIntermediate(sessionId, msg.id);
+      const content = await (fetchIntermediateProp ?? fetchMessageIntermediate)(sessionId, msg.id);
       setIntermediateContent(content);
     } catch (e) {
       setIntermediateError(e instanceof Error ? e.message : "过程记录加载失败");
@@ -503,7 +506,7 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
                 onCancelTool={isStreaming && isLast ? onCancelTool : undefined}
                 sessionId={sessionId ?? undefined}
                 messageId={msg.id}
-                fetchToolRaw={fetchToolRaw}
+                fetchToolRaw={fetchToolRawProp ?? fetchToolRaw}
               />
             )}
             {msg.toolSteps && msg.toolSteps.length > 0 && msg.toolSteps.some(s => s.entity_type) && (

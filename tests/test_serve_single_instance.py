@@ -235,3 +235,26 @@ class TestServeMainForceFlag:
         # （run_server 内部还有一道同 sessions.db 守卫，不透传等于 --force 失效）
         assert result.exit_code == 0
         mock_run.assert_called_once_with(host="0.0.0.0", port=9999, force=True)
+
+
+def test_conflict_check_honors_explicit_multi_profile_db_paths(tmp_path: Path):
+    """cleanup-assets/cleanup-archives 跨 profile 写入时要检查传入的全部目标库。"""
+    main_db = tmp_path / "main" / "db" / "sessions.db"
+    profile_db = tmp_path / "profiles" / "u2" / "db" / "sessions.db"
+    archive_db = tmp_path / "profiles" / "u2" / "archive" / "sessions.2026-01-01~2026-02-01.db"
+
+    def fake_run(cmd, *a, **kw):
+        if cmd[0] == "pgrep":
+            return _fake_proc(stdout="424242\n")
+        if cmd[0] == "lsof":
+            return _fake_proc(
+                stdout=f"python 424242 u 3r REG 0,1 0 1 {profile_db}\npython 424242 u 4r REG 0,1 0 1 {main_db}\n"
+            )
+        return _fake_proc()
+
+    with patch("subprocess.run", side_effect=fake_run), \
+         patch("ethan.core.paths.user_sessions_db_path", return_value=main_db):
+        conflicts = _find_conflicting_servers(db_paths=[archive_db, profile_db])
+        assert conflicts == [(424242, str(profile_db.resolve()))]
+        # 默认仍只查当前 profile 主库
+        assert _find_conflicting_servers() == [(424242, str(main_db.resolve()))]

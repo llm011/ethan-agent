@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, waitFor } from "@testing-library/react";
+import { fireEvent, render, waitFor } from "@testing-library/react";
 import { signFileUrl } from "@ethan/shared/ppt/preview";
 import { MarkdownContent } from "@/components/chat/markdown";
 import { ImageGallery, type ImageCard } from "@/components/chat/image-gallery";
@@ -72,6 +72,15 @@ describe("ImageGallery multi-image grid", () => {
       expect(img.className).toContain("w-full");
       expect(img.className).toContain("h-full");
     });
+  });
+
+  it("renders a broken-image placeholder and drops it from the grid", () => {
+    const { container } = render(<ImageGallery cards={[makeImageCard(1), makeImageCard(2)]} />);
+    const imgs = container.querySelectorAll("img");
+    expect(imgs).toHaveLength(2);
+    fireEvent.error(imgs[0]);
+    expect(container.querySelectorAll("img")).toHaveLength(1);
+    expect(container.textContent).toContain("图片已失效");
   });
 });
 

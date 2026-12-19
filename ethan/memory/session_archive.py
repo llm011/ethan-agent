@@ -94,6 +94,9 @@ async def archive_old_sessions(store, days: int) -> dict[str, Any]:
     # ── 1. 快照整个主库到临时文件（VACUUM INTO 不能在事务内跑） ──
     archive_dir.mkdir(parents=True, exist_ok=True)
     tmp_path = archive_dir / f".archive-tmp-{int(time.time() * 1000)}.db"
+    final_path = None
+    placed = False
+    committed = False
     try:
         quoted = str(tmp_path).replace("'", "''")
         await db.execute(f"VACUUM INTO '{quoted}'")
@@ -104,6 +107,17 @@ async def archive_old_sessions(store, days: int) -> dict[str, Any]:
         arch = await aiosqlite.connect(str(tmp_path))
         try:
             await arch.execute("PRAGMA foreign_keys=ON")
+            async with arch.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='inline_image_migration_skipped'"
+            ) as cursor:
+                arch_has_skipped = await cursor.fetchone() is not None
+            if arch_has_skipped:
+                await arch.execute(
+                    "DELETE FROM inline_image_migration_skipped WHERE message_id IN "
+                    "(SELECT id FROM messages WHERE session_id IN "
+                    "(SELECT id FROM sessions WHERE updated_at >= ? OR pinned_at > 0))",
+                    (cutoff,),
+                )
             await arch.execute(
                 "DELETE FROM messages WHERE session_id IN "
                 "(SELECT id FROM sessions WHERE updated_at >= ? OR pinned_at > 0)",
@@ -148,7 +162,32 @@ async def archive_old_sessions(store, days: int) -> dict[str, Any]:
                 "size_bytes": 0,
             }
 
-        # ── 3. 主库按同一谓词删除（此刻重新活跃的会话自动留下，宁重勿丢） ──
+        # ── 3. 归档先命名落位，再删主库：避免主库已删后 rename/stat 失败丢数据 ──
+        start_date = _fmt_date(oldest_ts)
+        end_date = _fmt_date(newest_ts)
+        final_path = archive_dir / f"sessions.{start_date}~{end_date}.db"
+        counter = 1
+        while final_path.exists():
+            final_path = archive_dir / f"sessions.{start_date}~{end_date}.{counter}.db"
+            counter += 1
+        tmp_path.rename(final_path)
+        placed = True
+
+        # ── 4. 主库按同一谓词删除（此刻重新活跃的会话自动留下，宁重勿丢） ──
+        cursor = await db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='inline_image_migration_skipped'"
+        )
+        try:
+            main_has_skipped = await cursor.fetchone() is not None
+        finally:
+            await cursor.close()
+        if main_has_skipped:
+            await db.execute(
+                "DELETE FROM inline_image_migration_skipped WHERE message_id IN "
+                "(SELECT id FROM messages WHERE session_id IN "
+                f"(SELECT id FROM sessions WHERE {_KEEP_NONE_SQL}))",
+                (cutoff,),
+            )
         await db.execute(
             "DELETE FROM messages WHERE session_id IN "
             f"(SELECT id FROM sessions WHERE {_KEEP_NONE_SQL})",
@@ -164,16 +203,7 @@ async def archive_old_sessions(store, days: int) -> dict[str, Any]:
         )
         removed_sessions = cursor.rowcount
         await db.commit()
-
-        # ── 4. 命名 + 落位：sessions.{start}~{end}.db，重名加序号 ──
-        start_date = _fmt_date(oldest_ts)
-        end_date = _fmt_date(newest_ts)
-        final_path = archive_dir / f"sessions.{start_date}~{end_date}.db"
-        counter = 1
-        while final_path.exists():
-            final_path = archive_dir / f"sessions.{start_date}~{end_date}.{counter}.db"
-            counter += 1
-        tmp_path.rename(final_path)
+        committed = True
 
         # ── 5. 回收主库空间（best effort：并发下 VACUUM 可能失败，空页会被复用） ──
         try:
@@ -206,15 +236,22 @@ async def archive_old_sessions(store, days: int) -> dict[str, Any]:
         except Exception:
             logger.exception(
                 "[SessionArchive] 归档失败且主库回滚失败，临时快照保留在 %s（勿手动删除，含未归档数据）",
-                tmp_path,
+                final_path or tmp_path,
             )
             raise
-        try:
-            tmp_path.unlink(missing_ok=True)
-            for ext in ("-wal", "-shm", "-journal"):
-                Path(str(tmp_path) + ext).unlink(missing_ok=True)
-        except OSError:
-            pass
+        if not committed:
+            stales = [tmp_path]
+            if placed:
+                stales.append(final_path)
+            for stale in stales:
+                if stale is None:
+                    continue
+                try:
+                    stale.unlink(missing_ok=True)
+                    for ext in ("-wal", "-shm", "-journal"):
+                        Path(str(stale) + ext).unlink(missing_ok=True)
+                except OSError:
+                    pass
         raise
 
 

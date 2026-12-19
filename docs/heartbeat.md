@@ -1,6 +1,6 @@
 # 心跳系统设计文档
 
-系统内部定期执行的维护任务：画像分区压缩、heartbeat.md 指令、技能纠正更新、记忆库清理和会话库轮转；另有午夜沉淀循环。watchdog 健康检查先串行，其他 tick 任务并行。
+系统内部定期执行的维护任务：画像分区压缩、heartbeat.md 指令、技能纠正更新、记忆库清理、会话库轮转和终态运行清理；另有午夜沉淀循环。watchdog 健康检查先串行，其他 tick 任务并行。
 
 ---
 
@@ -22,7 +22,7 @@
 
 文件：`ethan/core/services/heartbeat.py`
 
-会话库轮转检查 `_rotate_session_dbs()` 先按用户 stat `sessions.db`，未达 `SESSION_DB_SIZE_THRESHOLD`（默认 500 MB）直接跳过，不为检查而 `init()` 写库；达到阈值才打开独立 `SessionStore`。`init()` 仅初始化连接/schema，不能把正在运行的消息或后台任务标为中断。崩溃恢复在 API lifespan 启动心跳前显式执行，见 [启动恢复](session-startup-recovery.md)。
+会话库轮转检查 `_rotate_session_dbs()` 先按用户 stat `sessions.db`，未达 `SESSION_DB_SIZE_THRESHOLD`（默认 500 MB）直接跳过，不为检查而 `init()` 写库；达到阈值才打开独立 `SessionStore`，只把 7 天前（`ROTATE_KEEP_DAYS`）未更新且未置顶的会话快照进 `archive/sessions.{start}~{end}.db` 并从主库移除，最近 7 天活跃会话与置顶会话保留在主库。`init()` 仅初始化连接/schema，不能把正在运行的消息或后台任务标为中断。崩溃恢复在 API lifespan 启动心跳前显式执行，见 [启动恢复](session-startup-recovery.md)。
 
 ![心跳机制架构](./images/heartbeat-arch.jpg)
 <!-- diagram-source
@@ -34,7 +34,7 @@ _loop():
    ├── 延迟 60 秒（避免服务刚启动时立即触发）
    └── while True:
        ├── watchdog 健康检查（禁用时跳过）
-       ├── 并行：画像压缩 / heartbeat.md / 技能更新 / DB 清理与轮转
+       ├── 并行：画像压缩 / heartbeat.md / 技能更新 / DB 清理与轮转 / 终态运行清理
        └── sleep(interval_minutes * 60)
 ```
 -->
@@ -43,7 +43,7 @@ _loop():
 
 ## 主要维护动作
 
-实际 tick 还并行调用技能纠正更新、memory.db 清理与 sessions.db 轮转。`ETHAN_NO_WATCHDOG=1` 仅跳过 watchdog，不停止这些维护任务。
+实际 tick 还并行调用技能纠正更新、memory.db 清理、sessions.db 轮转与 `_cleanup_session_runs()` 终态运行清理（把终态 `message_wire_transcripts` 与 `run_checkpoints` 中的 base64 图片替换为引用、终态检查点只留 `open_questions`，未定稿运行只剥图片不改结构）。`ETHAN_NO_WATCHDOG=1` 仅跳过 watchdog，不停止这些维护任务。
 
 > 注：原「Facts 去重（`_consolidate_facts`）」已随 flat-facts 系统退役删除——
 > 长期事实由结构化记忆管道的准入 merge + 夜间复评负责（见 memory.md）。

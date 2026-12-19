@@ -57,10 +57,11 @@ keep 分支不解绑，因为扩展仍追踪 session；但下一轮收尾看见 
 
 ## 截图
 
-`save_screenshot()` 解码 CDP base64，支持嵌套 screenshot 和 data URL，落当前 `user_data_dir()/browser-shots/shot-<毫秒时间戳>.<format>`；默认 webp，不固定 `.png`。
+`save_screenshot()` 解码 CDP base64，支持嵌套 screenshot 和 data URL，落临时目录 `/tmp/ethan-browser-shots/<user>/shot-<毫秒时间戳>.<format>`（按用户分目录隔离）；默认 webp，不固定 `.png`。`save_pdf` 的默认目录为 `/tmp/ethan-browser-pdfs`。
 
-- `/api/browser/shot/{name}` 校验 `shot-` 前缀与路径分隔符，并要求 **Bearer**；不是 assets 的 Cookie/query-token 端点。
-- `cleanup_shots()` 删除超过 30 分钟的截图，再按 200 文件上限删最旧；扫描间隔 5 分钟，不是精确到期删除。
+- `/api/browser/shot/{name}` 校验 `shot-` 前缀与路径分隔符，并只读取当前鉴权用户自己的目录，支持 Bearer / `ethan_token` Cookie / `?token=` 三通道（`<img src>` 无法带 header）。
+- `cleanup_shots()` 删除超过 30 分钟的截图，再按 200 文件上限删最旧；按用户目录分别清理，扫描间隔 5 分钟，不是精确到期删除。截图在 `/tmp` 下，不占用 profile 数据目录。
+- `file_read` 读 `shot-*` 时卡片只存 `browser/shot/<name>`，不复制进长期资产 `assets/images`；临时文件过期后前端 `<img onError>` 显示失效占位。
 - 飞书本地图片发送可复用 `send_lark_image`，但文件落盘不等于所有渠道自动上传/渲染成功。
 - 普通 screenshot 返回路径，不内联图像到模型；VLM 点击等视觉能力会将截图交给模型，不能概括为“所有截图永不进模型上下文”。
 

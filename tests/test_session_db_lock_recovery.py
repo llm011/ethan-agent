@@ -174,6 +174,12 @@ def test_rotate_failure_rolls_back_and_removes_tmp_archive(tmp_path, monkeypatch
         try:
             session = await store.create("title")
             await store.save_message(session.id, Message("user", "hello"))
+            # 轮转只归档 keep_days 前的未置顶会话：把刚建的会话做旧，才会走到删除提交
+            await store._db.execute(
+                "UPDATE sessions SET updated_at = ? WHERE id = ?",
+                (0.0, session.id),
+            )
+            await store._db.commit()
 
             real_db = store._db
 
