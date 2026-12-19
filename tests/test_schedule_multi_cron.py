@@ -330,5 +330,47 @@ def test_tool_exposes_crons_and_sends_it(monkeypatch):
     assert sent["cron"] == ""
 
 
+def test_tool_failure_includes_api_detail(monkeypatch):
+    import httpx
+
+    def fail():
+        response = httpx.Response(400, json={"detail": "时间段 1 与时间段 2 存在重叠的触发时间"})
+        raise httpx.HTTPStatusError(
+            "Client error '400 Bad Request'", request=httpx.Request("POST", "http://test/api/schedule"), response=response
+        )
+
+    class Client:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def get(self, *args, **kwargs):
+            return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"jobs": []})
+
+        async def post(self, *args, **kwargs):
+            return SimpleNamespace(raise_for_status=fail)
+
+    deleted = []
+
+    class Store:
+        async def create(self, *args, **kwargs):
+            return SimpleNamespace(id="s1")
+
+        async def load(self, session_id):
+            return SimpleNamespace(messages=[])
+
+        async def delete(self, session_id):
+            deleted.append(session_id)
+
+    monkeypatch.setattr("ethan.tools.builtin.schedule._http_client", lambda **kw: Client())
+    monkeypatch.setattr("ethan.memory.session.get_session_store", lambda: _await(Store()))
+    result = asyncio.run(ScheduleCreateTool().run(job_id="bad", prompt="p", crons=["0 9 * * *", "0 9 * * mon"]))
+    assert "Failed to create job 'bad' via API" in result
+    assert "存在重叠的触发时间" in result
+    assert deleted == ["s1"]
+
+
 async def _await(value):
     return value

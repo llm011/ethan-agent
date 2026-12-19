@@ -687,7 +687,16 @@ class ScheduleCreateTool(BaseTool):
                     await store.delete(session.id)
             except Exception:
                 pass
-            return f"Failed to create job '{job_id}' via API: {e}"
+            detail = ""
+            response = getattr(e, "response", None)
+            if response is not None:
+                try:
+                    body = response.json()
+                    if isinstance(body, dict) and body.get("detail"):
+                        detail = f" ({body['detail']})"
+                except Exception:
+                    pass
+            return f"Failed to create job '{job_id}' via API: {e}{detail}"
 
 
 class ScheduleListTool(BaseTool):
