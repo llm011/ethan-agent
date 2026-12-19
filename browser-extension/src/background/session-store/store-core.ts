@@ -3,7 +3,12 @@ import type {
   BrowserSessionTab,
 } from '../../shared';
 import { BROWSER_RPC_ERROR_CODE } from '../../shared';
-import { GROUP_TITLE_PREFIX, STORAGE_KEY, TAB_GROUP_ID_NONE } from './constants';
+import {
+  GROUP_TITLE_PREFIX,
+  SESSION_TABS_INDEX_RETRY_MS,
+  STORAGE_KEY,
+  TAB_GROUP_ID_NONE,
+} from './constants';
 import { BrowserExtensionRpcError, createSessionNotFoundError } from './errors';
 import type { StoredSession } from './types';
 import {
@@ -99,10 +104,16 @@ export class BrowserSessionStoreCore {
     );
   }
 
+  /**
+   * @param retryOnEmpty 刚建完 tab / 打完组时传 true：此时查不到 tab 更可能是
+   *   `tabGroups` 索引延迟而不是真的没了，要多等一拍再查（见 getSessionTabs）。
+   *   对既有 session 的常规 reconcile 不应该重试——那是真的被用户关掉了。
+   */
   protected async reconcileSessionOrThrow(
     session: StoredSession,
+    options: { retryOnEmpty?: boolean } = {},
   ): Promise<BrowserSessionInfo> {
-    const info = await this.reconcileSession(session);
+    const info = await this.reconcileSession(session, options);
     if (!info) {
       throw createSessionNotFoundError(session.sessionId);
     }
@@ -112,8 +123,9 @@ export class BrowserSessionStoreCore {
 
   protected async reconcileSession(
     session: StoredSession,
+    options: { retryOnEmpty?: boolean } = {},
   ): Promise<BrowserSessionInfo | null> {
-    const tabs = await this.getSessionTabs(session);
+    const tabs = await this.getSessionTabs(session, options);
     if (!tabs.length) {
       this.sessions.delete(session.sessionId);
       return null;
@@ -143,20 +155,39 @@ export class BrowserSessionStoreCore {
 
   protected async getSessionTabs(
     session: StoredSession,
+    options: { retryOnEmpty?: boolean } = {},
   ): Promise<BrowserSessionTab[]> {
-    try {
-      const tabs = await queryTabs({
-        groupId: session.groupId,
-        windowId: session.windowId,
-      });
-      return tabs.map(tab => toSessionTab(tab));
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      throw new BrowserExtensionRpcError(
-        BROWSER_RPC_ERROR_CODE.browserOperationFailed,
-        message,
-      );
+    const probe = async () => {
+      try {
+        const tabs = await queryTabs({
+          groupId: session.groupId,
+          windowId: session.windowId,
+        });
+        return tabs.map(tab => toSessionTab(tab));
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        throw new BrowserExtensionRpcError(
+          BROWSER_RPC_ERROR_CODE.browserOperationFailed,
+          message,
+        );
+      }
+    };
+
+    const tabs = await probe();
+    if (tabs.length || !options.retryOnEmpty) {
+      return tabs;
     }
+
+    // MV3 下 `tabs.group()` 的回调先到，`tabGroups` 的索引随后才落库。
+    // 刚打完组就 `tabs.query({ groupId })` 时常拿到空数组——过去就是这里
+    // 把「刚建好的 tab」误判成「不存在」，createSession 于是抛 not found，
+    // 而它建出来的 tab/group 又没回滚，模型以为失败就反复重试，
+    // 每次重试都留一个孤儿 tab（表现为「一句话开了 3 个 tab」）。
+    // 这里空结果时等一个微任务周期再查一次，避开索引延迟。
+    await new Promise<void>(resolve => {
+      setTimeout(resolve, SESSION_TABS_INDEX_RETRY_MS);
+    });
+    return probe();
   }
 
   protected resolveActiveTabId(
