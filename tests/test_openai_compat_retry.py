@@ -371,6 +371,52 @@ def test_stream_chat_recovers_from_connect_error():
     assert provider._client.chat.completions.create.await_count == 2
 
 
+def test_stream_chat_keeps_tool_calls_when_finish_chunk_has_no_delta():
+    """finish_reason chunk 没有 delta 时不能丢 tool_calls。
+
+    minimax-code 的最后一帧是 `{choices:[{finish_reason:"tool_calls"}], usage:{...}}`
+    不带 delta，SDK 解析后 delta=None；此前直接 continue 跳过 finish_reason 处理，
+    整轮工具调用消失，agent 只能回退成无工具回复。
+    """
+    from types import SimpleNamespace
+
+    provider = _make_provider()
+    tool_chunk = SimpleNamespace(
+        choices=[SimpleNamespace(
+            delta=SimpleNamespace(
+                content=None, reasoning_content=None,
+                tool_calls=[SimpleNamespace(
+                    index=0, id="call_1", type="function",
+                    function=SimpleNamespace(name="web_fetch", arguments='{"url":"x"}'),
+                )],
+            ),
+            finish_reason=None,
+        )],
+        usage=None,
+    )
+    final_chunk = SimpleNamespace(
+        choices=[SimpleNamespace(delta=None, finish_reason="tool_calls")],
+        usage=SimpleNamespace(prompt_tokens=10, completion_tokens=5, total_tokens=15),
+    )
+
+    async def _aiter():
+        yield tool_chunk
+        yield final_chunk
+
+    stream = MagicMock()
+    stream.__aiter__ = lambda self: _aiter()
+    provider._client.chat.completions.create = AsyncMock(return_value=stream)
+
+    async def _run():
+        return [c async for c in provider.stream_chat([Message(role="user", content="hi")])]
+
+    out = asyncio.run(_run())
+    final = [c for c in out if c.is_final]
+    assert final, "没有产出 final chunk"
+    assert [tc.name for tc in final[-1].tool_calls] == ["web_fetch"]
+    assert final[-1].usage is not None
+
+
 # ---------------------------------------------------------------------------
 # 非流式 chat() 建连重试（schedule/标题压缩等后台任务路径）
 # ---------------------------------------------------------------------------

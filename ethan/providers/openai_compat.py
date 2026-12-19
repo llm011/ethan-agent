@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 from contextvars import ContextVar
+from types import SimpleNamespace
 from typing import Any, AsyncIterator, Callable, Optional
 from urllib.parse import urlparse
 
@@ -572,7 +573,15 @@ class OpenAICompatProvider(BaseProvider):
                     continue
 
             if delta is None:
-                continue
+                # 有些网关最后一个 chunk 只带 finish_reason + usage、没有 delta 字段
+                #（如 minimax-code 的 anthropic→openai 转换），SDK 解析后 delta=None。
+                # 不能直接跳过：下面 finish_reason 分支还要汇总 tool_calls 并发出
+                # final chunk，跳过会让整轮工具调用静默丢失，表现为模型只回了思考。
+                if not (chunk.choices and chunk.choices[0].finish_reason in ("tool_calls", "stop")):
+                    continue
+                delta = SimpleNamespace(
+                    reasoning_content=None, content=None, tool_calls=None, model_extra={},
+                )
 
             # 思考内容（reasoning_content）：deepseek-reasoner 等 reasoning 模型，以及部分中转把
             # 思考放在 delta.reasoning_content（或 model_extra 里）。与正文分流，避免漏进最终回答。
