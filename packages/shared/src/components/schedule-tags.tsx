@@ -74,9 +74,9 @@ export function ScheduleTagsInput({ tags, onChange, scene, onSceneChange, sceneO
           aria-pressed={active}
           title="切换分类"
           onClick={() => onSceneChange(option)}
-          className={`rounded-4xl transition ${active ? "ring-2 ring-primary/40 ring-offset-1 ring-offset-popover" : "opacity-55 hover:opacity-90"}`}
+          className={`rounded-4xl transition ${active ? "" : "opacity-45 hover:opacity-80"}`}
         >
-          <Badge variant="outline" className={`text-[10px] border-border/50 ${scheduleTagColor(optionLabel)}`}>{optionLabel}</Badge>
+          <Badge variant="outline" className={`text-[10px] ${active ? "border-foreground/25 font-medium" : "border-border/50"} ${scheduleTagColor(optionLabel)}`}>{optionLabel}</Badge>
         </button>;
       }) : normalizeScheduleTags(leadingTags).map(tag => (
         <Badge key={`leading:${tag}`} variant="outline" className={`text-[10px] break-all whitespace-normal border-border/50 ${scheduleTagColor(tag)}`}>{tag}</Badge>
