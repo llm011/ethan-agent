@@ -30,8 +30,9 @@ describe("ThinkingIndicator", () => {
     expect(screen.getByText(/思考中/)).toBeTruthy();
   });
 
-  it("可隐藏文案", () => {
+  it("可隐藏文案，同时保留读屏可读的 aria-label", () => {
     render(<ThinkingIndicator showLabel={false} />);
     expect(screen.queryByText(/思考中/)).toBeNull();
+    expect(screen.getByRole("status", { name: "思考中" })).toBeTruthy();
   });
 });

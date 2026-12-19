@@ -21,7 +21,7 @@ for (const [name, Bubble] of [["Desktop", DesktopBubble], ["Web", WebBubble]] as
   describe(`${name} 流式加载指示器`, () => {
     it("已有正文时显示三个点，位于时间/元信息行上方，且不再渲染竖光标", () => {
       const { container } = render(<Bubble msg={streamingMsg} isStreaming isLast />);
-      const status = screen.getByRole("status");
+      const status = screen.getByRole("status", { name: "正在生成" });
       const dots = status.querySelectorAll(".animate-bounce");
       expect(dots.length).toBe(3);
       expect(screen.queryByText(/思考中/)).toBeNull();
