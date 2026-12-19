@@ -70,6 +70,22 @@ describe("schedule tags", () => {
     fireEvent.keyDown(screen.getByLabelText("新增任务标签"), { key: "Escape" });
     expect(screen.queryByLabelText("新增任务标签")).toBeNull();
   });
+  it("renders scene as clickable chips instead of separate category buttons", () => {
+    const change = vi.fn();
+    const onSceneChange = vi.fn();
+    render(<ScheduleTagsInput tags={["a"]} onChange={change} scene="work" onSceneChange={onSceneChange} />);
+    const work = screen.getByRole("button", { name: "工作" });
+    const life = screen.getByRole("button", { name: "生活" });
+    expect(work).toHaveAttribute("aria-pressed", "true");
+    expect(life).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(life);
+    expect(onSceneChange).toHaveBeenCalledWith("life");
+    // 场景标签保留但不可添加同名自定义标签
+    fireEvent.click(screen.getByLabelText("添加标签"));
+    fireEvent.change(screen.getByLabelText("新增任务标签"), { target: { value: "生活" } });
+    fireEvent.keyDown(screen.getByLabelText("新增任务标签"), { key: "Enter" });
+    expect(change).not.toHaveBeenCalled();
+  });
   it("creates tasks with all tags and handles backend errors", async () => {
     const create = vi.fn().mockRejectedValue(new Error("invalid cron"));
     render(<ScheduleCreateDialog open scene="life" onCancel={vi.fn()} onCreate={create} />);

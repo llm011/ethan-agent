@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Check, Plus, X } from "lucide-react";
 import { Badge } from "../ui/badge";
 import { Input } from "../ui/input";
-import { normalizeScheduleTags, scheduleTagColor, validateScheduleTags } from "../lib/schedule-tags";
+import { normalizeScheduleTags, scheduleSceneLabel, scheduleTagColor, validateScheduleTags } from "../lib/schedule-tags";
 import { toast } from "./toaster";
 
 export function ScheduleTagChips({ tags = [] }: { tags?: string[] }) {
@@ -14,17 +14,27 @@ export function ScheduleTagChips({ tags = [] }: { tags?: string[] }) {
 }
 
 /**
- * 标签编辑：已有标签 + 末尾的「+」chip。点 + 原地展开输入框，
- * ✓/Enter 提交，✕/Escape 取消；重名时 toast 提示。
+ * 标签编辑：场景标签（传 scene/onSceneChange 时可直接点击切换）+ 自定义标签 + 末尾的「+」chip。
+ * 点 + 原地展开输入框，✓/Enter 提交，✕/Escape 取消；重名时 toast 提示。
  */
-export function ScheduleTagsInput({ tags, onChange, leadingTags = [], label = true }: {
+export function ScheduleTagsInput({ tags, onChange, scene, onSceneChange, sceneOptions, leadingTags = [], label = true }: {
   tags: string[];
   onChange: (tags: string[]) => void;
+  /** 传入 scene + onSceneChange 时把场景作为可点击的标签渲染，替代独立的分类按钮。 */
+  scene?: string;
+  onSceneChange?: (scene: string) => void;
+  sceneOptions?: string[];
   leadingTags?: string[];
   label?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
+  const sceneEnabled = scene !== undefined && onSceneChange !== undefined;
+  const options = sceneEnabled ? (sceneOptions?.length ? sceneOptions : ["work", "life"]) : [];
+  const reserved = normalizeScheduleTags([
+    ...leadingTags,
+    ...(sceneEnabled ? [...options.map(scheduleSceneLabel), scheduleSceneLabel(scene)] : []),
+  ]);
 
   const start = () => {
     setDraft("");
@@ -37,7 +47,7 @@ export function ScheduleTagsInput({ tags, onChange, leadingTags = [], label = tr
   const submit = () => {
     const value = draft.trim();
     if (!value) { cancel(); return; }
-    const current = normalizeScheduleTags([...leadingTags, ...tags]);
+    const current = normalizeScheduleTags([...reserved, ...tags]);
     if (current.includes(value)) {
       toast.info(`标签「${value}」已存在`);
       return;
@@ -55,7 +65,20 @@ export function ScheduleTagsInput({ tags, onChange, leadingTags = [], label = tr
   return <div className="space-y-1.5">
     {label && <label className="text-xs text-muted-foreground">标签（最多 10 个，每个 32 字）</label>}
     <div className="flex flex-wrap items-center gap-1">
-      {normalizeScheduleTags(leadingTags).map(tag => (
+      {sceneEnabled ? options.map(option => {
+        const optionLabel = scheduleSceneLabel(option);
+        const active = option === scene;
+        return <button
+          key={`scene:${option}`}
+          type="button"
+          aria-pressed={active}
+          title="切换分类"
+          onClick={() => onSceneChange(option)}
+          className={`rounded-4xl transition ${active ? "ring-2 ring-primary/40 ring-offset-1 ring-offset-popover" : "opacity-55 hover:opacity-90"}`}
+        >
+          <Badge variant="outline" className={`text-[10px] border-border/50 ${scheduleTagColor(optionLabel)}`}>{optionLabel}</Badge>
+        </button>;
+      }) : normalizeScheduleTags(leadingTags).map(tag => (
         <Badge key={`leading:${tag}`} variant="outline" className={`text-[10px] break-all whitespace-normal border-border/50 ${scheduleTagColor(tag)}`}>{tag}</Badge>
       ))}
       {tags.map(tag => <button key={tag} type="button" aria-label={`移除标签 ${tag}`} title="点击移除" onClick={() => onChange(tags.filter(value => value !== tag))}>
