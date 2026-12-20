@@ -33,6 +33,7 @@ from ethan.interface.channels.lark.state import (
     _get_debounce_queue,
     _init_debounce_queue,
     _is_forwarded_message,
+    _is_repeat_loop,
     _lark_chat_map,  # noqa: F401 — re-exported; lark_agent lazy-imports from here
     _lark_running_tasks,  # noqa: F401
     _lark_welcomed,  # noqa: F401
@@ -138,6 +139,16 @@ async def _handle_message(event_data: dict) -> None:
     if not text:
         return
 
+    # bot / app 消息直接丢弃：防止 bot 之间（或本机其他以 bot 身份发消息的组件）
+    # 互相触发形成回环。普通用户消息 sender_type 为 "user" 或缺失，不受影响。
+    _sender_type = event_data.get("sender_type", "")
+    if _sender_type in ("bot", "app"):
+        logger.info(
+            "[Lark] bot message dropped: chat=%s msg=%s sender_type=%s",
+            event_data.get("chat_id", ""), event_data.get("message_id", ""), _sender_type,
+        )
+        return
+
     chat_id = event_data.get("chat_id", "")
     message_id = event_data.get("message_id", "")
 
@@ -183,6 +194,16 @@ async def _handle_message(event_data: dict) -> None:
         )
 
     if not chat_id:
+        return
+
+    # 重复消息熔断：同 (chat, sender) 在窗口内反复发送同一文本，判定为回环并丢弃，
+    # 避免本机其他代理（或脚本）以主人身份发消息与 bot 回复互相触发的死循环。
+    if _is_repeat_loop(chat_id, sender_open_id, text):
+        logger.warning(
+            "[Lark] repeat loop suppressed: chat=%s sender=%s msg=%s text=%r",
+            chat_id, sender_open_id[:12] if sender_open_id else "(empty)",
+            message_id, text[:40],
+        )
         return
 
     # lark-cli 新格式：所有 chat_id 统一用 oc_ 前缀，P2P / 群聊靠 chat_type 区分。
