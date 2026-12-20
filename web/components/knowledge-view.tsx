@@ -411,7 +411,7 @@ export function KnowledgeView() {
               ? "添加知识"
               : panelMode === "edit"
               ? `编辑：${selected?.title}`
-              : (selected?.title ?? "")}
+              : (selected?.title ?? selectedFolderNode?.name ?? "")}
           </h2>
           <div className="flex items-center gap-2 shrink-0">
             {isFormMode ? (
