@@ -189,37 +189,40 @@
 }
 
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  /* 深色：低饱和暖灰，而非纯黑。层次由深到浅为
+     侧边栏(0.26) < 主背景(0.277) < 卡片/弹层(0.305) < hover/输入框(0.345)。 */
+  --background: oklch(0.277 0 0);
+  --foreground: oklch(0.93 0.006 85);
+  --card: oklch(0.305 0.004 80);
+  --card-foreground: oklch(0.93 0.006 85);
+  --popover: oklch(0.315 0.004 80);
+  --popover-foreground: oklch(0.93 0.006 85);
+  /* 暖琥珀主色：与低饱和暖灰底搭配，形成参考图里的暖色强调 */
+  --primary: oklch(0.82 0.15 80);
+  --primary-foreground: oklch(0.24 0.02 80);
+  --secondary: oklch(0.34 0.005 80);
+  --secondary-foreground: oklch(0.93 0.006 85);
+  --muted: oklch(0.335 0.004 80);
+  --muted-foreground: oklch(0.72 0.012 82);
+  --accent: oklch(0.375 0.018 78);
+  --accent-foreground: oklch(0.95 0.01 85);
+  --destructive: oklch(0.68 0.17 25);
+  --border: oklch(1 0 0 / 9%);
+  --input: oklch(1 0 0 / 12%);
+  --ring: oklch(0.72 0.10 80);
+  --chart-1: oklch(0.82 0.012 85);
+  --chart-2: oklch(0.62 0.01 85);
+  --chart-3: oklch(0.50 0.008 85);
+  --chart-4: oklch(0.42 0.006 85);
+  --chart-5: oklch(0.35 0.005 85);
+  --sidebar: oklch(0.26 0 0);
+  --sidebar-foreground: oklch(0.93 0.006 85);
+  --sidebar-primary: oklch(0.82 0.15 80);
+  --sidebar-primary-foreground: oklch(0.24 0.02 80);
+  --sidebar-accent: oklch(0.355 0.014 78);
+  --sidebar-accent-foreground: oklch(0.95 0.01 85);
+  --sidebar-border: oklch(1 0 0 / 9%);
+  --sidebar-ring: oklch(0.72 0.10 80);
 }
 
 @layer base {

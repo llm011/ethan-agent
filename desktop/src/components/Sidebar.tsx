@@ -116,6 +116,10 @@ export function Sidebar() {
   const [loadingSessionId, setLoadingSessionId] = useState<string | null>(null);
   const [confirmState, setConfirmState] = useState<{ open: boolean; id: string }>({ open: false, id: "" });
   const [normalExpanded, setNormalExpanded] = useState(true);
+  const [pinnedExpanded, setPinnedExpanded] = useState(() => {
+    if (typeof window === "undefined") return true;
+    return localStorage.getItem("ethan_sidebar_pinned_expanded") !== "0";
+  });
   const [scheduleExpanded, setScheduleExpanded] = useState(() => {
     if (typeof window === "undefined") return false;
     return localStorage.getItem("ethan_sidebar_schedule_expanded") === "1";
@@ -676,12 +680,20 @@ export function Sidebar() {
               <>
                 {normalPinnedSessions.length > 0 && (
                   <>
-                    <div className="flex items-center justify-between h-7 mt-1 px-2 text-muted-foreground/70">
+                    <div
+                      className="flex items-center justify-between mt-1 rounded-md cursor-pointer h-7 px-2 text-muted-foreground/70 hover:text-foreground/90 transition-colors"
+                      onClick={() => setPinnedExpanded(prev => {
+                        const next = !prev;
+                        try { localStorage.setItem("ethan_sidebar_pinned_expanded", next ? "1" : "0"); } catch {}
+                        return next;
+                      })}
+                    >
                       <span className="text-[11px] font-medium tracking-wide flex items-center gap-1">
                         <Pin className="h-3 w-3" />置顶
                       </span>
+                      <span className="text-[9px] opacity-70">{pinnedExpanded ? "▼" : "▶"}</span>
                     </div>
-                    {normalPinnedSessions.map(renderSession)}
+                    {pinnedExpanded && normalPinnedSessions.map(renderSession)}
                   </>
                 )}
                 <div

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   PEOPLE_FOLDER_LABEL, buildKnowledgeTree, collectFolderPaths, countFolderItems,
+  findKnowledgeFolder, firstFolderItem,
   groupSegments, isPeopleKnowledgeItem, peopleScene,
 } from "./knowledge-tree.ts";
 
@@ -92,4 +93,33 @@ test("folder helper functions count and collect nodes consistently", () => {
   assert.equal(counts.get(`${PEOPLE_FOLDER_LABEL}/work`), 2);
   assert.equal(counts.get("work"), 1);
   assert.equal(counts.get("work/coze"), 1);
+});
+
+test("findKnowledgeFolder resolves nested paths and rejects missing ones", () => {
+  const tree = buildKnowledgeTree([
+    item("/vault/work/people/人物-张三.md", "人物 - 张三", ["people"]),
+    item("/vault/work/coze/doc.md", "文档", ["work/coze"]),
+  ], { peopleKbEnabled: true });
+  assert.equal(findKnowledgeFolder(tree, ""), tree);
+  assert.equal(findKnowledgeFolder(tree, PEOPLE_FOLDER_LABEL)?.name, PEOPLE_FOLDER_LABEL);
+  assert.equal(findKnowledgeFolder(tree, `${PEOPLE_FOLDER_LABEL}/work`)?.items.length, 1);
+  assert.equal(findKnowledgeFolder(tree, "work/coze")?.items[0].title, "文档");
+  assert.equal(findKnowledgeFolder(tree, "missing"), undefined);
+  assert.equal(findKnowledgeFolder(tree, "work/missing"), undefined);
+});
+
+test("firstFolderItem prefers direct items, then walks sorted children", () => {
+  const direct = buildKnowledgeTree([
+    item("/vault/work/b.md", "B 文档", ["work"]),
+    item("/vault/work/a.md", "A 文档", ["work"]),
+  ]);
+  assert.equal(firstFolderItem(direct.children.get("work"))?.title, "A 文档");
+
+  const nested = buildKnowledgeTree([
+    item("/vault/work/z/doc.md", "子目录 Z", ["work/z"]),
+    item("/vault/work/a/doc.md", "子目录 A", ["work/a"]),
+    item("/vault/work/a/b.md", "子目录 A 第二篇", ["work/a"]),
+  ]);
+  assert.equal(firstFolderItem(nested.children.get("work"))?.title, "子目录 A");
+  assert.equal(firstFolderItem(buildKnowledgeTree([])), undefined);
 });

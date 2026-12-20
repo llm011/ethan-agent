@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
     if (args[3] === "browser-extension") return [{ id: "e", title: "插件会话", source: "browser-extension", model: "m", created_at: 1, updated_at: 1 }];
     return [];
   }),
-  pinned: vi.fn(async () => []),
+  pinned: vi.fn(async (): Promise<Array<Record<string, unknown>>> => []),
 }));
 
 vi.mock("@/lib/api", async importOriginal => ({
@@ -57,6 +57,17 @@ for (const [name, Sidebar, navMock, prefix] of [
       expect(calls.some(url => url === "/sessions?source=browser-extension")).toBe(true);
       expect(calls.some(url => url === "/sessions?category=scheduled")).toBe(true);
       expect(calls.some(url => url === "/sessions?category=heartbeat")).toBe(true);
+    });
+    it("置顶区可折叠并记住状态", async () => {
+      mocks.pinned.mockResolvedValue([{ id: "p1", title: "置顶会话", source: "desktop", model: "m", created_at: 1, updated_at: 1, pinned_at: 1 }]);
+      render(<Sidebar />);
+      await screen.findByText("置顶会话");
+      fireEvent.click(screen.getByText("置顶"));
+      expect(screen.queryByText("置顶会话")).toBeNull();
+      expect(localStorage.getItem("ethan_sidebar_pinned_expanded")).toBe("0");
+      fireEvent.click(screen.getByText("置顶"));
+      expect(screen.getByText("置顶会话")).toBeInTheDocument();
+      expect(localStorage.getItem("ethan_sidebar_pinned_expanded")).toBe("1");
     });
   });
 }

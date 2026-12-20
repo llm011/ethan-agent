@@ -7,6 +7,7 @@ import { Button } from "@ethan/shared/ui/button";
 import { Input } from "@ethan/shared/ui/input";
 import { ScrollArea } from "@ethan/shared/ui/scroll-area";
 import { MdEditor } from "@ethan/shared/components/md-editor";
+import { KnowledgeFolderGrid } from "@ethan/shared/components/knowledge-folder-grid";
 import {
   KnowledgeItem,
   KnowledgeSearchMode,
@@ -24,6 +25,7 @@ import {
   buildKnowledgeTree,
   collectFolderPaths,
   countFolderItems,
+  findKnowledgeFolder,
   groupSegments,
   type KnowledgeTreeNode,
 } from "@ethan/shared/lib/knowledge-tree";
@@ -36,6 +38,8 @@ export function KnowledgeView() {
   const [items, setItems] = useState<KnowledgeItem[]>([]);
   const [selected, setSelected] = useState<KnowledgeItem | null>(null);
   const [panelMode, setPanelMode] = useState<PanelMode>("view");
+  // 当前在卡片视图里打开的目录 path；null 表示未打开目录
+  const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
   const deepLinkHandled = useRef(false);
 
   const [search, setSearch] = useState("");
@@ -62,6 +66,10 @@ export function KnowledgeView() {
   );
   const [autoExpandedFor, setAutoExpandedFor] = useState<KnowledgeTreeNode | null>(null);
   const itemCounts = useMemo(() => countFolderItems(tree), [tree]);
+  const selectedFolderNode = useMemo(
+    () => (selectedFolder === null ? undefined : findKnowledgeFolder(tree, selectedFolder)),
+    [tree, selectedFolder],
+  );
 
   // 数据变化时默认全部展开（用户手动操作过后不再覆盖）。
   // 用「渲染期按上一次快照调整 state」模式，避免 setState-in-effect 的级联渲染。
@@ -127,6 +135,7 @@ export function KnowledgeView() {
   const handleSelect = useCallback(async (item: KnowledgeItem) => {
     const request = ++detailRequest.current;
     setSelected({ ...item, content: undefined });
+    setSelectedFolder(null);
     setPanelMode("view");
     setDetailLoading(true);
     setDetailError("");
@@ -163,6 +172,7 @@ export function KnowledgeView() {
     setDetailLoading(false);
     setDetailError("");
     setSelected(null);
+    setSelectedFolder(null);
     setEditTitle("");
     setEditContent("");
     setEditTags("");
@@ -240,6 +250,22 @@ export function KnowledgeView() {
   };
 
   const isFormMode = panelMode === "add" || panelMode === "edit";
+  const openFolder = (path: string) => {
+    setSelectedFolder(path);
+    setSelected(null);
+    ++detailRequest.current;
+    setDetailLoading(false);
+    setDetailError("");
+    setPanelMode("view");
+    setUserToggled(true);
+    setExpanded(prev => new Set(prev).add(path));
+  };
+  const goBackFolder = () => {
+    if (!selectedFolder) return;
+    const parent = selectedFolder.split("/").slice(0, -1).join("/");
+    setSelectedFolder(parent);
+    setSelected(null);
+  };
 
   return (
     <div className="flex h-full w-full bg-background border-l border-border/40">
@@ -365,6 +391,8 @@ export function KnowledgeView() {
                 depth={0}
                 expanded={expanded}
                 onToggle={toggleFolder}
+                selectedFolder={selectedFolder}
+                onSelectFolder={openFolder}
                 selectedSource={panelMode === "add" ? null : (selected?.source ?? null)}
                 onSelect={handleSelect}
                 itemCounts={itemCounts}
@@ -497,6 +525,16 @@ export function KnowledgeView() {
               )}
             </div>
           </ScrollArea>
+        ) : selectedFolderNode ? (
+          <ScrollArea className="flex-1 p-6">
+            <KnowledgeFolderGrid
+              node={selectedFolderNode}
+              folderName={selectedFolderNode.name || "知识库"}
+              onBack={selectedFolder ? goBackFolder : undefined}
+              onOpenFolder={(child) => openFolder(child.path)}
+              onOpenItem={handleSelect}
+            />
+          </ScrollArea>
         ) : (
           <div className="flex-1 flex items-center justify-center text-muted-foreground text-sm">
             选择一条知识查看详情，或点击 <Plus className="h-3.5 w-3.5 mx-1" /> 添加新内容
@@ -513,6 +551,8 @@ function TreeView({
   depth,
   expanded,
   onToggle,
+  selectedFolder,
+  onSelectFolder,
   selectedSource,
   onSelect,
   itemCounts,
@@ -521,6 +561,8 @@ function TreeView({
   depth: number;
   expanded: Set<string>;
   onToggle: (path: string) => void;
+  selectedFolder: string | null;
+  onSelectFolder: (path: string) => void;
   selectedSource: string | null;
   onSelect: (item: KnowledgeItem) => void;
   itemCounts: Map<string, number>;
@@ -536,25 +578,39 @@ function TreeView({
         const count = itemCounts.get(child.path) ?? 0;
         return (
           <div key={child.path}>
-            <button
-              type="button"
-              onClick={() => onToggle(child.path)}
-              className="w-full text-left px-1.5 py-1 rounded-md hover:bg-muted transition-colors flex items-center gap-1 text-sm"
-              style={{ paddingLeft: `${depth * 12 + 6}px` }}
+            <div
+              className={`flex items-center rounded-md transition-colors ${selectedFolder === child.path ? "bg-primary/10 text-primary" : "hover:bg-muted"}`}
+              style={{ paddingLeft: `${depth * 12 + 2}px` }}
             >
-              {isOpen ? <ChevronDown className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />
-                      : <ChevronRight className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />}
-              {isOpen ? <FolderOpen className="w-3.5 h-3.5 shrink-0 text-primary/70" />
-                      : <Folder className="w-3.5 h-3.5 shrink-0 text-primary/70" />}
-              <span className="truncate font-medium">{child.name}</span>
-              <span className="ml-auto pl-1 text-[10px] text-muted-foreground shrink-0">{count}</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => onToggle(child.path)}
+                className="flex h-6 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+                aria-label={isOpen ? `折叠 ${child.name}` : `展开 ${child.name}`}
+                aria-expanded={isOpen}
+              >
+                {isOpen ? <ChevronDown className="w-3.5 h-3.5" />
+                        : <ChevronRight className="w-3.5 h-3.5" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => onSelectFolder(child.path)}
+                className="flex min-w-0 flex-1 items-center gap-1 rounded-md px-1 py-1 text-left text-sm"
+              >
+                {isOpen ? <FolderOpen className="w-3.5 h-3.5 shrink-0 text-primary/70" />
+                        : <Folder className="w-3.5 h-3.5 shrink-0 text-primary/70" />}
+                <span className="truncate font-medium">{child.name}</span>
+                <span className="ml-auto pl-1 text-[10px] text-muted-foreground shrink-0">{count}</span>
+              </button>
+            </div>
             {isOpen && (
               <TreeView
                 node={child}
                 depth={depth + 1}
                 expanded={expanded}
                 onToggle={onToggle}
+                selectedFolder={selectedFolder}
+                onSelectFolder={onSelectFolder}
                 selectedSource={selectedSource}
                 onSelect={onSelect}
                 itemCounts={itemCounts}
