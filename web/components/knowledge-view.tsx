@@ -77,7 +77,11 @@ export function KnowledgeView() {
     fetchPlugins()
       .then((plugins) => {
         if (!cancelled) {
-          setPeopleKbEnabled(plugins.some((p) => p.name === "people-kb" && p.status === "enabled"));
+          const enabled = plugins.some((p) => p.name === "people-kb" && p.status === "enabled");
+          setPeopleKbEnabled(enabled);
+          // 分类切换后新的「名片知识库」目录需要重新参与默认展开，
+          // 否则加载期间用户点过目录会留下旧展开态导致新分类折叠。
+          if (enabled) setUserToggled(false);
         }
       })
       .catch(() => { if (!cancelled) setPeopleKbEnabled(false); });
