@@ -321,7 +321,7 @@ fun ImageFileGrid(
             )
         }
     } else {
-        val columns = if (cards.size == 2) 2 else 3
+        val columns = 4
         val rows = cards.chunked(columns)
         Column(
             modifier = Modifier.fillMaxWidth(),

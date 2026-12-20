@@ -271,7 +271,7 @@ export const MarkdownContent = forwardRef<
         const items = Children.toArray(children).filter((child) => isValidElement(child) && child.type !== "br");
         return (
           <div
-            className={`not-prose my-2 grid gap-2 ${imgCount === 2 ? "grid-cols-2" : "grid-cols-3"} [&>img]:my-0 [&>img]:aspect-square [&>img]:h-full [&>img]:w-full [&>img]:rounded-lg [&>img]:object-cover`}
+            className={`not-prose my-2 grid gap-2 grid-cols-4 [&>img]:my-0 [&>img]:aspect-square [&>img]:h-full [&>img]:w-full [&>img]:rounded-lg [&>img]:object-cover`}
           >
             {items}
           </div>

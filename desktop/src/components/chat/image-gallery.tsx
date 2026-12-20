@@ -46,8 +46,7 @@ function getImageSrc(card: ImageCard): string {
 
 // 图片画廊：
 // - 1 张：按自然比例在合理上限内展示（超长/超宽图适度裁切，避免变成细条）
-// - 2 张：2 列等宽方图，均分间隙
-// - 3+ 张：每行 3 张等宽方图，object-cover 填满格面、消除空白，图间保持统一 8px 间隙
+// - 2 张及以上：每行 4 张等宽方图，object-cover 填满格面、消除空白，图间保持统一 8px 间隙
 export function ImageGallery({ cards }: ImageGalleryProps) {
   const [open, setOpen] = useState(false);
   const [index, setIndex] = useState(0);
@@ -74,9 +73,7 @@ export function ImageGallery({ cards }: ImageGalleryProps) {
   const isSingle = cards.length === 1;
   const gridClass = isSingle
     ? "not-prose"
-    : cards.length === 2
-      ? "not-prose grid grid-cols-2 gap-2"
-      : "not-prose grid grid-cols-3 gap-2";
+    : "not-prose grid grid-cols-4 gap-2";
 
   return (
     <>

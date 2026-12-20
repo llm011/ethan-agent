@@ -162,7 +162,7 @@ export async function consumeStream(
   let hadBackgroundPolling = false;
   let assistantContent = "";
   let lastError: string | undefined;
-  let intermediateOutput = "";
+  const intermediateOutput = "";
   const assistantThought = "";
   const currentToolSteps: ToolStep[] = [];
   let currentMatchedSkills: { name: string; is_default?: boolean }[] | undefined;
@@ -194,6 +194,8 @@ export async function consumeStream(
     created_at: Date.now() / 1000,
     model: finalModel,
     intermediateOutput: intermediateOutput || undefined,
+    // 未收集到新卡片时不带 cards 字段，避免流式快照把已持久化消息的 cards 刷掉
+    ...(cardsCollected.length > 0 ? { cards: [...cardsCollected] as unknown as Message["cards"] } : {}),
     id: placeholderId,
     ...extra,
   });
@@ -439,16 +441,9 @@ export async function consumeStream(
           })),
         };
       }
-      // 工具产出图片时往过程记录记一条简短信息（不记工具详情，只记关键产出）
+      // 工具产出卡片时收集进消息级 cards（图片缩略图统一在消息末尾展示，不写过程记录）
       if (chunk.cards && Array.isArray(chunk.cards)) {
         cardsCollected.push(...chunk.cards);
-        for (const c of chunk.cards) {
-          if (c.type === "image") {
-            const action = c.source === "file_read" ? "读取" : "下载";
-            const loc = c.local_path ? `：\`${c.local_path}\`` : "";
-            intermediateOutput += (intermediateOutput ? "\n\n" : "") + `🖼️ ${action}了图片 **${c.title}**（${c.source || ""}）${loc}`;
-          }
-        }
       }
       if (Array.isArray(chunk.ui)) a2uiSurfaces.push(...chunk.ui);
       if (chunk.mcp_app) mcpAppsCollected.push(chunk.mcp_app);
