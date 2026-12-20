@@ -8,7 +8,7 @@
   逐字段覆盖叠加在基线之上；改回基线值或删除该字段即撤销覆盖。
 - 插件配置变化（或首次接管）时重新推送，修复「config.yaml 与上游不一致」。
 - 覆盖集合持久化在 ``account_sync.json``，不会因插件其他字段变化而丢失；
-  在设置页保存插件设置会以插件配置为基线重置该账号的手动覆盖。
+  在设置页保存插件设置时保留账号手动覆盖，只更新基线未覆盖的字段。
 """
 from __future__ import annotations
 
@@ -276,13 +276,10 @@ def desired_push(
     *,
     remark: str,
     autostart: bool,
-    reset: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """供 service 推送时复用：返回 (实际要 PUT 的完整设置, 账号手动覆盖)。"""
     meta = read_account_meta(account_id)
     baseline = _baseline(cfg, meta, remark=remark, autostart=autostart)
-    if reset:
-        return baseline, {}
     entry = _load_sync().get(account_id) or {}
     current = _current_settings(meta)
     if "snapshot" not in entry:
@@ -291,8 +288,28 @@ def desired_push(
         snapshot = settings_view(entry.get("snapshot") or {})
         stored = entry.get("overrides") if isinstance(entry.get("overrides"), dict) else {}
         overrides = update_overrides(current, snapshot, baseline, stored)
+    overrides = _prune_overrides(overrides, baseline)
     payload = validate_payload(apply_overrides(baseline, overrides))
     return payload, overrides
+
+
+def _prune_overrides(overrides: dict[str, Any], baseline: dict[str, Any]) -> dict[str, Any]:
+    """基线变化后，与基线相同的旧覆盖视为已撤销。"""
+    result = json.loads(json.dumps(overrides or {}))
+    for key in list(result):
+        if key == "triggers":
+            continue
+        if key in baseline and result[key] == baseline.get(key):
+            result.pop(key, None)
+    trigger_overrides = result.get("triggers")
+    if isinstance(trigger_overrides, dict):
+        baseline_triggers = baseline.get("triggers") if isinstance(baseline.get("triggers"), dict) else {}
+        for key in list(trigger_overrides):
+            if key in baseline_triggers and trigger_overrides[key] == baseline_triggers.get(key):
+                trigger_overrides.pop(key, None)
+        if not trigger_overrides:
+            result.pop("triggers", None)
+    return result
 
 
 def record_pushed(
@@ -399,6 +416,8 @@ async def reconcile(cfg: LarkAgentXConfig) -> list[str]:
         for aid in [a for a in sync if a not in existing]:
             sync.pop(aid, None)
             changed_sync = True
+        for aid in [a for a in _errors if a not in existing]:
+            _errors.pop(aid, None)
         if changed_sync:
             _save_sync(sync)
     return errors

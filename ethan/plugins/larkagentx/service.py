@@ -121,7 +121,7 @@ def get_plugin_settings() -> dict[str, Any]:
     return _plugin_cfg().model_dump()
 
 
-async def _push_settings_to_accounts(cfg: LarkAgentXConfig, *, reset_overrides: bool = False) -> list[str]:
+async def _push_settings_to_accounts(cfg: LarkAgentXConfig) -> list[str]:
     """把插件设置推给所有现有上游账号，保留 remark/autostart 与账号级手动覆盖。"""
     accounts = await runtime.upstream_call("GET", "/accounts")
     errors: list[str] = []
@@ -140,7 +140,6 @@ async def _push_settings_to_accounts(cfg: LarkAgentXConfig, *, reset_overrides: 
                 account_id,
                 remark=remark,
                 autostart=autostart,
-                reset=reset_overrides,
             )
         except ValueError as exc:
             errors.append(f"账号 {account_id}: {sanitize_error(str(exc), 120)}")
@@ -178,7 +177,7 @@ async def save_settings(payload: dict[str, Any]) -> dict[str, Any]:
         rt = await runtime.runtime_status()
         if rt["state"] == "running":
             try:
-                errors = await _push_settings_to_accounts(new_cfg, reset_overrides=True)
+                errors = await _push_settings_to_accounts(new_cfg)
             except UpstreamError as exc:
                 raise PluginError(exc.status_code, sanitize_error(exc.detail, 200)) from exc
     def _mutate(c):
@@ -315,10 +314,15 @@ async def enable_plugin() -> dict[str, Any]:
         update_config(_mutate)
         _invalidate_tools()
         update_state(owner_user_id=owner)
+        monitor.start_watcher(_plugin_cfg)
         install_status.finish(_INSTALL_KEY)
         return await get_status()
     except Exception as exc:
         install_status.finish(_INSTALL_KEY, sanitize_error(str(exc), 300))
+        try:
+            await monitor.stop_watcher()
+        except Exception:
+            pass
         if started:
             try:
                 await runtime.stop_runtime(quiet=True)
@@ -349,6 +353,10 @@ async def disable_plugin() -> dict[str, Any]:
         return c
     update_config(_mutate)
     _invalidate_tools()
+    try:
+        await monitor.stop_watcher()
+    except Exception:
+        pass
     try:
         await runtime.stop_runtime(quiet=True)
     except Exception as exc:

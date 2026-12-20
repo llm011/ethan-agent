@@ -169,12 +169,18 @@ def test_manual_edit_preserves_remark_autostart_and_survives_settings_save(monke
     run(monitor.reconcile(cfg))
     assert puts[-1][2]["deny_reply"] == "稍后回复"
 
-    # 设置页手动保存：以插件配置为基线重置该账号手动覆盖，但保留 remark/autostart
-    res = run(service.save_settings({"deny_reply": ""}))
+    # 设置页手动保存：保留账号手动覆盖与 remark/autostart，只更新基线
+    res = run(service.save_settings({"keywords": ["提醒"]}))
     assert res["ok"] is True
     put = [p for p in puts if p[0] == "PUT"][-1][2]
     assert put["remark"] == "我的号" and put["autostart"] is True
-    assert put["deny_reply"] == ""
+    assert put["deny_reply"] == "稍后回复"
+    assert put["triggers"]["keywords"] == ["提醒"]
+    assert monitor.current_overrides("a123") == {"deny_reply": "稍后回复"}
+
+    # 基线改到与手动覆盖一致时，旧覆盖自动撤销
+    res = run(service.save_settings({"deny_reply": "稍后回复"}))
+    assert res["ok"] is True
     assert monitor.current_overrides("a123") == {}
 
 
@@ -215,6 +221,36 @@ def test_upstream_error_is_recorded_and_retried_next_round(monkeypatch):
     errors = run(monitor.reconcile(cfg))
     assert errors == [] and len(attempts) == 2
     assert monitor.last_errors() == {}
+
+
+def test_enable_starts_watcher_and_disable_stops_it(monkeypatch):
+    cfg = _setup_cfg(monkeypatch)
+    _write_account("a123", {"name": "号", "pending": False})
+    puts = []
+    monkeypatch.setattr(runtime, "upstream_call", _fake_upstream(puts))
+
+    async def running():
+        return {"state": "running", "healthy": True, "started_at": None}
+
+    async def fake_start(**kw):
+        return {"running": True}
+
+    async def fake_stop(**kw):
+        return None
+
+    monkeypatch.setattr(runtime, "runtime_status", running)
+    monkeypatch.setattr(runtime, "start_runtime", fake_start)
+    monkeypatch.setattr(runtime, "stop_runtime", fake_stop)
+    monkeypatch.setattr(service.skills, "deploy_skill", lambda uid: {"deployed": True})
+    monkeypatch.setattr(service.skills, "cleanup_skill", lambda uid: {"removed": True})
+
+    async def scenario():
+        await service.enable_plugin()
+        assert monitor._watcher_task is not None and not monitor._watcher_task.done()
+        await service.disable_plugin()
+        assert monitor._watcher_task is None
+
+    run(scenario())
 
 
 def test_watch_loop_reconciles_only_when_enabled_and_running(monkeypatch):

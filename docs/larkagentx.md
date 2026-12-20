@@ -102,8 +102,9 @@ The plugin config saved in Settings is always the baseline. A background watcher
 Fields in `settings` that differ from the baseline are stored as per-account manual overrides
 (in `~/.ethan/plugins/larkagentx/account_sync.json`, mode `0600`) and pushed to the local
 LarkAgentX service, which hot-reloads its listener — no service restart needed. Writing a field
-back to its baseline value, or deleting it, cancels that override. Saving Settings resets manual
-overrides to the new baseline (while keeping each account's `remark` and `autostart`). `triggers`
+back to its baseline value, or deleting it, cancels that override. Saving Settings keeps manual
+overrides for accounts (while keeping each account's `remark` and `autostart`), updating only
+fields not manually overridden. `triggers`
 overrides are merged per key; `chat_types` accepts only `p2p`/`group`/`topic_group`; lists hold
 at most 200 strings. `exclude_chats`/`include_chats` must be local numeric chat ids (from
 `larkagentx_list_chats`) — open-platform `oc_...` ids are compared literally and never match

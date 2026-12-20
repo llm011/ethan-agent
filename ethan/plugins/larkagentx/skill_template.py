@@ -74,7 +74,7 @@ category: default
 }
 ```
 
-- `settings` 是可热改的覆盖层：插件每约 3 秒扫描一次 `account.json`，把其中与插件基线不同的字段推送到本机 LarkAgentX 服务并热生效，**无需重启服务**。改回插件基线值或删除该字段即撤销该覆盖；在设置页保存插件设置会以插件配置为基线重置手动覆盖。
+- `settings` 是可热改的覆盖层：插件每约 3 秒扫描一次 `account.json`，把其中与插件基线不同的字段推送到本机 LarkAgentX 服务并热生效，**无需重启服务**。改回插件基线值或删除该字段即撤销该覆盖；在设置页保存插件设置只更新基线字段，账号的手动覆盖会保留。
 - 只需写想覆盖的字段，例如只写 `"settings": {"triggers": {"group_at_only": true}}`；未写的字段继续跟随插件配置。
 - `triggers` 逐键覆盖（不是整体替换）；`chat_types` 只能是 `p2p`/`group`/`topic_group`；列表每项为字符串、≤200 项。
 - `exclude_chats` / `include_chats` 必须是本地数字 `chat_id`（来自 `larkagentx_list_chats`），`oc_...` 这类开放平台 id **无效**。`include_chats` 非空时只有名单内的会话会触发。
