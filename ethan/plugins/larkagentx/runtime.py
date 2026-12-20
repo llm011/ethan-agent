@@ -12,6 +12,8 @@ from typing import Any
 
 import httpx
 
+from ethan.core import install_status
+
 from . import constants
 from .constants import (
     logs_dir,
@@ -34,6 +36,10 @@ class RuntimeError_(RuntimeError):
 
 class UpstreamError(RuntimeError_):
     pass
+
+
+def _install_log(line: str) -> None:
+    install_status.log("larkagentx", line)
 
 
 def _pid_alive(pid: int) -> bool:
@@ -142,13 +148,16 @@ async def start_runtime(
     """启动私有 LarkAgentX 子进程；仅在健康检查通过后写运行状态。"""
     if not python_bin().is_file() or not (source_dir() / "larkx" / "ethan_entry.py").is_file():
         raise RuntimeError_("409", "LarkAgentX 尚未安装")
+    _install_log("检查 LarkAgentX 运行状态")
     existing = read_state().get("runtime") or {}
     if existing.get("pid") and _pid_alive(int(existing["pid"])):
         port, token = int(existing.get("port") or 0), str(existing.get("web_token") or "")
         if port and token and await _health(port, token, timeout=1.5):
+            _install_log(f"复用已运行的 LarkAgentX 服务（端口 {port}）")
             return {"running": True, "reused": True}
     await stop_runtime(quiet=True)
     port = _choose_port(preferred_port)
+    _install_log(f"分配本地端口 {port}")
     web_token = secrets.token_urlsafe(32)
     bridge_token = secrets.token_urlsafe(32)
     parent_url = _parent_base_url()
@@ -164,6 +173,7 @@ async def start_runtime(
     )
     try:
         try:
+            _install_log("启动 LarkAgentX 子进程")
             proc = await asyncio.create_subprocess_exec(
                 str(python_bin()),
                 "-m",
@@ -192,6 +202,7 @@ async def start_runtime(
         "healthy": False,
     }
     update_state(runtime=runtime_state)
+    _install_log("等待 LarkAgentX 服务健康检查")
     deadline = time.time() + wait_seconds
     healthy = False
     while time.time() < deadline:
@@ -219,11 +230,16 @@ async def start_runtime(
                 pass
         update_state(runtime={})
         tail = _tail_log(logic)
+        if tail:
+            for line in tail.splitlines()[-8:]:
+                _install_log(f"runtime: {line}")
+        _install_log(f"LarkAgentX 服务启动失败（退出码 {code}）" if code is not None else "LarkAgentX 服务启动失败")
         detail = "LarkAgentX 服务启动失败"
         if code is not None:
             detail += f"（退出码 {code}）"
         raise RuntimeError_("500", sanitize_error(detail + (f": {tail}" if tail else ""), 400))
     update_state(runtime={**runtime_state, "healthy": True})
+    _install_log(f"LarkAgentX 服务已就绪（端口 {port}）")
     return {"running": True, "reused": False}
 
 

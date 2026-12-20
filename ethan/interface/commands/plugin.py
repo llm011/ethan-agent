@@ -302,31 +302,74 @@ def _resolve_config_obj(config, path: str):
     return obj
 
 
-def _install_dida_cli() -> bool:
+def _install_dida_cli(on_log=None) -> bool:
     """确保 dida-cli 已安装；缺失时自动 npm install -g。返回是否可用。"""
+    def emit(line: str) -> None:
+        if on_log is None:
+            return
+        try:
+            on_log(line)
+        except Exception:  # noqa: BLE001
+            pass
+
     if shutil.which("dida"):
+        emit("dida-cli 已安装")
         console.print("[green]✓ dida-cli 已安装。[/green]")
         return True
     if not shutil.which("npm"):
+        emit("未找到 npm，无法自动安装 dida-cli")
         console.print("[red]未找到 npm，无法自动安装 dida-cli。[/red]")
         console.print("  可手动安装：npm install -g @suibiji/dida-cli")
         return False
+    emit(f"正在安装 dida-cli（npm install -g {_DIDA_NPM_PKG}）…")
     console.print("[yellow]未检测到 dida-cli，正在自动安装（npm install -g @suibiji/dida-cli）...[/yellow]")
+    import threading
+
     try:
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             ["npm", "install", "-g", _DIDA_NPM_PKG],
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
             text=True,
-            timeout=300,
+            bufsize=1,
         )
+        lines: list[str] = []
+
+        def _reader() -> None:
+            stream = proc.stdout
+            if stream is None:
+                return
+            for raw in stream:
+                line = raw.rstrip("\r\n")
+                if line:
+                    lines.append(line)
+                    emit(line)
+
+        reader = threading.Thread(target=_reader, daemon=True)
+        reader.start()
+        try:
+            proc.wait(timeout=300)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5)
+            emit("dida-cli 安装超时")
+            console.print("[red]dida-cli 安装超时（300s）[/red]")
+            return False
+        reader.join(timeout=5)
+        output = "\n".join(lines)
     except Exception as e:  # noqa: BLE001
+        emit(f"dida-cli 安装失败：{e}")
         console.print(f"[red]dida-cli 安装失败：{e}[/red]")
         return False
     if proc.returncode != 0:
-        console.print(f"[red]dida-cli 安装失败：\n{proc.stderr.strip()}[/red]")
+        tail = output.strip()[-400:]
+        emit(f"dida-cli 安装失败：{tail}" if tail else "dida-cli 安装失败")
+        console.print(f"[red]dida-cli 安装失败：\n{tail}[/red]")
         return False
     if shutil.which("dida"):
+        emit("dida-cli 安装成功")
         console.print("[green]✓ dida-cli 安装成功。[/green]")
         return True
+    emit("dida-cli 已安装但未在 PATH 中")
     console.print("[yellow]dida-cli 已安装但未在 PATH 中，请确认 npm 全局 bin 目录已加入 PATH。[/yellow]")
     return False

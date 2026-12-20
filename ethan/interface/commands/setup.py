@@ -348,44 +348,56 @@ def _install_plugin(name: str) -> None:
         _do_install(plugin)
 
 
-def _do_install(plugin: dict) -> None:
-    """实际执行安装逻辑。"""
+def _emit(on_log, line: str) -> None:
+    if on_log is None:
+        return
+    try:
+        on_log(line)
+    except Exception:  # noqa: BLE001 — 日志回调失败不影响安装
+        pass
+
+
+def _do_install(plugin: dict, on_log=None) -> None:
+    """实际执行安装逻辑（on_log 可选，供 Web 端展示实时安装日志）。"""
     name = plugin["name"]
+    _emit(on_log, f"开始安装插件: {name}（{plugin.get('install_type', '')}）")
     if plugin["install_type"] == "skill":
         console.print(f"[bold]安装技能: {name}[/bold]")
         console.print(f"[dim]{plugin['description']}[/dim]")
         console.print()
-        _install_skill(plugin["install_source"])
+        _install_skill(plugin["install_source"], on_log=on_log)
     elif plugin["install_type"] == "builtin_skill":
         console.print(f"[bold]启用内置技能: {name}[/bold]")
         console.print(f"[dim]{plugin['description']}[/dim]")
         console.print()
-        _install_builtin_skill(plugin)
+        _install_builtin_skill(plugin, on_log=on_log)
     elif plugin["install_type"] == "optional_dep":
         console.print(f"[bold]安装可选依赖: {name}[/bold]")
         console.print(f"[dim]{plugin['description']}[/dim]")
         console.print()
-        _install_optional_dep(plugin)
+        _install_optional_dep(plugin, on_log=on_log)
     elif plugin["install_type"] == "lark_channel":
         console.print(f"[bold]安装飞书渠道依赖: {name}[/bold]")
         console.print(f"[dim]{plugin['description']}[/dim]")
         console.print()
-        _install_lark_channel_deps()
+        _install_lark_channel_deps(on_log=on_log)
     elif plugin["install_type"] == "cli_tool":
         console.print(f"[bold]配置 CLI 工具: {name}[/bold]")
         console.print(f"[dim]{plugin['description']}[/dim]")
         console.print()
-        _install_cli_tool(plugin)
+        _install_cli_tool(plugin, on_log=on_log)
     else:
         console.print(f"[bold]配置插件: {name}[/bold]")
         console.print(f"[dim]{plugin['description']}[/dim]")
         console.print()
-        _install_config_plugin(plugin["install_source"])
+        _install_config_plugin(plugin["install_source"], on_log=on_log)
 
     # post_install 钩子：主步骤装完后执行（如拉取模型）
     hook = plugin.get("post_install")
     if hook == "router_pull":
+        _emit(on_log, "拉取模型列表")
         _post_install_router_pull()
+    _emit(on_log, f"插件 {name} 安装完成")
 
 
 def probe_external_dep(plugin: dict) -> tuple[bool, str]:
@@ -483,7 +495,7 @@ def _post_install_router_pull() -> None:
     console.print()
 
 
-def _install_cli_tool(plugin: dict) -> None:
+def _install_cli_tool(plugin: dict, on_log=None) -> None:
     """CLI 工具类插件安装：检测可执行文件，引导用户开启。"""
     import shutil
     source = plugin["install_source"]  # e.g. "obsidian"
@@ -491,6 +503,7 @@ def _install_cli_tool(plugin: dict) -> None:
     name = plugin["name"]
 
     if shutil.which(cli_cmd):
+        _emit(on_log, f"检测到 {cli_cmd} CLI")
         console.print(f"[green]✓ {cli_cmd} CLI 已检测到[/green]")
         # 验证可用性
         import subprocess
@@ -501,6 +514,7 @@ def _install_cli_tool(plugin: dict) -> None:
         except Exception:
             pass
     else:
+        _emit(on_log, f"未检测到 {cli_cmd} 命令，请在终端手动安装")
         console.print(f"[yellow]⚠ 未检测到 {cli_cmd} 命令[/yellow]")
         console.print()
         steps = plugin.get("install_steps")
@@ -549,7 +563,7 @@ def _is_lark_channel_ready() -> bool:
     return s.lark_oapi_installed and s.lark_cli_installed
 
 
-def _install_lark_channel_deps() -> None:
+def _install_lark_channel_deps(on_log=None) -> None:
     """安装飞书渠道依赖（lark-oapi + lark-cli + app sync）。
 
     从已保存的 config 读 app 凭证；若未配置则提示用户先跑渠道配置。
@@ -573,6 +587,12 @@ def _install_lark_channel_deps() -> None:
         interactive=True,
         triggered_by="plugin",
     )
+    _emit(
+        on_log,
+        "飞书渠道依赖安装完成"
+        if status.lark_oapi_installed and status.lark_cli_installed
+        else "飞书渠道依赖未全部就绪",
+    )
     console.print()
     if status.lark_oapi_installed and status.lark_cli_installed and status.lark_cli_app_matches:
         console.print("[green]✓ 飞书渠道依赖全部就绪[/green]")
@@ -587,7 +607,7 @@ def _install_lark_channel_deps() -> None:
     console.print()
 
 
-def _install_skill(alias_or_source: str) -> None:
+def _install_skill(alias_or_source: str, on_log=None) -> None:
     """通过 install_skill 工具安装技能（支持 clone）。"""
     import asyncio
 
@@ -595,15 +615,17 @@ def _install_skill(alias_or_source: str) -> None:
     from ethan.tools.builtin.install_skill import InstallSkillTool
 
     resolved = SKILL_ALIASES.get(alias_or_source.strip().lower(), alias_or_source)
+    _emit(on_log, f"克隆并安装技能来源: {resolved}")
     console.print(f"[dim]来源: {resolved}[/dim]")
 
     with console.status(f"[dim]安装中: {resolved}…[/dim]"):
         result = asyncio.run(InstallSkillTool().run(source=resolved, name=""))
     console.print(result)
+    _emit(on_log, result)
     console.print()
 
 
-def _install_builtin_skill(plugin: dict) -> None:
+def _install_builtin_skill(plugin: dict, on_log=None) -> None:
     """启用内置技能：从 defaults/skills/ 复制到用户 skills 目录。"""
     import shutil
     from pathlib import Path
@@ -618,6 +640,7 @@ def _install_builtin_skill(plugin: dict) -> None:
 
     dest = user_skills_dir() / name
     dest.parent.mkdir(parents=True, exist_ok=True)
+    _emit(on_log, f"复制内置技能文件: {name}")
 
     if dest.exists():
         shutil.rmtree(dest)
@@ -631,7 +654,7 @@ def _install_builtin_skill(plugin: dict) -> None:
     # 安装特有依赖（如果有）
     pip_packages = plugin.get("pip_packages", [])
     if pip_packages:
-        _pip_install(pip_packages)
+        _pip_install(pip_packages, on_log=on_log)
 
     console.print(f"[green]✓ 已启用内置技能: {name}[/green]")
     hint = _get_install_hint(plugin)
@@ -640,10 +663,11 @@ def _install_builtin_skill(plugin: dict) -> None:
     console.print()
 
 
-def _install_config_plugin(plugin_name: str) -> None:
+def _install_config_plugin(plugin_name: str, on_log=None) -> None:
     """通过 plugin add 流程安装配置型插件。"""
     from ethan.interface.commands.plugin import add_plugin
 
+    _emit(on_log, f"配置插件: {plugin_name}")
     try:
         add_plugin(plugin_name)
     except SystemExit:
@@ -651,11 +675,12 @@ def _install_config_plugin(plugin_name: str) -> None:
     console.print()
 
 
-def _install_optional_dep(plugin: dict) -> None:
+def _install_optional_dep(plugin: dict, on_log=None) -> None:
     """安装可选依赖型插件。"""
     # Docker 容器内安装 computer-use：cua-computer 包依赖 macOS API，容器内装了也没用。
     # 跳过 pip 安装，直接提示用户去宿主机装 cua-bridge。
     if plugin.get("name") == "computer-use" and _is_in_docker():
+        _emit(on_log, "Docker 容器内跳过 pip 安装，需在宿主机安装 cua-driver")
         console.print("[yellow]当前运行在 Docker 容器内，跳过容器内 pip 安装。[/yellow]")
         console.print("[dim]cua-driver 依赖 macOS API，必须在宿主机上安装。[/dim]")
         console.print()
@@ -671,13 +696,14 @@ def _install_optional_dep(plugin: dict) -> None:
         console.print("[red]无包可安装[/red]")
         return
 
-    success = _pip_install(packages)
+    success = _pip_install(packages, on_log=on_log)
     if not success:
         return
 
     # 外部守护进程/CLI 探测：只装了 Python 包不算可用
     external_ok, reason = probe_external_dep(plugin)
     if not external_ok:
+        _emit(on_log, f"外部依赖未就位: {reason.splitlines()[0] if reason else ''}")
         console.print()
         console.print("[bold yellow]⚠ 外部依赖未就位，插件暂不可用：[/bold yellow]")
         for line in reason.split("\n"):
@@ -694,13 +720,14 @@ def _install_optional_dep(plugin: dict) -> None:
     console.print()
 
 
-def _pip_install(packages: list[str]) -> bool:
+def _pip_install(packages: list[str], on_log=None) -> bool:
     """安装 Python 包（优先 uv pip，回退 pip）。返回是否成功。"""
     import shutil
     import subprocess
     import sys
 
     pkg_str = " ".join(packages)
+    _emit(on_log, f"安装 Python 包: {pkg_str}")
     console.print(f"[dim]安装 Python 包: {pkg_str}[/dim]")
 
     uv_bin = shutil.which("uv")
@@ -709,20 +736,54 @@ def _pip_install(packages: list[str]) -> bool:
     else:
         cmd = [sys.executable, "-m", "pip", "install", *packages]
 
+    _emit(on_log, f"执行: {' '.join(cmd[:3])} {pkg_str}")
     try:
         with console.status(f"[dim]{' '.join(cmd[:3])} {pkg_str}…[/dim]"):
             # 大依赖（如 cua-computer 带原生轮子）慢网下可能超过 2 分钟；
             # 与前端 addPlugin 的 300s 超时对齐，避免后端先杀掉、前端却还在等。
-            result = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=300,
+            import threading
+
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
             )
-        if result.returncode == 0:
+            lines: list[str] = []
+
+            def _reader() -> None:
+                stream = proc.stdout
+                if stream is None:
+                    return
+                for raw in stream:
+                    line = raw.rstrip("\r\n")
+                    if line:
+                        lines.append(line)
+                        _emit(on_log, line)
+
+            reader = threading.Thread(target=_reader, daemon=True)
+            reader.start()
+            try:
+                returncode = proc.wait(timeout=300)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+                raise
+            reader.join(timeout=5)
+            returncode = proc.returncode
+            output = "\n".join(lines)
+        if returncode == 0:
+            _emit(on_log, f"{pkg_str} 安装成功")
             console.print(f"[green]✓ {pkg_str} 安装成功[/green]")
             return True
         else:
-            console.print(f"[red]安装失败:[/red] {result.stderr.strip()}")
+            tail = output.strip()[-400:]
+            _emit(on_log, f"安装失败: {tail}" if tail else "安装失败")
+            console.print(f"[red]安装失败:[/red] {tail}")
             return False
     except subprocess.TimeoutExpired:
+        _emit(on_log, "安装超时（300s）")
         console.print("[red]安装超时（300s），可稍后在终端手动重试：" + f"{' '.join(cmd)}[/red]")
         return False
 

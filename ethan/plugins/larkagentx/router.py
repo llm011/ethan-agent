@@ -89,6 +89,13 @@ async def get_status(user_id: str = Depends(verify_token)):
         raise _handle_error(exc) from exc
 
 
+@router.get("/larkagentx/install-status")
+async def get_install_status(user_id: str = Depends(verify_token)):
+    from ethan.core import install_status
+
+    return install_status.snapshot(service._INSTALL_KEY)
+
+
 @router.get("/larkagentx/settings")
 async def get_settings(user_id: str = Depends(verify_token)):
     try:

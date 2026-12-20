@@ -186,7 +186,7 @@ export function MubuMcpCard() {
 
   return (
     <Card>
-      <CardHeader className="pb-2">
+      <CardHeader>
         <div className="flex items-start justify-between gap-3">
           <div className="space-y-1 min-w-0">
             <CardTitle className="text-base flex items-center gap-2">
@@ -222,7 +222,7 @@ export function MubuMcpCard() {
         </div>
       </CardHeader>
 
-      <CardContent className="pt-0 pb-3 space-y-2">
+      <CardContent className="pt-0 pb-0 space-y-2">
         {/* 左右二选一：关着总开关时也能切，只是记偏好、不生效 */}
         <div className="flex items-center gap-2">
           <div

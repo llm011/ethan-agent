@@ -7,10 +7,12 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@etha
 import { Badge } from "@ethan/shared/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@ethan/shared/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ethan/shared/ui/select";
+import { PluginInstallStatus } from "@ethan/shared/components/plugin-install-status";
 import { AlertTriangle, CheckCircle2, Loader2, RefreshCw, QrCode, Trash2, Play, Square, RotateCw, Brain } from "lucide-react";
 import {
   fetchLarkAgentxStatus, fetchLarkAgentxSettings, updateLarkAgentxSettings,
   installLarkAgentx, enableLarkAgentx, disableLarkAgentx, restartLarkAgentxRuntime,
+  fetchLarkAgentxInstallStatus,
   fetchLarkAgentxAccounts, addLarkAgentxQr, fetchLarkAgentxLoginStatus, cancelLarkAgentxLogin,
   larkAgentxAccountAction, deleteLarkAgentxAccount, fetchLarkAgentxMemory,
   addLarkAgentxMemory, updateLarkAgentxMemory, deleteLarkAgentxMemory,
@@ -122,7 +124,7 @@ function AccountsSection({ status }: { status: LarkAgentxStatus }) {
         if (snap.state === "success") {
           stopPolling();
           activeAccountRef.current = "";
-          setMsg("登录成功，账号已添加，可在下方启动监听");
+          setMsg("登录成功，账号已添加并自动启动监听；首次启动会补收最近 24 小时历史消息（仅入库，不自动回复）");
           setLogin(null);
           void loadAccounts();
         } else if (snap.state === "failed") {
@@ -251,7 +253,7 @@ function AccountsSection({ status }: { status: LarkAgentxStatus }) {
           <div className="flex items-center justify-between">
             <div>
               <CardTitle className="text-base">账号与扫码登录</CardTitle>
-              <CardDescription>使用个人飞书/Lark 网页会话登录；不暴露 cookie 和凭证。新账号登录成功后需点击启动。</CardDescription>
+              <CardDescription>使用个人飞书/Lark 网页会话登录；不暴露 cookie 和凭证。登录成功后会自动启动监听，首次启动自动补收最近 24 小时历史消息（仅入库，不自动回复）。</CardDescription>
             </div>
             <Button size="sm" variant="outline" onClick={() => void loadAccounts()}><RefreshCw className="h-3.5 w-3.5" />刷新</Button>
           </div>
@@ -383,6 +385,28 @@ export function LarkAgentxTab({ onEnabledChange, onGoPlugins }: { onEnabledChang
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [msg, setMsg] = useState("");
+  const [installLogs, setInstallLogs] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!busy || typeof fetchLarkAgentxInstallStatus !== "function") return;
+    let cancelled = false;
+    let timer: number | undefined;
+    const tick = async () => {
+      try {
+        const snapshot = await fetchLarkAgentxInstallStatus();
+        if (cancelled) return;
+        if (Array.isArray(snapshot?.logs)) setInstallLogs(snapshot.logs);
+      } catch {
+        // 后端旧版 / 尚未开始：忽略，继续等待接口返回
+      }
+      if (!cancelled) timer = window.setTimeout(tick, 800);
+    };
+    void tick();
+    return () => {
+      cancelled = true;
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [busy]);
 
   const refresh = useCallback(async () => {
     try {
@@ -430,7 +454,7 @@ export function LarkAgentxTab({ onEnabledChange, onGoPlugins }: { onEnabledChang
 
   const handleToggle = async () => {
     if (!status) return;
-    setBusy("toggle"); setError(""); setMsg("");
+    setBusy("toggle"); setError(""); setMsg(""); setInstallLogs([]);
     try {
       if (status.enabled) {
         const s = await disableLarkAgentx();
@@ -459,7 +483,7 @@ export function LarkAgentxTab({ onEnabledChange, onGoPlugins }: { onEnabledChang
   };
 
   const handleRestart = async () => {
-    setBusy("restart"); setError(""); setMsg("");
+    setBusy("restart"); setError(""); setMsg(""); setInstallLogs([]);
     try {
       setStatus(await restartLarkAgentxRuntime());
       await refresh();
@@ -480,6 +504,12 @@ export function LarkAgentxTab({ onEnabledChange, onGoPlugins }: { onEnabledChang
           <CardHeader><CardTitle className="text-base">LarkAgentX 插件未启用</CardTitle><CardDescription>启用后会出现本设置页，并仅向当前 profile 的 skills 目录投放 larkagentx Skill。</CardDescription></CardHeader>
           <CardContent className="space-y-3">
             {error && <p className="text-xs text-red-600">{error}</p>}
+            {busy === "toggle" && (
+              <PluginInstallStatus
+                hint={status.installed ? "正在启用 LarkAgentX（启动服务、推送设置并投放 Skill）" : "将安装 LarkAgentX（创建私有环境、安装依赖并启动服务）"}
+                logs={installLogs}
+              />
+            )}
             <div className="flex flex-wrap gap-2">
               <Button onClick={() => void handleToggle()} disabled={busy !== ""}>{busy === "toggle" ? <Loader2 className="h-4 w-4 animate-spin" /> : null}安装并启用</Button>
               {onGoPlugins && <Button variant="outline" onClick={onGoPlugins}>返回插件页</Button>}
@@ -503,7 +533,7 @@ export function LarkAgentxTab({ onEnabledChange, onGoPlugins }: { onEnabledChang
       {msg && <div className="flex gap-2 rounded-md border border-emerald-300 bg-emerald-50 p-3 text-xs text-emerald-700 dark:border-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-300"><CheckCircle2 className="h-4 w-4 shrink-0" />{msg}</div>}
 
       <Card>
-        <CardHeader className="pb-3">
+        <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <CardTitle className="text-base">服务状态</CardTitle>
@@ -526,6 +556,7 @@ export function LarkAgentxTab({ onEnabledChange, onGoPlugins }: { onEnabledChang
           <p>上游固定版本：{status.pin.slice(0, 12)}；当前 profile Skill：{status.skill?.deployed ? (status.skill.modified ? "已部署（用户已修改，停用时保留）" : "已部署") : "未部署"}。</p>
           <p>Ethan 后端只提供只读工具（get_weather、lunar_calendar、web_search）；Claude Code / Codex CLI 已禁用；外部消息无法执行 shell、读写文件或访问私有资料。</p>
           <p>自动记忆整理已禁用；手动记忆见下方账号卡片。上游代码无根目录 LICENSE，仅学习研究使用。</p>
+          {busy !== "" && <PluginInstallStatus logs={installLogs} />}
         </CardContent>
       </Card>
 
