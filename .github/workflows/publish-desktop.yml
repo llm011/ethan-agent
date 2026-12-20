@@ -97,18 +97,28 @@ jobs:
         with:
           fetch-depth: 0
 
-      # 生成更新说明作为 Release body 初始内容。tauri-action 在 release 已存在时
-      # 会更新 body，不传 releaseBody 会把它写成空串，所以这里必须提供非空内容；
-      # 最终合并/占位替换由下游 fix-updater-json 统一负责。
-      - name: Generate release notes
+      # 生成更新说明作为 Release body。tauri-action 在 release 已存在时会更新 body，
+      # 不传 releaseBody 会写成空串；若 release 已由 docker workflow 创建，这里先
+      # 读出已有正文再合并，避免把部署说明覆盖掉。下游 fix-updater-json 再兜底补全。
+      - name: Prepare release notes
         id: notes
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
         run: |
-          if NOTES=$(python3 scripts/release_notes.py --tag "$GITHUB_REF_NAME"); then
-            printf '%s\n' "$NOTES"
-          else
-            NOTES="本次更新包含若干改进与修复。"
+          CHANGELOG=$(python3 scripts/release_notes.py --tag "$GITHUB_REF_NAME" || true)
+          if [ -z "$CHANGELOG" ]; then
+            CHANGELOG="本次更新包含若干改进与修复。"
           fi
+          EXISTING=$(gh api "repos/$REPO/releases/tags/$GITHUB_REF_NAME" --jq '.body // empty' 2>/dev/null || true)
+          NOTES=$(python3 - "$EXISTING" "$CHANGELOG" <<'PY'
+          import sys
+          sys.path.insert(0, "scripts")
+          from release_notes import merge_release_body
+          print(merge_release_body(sys.argv[1], sys.argv[2]))
+          PY
+          )
           {
             echo 'notes<<ETHAN_NOTES_EOF'
             printf '%s\n' "$NOTES"
