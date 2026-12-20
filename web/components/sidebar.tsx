@@ -591,16 +591,16 @@ export function Sidebar() {
       onCancel={() => setConfirmState({ open: false, id: "" })}
     />
     <aside className="w-full h-full border-r border-border flex flex-col bg-sidebar">
-      <div className="p-4 pb-1 flex items-center justify-between gap-2">
+      <div className="@container p-4 pb-1 flex items-center justify-between gap-2">
         <h1
           className="text-lg font-semibold flex items-center gap-2 cursor-pointer hover:opacity-80 transition-opacity min-w-0 flex-1"
           onClick={() => { navigate("/chat"); if (window.innerWidth < 768) setSidebarOpen(false); }}
         >
           <Image src={`${process.env.NEXT_PUBLIC_BASE_PATH || ''}/logo-sidebar.png`} alt={health.agent_name || "Ethan"} width={28} height={28} className="rounded-full shrink-0" />
-          <span className="whitespace-nowrap">{health.agent_name || "Ethan"}</span>
+          <span className="min-w-0 truncate">{health.agent_name || "Ethan"}</span>
           {health.version && (
             <span
-              className="text-[9px] font-mono text-muted-foreground/60 bg-muted border border-border/60 rounded-full px-1.5 py-0.5 leading-none shrink-0"
+              className="hidden @[208px]:inline text-[9px] font-mono text-muted-foreground/60 bg-muted border border-border/60 rounded-full px-1.5 py-0.5 leading-none shrink-0"
               title={`ethan-agent v${health.version}`}
             >
               v{health.version}
