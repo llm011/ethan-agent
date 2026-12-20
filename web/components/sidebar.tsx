@@ -590,8 +590,8 @@ export function Sidebar() {
       onConfirm={doDeleteSession}
       onCancel={() => setConfirmState({ open: false, id: "" })}
     />
-    <aside className="w-full h-full border-r border-border flex flex-col bg-sidebar">
-      <div className="@container p-4 pb-1 flex items-center justify-between gap-2">
+    <aside className="w-full h-full flex flex-col bg-sidebar">
+      <div className="@container pl-4 pr-3 pt-4 pb-1 flex items-center justify-between gap-2">
         <h1
           className="text-lg font-semibold flex items-center gap-2 cursor-pointer hover:opacity-80 transition-opacity min-w-0 flex-1"
           onClick={() => { navigate("/chat"); if (window.innerWidth < 768) setSidebarOpen(false); }}

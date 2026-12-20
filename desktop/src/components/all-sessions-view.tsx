@@ -67,7 +67,7 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
   const [previewLoading, setPreviewLoading] = useState(false);
   // 归档预览：只读，不恢复进主库
   const [previewArchiveFile, setPreviewArchiveFile] = useState<string | null>(null);
-  // ── 归档浏览（在「全部历史对话」底部逐库加载）──
+  // ── 归档浏览（在「全部对话」底部逐库加载）──
   const [archives, setArchives] = useState<ArchiveEntry[] | null>(null);
   const [archiveIdx, setArchiveIdx] = useState(0);
   const [archivedSessions, setArchivedSessions] = useState<SessionInfo[]>([]);
@@ -421,7 +421,7 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
       />
       <div className="relative p-4 border-b border-border bg-sidebar flex items-center justify-between gap-3 shrink-0 flex-wrap">
         <HeaderFillet />
-        <h1 className="text-lg font-semibold shrink-0">全部历史对话 <span className="text-sm font-normal text-muted-foreground ml-1">({total})</span></h1>
+        <h1 className="text-lg font-semibold shrink-0">全部对话 <span className="text-sm font-normal text-muted-foreground ml-1">({total})</span></h1>
         <div className="flex items-center gap-2 flex-wrap">
           <Button
             variant={selectMode ? "default" : "outline"}

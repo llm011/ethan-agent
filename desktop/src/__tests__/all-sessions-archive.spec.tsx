@@ -1,5 +1,5 @@
 /**
- * 「全部历史对话」归档浏览回归（桌面端 + Web）。
+ * 「全部对话」归档浏览回归（桌面端 + Web）。
  *
  * 覆盖：
  * 1. 底部「加载已归档会话」按钮：从最新备份开始逐库分页加载，当前库读完再点切下一个备份；
@@ -52,7 +52,7 @@ const archivedNew = [
 ];
 
 for (const [name, AllSessions] of [["Desktop", DesktopAllSessions], ["Web", WebAllSessions]] as const) {
-  describe(`${name} 全部历史对话 · 归档浏览`, () => {
+  describe(`${name} 全部对话 · 归档浏览`, () => {
     beforeEach(() => {
       vi.clearAllMocks();
       mocks.fetchSessions.mockResolvedValue([...mainSessions]);
