@@ -521,7 +521,7 @@ wheels = [
 
 [[package]]
 name = "ethan-agent"
-version = "1.0.0b180"
+version = "1.0.0b181"
 source = { editable = "." }
 dependencies = [
     { name = "agent-client-protocol" },
