@@ -39,9 +39,13 @@ function pathSegments(source: string): string[] {
     .filter(Boolean);
 }
 
-/** source 路径中是否含有名为 people 的目录层级。 */
+/**
+ * source 是否位于 people 目录下。只认文件的直接父目录，避免 vault 根或其上级
+ * 恰好也叫 people 时把整个库都判成名片。
+ */
 function hasPeoplePathSegment(source: string): boolean {
-  return pathSegments(source).some(seg => seg.toLowerCase() === "people");
+  const segs = pathSegments(source);
+  return segs.length >= 2 && segs[segs.length - 2].toLowerCase() === "people";
 }
 
 /** tags 是否命中 `people` 或带 scene 前缀的 people 标签（如 work/people）。 */
@@ -63,9 +67,8 @@ export function isPeopleKnowledgeItem(item: KnowledgeTreeItem): boolean {
 /** 名片条目所属场景（work / life），无法判断时返回空字符串。 */
 export function peopleScene(item: KnowledgeTreeItem): string {
   const segs = pathSegments(item.source);
-  const idx = segs.findIndex(seg => seg.toLowerCase() === "people");
-  if (idx > 0) {
-    const prev = segs[idx - 1].toLowerCase();
+  if (hasPeoplePathSegment(item.source)) {
+    const prev = segs[segs.length - 3]?.toLowerCase();
     if (prev === "work" || prev === "life") return prev;
   }
   for (const raw of item.tags ?? []) {

@@ -18,6 +18,9 @@ test("people items are recognized by people path segment or tags", () => {
   assert.equal(isPeopleKnowledgeItem(item("/vault/work/people-archive/a.md", "A", ["work"])), false);
   assert.equal(isPeopleKnowledgeItem(item("/vault/work/a.md", "A", ["people/团队"])), false);
   assert.equal(isPeopleKnowledgeItem(item("/vault/work/a.md", "A", [])), false);
+  // 只有直接父目录是 people 才算，避免上级路径同名把整库误判
+  assert.equal(isPeopleKnowledgeItem(item("/Users/people/vault/work/a.md", "A", [])), false);
+  assert.equal(isPeopleKnowledgeItem(item("/vault/work/people/sub/人物-张三.md", "人物 - 张三", [])), false);
 });
 
 test("people scene is derived from path first, then tags", () => {
