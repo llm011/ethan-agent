@@ -78,6 +78,10 @@ MSI 对版本格式限制更严，当前 Windows 只构建 NSIS（`--bundles nsi
 
 GitHub API / 网络超时可能只损坏单个平台。检查各 job 与实际资产，不把“Release 页面存在”当作发版成功。
 
+### 更新说明的生成
+
+`latest.json.notes`（桌面端更新弹窗 / 关于页）与 GitHub Release body（Android 更新弹窗）由 `scripts/release_notes.py` 从「上一个 tag..当前 tag」的提交标题生成。完整 Release 正文由 `--body` 输出「更新说明 + Docker 部署说明」，`publish-desktop.yml` 与 `publish-docker.yml` 共用这份模板，谁先创建/更新 Release 都不会覆盖对方写入的内容；`fix-updater-json` 会替换旧的占位文案并写回 Release。提交信息保持 conventional commit 格式，更新说明才干净；`chore: bump version`（含带 scope 的写法）会被忽略。没有可用提交时使用兜底句「本次更新包含若干改进与修复。」，后续生成出真实说明时会被替换。手动修复历史 release 直接触发 `gh workflow run publish-desktop.yml -f tag=vX.Y.Z`，即可重新生成并上传 `latest.json`、写回 Release body 并触发 Pages。
+
 ## 客户端更新
 
 Desktop updater 使用 GitHub `releases/latest/download/latest.json` 与 Pages 镜像。启动 5 秒后检查，之后每小时检查；下载 5 分钟超时，状态卡住 6 分钟可重置。检测到更新后台下载，完成后由用户决定重启安装。见 `desktop/src/lib/use-updater.ts`、`desktop/src-tauri/tauri.conf.json`。

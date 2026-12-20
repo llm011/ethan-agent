@@ -96,6 +96,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          # 生成更新说明需要完整 git 历史（上一个 tag..当前 tag）
+          fetch-depth: 0
 
       - name: Download digests
         uses: actions/download-artifact@v4
@@ -145,8 +148,9 @@ jobs:
           docker buildx imagetools inspect \
             "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.meta.outputs.version }}"
 
-      # 创建/更新该 tag 的 GitHub Release：--generate-notes 自动生成 changelog，
-      # 下方 notes 追加 Docker 部署说明（镜像地址 + compose 一键部署）。
+      # 创建/更新该 tag 的 GitHub Release：正文由 scripts/release_notes.py
+      # 统一生成（更新说明 + Docker 部署说明），与 publish-desktop.yml 使用同一模板，
+      # 避免 desktop 的 tauri-action 后写时把 Docker 部署说明覆盖掉。
       # 附件打包 deploy/ 的 compose + searxng 配置，下载解压即可启动，无需 clone 仓库。
       - name: Create GitHub Release
         env:
@@ -158,33 +162,13 @@ jobs:
           cp deploy/docker-compose.yml deploy/.env.example /tmp/release-assets/
           cp deploy/searxng/settings.yml /tmp/release-assets/searxng/settings.yml
 
-          cat > /tmp/release-notes.md << 'EOF'
-          ## 🐳 Docker 部署
-
-          镜像（linux/amd64 + linux/arm64）：
-
-          ```bash
-          docker pull ghcr.io/REPO_PLACEHOLDER:TAG_PLACEHOLDER   # 固定版本
-          docker pull ghcr.io/REPO_PLACEHOLDER:latest            # 最新版
-          ```
-
-          一键部署（下载本 Release 的 `docker-compose.yml` 与 `.env.example`，或直接用仓库 `deploy/` 目录）：
-
-          ```bash
-          cp .env.example .env    # 填入 API Key 等配置
-          docker compose pull
-          docker compose up -d
-          docker compose logs ethan | grep 'Web UI Token'   # 查看 Web UI 登录 token
-          ```
-
-          升级：`docker compose pull && docker compose up -d`
-          EOF
-
-          sed -i "s|REPO_PLACEHOLDER|${REPO}|g; s|TAG_PLACEHOLDER|${TAG}|g" /tmp/release-notes.md
+          python3 scripts/release_notes.py \
+            --tag "$TAG" \
+            --github-repo "$REPO" \
+            --body > /tmp/release-notes.md
 
           gh release create "$TAG" \
             --repo "$REPO" \
-            --generate-notes \
             --notes-file /tmp/release-notes.md \
             /tmp/release-assets/docker-compose.yml \
             /tmp/release-assets/.env.example \

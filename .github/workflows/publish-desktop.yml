@@ -25,12 +25,31 @@ jobs:
   check-changes:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
       desktop-changed: ${{ steps.diff.outputs.changed }}
+      release-body: ${{ steps.notes.outputs.body }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      # 生成完整 Release 正文（更新说明 + Docker 部署说明）。publish-docker.yml
+      # 用同一份模板创建 Release，因此无论谁先写，tauri-action 更新 body 都不会
+      # 覆盖掉 Docker 部署说明。tauri-action 在 release 已存在时会更新 body，
+      # 不传 releaseBody 会写成空串，所以必须提供非空内容。
+      - name: Prepare release notes
+        id: notes
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          BODY=$(python3 scripts/release_notes.py --tag "$GITHUB_REF_NAME" --github-repo "$REPO" --body)
+          {
+            echo 'body<<ETHAN_BODY_EOF'
+            printf '%s\n' "$BODY"
+            echo 'ETHAN_BODY_EOF'
+          } >> "$GITHUB_OUTPUT"
 
       - name: Detect desktop changes since previous tag
         id: diff
@@ -211,7 +230,7 @@ jobs:
           projectPath: ./desktop
           tagName: ${{ github.ref_name }}
           releaseName: 'Ethan Agent ${{ github.ref_name }}'
-          releaseBody: '桌面端应用，下载对应平台的安装包即可使用。'
+          releaseBody: ${{ needs.check-changes.outputs.release-body }}
           releaseDraft: false
           prerelease: false
           # 不在各平台并行 build 里上传 latest.json：先编完的平台会把只有自己一家的
@@ -236,7 +255,7 @@ jobs:
           projectPath: ./desktop
           tagName: ${{ github.ref_name }}
           releaseName: 'Ethan Agent ${{ github.ref_name }}'
-          releaseBody: '桌面端应用，下载对应平台的安装包即可使用。'
+          releaseBody: ${{ needs.check-changes.outputs.release-body }}
           releaseDraft: false
           prerelease: false
           uploadUpdaterJson: false
@@ -329,6 +348,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      # 需要完整 git 历史，按上一个 tag 到当前 tag 的提交生成更新说明。
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Build or rewrite latest.json with CDN direct links
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -336,7 +360,7 @@ jobs:
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           python3 - <<'PYEOF'
-          import datetime, json, os, re, subprocess, time
+          import datetime, json, os, re, subprocess, sys, time
 
           repo = os.environ["REPO"]
           tag = os.environ["TAG"]
@@ -386,11 +410,42 @@ jobs:
           else:
               data = {
                   "version": pep440_to_semver(tag),
-                  "notes": "桌面端应用，下载对应平台的安装包即可使用。",
+                  "notes": "",
                   "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                   "platforms": {},
               }
               changed += 1
+
+          # 2.5 用 git 提交生成面向用户的更新说明，写入 latest.json.notes（桌面端
+          #     更新弹窗 / 关于页读取）并同步到 Release body（Android 更新弹窗读取）。
+          #     不再写入固定占位文案；生成失败时保留已有 notes（新清单则为空）。
+          notes_result = subprocess.run(
+              ["python3", "scripts/release_notes.py", "--tag", tag],
+              capture_output=True, text=True,
+          )
+          changelog = notes_result.stdout.strip()
+          if notes_result.returncode != 0 or not changelog:
+              print(f"WARNING: 生成更新说明失败，保留原有 notes: {notes_result.stderr.strip()}")
+          else:
+              # 仅当清单版本与当前 tag 一致时才写入说明；carry 搬运的旧清单
+              # 版本落后，保持原 notes 不动，避免把新版本说明挂到旧版本上。
+              if data.get("version") == pep440_to_semver(tag) and data.get("notes") != changelog:
+                  data["notes"] = changelog
+                  changed += 1
+              sys.path.insert(0, "scripts")
+              from release_notes import PLACEHOLDERS, build_release_body, merge_release_body
+
+              body = (release.get("body") or "").strip()
+              if not body or body in PLACEHOLDERS:
+                  new_body = build_release_body(changelog, repo=repo, tag=tag)
+              else:
+                  new_body = merge_release_body(body, changelog)
+              if new_body != body:
+                  subprocess.run(
+                      ["gh", "release", "edit", tag, "--repo", repo, "--notes", new_body],
+                      check=True,
+                  )
+                  print("Release body updated with changelog")
 
           # 3. 把 api.github.com 的 asset 地址替换为直链；无法映射的保持原样
           for plat, info in data.get("platforms", {}).items():

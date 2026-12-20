@@ -59,7 +59,7 @@ export function UpdateToast() {
               {update?.version ? `v${update.version} · ` : ""}安装并重启后生效
             </div>
             {update?.notes && (
-              <div className="text-xs text-muted-foreground mt-1 line-clamp-2">
+              <div className="text-xs text-muted-foreground mt-1 whitespace-pre-line line-clamp-4">
                 {update.notes}
               </div>
             )}
