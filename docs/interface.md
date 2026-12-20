@@ -71,7 +71,7 @@ ETHAN_NO_WATCHDOG=1 .venv/bin/ethan serve --host 127.0.0.1 --port "$PORT"
 | GET / POST | `/api/sessions` | 会话列表 / 新建 |
 | GET | `/api/sessions/{id}` | 全量或 `limit` / `before` 分页详情 |
 | POST | `/api/sessions/{id}/read` | 已读水位 |
-| GET / PATCH | `/api/channels` | 渠道配置 |
+| GET / PATCH | `/api/channels` | 渠道配置；微信返回 `enabled` / `logged_in` / `bot_id`，PATCH `enabled` 后需重启服务生效 |
 | GET | `/api/system-prompt-preview` | 实际 system prompt 预览 |
 | GET | `/api/knowledge/search` | 知识检索 |
 | POST | `/api/upload?session_id=...` | 聊天附件落盘 |

@@ -127,7 +127,7 @@ docker compose up -d
 - **多 Server 连接**：Web/Desktop 侧栏与 Android 抽屉/「Server 连接」页可管理多个带独立 Token 的命名 Ethan 服务。保存前先用 `POST /api/auth` 验证候选地址；切换时清空 Server 级缓存与会话草稿，并重启/重载客户端，避免不同服务间串状态。旧版单个地址/Token 会在首次启动时自动迁移为 `default` 连接。
 - **Android/iOS**：原生客户端；源码变化不等于已安装新包或已完成真机验收。
 - **飞书**：`lark-cli` 消费事件、SDK 发消息。执行卡片把每次工具调用作为一条步骤逐条追加展示，并把计划、折叠明细与终态分开；最终答案在流结束后以普通 Markdown/post 消息发送，失败时降级普通 post；明细直接复用旧解析器。
-- **微信**：iLink 适配器。
+- **微信**：iLink 适配器；Web/Desktop 设置页展示登录状态并启停渠道，扫码登录在终端执行（`ethan channel add wechat` / `ethan wechat login`）。
 - **CLI/ACP**：REPL 和 stdio 集成。
 
 Web/Desktop 日程支持有序多标签、项目背景色、标签筛选，以及带描述的批量添加。每条提醒可选择桌面通知、飞书消息或两者；通知发出与事情完成相互独立。内置 `agenda` 技能指导 Agent 从截图/清单提取节点，用一次 `agenda_add(events=[...])` 批量添加，时间不明确时先确认。使用方法和运行条件见 [日程管理](docs/agenda.md)。
