@@ -65,7 +65,8 @@ export function ServerStatusBadge({ variant = "compact", className = "" }: Serve
   const style = STATUS_STYLES[health.status];
   const label = STATUS_LABEL[health.status];
 
-  // hover 提示：版本、延迟、上次检查时间（用 Tooltip 组件替代原生 title，避免系统提示延迟过久）
+  // hover 提示：版本、延迟、上次检查时间（用 Tooltip 组件替代原生 title，避免系统提示延迟过久；
+  // delay 交给外层 Provider 控制，默认 0 立即弹出）
   const parts: string[] = [label];
   if (health.status === "ok") {
     if (health.version) parts.push(`v${health.version}`);
@@ -75,7 +76,7 @@ export function ServerStatusBadge({ variant = "compact", className = "" }: Serve
   const title = parts.join(" · ");
 
   return (
-    <TooltipProvider delay={200}>
+    <TooltipProvider>
       <Tooltip>
         <TooltipTrigger
           render={
