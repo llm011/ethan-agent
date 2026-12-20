@@ -42,7 +42,7 @@ def _git(repo: Path, *args: str) -> str | None:
 
 def resolve_previous_tag(repo: Path, tag: str) -> str | None:
     """找当前 tag 的上一个版本 tag。优先按提交祖先关系，其次按版本排序。"""
-    prev = _git(repo, "describe", "--tags", "--abbrev=0", f"{tag}^")
+    prev = _git(repo, "describe", "--tags", "--abbrev=0", "--match", "v*", f"{tag}^")
     if prev:
         return prev
     tags = _git(repo, "tag", "--list", "v*", "--sort=-v:refname") or ""

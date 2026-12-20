@@ -25,12 +25,42 @@ jobs:
   check-changes:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
       desktop-changed: ${{ steps.diff.outputs.changed }}
+      release-body: ${{ steps.notes.outputs.body }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      # 生成 Release body 初稿。tauri-action 在 release 已存在时会更新 body，不传
+      # releaseBody 会写成空串；若 docker workflow 已先创建 release，先读出其正文
+      # 再合并，保留 Docker 部署说明。下游 fix-updater-json 会再兜底补全。
+      - name: Prepare release notes
+        id: notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          CHANGELOG=$(python3 scripts/release_notes.py --tag "$GITHUB_REF_NAME" || true)
+          if [ -z "$CHANGELOG" ]; then
+            CHANGELOG="本次更新包含若干改进与修复。"
+          fi
+          EXISTING=$(gh release view "$GITHUB_REF_NAME" --repo "$REPO" --json body --jq '.body // ""' 2>/dev/null || true)
+          BODY=$(python3 - "$EXISTING" "$CHANGELOG" <<'PY'
+          import sys
+          sys.path.insert(0, "scripts")
+          from release_notes import merge_release_body
+          print(merge_release_body(sys.argv[1], sys.argv[2]))
+          PY
+          )
+          {
+            echo 'body<<ETHAN_BODY_EOF'
+            printf '%s\n' "$BODY"
+            echo 'ETHAN_BODY_EOF'
+          } >> "$GITHUB_OUTPUT"
 
       - name: Detect desktop changes since previous tag
         id: diff
@@ -96,34 +126,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      # 生成更新说明作为 Release body。tauri-action 在 release 已存在时会更新 body，
-      # 不传 releaseBody 会写成空串；若 release 已由 docker workflow 创建，这里先
-      # 读出已有正文再合并，避免把部署说明覆盖掉。下游 fix-updater-json 再兜底补全。
-      - name: Prepare release notes
-        id: notes
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-        run: |
-          CHANGELOG=$(python3 scripts/release_notes.py --tag "$GITHUB_REF_NAME" || true)
-          if [ -z "$CHANGELOG" ]; then
-            CHANGELOG="本次更新包含若干改进与修复。"
-          fi
-          EXISTING=$(gh api "repos/$REPO/releases/tags/$GITHUB_REF_NAME" --jq '.body // empty' 2>/dev/null || true)
-          NOTES=$(python3 - "$EXISTING" "$CHANGELOG" <<'PY'
-          import sys
-          sys.path.insert(0, "scripts")
-          from release_notes import merge_release_body
-          print(merge_release_body(sys.argv[1], sys.argv[2]))
-          PY
-          )
-          {
-            echo 'notes<<ETHAN_NOTES_EOF'
-            printf '%s\n' "$NOTES"
-            echo 'ETHAN_NOTES_EOF'
-          } >> "$GITHUB_OUTPUT"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -239,7 +241,7 @@ jobs:
           projectPath: ./desktop
           tagName: ${{ github.ref_name }}
           releaseName: 'Ethan Agent ${{ github.ref_name }}'
-          releaseBody: ${{ steps.notes.outputs.notes }}
+          releaseBody: ${{ needs.check-changes.outputs.release-body }}
           releaseDraft: false
           prerelease: false
           # 不在各平台并行 build 里上传 latest.json：先编完的平台会把只有自己一家的
@@ -264,7 +266,7 @@ jobs:
           projectPath: ./desktop
           tagName: ${{ github.ref_name }}
           releaseName: 'Ethan Agent ${{ github.ref_name }}'
-          releaseBody: ${{ steps.notes.outputs.notes }}
+          releaseBody: ${{ needs.check-changes.outputs.release-body }}
           releaseDraft: false
           prerelease: false
           uploadUpdaterJson: false
@@ -436,7 +438,9 @@ jobs:
           if notes_result.returncode != 0 or not changelog:
               print(f"WARNING: 生成更新说明失败，保留原有 notes: {notes_result.stderr.strip()}")
           else:
-              if data.get("notes") != changelog:
+              # 仅当清单版本与当前 tag 一致时才写入说明；carry 搬运的旧清单
+              # 版本落后，保持原 notes 不动，避免把新版本说明挂到旧版本上。
+              if data.get("version") == pep440_to_semver(tag) and data.get("notes") != changelog:
                   data["notes"] = changelog
                   changed += 1
               sys.path.insert(0, "scripts")
