@@ -172,6 +172,12 @@ class LarkAgentxSendMessageTool(_LarkAgentXTool):
         chat_id = kwargs.get("chat_id", "")
         return f"通过 LarkAgentX 账号 {account_id} 向会话 {chat_id} 发送消息"
 
+    def consent_scope(self, **kwargs) -> str:
+        # 授权按「账号 + 会话」粒度记忆：给某个会话发过免问，换会话/账号仍需确认
+        account_id = kwargs.get("account_id") or "default"
+        chat_id = kwargs.get("chat_id", "")
+        return f"{self.name}:{account_id}:{chat_id}"
+
     async def run(
         self,
         chat_id: str,

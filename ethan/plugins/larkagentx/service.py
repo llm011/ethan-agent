@@ -494,12 +494,13 @@ async def on_startup() -> None:
         cfg = _plugin_cfg()
         if not cfg.enabled or not installer.is_installed():
             return
+        owner = _owner() or ""
+        # 每次启动都幂等投放一次托管 Skill（文件被删/升级后也能恢复）
+        skills.deploy_skill(owner)
         status = await runtime.runtime_status()
         if status["state"] == "running":
             return
         await runtime.start_runtime(preferred_port=cfg.web_port, autostart=True)
-        owner = _owner() or ""
-        skills.deploy_skill(owner)
     except Exception:
         import logging
         logging.getLogger(__name__).warning("LarkAgentX 自动启动失败", exc_info=False)

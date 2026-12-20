@@ -728,6 +728,7 @@ def test_send_and_memory_tools_need_consent_and_validate(monkeypatch):
     send = LarkAgentxSendMessageTool()
     assert send.side_effect is True
     assert send.consent_check(account_id="default", chat_id="c1") and "c1" in send.consent_check(account_id="default", chat_id="c1")
+    assert send.consent_scope(account_id="default", chat_id="c1") != send.consent_scope(account_id="default", chat_id="c2")
 
     mem = LarkAgentxMemoryTool()
     assert mem.side_effect is True
@@ -764,3 +765,20 @@ def test_service_chat_helpers_validate_ids():
         assert int(exc3.value.status_code) == 400
     finally:
         service._ensure_runtime_ready = original
+
+
+def test_on_startup_deploys_skill_even_when_runtime_running(monkeypatch):
+    cfg = config_mod.get_config()
+    cfg.tools.larkagentx.enabled = True
+    constants.update_state(owner_user_id="")
+    monkeypatch.setattr(installer, "is_installed", lambda: True)
+    deployed = []
+    monkeypatch.setattr(service.skills, "deploy_skill", lambda uid: deployed.append(uid) or {"deployed": True})
+    async def running():
+        return {"state": "running", "healthy": True, "started_at": None}
+    monkeypatch.setattr(runtime, "runtime_status", running)
+    async def no_start(**kw):
+        raise AssertionError("runtime already running, should not restart")
+    monkeypatch.setattr(runtime, "start_runtime", no_start)
+    run(service.on_startup())
+    assert len(deployed) == 1
