@@ -26,6 +26,17 @@ for (const [name, Component] of [["Desktop", Desktop], ["Web", Web]] as const) {
     await waitFor(() => expect(mocks.success).toHaveBeenCalledWith("已移除"));
     expect(mocks.fetchPlugins).toHaveBeenCalledTimes(2);
   });
+  it(`${name} removal does not show install progress or poll install status`, async () => {
+    let resolveRemove: (v: unknown) => void = () => {};
+    mocks.removePlugin.mockImplementationOnce(() => new Promise((r) => { resolveRemove = r; }));
+    mocks.fetchPlugins.mockResolvedValue([{ name: "companion-listen", label: "陪伴倾听", description: "", category: "preset", status: "enabled", fields: [], current_values: {} }]);
+    render(<Component />);
+    fireEvent.click(await screen.findByText("移除"));
+    expect(screen.queryByText(/正在启用并安装/)).toBeNull();
+    expect(mocks.fetchPluginInstallStatus).not.toHaveBeenCalled();
+    resolveRemove({ ok: true, message: "已移除", restart_required: false });
+    await waitFor(() => expect(mocks.success).toHaveBeenCalledWith("已移除"));
+  });
 
   it(`${name} enable shows install progress with the packages being installed`, async () => {
     let resolveAdd: (v: unknown) => void = () => {};

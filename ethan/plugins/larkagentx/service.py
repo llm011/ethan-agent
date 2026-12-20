@@ -569,7 +569,8 @@ async def on_startup() -> None:
         skills.deploy_skill(owner)
         status = await runtime.runtime_status()
         if status["state"] == "running":
-            install_status.finish(_INSTALL_KEY, "服务已在运行")
+            install_status.log(_INSTALL_KEY, "LarkAgentX 服务已在运行")
+            install_status.finish(_INSTALL_KEY)
             return
         install_status.phase(_INSTALL_KEY, "启动 LarkAgentX 服务")
         await runtime.start_runtime(preferred_port=cfg.web_port, autostart=True)

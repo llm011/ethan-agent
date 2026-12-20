@@ -34,6 +34,39 @@ def test_initial_catchup_from_floors_empty_and_keeps_recent_history():
     assert entry._initial_catchup_from(now - 999999, now) == now - 86400
 
 
+def test_catchup_done_flag_is_persisted_per_account():
+    entry = _load_entry()
+
+    class FakeAccounts:
+        def __init__(self):
+            self.meta = {}
+
+        def read_meta(self, account_id):
+            return dict(self.meta.get(account_id, {}))
+
+        def update_meta(self, account_id, **fields):
+            self.meta.setdefault(account_id, {}).update(fields)
+            return self.meta[account_id]
+
+    fake = FakeAccounts()
+    assert entry._catchup_already_done(fake, "a1") is False
+    entry._mark_catchup_done(fake, "a1")
+    assert entry._catchup_already_done(fake, "a1") is True
+    # 每个账号独立：a2 仍然需要做首次补收
+    assert entry._catchup_already_done(fake, "a2") is False
+    # 异常时安全回退为「未完成」，不阻断监听启动
+    class Broken:
+        def read_meta(self, _account_id):
+            raise OSError("disk")
+
+        def update_meta(self, _account_id, **_fields):
+            raise OSError("disk")
+
+    broken = Broken()
+    assert entry._catchup_already_done(broken, "a1") is False
+    entry._mark_catchup_done(broken, "a1")
+
+
 def test_install_status_phase_log_finish_and_redaction():
     install_status.reset()
     install_status.begin("demo", "安装 演示")

@@ -44,6 +44,21 @@ def _initial_catchup_from(last_message_time, now) -> float:
     return max(last, floor) if last else floor
 
 
+def _catchup_already_done(accounts_mod, account_id: str) -> bool:
+    """每个账号只做一次「仅入库」首次补收，标记持久化在 account meta 里。"""
+    try:
+        return bool(accounts_mod.read_meta(account_id).get("ethan_catchup_done"))
+    except Exception:
+        return False
+
+
+def _mark_catchup_done(accounts_mod, account_id: str) -> None:
+    try:
+        accounts_mod.update_meta(account_id, ethan_catchup_done=True)
+    except Exception:
+        pass
+
+
 class EthanBackend:
     """AgentBackend 兼容实现：通过父进程 loopback HTTP 桥接调用受限 Ethan。"""
 
@@ -271,7 +286,7 @@ def _install_patches():
     listener_mod.Listener._ethan_orig_catch_up = orig_catch_up
 
     async def _first_catchup_only_store(self, since):
-        first = not getattr(self, "_ethan_catchup_done", False)
+        first = not _catchup_already_done(accounts, self.account_id)
         saved = 0
         if first:
             orig_on_message = self._on_message
@@ -288,7 +303,7 @@ def _install_patches():
         try:
             await orig_catch_up(self, since)
             if first:
-                self._ethan_catchup_done = True
+                _mark_catchup_done(accounts, self.account_id)
                 self.log.info(f"首次启动补收完成，已入库 {saved} 条历史消息（仅入库，不自动回复）")
         finally:
             _FORCE_STALE_CATCHUP.reset(token)
