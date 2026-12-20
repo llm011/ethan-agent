@@ -603,6 +603,8 @@ export function Sidebar() {
       onCancel={() => setConfirmState({ open: false, id: "" })}
     />
     <aside className="w-full h-full flex flex-col bg-sidebar text-sidebar-foreground">
+      {/* 标题行不再带底部 padding：与搜索行的 py-2 配合，保持搜索框上沿与原先一致，
+          也让聚焦 ring 顶部有 8px 余量不被滚动容器裁剪 */}
       <div className="@container pl-4 pr-3 pt-[28px] pb-0 flex items-center justify-between gap-2" data-tauri-drag-region>
         <h1
           className="text-lg font-semibold flex items-center gap-2 cursor-pointer hover:opacity-80 transition-opacity min-w-0 flex-1"
