@@ -80,7 +80,7 @@ GitHub API / 网络超时可能只损坏单个平台。检查各 job 与实际�
 
 ### 更新说明的生成
 
-`latest.json.notes`（桌面端更新弹窗 / 关于页）与 GitHub Release body（Android 更新弹窗）由 `scripts/release_notes.py` 从「上一个 tag..当前 tag」的提交标题生成，`fix-updater-json` 会覆盖旧的占位文案并写回 Release。提交信息保持 conventional commit 格式，更新说明才干净；`chore: bump version` 会被忽略。手动修复历史 release：运行 `python3 scripts/release_notes.py --tag vX.Y.Z`，改 latest.json 的 `notes` 与 Release body 后，`gh workflow run publish-desktop.yml -f tag=vX.Y.Z` 重新上传并触发 Pages。
+`latest.json.notes`（桌面端更新弹窗 / 关于页）与 GitHub Release body（Android 更新弹窗）由 `scripts/release_notes.py` 从「上一个 tag..当前 tag」的提交标题生成，`fix-updater-json` 会替换旧的占位文案并写回 Release。提交信息保持 conventional commit 格式，更新说明才干净；`chore: bump version` 会被忽略。手动修复历史 release 直接触发 `gh workflow run publish-desktop.yml -f tag=vX.Y.Z`，即可重新生成并上传 `latest.json`、写回 Release body 并触发 Pages。
 
 ## 客户端更新
 

@@ -125,3 +125,15 @@ def test_merge_release_body_prepends_and_is_idempotent():
     assert mod.merge_release_body(merged, "· 新功能") == merged
     assert mod.merge_release_body("", "· 新功能") == "· 新功能"
     assert mod.merge_release_body("", "") == ""
+
+def test_no_commits_exits_nonzero(tmp_path: Path):
+    mod = _load()
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "config", "user.email", "t@example.com")
+    _git(tmp_path, "config", "user.name", "t")
+    (tmp_path / "a").write_text("1", encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-q", "-m", "chore: bump version to v1.0.0")
+    _git(tmp_path, "tag", "v1.0.0")
+    assert mod.generate_notes("v1.0.0", tmp_path, previous_tag="v1.0.0") == ""
+    assert mod.main(["--tag", "v1.0.0", "--repo", str(tmp_path), "--previous-tag", "v1.0.0"]) == 1
