@@ -9,6 +9,7 @@ import {
   KnowledgeItem,
   KnowledgeSearchMode,
   KnowledgeIndexStatus,
+  fetchPlugins,
   readKnowledge,
   fetchKnowledge,
   addKnowledge,
@@ -17,53 +18,15 @@ import {
   searchKnowledgeWithStatus,
 } from "@/lib/api";
 import { ConfirmDialog } from "@ethan/shared/components/confirm-dialog";
+import {
+  buildKnowledgeTree,
+  collectFolderPaths,
+  countFolderItems,
+  groupSegments,
+  type KnowledgeTreeNode,
+} from "@ethan/shared/lib/knowledge-tree";
 
 type PanelMode = "view" | "edit" | "add";
-
-// ── 目录树构建 ──────────────────────────────────────────────────────
-type TreeNode = {
-  name: string;
-  path: string;
-  children: Map<string, TreeNode>;
-  items: KnowledgeItem[];
-};
-
-function newNode(name: string, path: string): TreeNode {
-  return { name, path, children: new Map(), items: [] };
-}
-
-function groupSegments(item: KnowledgeItem): string[] {
-  const tag = item.tags?.[0]?.trim();
-  if (!tag) return [];
-  return tag.split("/").map(s => s.trim()).filter(Boolean);
-}
-
-function buildTree(items: KnowledgeItem[]): TreeNode {
-  const root = newNode("", "");
-  for (const item of items) {
-    const segs = groupSegments(item);
-    let node = root;
-    let acc = "";
-    for (const seg of segs) {
-      acc = acc ? `${acc}/${seg}` : seg;
-      let child = node.children.get(seg);
-      if (!child) {
-        child = newNode(seg, acc);
-        node.children.set(seg, child);
-      }
-      node = child;
-    }
-    node.items.push(item);
-  }
-  return root;
-}
-
-function allFolderPaths(node: TreeNode, acc: Set<string>): void {
-  for (const child of node.children.values()) {
-    acc.add(child.path);
-    allFolderPaths(child, acc);
-  }
-}
 
 export function KnowledgeView() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -86,28 +49,34 @@ export function KnowledgeView() {
   const [confirmState, setConfirmState] = useState<{ open: boolean; source: string }>({ open: false, source: "" });
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [userToggled, setUserToggled] = useState(false);
+  const [peopleKbEnabled, setPeopleKbEnabled] = useState(false);
 
   const isSearching = search.trim().length > 0;
-  const tree = useMemo(() => buildTree(items), [items]);
-  const itemCounts = useMemo(() => {
-    const map = new Map<string, number>();
-    function count(node: TreeNode): number {
-      let n = node.items.length;
-      for (const child of node.children.values()) n += count(child);
-      if (node.path) map.set(node.path, n);
-      return n;
-    }
-    count(tree);
-    return map;
-  }, [tree]);
+  const tree = useMemo(
+    () => buildKnowledgeTree(items, { peopleKbEnabled }),
+    [items, peopleKbEnabled],
+  );
+  const itemCounts = useMemo(() => countFolderItems(tree), [tree]);
 
   useEffect(() => {
     if (!userToggled && !isSearching) {
       const paths = new Set<string>();
-      allFolderPaths(tree, paths);
+      collectFolderPaths(tree, paths);
       setExpanded(paths);
     }
   }, [tree, userToggled, isSearching]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchPlugins()
+      .then((plugins) => {
+        if (!cancelled) {
+          setPeopleKbEnabled(plugins.some((p) => p.name === "people-kb" && p.status === "enabled"));
+        }
+      })
+      .catch(() => { if (!cancelled) setPeopleKbEnabled(false); });
+    return () => { cancelled = true; };
+  }, []);
 
   const toggleFolder = useCallback((path: string) => {
     setUserToggled(true);
@@ -356,7 +325,7 @@ export function KnowledgeView() {
               </div>
             ) : isSearching ? (
               items.map(item => {
-                const segs = groupSegments(item);
+                const segs = groupSegments(item, peopleKbEnabled);
                 return (
                   <button
                     key={item.source}
@@ -539,7 +508,7 @@ function TreeView({
   onSelect,
   itemCounts,
 }: {
-  node: TreeNode;
+  node: KnowledgeTreeNode;
   depth: number;
   expanded: Set<string>;
   onToggle: (path: string) => void;

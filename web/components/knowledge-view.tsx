@@ -11,6 +11,7 @@ import {
   KnowledgeItem,
   KnowledgeSearchMode,
   KnowledgeIndexStatus,
+  fetchPlugins,
   readKnowledge,
   fetchKnowledge,
   addKnowledge,
@@ -19,56 +20,15 @@ import {
   searchKnowledgeWithStatus,
 } from "@/lib/api";
 import { ConfirmDialog } from "@ethan/shared/components/confirm-dialog";
+import {
+  buildKnowledgeTree,
+  collectFolderPaths,
+  countFolderItems,
+  groupSegments,
+  type KnowledgeTreeNode,
+} from "@ethan/shared/lib/knowledge-tree";
 
 type PanelMode = "view" | "edit" | "add";
-
-// ── 目录树构建 ──────────────────────────────────────────────────────
-// 跨后端统一用 tags[0]（层级标签，如 "work/coze/prd"）推导目录层级，
-// 与 filesystem/Obsidian/Notion 的多层级落点打平。无标签的条目落根目录。
-type TreeNode = {
-  name: string;
-  path: string; // 到该节点的完整路径（用于展开态 key）
-  children: Map<string, TreeNode>;
-  items: KnowledgeItem[]; // 直接挂在该目录下的条目
-};
-
-function newNode(name: string, path: string): TreeNode {
-  return { name, path, children: new Map(), items: [] };
-}
-
-function groupSegments(item: KnowledgeItem): string[] {
-  const tag = item.tags?.[0]?.trim();
-  if (!tag) return [];
-  return tag.split("/").map(s => s.trim()).filter(Boolean);
-}
-
-function buildTree(items: KnowledgeItem[]): TreeNode {
-  const root = newNode("", "");
-  for (const item of items) {
-    const segs = groupSegments(item);
-    let node = root;
-    let acc = "";
-    for (const seg of segs) {
-      acc = acc ? `${acc}/${seg}` : seg;
-      let child = node.children.get(seg);
-      if (!child) {
-        child = newNode(seg, acc);
-        node.children.set(seg, child);
-      }
-      node = child;
-    }
-    node.items.push(item);
-  }
-  return root;
-}
-
-// 收集所有 folder path，用于「默认全部展开」
-function allFolderPaths(node: TreeNode, acc: Set<string>): void {
-  for (const child of node.children.values()) {
-    acc.add(child.path);
-    allFolderPaths(child, acc);
-  }
-}
 
 export function KnowledgeView() {
   const searchParams = useSearchParams();
@@ -92,19 +52,37 @@ export function KnowledgeView() {
   const [confirmState, setConfirmState] = useState<{ open: boolean; source: string }>({ open: false, source: "" });
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [userToggled, setUserToggled] = useState(false); // 用户手动展开/折叠后不再自动全展开
+  // 名片知识库插件启用时，把 people 条目收进独立分类（未启用则按原 tags 分组）
+  const [peopleKbEnabled, setPeopleKbEnabled] = useState(false);
 
   const isSearching = search.trim().length > 0;
-  const tree = useMemo(() => buildTree(items), [items]);
-  const [autoExpandedFor, setAutoExpandedFor] = useState<TreeNode | null>(null);
+  const tree = useMemo(
+    () => buildKnowledgeTree(items, { peopleKbEnabled }),
+    [items, peopleKbEnabled],
+  );
+  const [autoExpandedFor, setAutoExpandedFor] = useState<KnowledgeTreeNode | null>(null);
+  const itemCounts = useMemo(() => countFolderItems(tree), [tree]);
 
   // 数据变化时默认全部展开（用户手动操作过后不再覆盖）。
   // 用「渲染期按上一次快照调整 state」模式，避免 setState-in-effect 的级联渲染。
   if (!userToggled && !isSearching && tree !== autoExpandedFor) {
     const paths = new Set<string>();
-    allFolderPaths(tree, paths);
+    collectFolderPaths(tree, paths);
     setExpanded(paths);
     setAutoExpandedFor(tree);
   }
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchPlugins()
+      .then((plugins) => {
+        if (!cancelled) {
+          setPeopleKbEnabled(plugins.some((p) => p.name === "people-kb" && p.status === "enabled"));
+        }
+      })
+      .catch(() => { if (!cancelled) setPeopleKbEnabled(false); });
+    return () => { cancelled = true; };
+  }, []);
 
   const toggleFolder = useCallback((path: string) => {
     setUserToggled(true);
@@ -352,7 +330,7 @@ export function KnowledgeView() {
             ) : isSearching ? (
               // 搜索态：平铺结果（跨目录），带所属目录路径提示
               items.map(item => {
-                const segs = groupSegments(item);
+                const segs = groupSegments(item, peopleKbEnabled);
                 return (
                   <button
                     key={item.source}
@@ -385,6 +363,7 @@ export function KnowledgeView() {
                 onToggle={toggleFolder}
                 selectedSource={panelMode === "add" ? null : (selected?.source ?? null)}
                 onSelect={handleSelect}
+                itemCounts={itemCounts}
               />
             )}
           </div>
@@ -532,13 +511,15 @@ function TreeView({
   onToggle,
   selectedSource,
   onSelect,
+  itemCounts,
 }: {
-  node: TreeNode;
+  node: KnowledgeTreeNode;
   depth: number;
   expanded: Set<string>;
   onToggle: (path: string) => void;
   selectedSource: string | null;
   onSelect: (item: KnowledgeItem) => void;
+  itemCounts: Map<string, number>;
 }) {
   // 子目录名排序，条目按标题排序
   const folders = Array.from(node.children.values()).sort((a, b) => a.name.localeCompare(b.name));
@@ -548,7 +529,7 @@ function TreeView({
     <>
       {folders.map(child => {
         const isOpen = expanded.has(child.path);
-        const count = countItems(child);
+        const count = itemCounts.get(child.path) ?? 0;
         return (
           <div key={child.path}>
             <button
@@ -572,6 +553,7 @@ function TreeView({
                 onToggle={onToggle}
                 selectedSource={selectedSource}
                 onSelect={onSelect}
+                itemCounts={itemCounts}
               />
             )}
           </div>
@@ -593,10 +575,4 @@ function TreeView({
       ))}
     </>
   );
-}
-
-function countItems(node: TreeNode): number {
-  let n = node.items.length;
-  for (const child of node.children.values()) n += countItems(child);
-  return n;
 }

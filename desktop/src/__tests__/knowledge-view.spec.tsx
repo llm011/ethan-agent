@@ -1,7 +1,7 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-const api = vi.hoisted(() => ({ fetchKnowledge: vi.fn(), searchKnowledgeWithStatus: vi.fn(), readKnowledge: vi.fn(), addKnowledge: vi.fn(), updateKnowledge: vi.fn(), deleteKnowledge: vi.fn() }));
+const api = vi.hoisted(() => ({ fetchPlugins: vi.fn(), fetchKnowledge: vi.fn(), searchKnowledgeWithStatus: vi.fn(), readKnowledge: vi.fn(), addKnowledge: vi.fn(), updateKnowledge: vi.fn(), deleteKnowledge: vi.fn() }));
 const routing = vi.hoisted(() => ({ params: new URLSearchParams(), replace: vi.fn(), setParams: vi.fn() }));
 vi.mock("@/lib/api", () => api);
 vi.mock("next/navigation", () => ({ useSearchParams: () => routing.params, useRouter: () => ({ replace: routing.replace }) }));
@@ -19,6 +19,7 @@ for (const [name, Component] of [["Desktop", Desktop], ["Web", Web]] as const) {
     beforeEach(() => {
       vi.clearAllMocks();
       routing.params = new URLSearchParams();
+      api.fetchPlugins.mockResolvedValue([]);
       api.fetchKnowledge.mockResolvedValue([result]);
       api.searchKnowledgeWithStatus.mockResolvedValue({ results: [result] });
       api.readKnowledge.mockResolvedValue(full);
@@ -131,6 +132,25 @@ for (const [name, Component] of [["Desktop", Desktop], ["Web", Web]] as const) {
       render(<Component />);
       await waitFor(() => expect(api.readKnowledge).toHaveBeenCalledWith(result.source));
       await waitFor(() => expect(screen.getByLabelText("正文")).toHaveValue(full.content));
+    });
+    it.each([["enabled", true], ["not_installed", false]] as const)("groups people items under 名片知识库 only when people-kb is enabled (%s)", async (status, showsFolder) => {
+      api.fetchPlugins.mockResolvedValue([{ name: "people-kb", label: "名片知识库", description: "", category: "preset", status, fields: [], current_values: {} }]);
+      api.fetchKnowledge.mockResolvedValue([
+        { source: "/vault/work/people/人物-张三.md", title: "人物 - 张三", tags: ["people", "张三"] },
+        { source: "/vault/life/people/人物-李四.md", title: "人物 - 李四", tags: [] },
+        { source: "/vault/work/coze/doc.md", title: "项目文档", tags: ["work/coze"] },
+      ]);
+      render(<Component />);
+      await screen.findByText("人物 - 张三");
+      expect(screen.getByText("人物 - 李四")).toBeInTheDocument();
+      expect(screen.getByText("项目文档")).toBeInTheDocument();
+      if (showsFolder) {
+        expect(await screen.findByText("名片知识库")).toBeInTheDocument();
+        expect(screen.queryByText("people")).toBeNull();
+      } else {
+        expect(await screen.findByText("people")).toBeInTheDocument();
+        expect(screen.queryByText("名片知识库")).toBeNull();
+      }
     });
   });
 }
