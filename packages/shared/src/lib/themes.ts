@@ -50,7 +50,7 @@ export const THEMES: ThemeDef[] = [
     label: "深色",
     className: "dark",
     isDark: true,
-    swatch: ["#1f1f1f", "#e8e8e8", "#3a3a3a"],
+    swatch: ["#282828", "#ffbd2f", "#4a463c"],
   },
   {
     id: "system",

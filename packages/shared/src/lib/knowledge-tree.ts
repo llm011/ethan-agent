@@ -136,3 +136,34 @@ export function countFolderItems(node: KnowledgeTreeNode, acc: Map<string, numbe
   count(node);
   return acc;
 }
+
+/** 按 folder path 找到对应目录节点；路径不存在时返回 undefined。 */
+export function findKnowledgeFolder<T extends KnowledgeTreeItem>(
+  root: KnowledgeTreeNode<T>,
+  path: string,
+): KnowledgeTreeNode<T> | undefined {
+  if (!path) return root;
+  let node: KnowledgeTreeNode<T> | undefined = root;
+  for (const seg of path.split("/")) {
+    node = node.children.get(seg);
+    if (!node) return undefined;
+  }
+  return node;
+}
+
+/**
+ * 取目录里用于卡片封面的第一个条目：优先直接挂在该目录下的条目，否则按
+ * 目录名递归取第一个子目录的条目。条目按标题排序，保证排序结果稳定。
+ */
+export function firstFolderItem<T extends KnowledgeTreeItem>(
+  node: KnowledgeTreeNode<T>,
+): T | undefined {
+  const direct = [...node.items].sort((a, b) => a.title.localeCompare(b.title));
+  if (direct.length > 0) return direct[0];
+  const folders = Array.from(node.children.values()).sort((a, b) => a.name.localeCompare(b.name));
+  for (const child of folders) {
+    const found = firstFolderItem(child);
+    if (found) return found;
+  }
+  return undefined;
+}

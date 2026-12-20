@@ -133,6 +133,26 @@ for (const [name, Component] of [["Desktop", Desktop], ["Web", Web]] as const) {
       await waitFor(() => expect(api.readKnowledge).toHaveBeenCalledWith(result.source));
       await waitFor(() => expect(screen.getByLabelText("正文")).toHaveValue(full.content));
     });
+    it("opens a folder as a preview card grid and navigates nested folders", async () => {
+      api.fetchKnowledge.mockResolvedValue([
+        { source: "/vault/work/note.md", title: "团队笔记", content: "这是一段用于卡片预览的正文", tags: ["work"] },
+        { source: "/vault/work/people/a.md", title: "人物甲", content: "人物简介正文", tags: ["work/people"] },
+      ]);
+      render(<Component />);
+      const folder = await screen.findByText("work");
+      fireEvent.click(folder);
+      // 目录卡片展示项目数与叠放预览内容
+      expect(await screen.findByText("1 个文件夹 · 1 项")).toBeInTheDocument();
+      expect(screen.getAllByText("人物甲").length).toBeGreaterThanOrEqual(2);
+      expect(screen.getByText(/这是一段用于卡片预览的正文/)).toBeInTheDocument();
+      fireEvent.click(screen.getByTitle("打开 people"));
+      await screen.findByText("人物简介正文");
+      expect(screen.getByTitle("打开 人物甲")).toBeInTheDocument();
+      fireEvent.click(screen.getByTitle("返回上一级"));
+      await screen.findByText("1 个文件夹 · 1 项");
+      fireEvent.click(screen.getByTitle("打开 团队笔记"));
+      await waitFor(() => expect(api.readKnowledge).toHaveBeenCalledWith("/vault/work/note.md"));
+    });
     it.each([["enabled", true], ["not_installed", false]] as const)("groups people items under 名片知识库 only when people-kb is enabled (%s)", async (status, showsFolder) => {
       api.fetchPlugins.mockResolvedValue([{ name: "people-kb", label: "名片知识库", description: "", category: "preset", status, fields: [], current_values: {} }]);
       api.fetchKnowledge.mockResolvedValue([
