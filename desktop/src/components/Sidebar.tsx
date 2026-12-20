@@ -602,8 +602,8 @@ export function Sidebar() {
       onConfirm={doDeleteSession}
       onCancel={() => setConfirmState({ open: false, id: "" })}
     />
-    <aside className="w-full h-full flex flex-col bg-sidebar text-sidebar-foreground border-r border-border">
-      <div className="@container p-4 pt-[28px] pb-2 flex items-center justify-between gap-2" data-tauri-drag-region>
+    <aside className="w-full h-full flex flex-col bg-sidebar text-sidebar-foreground">
+      <div className="@container pl-4 pr-3 pt-[28px] pb-0 flex items-center justify-between gap-2" data-tauri-drag-region>
         <h1
           className="text-lg font-semibold flex items-center gap-2 cursor-pointer hover:opacity-80 transition-opacity min-w-0 flex-1"
           role="button"
@@ -636,7 +636,7 @@ export function Sidebar() {
       <div className="flex-1 p-2 pt-0 flex flex-col gap-2 overflow-y-auto">
         <div className="flex flex-col">
           {/* Search + All Sessions：同一行，Home 图标在搜索框前，避免像提交按钮 */}
-          <div className="pl-2 pr-1 pb-2 flex items-center gap-2">
+          <div className="pl-2 pr-1 py-2 flex items-center gap-2">
             <Button
               variant="ghost"
               size="icon"

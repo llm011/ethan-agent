@@ -116,8 +116,8 @@ export function LayoutShell() {
           <div className="relative flex flex-col w-full h-full md:w-[var(--sb-w)]">
             <Sidebar />
             {/* 分隔线：仅桌面端、且侧边栏打开时——收起态没有可拖的边界。
-                overlay + edge=right：压在 sidebar 自带的 border-r 上（右侧那条），
-                不占布局宽度 */}
+                overlay + edge=right：贴在 sidebar 右缘，不占布局宽度；侧边栏不再画 border-r，
+                这里只保留拖拽热区 + hover 高亮 */}
             {sidebarOpen && (
               <div className="hidden md:block">
                 <ResizeHandle
@@ -143,7 +143,7 @@ export function LayoutShell() {
         </div>
 
         {/* Main content
-            注意：不要加 overflow-hidden —— HeaderFillet 需要向左溢出 1px 覆盖 sidebar 的右边缘；
+            注意：不要加 overflow-hidden —— HeaderFillet 需要向左溢出 1px 与 sidebar 右缘对齐；
             垂直/水平溢出由外层 h-screen overflow-hidden 兜底 */}
         <main className="flex-1 flex flex-col min-w-0 relative">
           {!sidebarOpen && (

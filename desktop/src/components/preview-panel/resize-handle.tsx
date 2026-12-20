@@ -7,8 +7,8 @@ interface ResizeHandleProps {
    * flow：自己画一条分隔条并占据布局宽度（两侧本来没有 border 时用）。
    * overlay：完全不占位，覆盖在已有的 border 上（该 border 负责视觉）。
    *   侧边栏要用 overlay —— 折叠箭头是按 border 位置定位的，插入占位元素会把它挤偏。
-   *   edge 指定压哪条边：被覆盖的 border 在父容器右侧就传 "right"（如侧边栏的
-   *   `border-r`），传错会让命中区落在容器另一侧、看得见的那条线拖不动。
+   *   edge 指定贴哪条边：目标边在父容器右侧就传 "right"（如侧边栏右缘），
+   *   传错会让命中区落在容器另一侧、边界拖不动。
    */
   variant?: "flow" | "overlay";
   edge?: "left" | "right";
@@ -61,7 +61,7 @@ export function ResizeHandle({ onResize, onResizeEnd, variant = "flow", edge = "
   };
 
   if (variant === "overlay") {
-    // 视觉仍是那 1px 的 border，这里只做命中区 + hover 高亮；
+    // 侧边栏已不画 border，这里只做命中区 + hover / active 高亮；
     // 命中区向两侧各扩 4px —— 1px 的线在触控板上几乎点不中。
     // z-20：压过 sidebar 内容（z-auto）。横跨分隔线的折叠箭头是 z-30（在
     // layout-shell），压在本命中区之上——箭头中段点箭头、上下两段拖拽，
