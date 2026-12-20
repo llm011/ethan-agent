@@ -203,6 +203,13 @@ async def lifespan(app: FastAPI):
     _agenda_reconcile()
     from ethan.browser.session_map import start_idle_sweep, stop_idle_sweep
     start_idle_sweep()
+    # LarkAgentX 插件：仅当配置启用且已安装时尝试启动；失败只记录，不阻塞/不假成功
+    try:
+        from ethan.plugins.larkagentx import service as _larkagentx_service
+
+        await _larkagentx_service.on_startup()
+    except Exception:
+        logging.getLogger(__name__).warning("LarkAgentX 启动检查失败", exc_info=False)
     key_store = APIKeyStore()
     await key_store.init()
     app.state.api_key_store = key_store
@@ -226,6 +233,12 @@ async def lifespan(app: FastAPI):
         from ethan.interface.channels.lark.events import _wait_lark_listener_stopped, stop_lark_listener
         stop_lark_listener()
         await _wait_lark_listener_stopped()
+    try:
+        from ethan.plugins.larkagentx import service as _larkagentx_service
+
+        await _larkagentx_service.on_shutdown()
+    except Exception:
+        logging.getLogger(__name__).warning("LarkAgentX 关闭失败", exc_info=False)
     from ethan.interface.channels.wechat.events import stop_wechat_listener
     stop_wechat_listener()
     stop_heartbeat()
@@ -286,6 +299,9 @@ app.include_router(agenda.router, prefix="/api")
 app.include_router(knowledge.router, prefix="/api")
 app.include_router(skills.router, prefix="/api")
 app.include_router(plugins.router, prefix="/api")
+from ethan.plugins.larkagentx.router import router as larkagentx_router  # noqa: E402
+
+app.include_router(larkagentx_router, prefix="/api")
 app.include_router(mcp_oauth.router, prefix="/api")  # /api/mcp-oauth/mubu/* — 幕布 OAuth
 app.include_router(mubu.router, prefix="/api")  # /api/mubu/* — 幕布统一卡片（内建接口 / 官方 MCP 三态）
 app.include_router(docs.router, prefix="/api")

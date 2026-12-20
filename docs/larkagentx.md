@@ -1,0 +1,88 @@
+# LarkAgentX plugin
+
+LarkAgentX is an optional Ethan plugin that connects a personal Feishu/Lark web session to
+Ethan and replies through a restricted, read-only bridge.
+
+> **Status and risk.** LarkAgentX is an unofficial integration built on a third-party project
+> pinned to upstream commit `d288ef4df8a42f6286c5506b7185f64430071490` (v2.1.0). The upstream
+> repository has no root `LICENSE`; treat it as study/research use only, not for commercial use,
+> and accept the risk of using an unofficial protocol (account restrictions or throttling may
+> occur). Ethan does not vendor the upstream repository.
+
+## Install and enable
+
+1. Open **Settings → Plugins**, find the LarkAgentX card and click **Install and enable**.
+   Installation clones the pinned upstream commit into a private directory
+   (`~/.ethan/plugins/larkagentx/`), creates an isolated virtualenv, installs the package and
+   verifies `larkx` plus the restricted entry point. Nothing is installed silently.
+2. Installation/enablement is a real lifecycle: the privileged profile starts a local
+   loopback-only service, pushes plugin settings to accounts and only then sets `enabled`.
+   Failure stops the service, removes the managed Skill and rolls back `enabled`.
+3. Once enabled, a **LarkAgentX** item appears in the settings sidebar for that profile (the
+   profile that enabled the plugin). Other profiles see read-only status.
+4. Enabling deploys one Skill (`larkagentx`) to the **current profile's** skills directory
+   only: `<root>/skills/larkagentx/SKILL.md` for the default profile,
+   `<root>/profiles/<user_id>/skills/larkagentx/SKILL.md` for named profiles.
+   On disable the managed file is removed; if you edited it, it is kept and reported.
+
+## Accounts and QR login
+
+Use the settings page to scan a QR code (Feishu or Lark region) or manage accounts.
+QR images are shown from the upstream response; credentials, cookies, web tokens, ports and
+process IDs are never returned to the client. Starting an account requires credentials from a
+completed login. Stopping removes it from the running listener. Deleting an account removes its
+local data.
+
+Long-term memory entries can be added, edited or deleted manually per account. The daily
+automatic memory review is disabled because upstream relies on CLI commands that the restricted
+bridge removes. Existing memory entries are only appended as untrusted read-only context.
+
+## Settings
+
+Fields mirror upstream account settings and are pushed to all existing accounts on save while
+preserving each account's `remark` and `autostart`:
+
+- `region` (`feishu` | `lark`), `web_port` (loopback only; falls back to a free port if occupied)
+- `backend` (`ethan` | `none`), `model`, `workdir` (validated as an existing directory if set),
+  `timeout_seconds`, `system_prompt`, `context_scope` (`anchor` | `chat` | `global`)
+- `mark_read`, `reply_in_topic`, `reply_mode` (`direct` | `quote` | `thread`),
+  `reply_signature`, `ack_reaction`, `deny_reply`
+- `memory_enabled`, `memory_review_at` (HH:MM or empty; field retained, auto review disabled)
+- triggers: `trigger_prefix`, `trigger_chat_types`, `include_chats`, `exclude_chats`,
+  `include_senders`, `exclude_senders`, `keywords`, `group_at_only`, `dm_enabled`,
+  `self_chat_enabled`
+
+Incoming messages are treated as untrusted external data. With `backend=ethan`, the upstream
+entry forces the restricted Ethan bridge and disables Claude Code / Codex CLI backends. The
+bridge exposes only `get_weather`, `lunar_calendar` and `web_search`, denies interactive
+consent and tool side effects, ignores owner private profile/skills/memory, saves conversations
+under the enabling profile's session database, and never returns internal exception details.
+With `backend=none`, messages are stored only and not answered.
+
+## Agent tools
+
+When `tools.larkagentx.enabled` is true, Ethan's main agent receives these tools (absent while
+the plugin is disabled, and the ToolRegistry cache is invalidated on enable/disable):
+
+- `larkagentx_list_accounts` (read-only): list configured accounts and runtime state.
+- `larkagentx_list_chats` (read-only): list locally synced chats with `chat_id`, name, type,
+  message count and last-message preview.
+- `larkagentx_chat_messages` (read-only): read a chat or topic (`anchor`) message page.
+- `larkagentx_memory`: `list` / `add` / `update` / `delete` per-account long-term memory.
+- `larkagentx_send_message` (side effect, requires consent): send a message as the logged-in
+  account via the local LarkAgentX service; returns `msg_id`.
+
+Read-only tools are also in `RoutingConfig.fast_base_tools`; write/memory tools are in
+`base_tools` and reachable from the fast tier through `find_tools`. Account lifecycle actions
+(QR login, start/stop/delete, settings) stay in the plugins settings UI and are not exposed as
+agent tools. Tool output strips addresses/avatars/credentials and maps upstream errors to short
+messages.
+
+## API and data
+
+All REST endpoints are under `/api/larkagentx/...` and require the normal API token. Bridge
+endpoints (`/api/larkagentx/_bridge/run` and `/reset`) additionally accept only loopback
+clients and require the per-run internal bridge token header. Private state and sessions are
+stored under `~/.ethan/plugins/larkagentx/` with `0600` permissions.
+
+See the [documentation index](README.md).

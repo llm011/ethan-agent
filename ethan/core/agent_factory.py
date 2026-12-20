@@ -299,6 +299,21 @@ def build_tool_registry(user_id: str = "", toolset: str = "full", channel: str =
         import logging as _logging
 
         _logging.getLogger(__name__).debug("幕布工具未注册（配置读取或导入失败）", exc_info=True)
+    # LarkAgentX 插件工具 —— 仅 tools.larkagentx.enabled=true 时注册。
+    # 名称已列入 RoutingConfig 白名单，注册即广播（full 档）；fast 档只读工具也在
+    # fast_base_tools 里，写工具由 find_tools 激活。
+    try:
+        from ethan.core.config import get_config as _get_cfg
+
+        if _get_cfg().tools.larkagentx.enabled:
+            from ethan.tools.builtin.larkagentx_tools import LARKAGENTX_TOOLS
+
+            for _cls in LARKAGENTX_TOOLS:
+                registry.register(_cls())
+    except Exception:
+        import logging as _logging
+
+        _logging.getLogger(__name__).debug("LarkAgentX 工具未注册", exc_info=True)
     # progress_note：中途进展汇报，所有渠道可用（结果就是那句话，渠道各自决定怎么上屏）。
     registry.register(ProgressNoteTool())
     # note_gap：信息缺口随检查点跨轮保留（记录由 RunCheckpointRecorder 从调用参数里做）。

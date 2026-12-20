@@ -31,6 +31,8 @@ import { VoiceTab } from "./settings/voice-tab";
 import { ApiKeysTab } from "./settings/api-keys-tab";
 import { ChannelsTab } from "./settings/channels-tab";
 import { PluginsTab } from "./settings/plugins-tab";
+import { LarkAgentxTab } from "./settings/larkagentx-tab";
+import { fetchLarkAgentxStatus } from "@/lib/api";
 import { ToolTiersView } from "./tool-tiers-view";
 import { ConfirmDialog } from "./confirm-dialog";
 
@@ -39,7 +41,7 @@ interface SettingsViewProps {
   initialTab?: TabId;
 }
 
-type TabId = "general" | "data" | "fast-rules" | "providers" | "channels" | "plugins" | "identity" | "soul" | "tools" | "heartbeat" | "naming" | "profile" | "prompt-preview" | "api-keys" | "tool-tiers" | "kernel" | "voice";
+type TabId = "general" | "data" | "fast-rules" | "providers" | "channels" | "plugins" | "identity" | "soul" | "tools" | "heartbeat" | "naming" | "profile" | "prompt-preview" | "api-keys" | "tool-tiers" | "kernel" | "voice" | "larkagentx";
 
 const TAB_GROUPS = [
   {
@@ -84,6 +86,16 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
     router.replace(`/settings/${tab}`, { scroll: false });
   }, [router]);
   const { theme, setTheme } = useTheme();
+  const [larkagentxEnabled, setLarkagentxEnabled] = useState(false);
+  const refreshLarkagentxStatus = useCallback(async () => {
+    try { setLarkagentxEnabled(!!(await fetchLarkAgentxStatus()).enabled); } catch { /* 未启用或后端旧版 */ }
+  }, []);
+  useEffect(() => { void refreshLarkagentxStatus(); }, [refreshLarkagentxStatus]);
+  const handleGoPlugins = useCallback(() => {
+    setActiveTab("plugins");
+    router.replace("/settings/plugins", { scroll: false });
+  }, []);
+
 
   // 模型管理
   const [modelList, setModelList] = useState<ModelEntry[]>([]);
@@ -402,7 +414,7 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
               <div className="px-4 py-1.5 text-xs font-semibold text-foreground/80 tracking-wide">
                 {group.group}
               </div>
-              {group.items.map(item => (
+              {[...group.items, ...(group.group === "基础配置" && larkagentxEnabled ? [{ id: "larkagentx" as TabId, label: "LarkAgentX" }] : [])].map(item => (
                 <button
                   key={item.id}
                   onClick={() => handleTabChange(item.id)}
@@ -1040,7 +1052,8 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
 
             {activeTab === "kernel" && <KernelTab />}
             {activeTab === "voice" && <VoiceTab />}
-            {activeTab === "plugins" && <PluginsTab />}
+            {activeTab === "plugins" && <PluginsTab onPluginsChanged={() => void refreshLarkagentxStatus()} />}
+            {activeTab === "larkagentx" && <LarkAgentxTab onEnabledChange={setLarkagentxEnabled} onGoPlugins={handleGoPlugins} />}
 
             {activeTab === "api-keys" && <ApiKeysTab />}
 

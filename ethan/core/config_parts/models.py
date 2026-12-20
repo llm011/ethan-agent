@@ -5,10 +5,11 @@
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class ProviderConfig(BaseModel):
@@ -189,6 +190,9 @@ class RoutingConfig(BaseModel):
         "mubu_search_docs", "mubu_get_doc", "mubu_list_docs", "mubu_recent_docs",
         # 速记读取也是只读高频（「今天记了啥」），写速记（mubu_daily_note）留在 full 档。
         "mubu_read_daily_note",
+        # LarkAgentX 只读工具：查账号/会话/消息/记忆高频且安全，写操作留在 full 档。
+        "larkagentx_list_accounts", "larkagentx_list_chats",
+        "larkagentx_chat_messages", "larkagentx_memory",
     ])  # fast 档永远挂载的基础系统工具；find_tools 用于「规则工具不够时」兜底激活进阶工具
     # ui_card 纳入 fast 档：短的结构化请求（对比/排行/统计/时间轴等）通常走 fast 档，
     # 若不在此广播，模型连工具都不可见 → A2UI 卡片几乎不触发。纳入后两档都能渲染卡片。
@@ -235,6 +239,10 @@ class RoutingConfig(BaseModel):
         # mubu_daily_note 虽然是写操作，但幂等且只在自己的速记里建日期节点（不删、不外发），
         # 风险远低于 share/delete，所以和 mubu_delete 同款直接进初始集。
         "mubu_daily_notes", "mubu_read_daily_note", "mubu_daily_note",
+        # LarkAgentX 插件工具：未启用时工具不注册，白名单名字无匹配 → 零开销。
+        # 启用后必须在这里，否则「只注册不广播」，模型看不见就会绕路用 shell/lark-cli。
+        "larkagentx_list_accounts", "larkagentx_list_chats",
+        "larkagentx_chat_messages", "larkagentx_send_message", "larkagentx_memory",
         # mubu_share / mubu_unshare 刻意**不**广播：分享链接是**对外可访问**的，等于把文档
         # 公开出去，而 ChannelGuardProvider 这条「非主人不许跑 side_effect 工具」的硬守卫
         # 只有飞书渠道装了（lark/agent.py 里 owner_claimed 才 set_consent_provider），
@@ -439,6 +447,72 @@ class MubuConfig(BaseModel):
     preferred_mode: str = "internal"  # "internal" | "mcp"
 
 
+class LarkAgentXConfig(BaseModel):
+    """LarkAgentX 插件配置（上游使用个人的飞书网页会话，不是飞书开放平台机器人）。"""
+
+    enabled: bool = False
+    region: Literal["feishu", "lark"] = "feishu"  # 仅用于首次扫码，登录后以凭证为准
+    web_port: int = Field(8765, ge=1024, le=65535)
+    context_scope: Literal["anchor", "chat", "global"] = "anchor"
+    # Agent 绑到 Ethan（使用本地 Ethan 原生能力），或沿用上游的 claude / codex / none。
+    backend: Literal["ethan", "none"] = "ethan"
+    model: str = ""  # 仅 Ethan 后端：留空跟随 Ethan 当前默认模型
+    workdir: str = ""  # 任务工作目录；留空使用 Ethan 当前目录
+    timeout_seconds: int = Field(7200, ge=0, le=86400)  # 0 表示不限
+    system_prompt: str = Field("", max_length=8000)
+    mark_read: bool = True
+    reply_in_topic: bool = True
+    reply_mode: Literal["direct", "quote", "thread"] = "direct"
+    reply_signature: str = Field("", max_length=100)
+    ack_reaction: bool = False
+    deny_reply: str = Field("", max_length=500)
+    memory_enabled: bool = False
+    memory_review_at: str = "00:00"
+    trigger_prefix: str = Field("", max_length=64)
+    trigger_chat_types: list[Literal["p2p", "group", "topic_group"]] = Field(default_factory=list, max_length=200)
+    include_chats: list[str] = Field(default_factory=list, max_length=200)
+    exclude_chats: list[str] = Field(default_factory=list, max_length=200)
+    include_senders: list[str] = Field(default_factory=list, max_length=200)
+    exclude_senders: list[str] = Field(default_factory=list, max_length=200)
+    keywords: list[str] = Field(default_factory=list, max_length=200)
+    group_at_only: bool = False
+    dm_enabled: bool = True
+    self_chat_enabled: bool = False
+
+    @field_validator("model")
+    @classmethod
+    def _validate_model(cls, v: str) -> str:
+        if len(v) > 100:
+            raise ValueError("模型名最长 100 个字符")
+        if v and not re.match(r"^([A-Za-z0-9][A-Za-z0-9_.:/-]*)?$", v):
+            raise ValueError("模型名只能以字母或数字开头，包含字母、数字、._:/-")
+        return v
+
+    @field_validator("workdir")
+    @classmethod
+    def _validate_workdir(cls, v: str) -> str:
+        if len(v) > 500:
+            raise ValueError("工作目录最长 500 个字符")
+        return v
+
+    @field_validator("memory_review_at")
+    @classmethod
+    def _validate_memory_review_at(cls, v: str) -> str:
+        if not re.match(r"^(([01]\d|2[0-3]):[0-5]\d)?$", v):
+            raise ValueError("记忆整理时间格式应为 HH:MM 或留空")
+        return v
+
+    @field_validator("include_chats", "exclude_chats", "include_senders", "exclude_senders", "keywords")
+    @classmethod
+    def _validate_id_list(cls, v: list[str]) -> list[str]:
+        if len(v) > 200:
+            raise ValueError("列表最多 200 项")
+        for item in v:
+            if not isinstance(item, str) or len(item) > 200:
+                raise ValueError("列表项必须是不超过 200 字符的字符串")
+        return v
+
+
 class ToolsConfig(BaseModel):
     web_search: WebSearchToolConfig = Field(default_factory=WebSearchToolConfig)
     web_fetch: WebFetchToolConfig = Field(default_factory=WebFetchToolConfig)
@@ -448,6 +522,7 @@ class ToolsConfig(BaseModel):
     agenda: AgendaConfig = Field(default_factory=AgendaConfig)
     flomo: FlomoConfig = Field(default_factory=FlomoConfig)
     mubu: MubuConfig = Field(default_factory=MubuConfig)
+    larkagentx: LarkAgentXConfig = Field(default_factory=LarkAgentXConfig)
     # 信任目录白名单：这些目录（含子目录）内的文件写入/编辑不再弹授权提示。
     # .secrets 永不豁免。用 `ethan trust add <dir>` 管理，持久化在 config.yaml。
     trusted_dirs: list[str] = Field(default_factory=list)

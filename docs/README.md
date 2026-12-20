@@ -67,6 +67,7 @@
 | [接口层](interface.md) | CLI/API/Web/Desktop 与入口 |
 | [ACP 委派](acp.md) / [ACP Server](acp-server.md) | Ethan 调外部 Agent 与作为 runtime 的区别 |
 | [飞书执行卡片](lark-progress-cards.md) | 折叠过程、完成态、旧渲染复用与 CardKit |
+| [LarkAgentX 插件](larkagentx.md) | 受限飞书桥接、安装生命周期、Skill 投放与安全边界 |
 | [文档库](documents.md) | 产出文档落盘、检索与交付 |
 | [对话内查找](conversation-find.md) | 完整历史搜索与定位 |
 | [图片认证恢复](image-auth-recovery.md) | 登录恢复与图片认证状态 |
