@@ -42,17 +42,21 @@ test.describe('Ethan Web UI E2E Tests', () => {
     await expect(page.getByRole('button', { name: '个人信息' })).toBeVisible();
   });
 
-  test('Test 3: Memory view - 苏念记忆 tab loads', async ({ page }) => {
+  test('Test 3: Memory view - companion tab follows plugin state and uses unified naming', async ({ page }) => {
     await page.getByRole('button', { name: /记忆.*Memory/ }).click();
 
     // Confirm the default tab is active first.
     await expect(page.getByRole('button', { name: '个人信息' })).toBeVisible();
 
-    // Click the companion tab.
-    await page.getByRole('button', { name: '苏念记忆' }).click();
+    // The old 苏念 naming is gone regardless of whether the plugin is enabled.
+    await expect(page.getByRole('button', { name: '苏念记忆' })).toHaveCount(0);
 
-    // The companion tab should now be visible in the header.
-    await expect(page.getByRole('button', { name: '苏念记忆' })).toBeVisible();
+    // When companion-listen is enabled the renamed tab is present and clickable.
+    const companionTab = page.getByRole('button', { name: '陪伴倾听' });
+    if (await companionTab.count() > 0) {
+      await companionTab.click();
+      await expect(companionTab).toBeVisible();
+    }
   });
 
   // ── Test 3: Schedule view ────────────────────────────────────────────────

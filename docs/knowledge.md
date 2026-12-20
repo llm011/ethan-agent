@@ -75,6 +75,8 @@ knowledge_read(source="搜索返回的ref", full=True, max_chars=6000, offset=0,
 
 搜索响应保持 title/content/source/tags，并增加 doc_id/ref/chunk_refs/score/truncated。Web 与 Desktop 均可选择 hybrid/keyword，查看证据预览，按需读取详情、复制引用，原 CRUD 保留。ref 经 URLSearchParams 一次编码，不做手工拆解或重复编码。
 
+名片知识库（people-kb）插件启用时，Web/Desktop 知识库目录树把 source 路径含 `people` 目录或 tags 命中 `people`/`work/people`/`life/people` 的条目统一归入顶层「名片知识库」分类，其下按 work/life 再分一层；不迁移文件，也不改变后端检索。插件未启用时这批条目仍按原 tags 分组展示。分类规则在 `packages/shared/src/lib/knowledge-tree.ts`，两端共用。
+
 ## 配置
 
 ```yaml

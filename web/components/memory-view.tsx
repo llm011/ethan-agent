@@ -8,6 +8,7 @@ import {
   StructuredMemory,
   StructuredMemoryType,
   fetchDailySummariesPage,
+  fetchPlugins,
   fetchStructuredMemoriesPage,
   forgetStructuredMemory,
   triggerStructuredConsolidation,
@@ -114,7 +115,7 @@ const TABS: TabConfig[] = [
   { key: "methodology", label: "方法论", types: ["methodology"], domain: "general", empty: "暂无方法论" },
   { key: "activity", label: "正在做的事", types: ["activity"], domain: "general", empty: "暂无活动或目标" },
   { key: "decisions", label: "决定与约定", types: ["decision", "relationship"], domain: "general", empty: "暂无决定或约定" },
-  { key: "companion", label: "苏念记忆", types: ["companion"], domain: "companion", empty: "暂无苏念记忆" },
+  { key: "companion", label: "陪伴倾听", types: ["companion"], domain: "companion", empty: "暂无陪伴倾听记忆" },
   { key: "daily", label: "每日摘要", empty: "暂无每日摘要" },
 ];
 
@@ -202,7 +203,7 @@ function DailySummaryCard({ summary }: { summary: DailySummary }) {
       <CardHeader className="pb-2">
         <div className="flex items-center gap-2">
           <Badge variant={summary.memory_domain === "companion" ? "secondary" : "default"}>
-            {summary.memory_domain === "companion" ? "苏念" : "普通"}
+            {summary.memory_domain === "companion" ? "陪伴倾听" : "普通"}
           </Badge>
           <span className="text-sm font-medium">{summary.local_date}</span>
         </div>
@@ -221,6 +222,8 @@ function DailySummaryCard({ summary }: { summary: DailySummary }) {
 
 export function MemoryView() {
   const [activeTab, setActiveTab] = useState<Tab>("personal");
+  // 陪伴倾听插件（companion-listen）未启用时，不展示对应的记忆入口
+  const [companionEnabled, setCompanionEnabled] = useState(false);
   // 列表和它已覆盖的偏移**绑在一起**：分页错位几乎都出在「两者不同步」——
   // 刷新把列表换回第一页、去重后列表长得比水位慢。合成一个 state 就没法各改各的。
   const [memoryList, setMemoryList] = useState<LoadedList<StructuredMemory>>({ items: [], offset: 0 });
@@ -250,7 +253,33 @@ export function MemoryView() {
     return () => clearTimeout(t);
   }, [notice]);
 
-  const activeConfig = useMemo(() => TABS.find(tab => tab.key === activeTab) || TABS[0], [activeTab]);
+  useEffect(() => {
+    let cancelled = false;
+    fetchPlugins()
+      .then((plugins) => {
+        if (!cancelled) {
+          setCompanionEnabled(plugins.some((p) => p.name === "companion-listen" && p.status === "enabled"));
+        }
+      })
+      .catch(() => { if (!cancelled) setCompanionEnabled(false); });
+    return () => { cancelled = true; };
+  }, []);
+
+  const visibleTabs = useMemo(
+    () => TABS.filter((tab) => tab.key !== "companion" || companionEnabled),
+    [companionEnabled],
+  );
+
+  useEffect(() => {
+    if (!companionEnabled) {
+      setActiveTab((prev) => (prev === "companion" ? "personal" : prev));
+    }
+  }, [companionEnabled]);
+
+  const activeConfig = useMemo(
+    () => visibleTabs.find(tab => tab.key === activeTab) || visibleTabs[0] || TABS[0],
+    [activeTab, visibleTabs],
+  );
 
   // 按日期查摘要时不分页（一天通常 1-2 条）；只有「全部日期」才翻页
   const dailyPaged = activeTab === "daily" && !dateFilter;
@@ -394,7 +423,7 @@ export function MemoryView() {
         <HeaderFillet />
         <div className="flex-1 overflow-x-auto">
           <div className="inline-flex items-center gap-0.5 rounded-lg bg-muted/60 p-1 min-w-max">
-            {TABS.map(tab => (
+            {visibleTabs.map(tab => (
               <button
                 key={tab.key}
                 className={`rounded-md px-3 py-1 text-sm font-medium transition-colors whitespace-nowrap ${
@@ -466,7 +495,7 @@ export function MemoryView() {
           {!loading && !error && activeTab === "daily" && summaries.length === 0 && (
             <div className="text-center text-muted-foreground py-12 text-sm">
               {activeConfig.empty}
-              <p className="mt-2 text-xs">每日按普通与苏念两个 domain 独立压缩</p>
+              <p className="mt-2 text-xs">每日按普通与陪伴倾听两个 domain 独立压缩</p>
             </div>
           )}
 

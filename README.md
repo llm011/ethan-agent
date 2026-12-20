@@ -4,6 +4,8 @@ Saving a config field back to its default value now persists. Previously the cha
 
 Plugin management can remove preset skills (including companion-listen) using the existing skill-deletion state, preventing built-in skills from being restored on restart. Web/Desktop operation feedback uses toast notifications. See [plugin removal](docs/plugin-removal.md).
 
+The Web/Desktop memory page's companion tab follows the companion-listen plugin state and uses the unified 陪伴倾听 label. When the people-kb plugin is enabled, the knowledge tree groups people profiles (path `people/` or matching tags) under a 名片知识库 category without moving files. See [knowledge UI](docs/knowledge.md#http-与双端-ui).
+
 A personal AI agent for persistent use on your own hardware: native or external execution kernels, tools and skills, local memory and knowledge, scheduled work, and Web/Desktop/mobile/chat interfaces.
 
 Local knowledge_search defaults to keyword retrieval; title fields and bounded adjacent-evidence reranking improve lexical navigation. See [recall evaluation and limits](docs/knowledge-recall.md). Cold-query optimization adds lightweight covering indexes and a path/ordinal index so metadata scans and adjacent evidence reads avoid repeatedly touching large document/chunk rows. Existing databases pay a one-time index build; see [cold-query experiments](docs/knowledge-cold-search.md). Existing local indexes can serve committed read-only snapshots while keyword sync runs in the background; tool/API responses expose refresh or failure state. First empty-index bootstrap and strict knowledge_read remain synchronous. See [async index sync](docs/knowledge-async-sync.md).
