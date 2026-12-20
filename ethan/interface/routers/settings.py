@@ -505,6 +505,25 @@ class ChannelPatchRequest(BaseModel):
     config: dict
 
 
+_TRUE_BOOL_STRINGS = {"true", "1", "yes", "on"}
+_FALSE_BOOL_STRINGS = {"false", "0", "no", "off", ""}
+
+
+def _parse_bool(value, *, default: bool = False) -> bool:
+    """解析前端传来的布尔值：兼容 bool、数字与常见字符串写法。"""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in _TRUE_BOOL_STRINGS:
+            return True
+        if normalized in _FALSE_BOOL_STRINGS:
+            return False
+    return default
+
+
 @router.get("/channels", dependencies=[Depends(verify_token)])
 async def get_channels():
     config = get_config()
@@ -561,7 +580,9 @@ async def patch_channel(req: ChannelPatchRequest):
         return {"ok": True, "deps_installing": bool(app_id and app_secret)}
     if req.channel_id == "wechat":
         if "enabled" in req.config:
-            config.wechat.enabled = bool(req.config["enabled"])
+            config.wechat.enabled = _parse_bool(
+                req.config["enabled"], default=config.wechat.enabled
+            )
         save_config(config)
         reload_config()
         return {"ok": True}

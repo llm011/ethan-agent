@@ -550,7 +550,7 @@ export interface ChannelInfo {
   id: string;
   name: string;
   enabled: boolean;
-  config: Record<string, string>;
+  config: Record<string, unknown>;
 }
 
 export async function fetchChannels(): Promise<ChannelInfo[]> {
@@ -559,7 +559,7 @@ export async function fetchChannels(): Promise<ChannelInfo[]> {
   return res.json().then(d => d.channels);
 }
 
-export async function patchChannel(channelId: string, config: Record<string, string>): Promise<void> {
+export async function patchChannel(channelId: string, config: Record<string, unknown>): Promise<void> {
   const res = await fetchWithTimeout(`${API_URL}/channels`, {
     method: "PATCH",
     headers: headers(),
