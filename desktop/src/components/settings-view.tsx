@@ -31,6 +31,8 @@ import { DataTab } from "./settings/data-tab";
 import { KernelTab } from "./settings/kernel-tab";
 import { VoiceTab } from "./settings/voice-tab";
 import { PluginsTab } from "./settings/plugins-tab";
+import { LarkAgentxTab } from "./settings/larkagentx-tab";
+import { fetchLarkAgentxStatus } from "@/lib/api";
 import { ToolTiersView } from "./tool-tiers-view";
 import { AboutTab } from "./settings/about-tab";
 
@@ -39,7 +41,7 @@ interface SettingsViewProps {
   initialTab?: TabId;
 }
 
-type TabId = "general" | "data" | "countdown" | "fast-rules" | "providers" | "channels" | "plugins" | "identity" | "soul" | "tools" | "heartbeat" | "naming" | "profile" | "prompt-preview" | "api-keys" | "tool-tiers" | "about" | "kernel" | "voice";
+type TabId = "general" | "data" | "countdown" | "fast-rules" | "providers" | "channels" | "plugins" | "identity" | "soul" | "tools" | "heartbeat" | "naming" | "profile" | "prompt-preview" | "api-keys" | "tool-tiers" | "about" | "kernel" | "voice" | "larkagentx";
 
 const isDesktop = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -105,6 +107,16 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
     navigate(`/settings/${tab}`, { replace: true });
   }, [navigate]);
   const { theme, setTheme } = useTheme();
+  const [larkagentxEnabled, setLarkagentxEnabled] = useState(false);
+  const refreshLarkagentxStatus = useCallback(async () => {
+    try { setLarkagentxEnabled(!!(await fetchLarkAgentxStatus()).enabled); } catch { /* 未启用或后端旧版 */ }
+  }, []);
+  useEffect(() => { void refreshLarkagentxStatus(); }, [refreshLarkagentxStatus]);
+  const handleGoPlugins = useCallback(() => {
+    setActiveTab("plugins");
+    navigate("/settings/plugins", { replace: true });
+  }, []);
+
 
   const [channels, setChannels] = useState<ChannelInfo[]>([]);
   // 模型管理
@@ -466,7 +478,7 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
               <div className="px-4 py-1.5 text-xs font-semibold text-foreground/80 tracking-wide">
                 {group.group}
               </div>
-              {group.items.map(item => (
+              {[...group.items, ...(group.group === "基础配置" && larkagentxEnabled ? [{ id: "larkagentx" as TabId, label: "LarkAgentX" }] : [])].map(item => (
                 <button
                   key={item.id}
                   onClick={() => handleTabChange(item.id)}
@@ -1263,7 +1275,8 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
 
             {activeTab === "kernel" && <KernelTab />}
             {activeTab === "voice" && <VoiceTab />}
-            {activeTab === "plugins" && <PluginsTab />}
+            {activeTab === "plugins" && <PluginsTab onPluginsChanged={() => void refreshLarkagentxStatus()} />}
+            {activeTab === "larkagentx" && <LarkAgentxTab onEnabledChange={setLarkagentxEnabled} onGoPlugins={handleGoPlugins} />}
 
             {activeTab === "about" && <AboutTab />}
 

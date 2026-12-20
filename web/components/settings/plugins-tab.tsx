@@ -15,6 +15,7 @@ import {
 } from "@/lib/api";
 import { getServerUrl } from "@/lib/api-base";
 import { MubuMcpCard } from "./mcp-mubu-card";
+import { LarkAgentxCard } from "./larkagentx-card";
 
 /**
  * 幕布卡片插在哪个插件**后面**。后端列表按 `_DISPLAY_ORDER` 排序，幕布那张统一卡片
@@ -24,7 +25,7 @@ import { MubuMcpCard } from "./mcp-mubu-card";
  */
 const MUBU_ANCHOR = "flomo";
 
-export function PluginsTab() {
+export function PluginsTab({ onPluginsChanged }: { onPluginsChanged?: () => void } = {}) {
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [restartNeeded, setRestartNeeded] = useState(false);
@@ -289,11 +290,13 @@ export function PluginsTab() {
               )}
             </Card>
               {plugin.name === MUBU_ANCHOR && <MubuMcpCard />}
+            {plugin.name === MUBU_ANCHOR && <LarkAgentxCard onChanged={onPluginsChanged} />}
             </Fragment>
           );
         })}
         {/* 兜底：列表里没找到锚点时仍要渲染，否则幕布卡片会凭空消失 */}
         {!plugins.some(p => p.name === MUBU_ANCHOR) && <MubuMcpCard />}
+        {!plugins.some(p => p.name === MUBU_ANCHOR) && <LarkAgentxCard onChanged={onPluginsChanged} />}
       </div>
 
       {/* Config dialog for plugins with fields */}

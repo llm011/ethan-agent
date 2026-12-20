@@ -1,0 +1,264 @@
+"""LarkAgentX 插件工具：让主 Ethan agent 读写 LarkAgentX 账号的本地消息。
+
+所有操作都经由插件 service 层调用本机 LarkAgentX 服务：
+- 只读：账号列表、会话列表、会话/话题消息、长期记忆。
+- 对外副作用：发送消息（`side_effect=True`，受渠道主人守卫与授权流程约束）。
+- 账号增删/扫码/开关等生命周期管理不在这里暴露，仍走设置页。
+"""
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from ethan.tools.base import BaseTool
+
+
+def _dumps(data: Any) -> str:
+    return json.dumps(data, ensure_ascii=False, indent=2)
+
+
+async def _call(fn, *args, **kwargs) -> str:
+    from ethan.plugins.larkagentx import service
+
+    try:
+        result = await fn(*args, **kwargs)
+    except service.PluginError as exc:
+        return f"LarkAgentX 错误: {exc.detail}"
+    except Exception as exc:  # noqa: BLE001 — 返回可读错误给模型，不泄露堆栈/凭证
+        detail = getattr(exc, "detail", "") or "内部错误"
+        if hasattr(exc, "detail"):
+            return f"LarkAgentX 错误: {detail}"
+        return f"LarkAgentX 错误: 调用失败（{type(exc).__name__}）"
+    return _dumps(result)
+
+
+class _LarkAgentXTool(BaseTool):
+    fast_path = False  # 长尾工具：full 档经 base_tools 广播，fast 档由 find_tools 激活
+    cacheable = False
+    no_compress = True  # 返回 chat_id / msg_id 等模型必须原样回传的标识
+
+    async def _run(self, fn, *args, **kwargs) -> str:
+        from ethan.plugins.larkagentx import service
+
+        try:
+            service._require_enabled()
+        except service.PluginError as exc:
+            return f"LarkAgentX 错误: {exc.detail}"
+        return await _call(fn, *args, **kwargs)
+
+
+class LarkAgentxListAccountsTool(_LarkAgentXTool):
+    name = "larkagentx_list_accounts"
+    description = (
+        "列出已配置的 LarkAgentX 飞书/Lark 账号及其运行状态（只读）。"
+        "返回 id、name、region、state、backend 等，不包含凭证。"
+    )
+    parameters = {"type": "object", "properties": {}, "additionalProperties": False}
+
+    async def run(self) -> str:
+        from ethan.plugins.larkagentx import service
+
+        return await self._run(service.list_accounts)
+
+
+class LarkAgentxListChatsTool(_LarkAgentXTool):
+    name = "larkagentx_list_chats"
+    description = (
+        "列出 LarkAgentX 账号本地已同步的会话（只读），含 chat_id、名称、类型、消息数、"
+        "最近一条消息摘要。发送或读取消息前先用它定位 chat_id。"
+    )
+    parameters = {
+        "type": "object",
+        "properties": {
+            "account_id": {
+                "type": "string",
+                "description": "LarkAgentX 账号 id，默认 default",
+                "default": "default",
+            },
+            "limit": {
+                "type": "integer",
+                "description": "最多返回多少会话（1-200，默认 50）",
+                "default": 50,
+            },
+        },
+        "additionalProperties": False,
+    }
+
+    async def run(self, account_id: str = "default", limit: int = 50) -> str:
+        from ethan.plugins.larkagentx import service
+
+        try:
+            limit = max(1, min(int(limit), 200))
+        except (TypeError, ValueError):
+            limit = 50
+        return await self._run(service.list_chats, account_id, limit)
+
+
+class LarkAgentxChatMessagesTool(_LarkAgentXTool):
+    name = "larkagentx_chat_messages"
+    description = (
+        "读取 LarkAgentX 账号某个会话或话题的本地消息（只读），按时间正序返回。"
+        "话题/锚点消息可传 anchor；不传则读主会话。"
+    )
+    parameters = {
+        "type": "object",
+        "properties": {
+            "chat_id": {"type": "string", "description": "会话 id（来自 larkagentx_list_chats）"},
+            "account_id": {
+                "type": "string",
+                "description": "LarkAgentX 账号 id，默认 default",
+                "default": "default",
+            },
+            "anchor": {
+                "type": "string",
+                "description": "话题锚点/根消息 id（可选）；传空字符串读主会话",
+            },
+            "limit": {
+                "type": "integer",
+                "description": "最多返回多少条消息（1-200，默认 50）",
+                "default": 50,
+            },
+        },
+        "required": ["chat_id"],
+        "additionalProperties": False,
+    }
+
+    async def run(
+        self,
+        chat_id: str,
+        account_id: str = "default",
+        anchor: str = "",
+        limit: int = 50,
+    ) -> str:
+        from ethan.plugins.larkagentx import service
+
+        return await self._run(
+            service.list_chat_messages,
+            account_id,
+            chat_id,
+            anchor=anchor or None,
+            limit=limit,
+        )
+
+
+class LarkAgentxSendMessageTool(_LarkAgentXTool):
+    name = "larkagentx_send_message"
+    description = (
+        "以 LarkAgentX 登录账号本人的身份向指定会话发送一条消息。"
+        "这是真实的对外发送操作，发送前需用户授权。返回 msg_id。"
+    )
+    parameters = {
+        "type": "object",
+        "properties": {
+            "chat_id": {"type": "string", "description": "目标会话 id（来自 larkagentx_list_chats）"},
+            "text": {"type": "string", "description": "消息正文（纯文本/markdown）"},
+            "account_id": {
+                "type": "string",
+                "description": "LarkAgentX 账号 id，默认 default",
+                "default": "default",
+            },
+            "root_id": {
+                "type": "string",
+                "description": "可选：回复到某个话题的根消息 id",
+            },
+        },
+        "required": ["chat_id", "text"],
+        "additionalProperties": False,
+    }
+    side_effect = True
+
+    def consent_check(self, **kwargs) -> str | None:
+        account_id = kwargs.get("account_id") or "default"
+        chat_id = kwargs.get("chat_id", "")
+        return f"通过 LarkAgentX 账号 {account_id} 向会话 {chat_id} 发送消息"
+
+    def consent_scope(self, **kwargs) -> str:
+        # 授权按「账号 + 会话」粒度记忆：给某个会话发过免问，换会话/账号仍需确认
+        account_id = kwargs.get("account_id") or "default"
+        chat_id = kwargs.get("chat_id", "")
+        return f"{self.name}:{account_id}:{chat_id}"
+
+    async def run(
+        self,
+        chat_id: str,
+        text: str,
+        account_id: str = "default",
+        root_id: str = "",
+    ) -> str:
+        from ethan.plugins.larkagentx import service
+
+        return await self._run(
+            service.send_message, account_id, chat_id, text, root_id or None
+        )
+
+
+class LarkAgentxMemoryTool(_LarkAgentXTool):
+    name = "larkagentx_memory"
+    description = (
+        "管理 LarkAgentX 账号的长期记忆（list / add / update / delete）。"
+        "action=list 查看，add 需要 text，update/delete 需要 index（1-based，来自 list）。"
+    )
+    parameters = {
+        "type": "object",
+        "properties": {
+            "action": {
+                "type": "string",
+                "enum": ["list", "add", "update", "delete"],
+                "description": "要执行的动作",
+            },
+            "account_id": {
+                "type": "string",
+                "description": "LarkAgentX 账号 id，默认 default",
+                "default": "default",
+            },
+            "text": {"type": "string", "description": "记忆内容（add/update 必填）"},
+            "index": {
+                "type": "integer",
+                "description": "记忆条目序号（1-based，update/delete 必填）",
+            },
+        },
+        "required": ["action"],
+        "additionalProperties": False,
+    }
+    side_effect = True
+
+    def consent_check(self, **kwargs) -> str | None:
+        action = kwargs.get("action", "")
+        if action == "list":
+            return None
+        account_id = kwargs.get("account_id") or "default"
+        return f"修改 LarkAgentX 账号 {account_id} 的长期记忆（{action}）"
+
+    async def run(
+        self,
+        action: str,
+        account_id: str = "default",
+        text: str = "",
+        index: int = 0,
+    ) -> str:
+        from ethan.plugins.larkagentx import service
+
+        if action == "list":
+            return await self._run(service.get_memory, account_id)
+        if action == "add":
+            if not text.strip():
+                return "LarkAgentX 错误: add 需要非空 text"
+            return await self._run(service.memory_add, account_id, text)
+        if action in ("update", "delete"):
+            if not index:
+                return f"LarkAgentX 错误: {action} 需要 index"
+            if action == "update":
+                if not text.strip():
+                    return "LarkAgentX 错误: update 需要非空 text"
+                return await self._run(service.memory_update, account_id, index, text)
+            return await self._run(service.memory_delete, account_id, index)
+        return "LarkAgentX 错误: action 只能是 list/add/update/delete"
+
+
+LARKAGENTX_TOOLS = (
+    LarkAgentxListAccountsTool,
+    LarkAgentxListChatsTool,
+    LarkAgentxChatMessagesTool,
+    LarkAgentxSendMessageTool,
+    LarkAgentxMemoryTool,
+)

@@ -625,3 +625,236 @@ export async function setKernelInjectContext(
   }
   return parseKernelJson<{ ok: boolean; inject_context: KernelInjectContextMode }>(res, url);
 }
+
+// ── LarkAgentX 插件 ──────────────────────────────────────────────
+
+export interface LarkAgentxStatus {
+  enabled: boolean;
+  installed: boolean;
+  version: string;
+  pin: string;
+  can_manage: boolean;
+  runtime: "running" | "stopped" | "unhealthy" | "not_installed" | string;
+  healthy?: boolean;
+  started_at?: number | null;
+  skill?: { deployed: boolean; modified?: boolean };
+  error?: string | null;
+}
+
+export interface LarkAgentxSettings {
+  region: "feishu" | "lark";
+  web_port: number;
+  backend: "ethan" | "none";
+  model: string;
+  workdir: string;
+  timeout_seconds: number;
+  system_prompt: string;
+  context_scope: "anchor" | "chat" | "global";
+  mark_read: boolean;
+  reply_in_topic: boolean;
+  reply_mode: "direct" | "quote" | "thread";
+  reply_signature: string;
+  ack_reaction: boolean;
+  deny_reply: string;
+  memory_enabled: boolean;
+  memory_review_at: string;
+  trigger_prefix: string;
+  trigger_chat_types: string[];
+  include_chats: string[];
+  exclude_chats: string[];
+  include_senders: string[];
+  exclude_senders: string[];
+  keywords: string[];
+  group_at_only: boolean;
+  dm_enabled: boolean;
+  self_chat_enabled: boolean;
+}
+
+export interface LarkAgentxLoginSnapshot {
+  account_id?: string;
+  state?: string;
+  message?: string;
+  qr?: string;
+  attempt?: number;
+}
+
+export interface LarkAgentxAccount {
+  id: string;
+  name?: string;
+  remark?: string;
+  region?: string;
+  region_label?: string;
+  autostart?: boolean;
+  has_credentials?: boolean;
+  saved_at?: number | string | null;
+  state?: string;
+  error?: string;
+  backend?: string;
+  queue?: { busy?: number; queued?: number };
+  login?: LarkAgentxLoginSnapshot | null;
+}
+
+export interface LarkAgentxMemory {
+  entries: string[];
+  used: number;
+  limit: number;
+  review_at?: string;
+  auto_review_disabled?: boolean;
+}
+
+async function larkagentxError(res: Response, fallback: string): Promise<Error> {
+  try {
+    const data = await res.json();
+    if (data && typeof data.detail === "string" && data.detail) return new Error(data.detail);
+  } catch { /* ignore */ }
+  return new Error(fallback);
+}
+
+export async function fetchLarkAgentxStatus(): Promise<LarkAgentxStatus> {
+  const res = await fetchWithTimeout(`${API_URL}/larkagentx/status`, { headers: headers() });
+  if (!res.ok) throw await larkagentxError(res, "获取 LarkAgentX 状态失败");
+  return res.json();
+}
+
+export async function fetchLarkAgentxSettings(): Promise<LarkAgentxSettings> {
+  const res = await fetchWithTimeout(`${API_URL}/larkagentx/settings`, { headers: headers() });
+  if (!res.ok) throw await larkagentxError(res, "获取 LarkAgentX 设置失败");
+  return res.json();
+}
+
+export async function updateLarkAgentxSettings(settings: LarkAgentxSettings): Promise<{ ok: boolean; settings: LarkAgentxSettings; status: LarkAgentxStatus }> {
+  const res = await fetchWithTimeout(`${API_URL}/larkagentx/settings`, {
+    method: "PUT",
+    headers: headers(),
+    body: JSON.stringify(settings),
+    timeoutMs: 120_000,
+  });
+  if (!res.ok) throw await larkagentxError(res, "保存 LarkAgentX 设置失败");
+  return res.json();
+}
+
+export async function installLarkAgentx(): Promise<{ ok: boolean; installed: boolean; status: LarkAgentxStatus }> {
+  const res = await fetchWithTimeout(`${API_URL}/larkagentx/install`, {
+    method: "POST",
+    headers: headers(),
+    timeoutMs: 900_000,
+  });
+  if (!res.ok) throw await larkagentxError(res, "安装 LarkAgentX 失败");
+  return res.json();
+}
+
+export async function enableLarkAgentx(): Promise<LarkAgentxStatus> {
+  const res = await fetchWithTimeout(`${API_URL}/larkagentx/enable`, {
+    method: "POST",
+    headers: headers(),
+    timeoutMs: 900_000,
+  });
+  if (!res.ok) throw await larkagentxError(res, "启用 LarkAgentX 失败");
+  return res.json();
+}
+
+export async function disableLarkAgentx(): Promise<LarkAgentxStatus> {
+  const res = await fetchWithTimeout(`${API_URL}/larkagentx/disable`, {
+    method: "POST",
+    headers: headers(),
+    timeoutMs: 30_000,
+  });
+  if (!res.ok) throw await larkagentxError(res, "停用 LarkAgentX 失败");
+  return res.json();
+}
+
+export async function restartLarkAgentxRuntime(): Promise<LarkAgentxStatus> {
+  const res = await fetchWithTimeout(`${API_URL}/larkagentx/runtime/restart`, {
+    method: "POST",
+    headers: headers(),
+    timeoutMs: 60_000,
+  });
+  if (!res.ok) throw await larkagentxError(res, "重启 LarkAgentX 服务失败");
+  return res.json();
+}
+
+export async function fetchLarkAgentxAccounts(): Promise<LarkAgentxAccount[]> {
+  const res = await fetchWithTimeout(`${API_URL}/larkagentx/accounts`, { headers: headers() });
+  if (!res.ok) throw await larkagentxError(res, "获取账号列表失败");
+  return res.json();
+}
+
+export async function addLarkAgentxQr(region: "feishu" | "lark"): Promise<LarkAgentxLoginSnapshot & { account_id?: string }> {
+  const res = await fetchWithTimeout(`${API_URL}/larkagentx/accounts/add`, {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify({ region }),
+    timeoutMs: 45_000,
+  });
+  if (!res.ok) throw await larkagentxError(res, "发起扫码登录失败");
+  return res.json();
+}
+
+export async function fetchLarkAgentxLoginStatus(accountId: string): Promise<LarkAgentxLoginSnapshot> {
+  const res = await fetchWithTimeout(`${API_URL}/larkagentx/accounts/${encodeURIComponent(accountId)}/login/status`, { headers: headers() });
+  if (!res.ok) throw await larkagentxError(res, "获取登录状态失败");
+  return res.json();
+}
+
+export async function cancelLarkAgentxLogin(accountId: string): Promise<{ ok: boolean }> {
+  const res = await fetchWithTimeout(`${API_URL}/larkagentx/accounts/${encodeURIComponent(accountId)}/login`, {
+    method: "DELETE",
+    headers: headers(),
+  });
+  if (!res.ok) throw await larkagentxError(res, "取消扫码登录失败");
+  return res.json();
+}
+
+export async function larkAgentxAccountAction(accountId: string, action: "start" | "stop" | "restart"): Promise<LarkAgentxAccount> {
+  const res = await fetchWithTimeout(`${API_URL}/larkagentx/accounts/${encodeURIComponent(accountId)}/${action}`, {
+    method: "POST",
+    headers: headers(),
+    timeoutMs: 30_000,
+  });
+  if (!res.ok) throw await larkagentxError(res, "账号操作失败");
+  return res.json();
+}
+
+export async function deleteLarkAgentxAccount(accountId: string): Promise<{ ok: boolean }> {
+  const res = await fetchWithTimeout(`${API_URL}/larkagentx/accounts/${encodeURIComponent(accountId)}`, {
+    method: "DELETE",
+    headers: headers(),
+  });
+  if (!res.ok) throw await larkagentxError(res, "删除账号失败");
+  return res.json();
+}
+
+export async function fetchLarkAgentxMemory(accountId: string): Promise<LarkAgentxMemory> {
+  const res = await fetchWithTimeout(`${API_URL}/larkagentx/accounts/${encodeURIComponent(accountId)}/memory`, { headers: headers() });
+  if (!res.ok) throw await larkagentxError(res, "获取记忆失败");
+  return res.json();
+}
+
+export async function addLarkAgentxMemory(accountId: string, text: string): Promise<LarkAgentxMemory> {
+  const res = await fetchWithTimeout(`${API_URL}/larkagentx/accounts/${encodeURIComponent(accountId)}/memory`, {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify({ text }),
+  });
+  if (!res.ok) throw await larkagentxError(res, "添加记忆失败");
+  return res.json();
+}
+
+export async function updateLarkAgentxMemory(accountId: string, index: number, text: string): Promise<LarkAgentxMemory> {
+  const res = await fetchWithTimeout(`${API_URL}/larkagentx/accounts/${encodeURIComponent(accountId)}/memory/${index}`, {
+    method: "PUT",
+    headers: headers(),
+    body: JSON.stringify({ text }),
+  });
+  if (!res.ok) throw await larkagentxError(res, "更新记忆失败");
+  return res.json();
+}
+
+export async function deleteLarkAgentxMemory(accountId: string, index: number): Promise<LarkAgentxMemory> {
+  const res = await fetchWithTimeout(`${API_URL}/larkagentx/accounts/${encodeURIComponent(accountId)}/memory/${index}`, {
+    method: "DELETE",
+    headers: headers(),
+  });
+  if (!res.ok) throw await larkagentxError(res, "删除记忆失败");
+  return res.json();
+}

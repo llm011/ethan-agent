@@ -5,7 +5,7 @@ import SettingsTabClient from "./client";
 // 点进去 404 或被打回默认页（实测踩到：加了「AI 内核」「语音」两个 Tab，
 // 但漏了这行，用户点内核设置直接被跳回 chat）。
 // ⚠️ 与 components/settings-view.tsx 的 TabId 联合类型保持同步。
-const VALID_TABS = ["general", "data", "fast-rules", "providers", "channels", "plugins", "identity", "soul", "tools", "heartbeat", "profile", "prompt-preview", "api-keys", "tool-tiers", "kernel", "voice", "naming", "about"];
+const VALID_TABS = ["general", "data", "fast-rules", "providers", "channels", "plugins", "identity", "soul", "tools", "heartbeat", "profile", "prompt-preview", "api-keys", "tool-tiers", "kernel", "voice", "naming", "about", "larkagentx"];
 
 export function generateStaticParams() {
   return VALID_TABS.map(tab => ({ tab }));
