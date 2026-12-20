@@ -108,9 +108,16 @@ def _is_repeat_loop(chat_id: str, sender_open_id: str, text: str) -> bool:
         return False
     if now < cur["suppressed_until"]:
         return True
-    if now - cur["first"] > _REPEAT_WINDOW or cur["count"] > _REPEAT_LIMIT:
+    if cur["suppressed_until"] and now >= cur["suppressed_until"]:
+        # 冷却结束：放行一条做试探并重置计数；若同一文本继续出现会再次熔断
         cur["first"] = now
         cur["count"] = 1
+        cur["suppressed_until"] = 0.0
+        return False
+    if now - cur["first"] > _REPEAT_WINDOW:
+        cur["first"] = now
+        cur["count"] = 1
+        return False
     cur["count"] += 1
     if cur["count"] > _REPEAT_LIMIT:
         cur["suppressed_until"] = now + _REPEAT_COOLDOWN
