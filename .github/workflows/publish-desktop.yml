@@ -35,27 +35,16 @@ jobs:
         with:
           fetch-depth: 0
 
-      # 生成 Release body 初稿。tauri-action 在 release 已存在时会更新 body，不传
-      # releaseBody 会写成空串；若 docker workflow 已先创建 release，先读出其正文
-      # 再合并，保留 Docker 部署说明。下游 fix-updater-json 会再兜底补全。
+      # 生成完整 Release 正文（更新说明 + Docker 部署说明）。publish-docker.yml
+      # 用同一份模板创建 Release，因此无论谁先写，tauri-action 更新 body 都不会
+      # 覆盖掉 Docker 部署说明。tauri-action 在 release 已存在时会更新 body，
+      # 不传 releaseBody 会写成空串，所以必须提供非空内容。
       - name: Prepare release notes
         id: notes
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
         run: |
-          CHANGELOG=$(python3 scripts/release_notes.py --tag "$GITHUB_REF_NAME" || true)
-          if [ -z "$CHANGELOG" ]; then
-            CHANGELOG="本次更新包含若干改进与修复。"
-          fi
-          EXISTING=$(gh release view "$GITHUB_REF_NAME" --repo "$REPO" --json body --jq '.body // ""' 2>/dev/null || true)
-          BODY=$(python3 - "$EXISTING" "$CHANGELOG" <<'PY'
-          import sys
-          sys.path.insert(0, "scripts")
-          from release_notes import merge_release_body
-          print(merge_release_body(sys.argv[1], sys.argv[2]))
-          PY
-          )
+          BODY=$(python3 scripts/release_notes.py --tag "$GITHUB_REF_NAME" --github-repo "$REPO" --body)
           {
             echo 'body<<ETHAN_BODY_EOF'
             printf '%s\n' "$BODY"
@@ -444,10 +433,13 @@ jobs:
                   data["notes"] = changelog
                   changed += 1
               sys.path.insert(0, "scripts")
-              from release_notes import merge_release_body
+              from release_notes import PLACEHOLDERS, build_release_body, merge_release_body
 
               body = (release.get("body") or "").strip()
-              new_body = merge_release_body(body, changelog)
+              if not body or body in PLACEHOLDERS:
+                  new_body = build_release_body(changelog, repo=repo, tag=tag)
+              else:
+                  new_body = merge_release_body(body, changelog)
               if new_body != body:
                   subprocess.run(
                       ["gh", "release", "edit", tag, "--repo", repo, "--notes", new_body],

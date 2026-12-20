@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts/release_notes.py"
 WORKFLOW = ROOT / ".github/workflows/publish-desktop.yml"
 ANDROID_WORKFLOW = ROOT / ".github/workflows/android.yml"
+DOCKER_WORKFLOW = ROOT / ".github/workflows/publish-docker.yml"
 TOAST = ROOT / "desktop/src/components/update-toast.tsx"
 
 
@@ -96,7 +97,16 @@ def test_workflow_generates_notes_from_git():
     assert "scripts/release_notes.py" in src
     assert "桌面端应用，下载对应平台的安装包即可使用。" not in src
     assert "needs.check-changes.outputs.release-body" in src, "tauri-action 需要非空 releaseBody，避免清空正文"
-    assert "gh release view" in src, "release 不存在时不能用 gh api 错误 JSON 当正文"
+    assert "--github-repo" in src, "Release 正文需要与 Docker workflow 共用同一模板"
+
+
+def test_docker_workflow_uses_shared_release_body():
+    src = DOCKER_WORKFLOW.read_text(encoding="utf-8")
+    assert "scripts/release_notes.py" in src
+    assert "--body" in src
+    assert "--generate-notes" not in src, "自动生成正文会与共享模板不一致"
+    assert "fetch-depth: 0" in src, "生成更新说明需要完整 git 历史"
+    assert "## 🐳 Docker 部署" not in src, "Docker 部署说明统一由脚本维护"
 
 
 def test_android_workflow_does_not_overwrite_body():
@@ -115,6 +125,42 @@ def test_merge_release_body_replaces_placeholder():
     assert merged == "· 新功能"
     merged = mod.merge_release_body("Android 客户端，下载 APK 安装即可。", "· 新功能")
     assert merged == "· 新功能"
+    merged = mod.merge_release_body(mod.FALLBACK_NOTES, "· 新功能")
+    assert merged == "· 新功能"
+
+
+def test_build_release_body_shared_and_fallback_replaced():
+    mod = _load()
+    body = mod.build_release_body("", repo="llm011/ethan-agent", tag="v1.0.2")
+    assert body.startswith(mod.FALLBACK_NOTES + "\n\n---\n\n## 🐳 Docker 部署")
+    assert "ghcr.io/llm011/ethan-agent:v1.0.2" in body
+    assert "ghcr.io/llm011/ethan-agent:latest" in body
+    # 兜底句后来被真实更新说明替换时，Docker 部署说明必须保留
+    fixed = mod.merge_release_body(body, "· 真实更新")
+    assert fixed.startswith("· 真实更新\n\n---\n\n## 🐳 Docker 部署")
+    assert mod.FALLBACK_NOTES not in fixed
+    assert mod.merge_release_body(fixed, "· 真实更新") == fixed
+
+
+def test_body_cli_outputs_canonical_body(tmp_path: Path):
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "config", "user.email", "t@example.com")
+    _git(tmp_path, "config", "user.name", "t")
+    (tmp_path / "a").write_text("1", encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-q", "-m", "feat: 功能一")
+    _git(tmp_path, "tag", "v1.0.0")
+    result = subprocess.run(
+        [
+            "python3", str(SCRIPT), "--tag", "v1.0.0",
+            "--repo", str(tmp_path),
+            "--previous-tag", "v1.0.0",
+            "--github-repo", "llm011/ethan-agent",
+            "--body",
+        ],
+        capture_output=True, text=True, check=True,
+    )
+    assert result.stdout.startswith("本次更新包含若干改进与修复。\n\n---\n\n## 🐳 Docker 部署")
 
 
 def test_merge_release_body_prepends_and_is_idempotent():

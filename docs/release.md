@@ -80,7 +80,7 @@ GitHub API / 网络超时可能只损坏单个平台。检查各 job 与实际�
 
 ### 更新说明的生成
 
-`latest.json.notes`（桌面端更新弹窗 / 关于页）与 GitHub Release body（Android 更新弹窗）由 `scripts/release_notes.py` 从「上一个 tag..当前 tag」的提交标题生成，`fix-updater-json` 会替换旧的占位文案并写回 Release。提交信息保持 conventional commit 格式，更新说明才干净；`chore: bump version` 会被忽略。手动修复历史 release 直接触发 `gh workflow run publish-desktop.yml -f tag=vX.Y.Z`，即可重新生成并上传 `latest.json`、写回 Release body 并触发 Pages。
+`latest.json.notes`（桌面端更新弹窗 / 关于页）与 GitHub Release body（Android 更新弹窗）由 `scripts/release_notes.py` 从「上一个 tag..当前 tag」的提交标题生成。完整 Release 正文由 `--body` 输出「更新说明 + Docker 部署说明」，`publish-desktop.yml` 与 `publish-docker.yml` 共用这份模板，谁先创建/更新 Release 都不会覆盖对方写入的内容；`fix-updater-json` 会替换旧的占位文案并写回 Release。提交信息保持 conventional commit 格式，更新说明才干净；`chore: bump version`（含带 scope 的写法）会被忽略。没有可用提交时使用兜底句「本次更新包含若干改进与修复。」，后续生成出真实说明时会被替换。手动修复历史 release 直接触发 `gh workflow run publish-desktop.yml -f tag=vX.Y.Z`，即可重新生成并上传 `latest.json`、写回 Release body 并触发 Pages。
 
 ## 客户端更新
 

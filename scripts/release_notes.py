@@ -14,12 +14,37 @@ import subprocess
 import sys
 from pathlib import Path
 
-SKIP_SUBJECT_RE = re.compile(r"^chore:\s*bump version\b", re.IGNORECASE)
+SKIP_SUBJECT_RE = re.compile(
+    r"^chore(?:\([^)]*\))?:\s*bump version\b", re.IGNORECASE
+)
 PREFIX_RE = re.compile(
     r"^(?:feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)"
     r"(?:\([^)]*\))?!?:\s*"
 )
 PR_SUFFIX_RE = re.compile(r"\s*\(#\d+\)\s*$")
+
+GITHUB_REPO = "llm011/ethan-agent"
+FALLBACK_NOTES = "本次更新包含若干改进与修复。"
+
+DOCKER_DEPLOY_TEMPLATE = """## 🐳 Docker 部署
+
+镜像（linux/amd64 + linux/arm64）：
+
+```bash
+docker pull ghcr.io/{repo}:{tag}   # 固定版本
+docker pull ghcr.io/{repo}:latest            # 最新版
+```
+
+一键部署（下载本 Release 的 `docker-compose.yml` 与 `.env.example`，或直接用仓库 `deploy/` 目录）：
+
+```bash
+cp .env.example .env    # 填入 API Key 等配置
+docker compose pull
+docker compose up -d
+docker compose logs ethan | grep 'Web UI Token'   # 查看 Web UI 登录 token
+```
+
+升级：`docker compose pull && docker compose up -d`"""
 
 
 def clean_subject(subject: str) -> str:
@@ -88,11 +113,34 @@ def generate_notes(
     return "\n".join(lines)
 
 
-
 PLACEHOLDERS = (
     "桌面端应用，下载对应平台的安装包即可使用。",
     "Android 客户端，下载 APK 安装即可。",
+    FALLBACK_NOTES,
 )
+
+
+def docker_deploy_notes(repo: str, tag: str) -> str:
+    """Docker 部署说明。desktop / docker 两条 workflow 都从这里取，保证正文一致。"""
+    return DOCKER_DEPLOY_TEMPLATE.format(repo=repo, tag=tag)
+
+
+def build_release_body(
+    changelog: str,
+    repo: str = GITHUB_REPO,
+    tag: str = "",
+) -> str:
+    """生成完整的 Release 正文：更新说明 + Docker 部署说明。
+
+    两条 workflow 各自创建 / 更新同一 tag 的 Release，谁先谁后都不确定；
+    统一从这份模板生成，后写的一方不会把另一方的内容覆盖掉。
+    没有可用提交时写入兜底句（后续生成出真实更新说明时会被替换）。
+    """
+    notes = (changelog or "").strip() or FALLBACK_NOTES
+    docker = docker_deploy_notes(repo, tag)
+    if not docker:
+        return notes
+    return f"{notes}\n\n---\n\n{docker}"
 
 
 def merge_release_body(existing_body: str, changelog: str) -> str:
@@ -116,12 +164,23 @@ def merge_release_body(existing_body: str, changelog: str) -> str:
         return merged
     return f"{changelog}\n\n---\n\n{merged}"
 
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate release notes from git commits")
     parser.add_argument("--tag", required=True)
     parser.add_argument("--previous-tag", default=None)
     parser.add_argument("--repo", default=".")
     parser.add_argument("--max-items", type=int, default=6)
+    parser.add_argument(
+        "--body",
+        action="store_true",
+        help="输出完整 Release 正文（更新说明 + Docker 部署说明）",
+    )
+    parser.add_argument(
+        "--github-repo",
+        default=GITHUB_REPO,
+        help="OWNER/REPO，--body 时用于生成 Docker 镜像地址",
+    )
     args = parser.parse_args(argv)
     notes = generate_notes(
         tag=args.tag,
@@ -129,6 +188,9 @@ def main(argv: list[str] | None = None) -> int:
         previous_tag=args.previous_tag,
         max_items=args.max_items,
     )
+    if args.body:
+        print(build_release_body(notes, repo=args.github_repo, tag=args.tag))
+        return 0
     if not notes:
         print("no release notes generated", file=sys.stderr)
         return 1
