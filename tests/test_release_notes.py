@@ -95,7 +95,7 @@ def test_workflow_generates_notes_from_git():
     assert '"notes": "",' in src
     assert "scripts/release_notes.py" in src
     assert "桌面端应用，下载对应平台的安装包即可使用。" not in src
-    assert "releaseBody:" not in src, "构建 job 不应写入/覆盖 Release 正文"
+    assert "steps.notes.outputs.notes" in src, "tauri-action 需要非空 releaseBody，避免清空正文"
 
 
 def test_android_workflow_does_not_overwrite_body():

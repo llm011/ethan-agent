@@ -97,6 +97,24 @@ jobs:
         with:
           fetch-depth: 0
 
+      # 生成更新说明作为 Release body 初始内容。tauri-action 在 release 已存在时
+      # 会更新 body，不传 releaseBody 会把它写成空串，所以这里必须提供非空内容；
+      # 最终合并/占位替换由下游 fix-updater-json 统一负责。
+      - name: Generate release notes
+        id: notes
+        shell: bash
+        run: |
+          if NOTES=$(python3 scripts/release_notes.py --tag "$GITHUB_REF_NAME"); then
+            printf '%s\n' "$NOTES"
+          else
+            NOTES="本次更新包含若干改进与修复。"
+          fi
+          {
+            echo 'notes<<ETHAN_NOTES_EOF'
+            printf '%s\n' "$NOTES"
+            echo 'ETHAN_NOTES_EOF'
+          } >> "$GITHUB_OUTPUT"
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -211,8 +229,7 @@ jobs:
           projectPath: ./desktop
           tagName: ${{ github.ref_name }}
           releaseName: 'Ethan Agent ${{ github.ref_name }}'
-          # 不传 releaseBody：已有 Release 的正文保持不动，避免覆盖
-          # docker workflow 写入的部署说明；更新说明由下游 fix-updater-json 统一写入。
+          releaseBody: ${{ steps.notes.outputs.notes }}
           releaseDraft: false
           prerelease: false
           # 不在各平台并行 build 里上传 latest.json：先编完的平台会把只有自己一家的
@@ -237,8 +254,7 @@ jobs:
           projectPath: ./desktop
           tagName: ${{ github.ref_name }}
           releaseName: 'Ethan Agent ${{ github.ref_name }}'
-          # 不传 releaseBody：已有 Release 的正文保持不动，避免覆盖
-          # docker workflow 写入的部署说明；更新说明由下游 fix-updater-json 统一写入。
+          releaseBody: ${{ steps.notes.outputs.notes }}
           releaseDraft: false
           prerelease: false
           uploadUpdaterJson: false
