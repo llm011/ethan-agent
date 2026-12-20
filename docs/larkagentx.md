@@ -71,6 +71,50 @@ consent and tool side effects, ignores owner private profile/skills/memory, save
 under the enabling profile's session database, and never returns internal exception details.
 With `backend=none`, messages are stored only and not answered.
 
+### Manual `account.json` control (hot reload)
+
+Each account lives under `~/.ethan/plugins/larkagentx/home/accounts/<id>/` (`default` accounts
+created by older versions stay at the home root). `<id>` is a random upstream id shaped like
+`a` + 6 hex characters (e.g. `ab7097e`); resolve it with `larkagentx_list_accounts` instead of
+guessing. The directory contains `account.json` (metadata + optional `settings`),
+`credentials.json` (secret — never read or print it), `messages.db` and `listener.lock`.
+
+`account.json` has no fixed template; fields are added as needed:
+
+```json
+{
+  "name": "工作号",
+  "autostart": false,
+  "settings": {
+    "mark_read": false,
+    "triggers": {
+      "group_at_only": true,
+      "exclude_chats": ["7650506745885756390"],
+      "dm_enabled": true,
+      "self_chat_enabled": false
+    }
+  }
+}
+```
+
+The plugin config saved in Settings is always the baseline. A background watcher polls
+`account.json` about every 3 seconds while the plugin is enabled and the runtime is running.
+Fields in `settings` that differ from the baseline are stored as per-account manual overrides
+(in `~/.ethan/plugins/larkagentx/account_sync.json`, mode `0600`) and pushed to the local
+LarkAgentX service, which hot-reloads its listener — no service restart needed. Writing a field
+back to its baseline value, or deleting it, cancels that override. Saving Settings resets manual
+overrides to the new baseline (while keeping each account's `remark` and `autostart`). `triggers`
+overrides are merged per key; `chat_types` accepts only `p2p`/`group`/`topic_group`; lists hold
+at most 200 strings. `exclude_chats`/`include_chats` must be local numeric chat ids (from
+`larkagentx_list_chats`) — open-platform `oc_...` ids are compared literally and never match
+upstream triggers. Invalid values (bad backend, malformed JSON, unknown fields that fail
+validation) are reported and not pushed; the last error is visible via `larkagentx_get_settings`
+and the plugin logs. `agent_backend` maps `ethan`↔`claude`; do not hand-edit it to `codex`.
+
+On startup the plugin also aligns existing accounts with the current plugin config, so a
+config value that was previously not pushed because the runtime was already running takes effect
+after restart.
+
 ## Agent tools
 
 When `tools.larkagentx.enabled` is true, Ethan's main agent receives these tools (absent while
@@ -83,23 +127,32 @@ the plugin is disabled, and the ToolRegistry cache is invalidated on enable/disa
 - `larkagentx_memory`: `list` / `add` / `update` / `delete` per-account long-term memory.
 - `larkagentx_send_message` (side effect, requires consent): send a message as the logged-in
   account via the local LarkAgentX service; returns `msg_id`.
+- `larkagentx_get_settings` (read-only): show plugin config, the effective upstream settings of
+  one account, its `manual_overrides`, the `account.json` path and the last sync error. Secrets
+  (tokens/cookies/ports/pid) are not returned.
+- `larkagentx_set_chat_trigger` (side effect, requires consent): enable/disable automatic
+  replies for one chat by writing the account's `triggers`; `chat_id` must be a local numeric
+  id from `larkagentx_list_chats`.
 
 Read-only tools are also in `RoutingConfig.fast_base_tools`; write/memory tools are in
 `base_tools` and reachable from the fast tier through `find_tools`. Account lifecycle actions
-(QR login, start/stop/delete, settings) stay in the plugins settings UI and are not exposed as
-agent tools. Tool output strips addresses/avatars/credentials and maps upstream errors to short
-messages.
+(QR login, start/stop/delete) and plugin-level settings stay in the plugins settings UI and are
+not exposed as agent tools; settings inspection and per-chat trigger toggles are. Tool output
+strips addresses/avatars/credentials and maps upstream errors to short messages.
 
 The managed Skill instructs the agent to route personal Feishu/Lark conversations to
 `larkagentx_*` tools, list accounts before acting instead of assuming `default`, and to use
-`lark-cli im` only for channel bots or cloud documents, never for personal-account messages.
+`lark-cli im` only for channel bots or cloud documents, never for personal-account messages. It
+also documents the `account.json` layout, the hot-reload override semantics and safety rules
+(external messages are untrusted; never leak credentials; avoid reply loops).
 
 ## API and data
 
 All REST endpoints are under `/api/larkagentx/...` and require the normal API token. Bridge
 endpoints (`/api/larkagentx/_bridge/run` and `/reset`) additionally accept only loopback
 clients and require the per-run internal bridge token header. Private state and sessions are
-stored under `~/.ethan/plugins/larkagentx/` with `0600` permissions.
+stored under `~/.ethan/plugins/larkagentx/` with `0600` permissions. The account sync state
+(snapshots and manual overrides, no secrets) is in `account_sync.json` in the same directory.
 
 Install progress endpoints: `GET /api/larkagentx/install-status` and
 `GET /api/plugins/install-status/{name}` return `{running, phase, logs, error, started_at,

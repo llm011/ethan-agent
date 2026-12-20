@@ -142,7 +142,7 @@ Web/Desktop 定时任务支持创建/编辑多个标签与 OR 标签筛选（工
 
 详见 [接口层](docs/interface.md)、[飞书卡片](docs/lark-progress-cards.md)、[调度器](docs/scheduler.md)、[心跳](docs/heartbeat.md)、[后台任务](docs/background-tasks.md)、[事件触发](docs/event-triggers.md)。
 
-可选插件 **LarkAgentX** 可把个人飞书/Lark 网页会话接入受限的 Ethan 桥接：把固定上游版本安装到 `~/.ethan/plugins/larkagentx/`（上游无根目录 LICENSE，仅学习研究、使用非官方协议有风险），只向启用它的 profile 投放 Skill，启用后 Web/Desktop 设置页出现 LarkAgentX 设置，支持手动管理记忆，且不返回凭证、cookie、token、端口或 PID。启用后主 agent 还可通过 `larkagentx_*` 工具列出账号/会话、读取消息、管理记忆，并经授权发送消息。详见 [LarkAgentX 插件](docs/larkagentx.md)。
+可选插件 **LarkAgentX** 可把个人飞书/Lark 网页会话接入受限的 Ethan 桥接：把固定上游版本安装到 `~/.ethan/plugins/larkagentx/`（上游无根目录 LICENSE，仅学习研究、使用非官方协议有风险），只向启用它的 profile 投放 Skill，启用后 Web/Desktop 设置页出现 LarkAgentX 设置，支持手动管理记忆，且不返回凭证、cookie、token、端口或 PID。启用后主 agent 还可通过 `larkagentx_*` 工具列出账号/会话、读取消息、管理记忆、查看设置、按会话开关触发，并经授权发送消息；也可以手动编辑账号 `account.json` 的 `settings` 字段做账号级覆盖，插件约 3 秒内热生效、无需重启。详见 [LarkAgentX 插件](docs/larkagentx.md)。
 
 浏览器控制经 Ethan 扩展和服务端 WebSocket 桥操作真实浏览器。桌面控制、TTS/ASR 各有独立运行依赖，详见 [浏览器](docs/browser/overview.md)、[桌面控制桥](docs/computer-use-bridge.md)、[搜索](docs/web-search.md)、[语音](docs/tts.md)。
 
