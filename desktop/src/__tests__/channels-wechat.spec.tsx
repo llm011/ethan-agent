@@ -74,15 +74,30 @@ for (const [name, Component] of [["Desktop", DesktopChannelsTab], ["Web", WebCha
     expect(screen.getByText(/ethan channel add wechat/)).toBeTruthy();
     expect(screen.getByText("启用微信渠道")).toBeTruthy();
 
-    // 未登录时阻止启用：不调用 PATCH，给出终端提示
-    const checkbox = screen.getByRole("checkbox");
-    fireEvent.click(checkbox);
+    // 未登录时直接禁用启用复选框，并提示需先扫码登录
+    const checkbox = screen.getByRole("checkbox") as HTMLInputElement;
+    expect(checkbox.disabled).toBe(true);
+    expect(screen.getByText(/需先扫码登录/)).toBeTruthy();
+    expect(screen.queryByText("已保存")).toBeNull();
+  });
+
+  it(`${name} wechat logged out never sends enabled=true for stale config`, async () => {
+    // 配置里残留 enabled=true 但凭证已失效：复选框禁用，保存也不会把 true 发出去
+    mocks.fetchChannels.mockResolvedValue([
+      larkChannel,
+      wechatChannel({ enabled: false, logged_in: false }),
+    ]);
+    mocks.fetchLarkDepsStatus.mockResolvedValue(depsStatus());
+    mocks.patchChannel.mockResolvedValue(undefined);
+
+    render(<Component />);
+    fireEvent.click(await screen.findByText("微信 (WeChat iLink)"));
+    const checkbox = screen.getByRole("checkbox") as HTMLInputElement;
+    expect(checkbox.disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
 
-    await waitFor(() => expect(screen.getByText(/尚未登录微信/)).toBeTruthy());
-    expect(mocks.patchChannel).not.toHaveBeenCalled();
-    // 「已保存」不该出现
-    expect(screen.queryByText("已保存")).toBeNull();
+    await waitFor(() => expect(mocks.patchChannel).toHaveBeenCalledWith("wechat", { enabled: false }));
+    expect(mocks.patchChannel).not.toHaveBeenCalledWith("wechat", { enabled: true });
   });
 
   it(`${name} wechat logged in saves enabled flag and shows restart banner`, async () => {
@@ -129,7 +144,8 @@ for (const [name, Component] of [["Desktop", DesktopChannelsTab], ["Web", WebCha
     fireEvent.click(await screen.findByRole("button", { name: /重启并生效/ }));
     await waitFor(() => expect(mocks.restartServer).toHaveBeenCalled());
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:8900/api/health"), { timeout: 6000 });
-    // 重启完成后提示条消失
-    await waitFor(() => expect(screen.queryByText("配置已更新，重启后才会生效")).toBeNull(), { timeout: 6000 });
+    // 重启完成后提示服务已重启，且不再显示「重启并生效」按钮
+    await waitFor(() => expect(screen.getByText("服务已重启")).toBeTruthy(), { timeout: 6000 });
+    expect(screen.queryByRole("button", { name: /重启并生效/ })).toBeNull();
   });
 }

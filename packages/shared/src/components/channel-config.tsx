@@ -56,7 +56,10 @@ export function ChannelConfigPanel({ api }: { api: ChannelApi }) {
   const [depsStatus, setDepsStatus] = useState<LarkDepsStatus | null>(null);
   const [restartNeeded, setRestartNeeded] = useState(false);
   const [restarting, setRestarting] = useState(false);
+  const [restartNotice, setRestartNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const apiRef = useRef(api);
+  apiRef.current = api;
 
   const showMessage = useCallback((channelId: string, type: "success" | "error", text: string, ttl = 4000) => {
     const entry = { type, text };
@@ -79,31 +82,34 @@ export function ChannelConfigPanel({ api }: { api: ChannelApi }) {
   }, []);
 
   const startPolling = useCallback(() => {
-    if (!api.fetchLarkDepsStatus) return;
+    if (!apiRef.current.fetchLarkDepsStatus) return;
     stopPolling();
     pollRef.current = setInterval(async () => {
       try {
-        const s = await api.fetchLarkDepsStatus!();
+        const s = await apiRef.current.fetchLarkDepsStatus!();
         setDepsStatus(s);
         if (!s.installing) stopPolling();
       } catch { /* ignore */ }
     }, 2000);
-  }, [api, stopPolling]);
+  }, [stopPolling]);
 
-  const { fetchChannels, fetchLarkDepsStatus } = api;
+  const syncChannels = useCallback(async (): Promise<ChannelInfo[]> => {
+    const data = await apiRef.current.fetchChannels();
+    setChannels(data);
+    const next: Record<string, Record<string, unknown>> = {};
+    for (const ch of data) next[ch.id] = { ...ch.config };
+    setForms(next);
+    return data;
+  }, []);
 
   useEffect(() => {
-    fetchChannels().then(data => {
-      setChannels(data);
-      const initial: Record<string, Record<string, unknown>> = {};
-      for (const ch of data) initial[ch.id] = { ...ch.config };
-      setForms(initial);
-    }).catch(() => {});
-    if (fetchLarkDepsStatus) {
-      fetchLarkDepsStatus().then(setDepsStatus).catch(() => {});
+    syncChannels().catch(() => {});
+    const fetchDeps = apiRef.current.fetchLarkDepsStatus;
+    if (fetchDeps) {
+      fetchDeps().then(setDepsStatus).catch(() => {});
     }
     return () => stopPolling();
-  }, [fetchChannels, fetchLarkDepsStatus, stopPolling]);
+  }, [syncChannels, stopPolling]);
 
   const handleSave = async (ch: ChannelInfo) => {
     const channelId = ch.id;
@@ -119,13 +125,8 @@ export function ChannelConfigPanel({ api }: { api: ChannelApi }) {
     setSaving(channelId);
     try {
       const payload = channelId === "wechat" ? { enabled: Boolean(form.enabled) } : form;
-      await api.patchChannel(channelId, payload);
-      const updated = await api.fetchChannels();
-      setChannels(updated);
-      const saved = updated.find(item => item.id === channelId);
-      if (saved) {
-        setForms(prev => ({ ...prev, [channelId]: { ...saved.config } }));
-      }
+      await apiRef.current.patchChannel(channelId, payload);
+      const updated = await syncChannels();
       if (channelId === "lark") {
         const hasCredentials = Boolean(
           String((updated.find(item => item.id === "lark")?.config.app_id) || "").trim()
@@ -149,9 +150,9 @@ export function ChannelConfigPanel({ api }: { api: ChannelApi }) {
   };
 
   const handleRetryInstall = async () => {
-    if (!api.installLarkDeps) return;
+    if (!apiRef.current.installLarkDeps) return;
     try {
-      await api.installLarkDeps();
+      await apiRef.current.installLarkDeps();
       startPolling();
     } catch {
       showMessage("lark", "error", "触发安装失败");
@@ -159,26 +160,29 @@ export function ChannelConfigPanel({ api }: { api: ChannelApi }) {
   };
 
   const handleRestart = async () => {
-    if (!api.restartServer || !api.getServerUrl) return;
+    if (!apiRef.current.restartServer || !apiRef.current.getServerUrl) return;
     setRestarting(true);
     try {
-      await api.restartServer();
+      await apiRef.current.restartServer();
     } catch {
       // expected - server will disconnect
     }
+    const showRestartNotice = (type: "success" | "error", text: string) => {
+      setRestartNotice({ type, text });
+      window.setTimeout(() => {
+        setRestartNotice(prev => (prev?.text === text ? null : prev));
+      }, 4000);
+    };
     const poll = async () => {
       for (let i = 0; i < 30; i++) {
         await new Promise(r => setTimeout(r, 2000));
         try {
-          const res = await fetch(`${api.getServerUrl!()}/api/health`);
+          const res = await fetch(`${apiRef.current.getServerUrl!()}/api/health`);
           if (res.ok) {
             setRestarting(false);
             setRestartNeeded(false);
-            showMessage("wechat", "success", "服务已重启");
-            const updated = await api.fetchChannels();
-            setChannels(updated);
-            const saved = updated.find(item => item.id === "wechat");
-            if (saved) setForms(prev => ({ ...prev, wechat: { ...saved.config } }));
+            showRestartNotice("success", "服务已重启");
+            await syncChannels().catch(() => {});
             return;
           }
         } catch {
@@ -186,7 +190,7 @@ export function ChannelConfigPanel({ api }: { api: ChannelApi }) {
         }
       }
       setRestarting(false);
-      showMessage("wechat", "error", "重启超时，请手动检查服务状态");
+      showRestartNotice("error", "重启超时，请手动检查服务状态");
     };
     void poll();
   };
@@ -202,15 +206,21 @@ export function ChannelConfigPanel({ api }: { api: ChannelApi }) {
 
   return (
     <div className="space-y-4">
-      {restartNeeded && (
-        <div className="sticky top-0 z-10 flex items-center justify-between gap-3 rounded-md border border-orange-400 bg-orange-50 dark:border-orange-500 dark:bg-orange-900/30 px-4 py-3 shadow-md">
+      {(restartNeeded || restartNotice) && (
+        <div className={`sticky top-0 z-10 flex items-center justify-between gap-3 rounded-md border px-4 py-3 shadow-md ${
+          restartNotice?.type === "error"
+            ? "border-red-400 bg-red-50 dark:border-red-500 dark:bg-red-900/30"
+            : "border-orange-400 bg-orange-50 dark:border-orange-500 dark:bg-orange-900/30"
+        }`}>
           <span className="text-sm font-medium text-orange-900 dark:text-orange-100">
-            配置已更新，重启后才会生效
+            {restartNotice ? restartNotice.text : "配置已更新，重启后才会生效"}
           </span>
-          <Button size="sm" variant="default" onClick={() => void handleRestart()} disabled={restarting}>
-            <Power className="h-3 w-3 mr-1" />
-            {restarting ? "重启中..." : "重启并生效"}
-          </Button>
+          {restartNeeded && (
+            <Button size="sm" variant="default" onClick={() => void handleRestart()} disabled={restarting}>
+              <Power className="h-3 w-3 mr-1" />
+              {restarting ? "重启中..." : "重启并生效"}
+            </Button>
+          )}
         </div>
       )}
 
@@ -279,10 +289,11 @@ export function ChannelConfigPanel({ api }: { api: ChannelApi }) {
                           尚未登录微信。请先在终端运行 <code className="font-mono">ethan channel add wechat</code>（或 <code className="font-mono">ethan wechat login</code>）扫码登录；登录成功后会自动启用渠道。
                         </div>
                       )}
-                      <label className="flex items-center gap-2 text-sm cursor-pointer">
+                      <label className={`flex items-center gap-2 text-sm ${wechatLoggedIn ? "cursor-pointer" : "cursor-not-allowed text-muted-foreground"}`}>
                         <input
                           type="checkbox"
                           className="accent-primary"
+                          disabled={!wechatLoggedIn}
                           checked={Boolean(forms[ch.id]?.enabled)}
                           onChange={e => setForms(prev => ({
                             ...prev,
@@ -290,6 +301,7 @@ export function ChannelConfigPanel({ api }: { api: ChannelApi }) {
                           }))}
                         />
                         <span>启用微信渠道</span>
+                        {!wechatLoggedIn && <span className="text-xs text-muted-foreground">· 需先扫码登录</span>}
                       </label>
                     </div>
                   )}
