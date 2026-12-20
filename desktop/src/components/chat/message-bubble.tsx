@@ -562,9 +562,6 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
             ) : (
               <MarkdownContent ref={contentRef} content={msg.content} streaming={isStreaming && isLast} />
             )}
-            {msg.cards && msg.cards.length > 0 && (
-              <CardRenderer cards={msg.cards} sessionId={sessionId} />
-            )}
             {msg.a2ui && msg.a2ui.length > 0 && (
               <A2uiCard surfaces={msg.a2ui} onAction={onCardAction} />
             )}
@@ -646,6 +643,10 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
             {msg.role === "assistant" && isStreaming && isLast && hasVisibleText(msg.content) && (
               // 已有正文仍在生成：统一用三点指示，放在时间/元信息行上方。
               <ThinkingIndicator showLabel={false} label="正在生成" className="mt-1" />
+            )}
+            {/* 回复卡片（图片缩略图等）统一放在消息末尾、时间/用量行之前 */}
+            {msg.cards && msg.cards.length > 0 && (
+              <CardRenderer cards={msg.cards} sessionId={sessionId} />
             )}
             <div className="flex items-center mt-2 gap-1.5 text-[10px] text-muted-foreground/40 tabular-nums flex-wrap">
               {/* 「补充信息」放在底部行最左侧；展开时编辑器占满整行 */}

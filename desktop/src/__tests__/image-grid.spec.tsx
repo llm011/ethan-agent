@@ -46,10 +46,10 @@ function makeImageFileCard(i: number, kind = "png"): FileCard {
 }
 
 describe("ImageGallery multi-image grid", () => {
-  it("renders 2 images in a 2-column cropped grid with uniform gap", () => {
+  it("renders 2 images in a 4-column cropped grid with uniform gap", () => {
     const { container } = render(<ImageGallery cards={[makeImageCard(1), makeImageCard(2)]} />);
     const grid = container.querySelector(".grid");
-    expect(grid?.className).toContain("grid-cols-2");
+    expect(grid?.className).toContain("grid-cols-4");
     expect(grid?.className).toContain("gap-2");
     const imgs = container.querySelectorAll("img");
     expect(imgs).toHaveLength(2);
@@ -59,11 +59,11 @@ describe("ImageGallery multi-image grid", () => {
     });
   });
 
-  it("renders 5 images in a 3-column cropped grid with uniform gap", () => {
+  it("renders 5 images in a 4-column cropped grid with uniform gap", () => {
     const cards = [1, 2, 3, 4, 5].map(makeImageCard);
     const { container } = render(<ImageGallery cards={cards} />);
     const grid = container.querySelector(".grid");
-    expect(grid?.className).toContain("grid-cols-3");
+    expect(grid?.className).toContain("grid-cols-4");
     expect(grid?.className).toContain("gap-2");
     const imgs = container.querySelectorAll("img");
     expect(imgs).toHaveLength(5);
@@ -87,14 +87,14 @@ describe("ImageGallery multi-image grid", () => {
 describe("Markdown image grouping", () => {
   it("groups an image-only paragraph without swallowing adjacent text", () => {
     const { container } = render(<MarkdownContent content={"正文\n\n![a](https://example.com/a.png) ![b](https://example.com/b.png)\n\n尾文"} />);
-    expect(container.querySelector(".grid-cols-2")?.querySelectorAll("img")).toHaveLength(2);
+    expect(container.querySelector(".grid-cols-4")?.querySelectorAll("img")).toHaveLength(2);
     expect(container.textContent).toContain("正文");
     expect(container.textContent).toContain("尾文");
   });
 
   it("keeps mixed text and linked images in a paragraph", () => {
     const { container } = render(<MarkdownContent content={"说明 ![a](https://example.com/a.png) [![b](https://example.com/b.png)](https://example.com)"} />);
-    expect(container.querySelector(".grid-cols-2")).toBeNull();
+    expect(container.querySelector(".grid-cols-4")).toBeNull();
     expect(container.querySelector("p a img")).not.toBeNull();
     expect(container.textContent).toContain("说明");
   });
@@ -127,7 +127,7 @@ describe("ImageFileGrid delivered image layout", () => {
     expect(signer.mock.calls.map((call) => call[2].length)).toEqual([100, 1]);
   });
 
-  it("renders 4 delivered images in a 3-column filled square grid", async () => {
+  it("renders 4 delivered images in a 4-column filled square grid", async () => {
     const cards = [1, 2, 3, 4].map((i) => makeImageFileCard(i));
     const { container } = render(<ImageFileGrid cards={cards} sessionId="s1" />);
 
@@ -136,7 +136,7 @@ describe("ImageFileGrid delivered image layout", () => {
     });
 
     const grid = container.querySelector('[data-slot="image-file-grid"]');
-    expect(grid?.className).toContain("grid-cols-3");
+    expect(grid?.className).toContain("grid-cols-4");
     expect(grid?.className).toContain("gap-2");
     container.querySelectorAll("img").forEach((img) => {
       expect(img.className).toContain("object-cover");

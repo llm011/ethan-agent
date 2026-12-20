@@ -66,8 +66,7 @@ async function signedViewUrl(path: string, sid: string): Promise<string> {
 
 // 交付的图片网格：
 // - 1 张：单张展示（限制最大宽高并用 object-cover，超长/超宽图不会拉成细条或留大块空白）
-// - 2 张：2 列等宽方图，统一 8px 间隙
-// - 3+ 张：每行 3 张等宽方图，object-cover 填满格面，图与图之间统一 8px 间隙
+// - 2 张及以上：每行 4 张等宽方图，object-cover 填满格面，图与图之间统一 8px 间隙
 // 点击任意图片打开共享 Lightbox，可左右切换全部交付图片。
 export function ImageFileGrid({ cards, sessionId }: { cards: FileCard[]; sessionId?: string | null }) {
   const [urls, setUrls] = useState<Record<string, string>>({});
@@ -119,9 +118,7 @@ export function ImageFileGrid({ cards, sessionId }: { cards: FileCard[]; session
   const isSingle = cards.length === 1;
   const gridClass = isSingle
     ? "not-prose"
-    : cards.length === 2
-      ? "not-prose grid grid-cols-2 gap-2"
-      : "not-prose grid grid-cols-3 gap-2";
+    : "not-prose grid grid-cols-4 gap-2";
 
   const lightboxImages = cards
     .map((c) => ({ url: urls[c.path] || "", title: c.title || c.filename }))

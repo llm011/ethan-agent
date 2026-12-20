@@ -324,7 +324,7 @@ internal fun MessageBubble(message: UiMessage, serverUrl: String = "", sessionId
                             }
                         }
                     }
-                    // 文件卡片（图片卡片合并为网格横排，最多每行 3 张，其余文件卡片纵向展示）
+                    // 文件卡片（图片卡片合并为网格横排，每行 4 张，其余文件卡片纵向展示）
                     if (message.cards.isNotEmpty()) {
                         Spacer(Modifier.height(6.dp))
                         val imageCards = message.cards.filter {
