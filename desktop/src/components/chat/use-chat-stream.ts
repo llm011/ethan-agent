@@ -194,7 +194,8 @@ export async function consumeStream(
     created_at: Date.now() / 1000,
     model: finalModel,
     intermediateOutput: intermediateOutput || undefined,
-    cards: cardsCollected.length > 0 ? ([...cardsCollected] as unknown as Message["cards"]) : undefined,
+    // 未收集到新卡片时不带 cards 字段，避免流式快照把已持久化消息的 cards 刷掉
+    ...(cardsCollected.length > 0 ? { cards: [...cardsCollected] as unknown as Message["cards"] } : {}),
     id: placeholderId,
     ...extra,
   });
