@@ -97,6 +97,23 @@ jobs:
         with:
           fetch-depth: 0
 
+      # 按上一个 tag..当前 tag 生成更新说明，作为 Release body 的初始内容；
+      # 彻底拼装与补全由下游 fix-updater-json 统一负责。
+      - name: Generate release notes
+        id: notes
+        shell: bash
+        run: |
+          if NOTES=$(python3 scripts/release_notes.py --tag "$GITHUB_REF_NAME"); then
+            printf '%s\n' "$NOTES"
+          else
+            NOTES="桌面端应用，下载对应平台的安装包即可使用。"
+          fi
+          {
+            echo 'notes<<ETHAN_NOTES_EOF'
+            printf '%s\n' "$NOTES"
+            echo 'ETHAN_NOTES_EOF'
+          } >> "$GITHUB_OUTPUT"
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -211,7 +228,7 @@ jobs:
           projectPath: ./desktop
           tagName: ${{ github.ref_name }}
           releaseName: 'Ethan Agent ${{ github.ref_name }}'
-          releaseBody: '桌面端应用，下载对应平台的安装包即可使用。'
+          releaseBody: ${{ steps.notes.outputs.notes }}
           releaseDraft: false
           prerelease: false
           # 不在各平台并行 build 里上传 latest.json：先编完的平台会把只有自己一家的
@@ -236,7 +253,7 @@ jobs:
           projectPath: ./desktop
           tagName: ${{ github.ref_name }}
           releaseName: 'Ethan Agent ${{ github.ref_name }}'
-          releaseBody: '桌面端应用，下载对应平台的安装包即可使用。'
+          releaseBody: ${{ steps.notes.outputs.notes }}
           releaseDraft: false
           prerelease: false
           uploadUpdaterJson: false
@@ -329,6 +346,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      # 需要完整 git 历史，按上一个 tag 到当前 tag 的提交生成更新说明。
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Build or rewrite latest.json with CDN direct links
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -336,7 +358,7 @@ jobs:
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           python3 - <<'PYEOF'
-          import datetime, json, os, re, subprocess, time
+          import datetime, json, os, re, subprocess, sys, time
 
           repo = os.environ["REPO"]
           tag = os.environ["TAG"]
@@ -386,11 +408,37 @@ jobs:
           else:
               data = {
                   "version": pep440_to_semver(tag),
-                  "notes": "桌面端应用，下载对应平台的安装包即可使用。",
+                  "notes": "",
                   "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                   "platforms": {},
               }
               changed += 1
+
+          # 2.5 用 git 提交生成面向用户的更新说明，写入 latest.json.notes（桌面端
+          #     更新弹窗 / 关于页读取）并同步到 Release body（Android 更新弹窗读取）。
+          #     不再回退到固定占位文案；生成失败时保留已有 notes 或原始占位。
+          notes_result = subprocess.run(
+              ["python3", "scripts/release_notes.py", "--tag", tag],
+              capture_output=True, text=True,
+          )
+          changelog = notes_result.stdout.strip()
+          if notes_result.returncode != 0 or not changelog:
+              print(f"WARNING: 生成更新说明失败，保留原有 notes: {notes_result.stderr.strip()}")
+          else:
+              if data.get("notes") != changelog:
+                  data["notes"] = changelog
+                  changed += 1
+              sys.path.insert(0, "scripts")
+              from release_notes import merge_release_body
+
+              body = (release.get("body") or "").strip()
+              new_body = merge_release_body(body, changelog)
+              if new_body != body:
+                  subprocess.run(
+                      ["gh", "release", "edit", tag, "--repo", repo, "--notes", new_body],
+                      check=True,
+                  )
+                  print("Release body updated with changelog")
 
           # 3. 把 api.github.com 的 asset 地址替换为直链；无法映射的保持原样
           for plat, info in data.get("platforms", {}).items():

@@ -201,7 +201,8 @@ jobs:
           files: |
             app/android/app/build/outputs/apk/release/*.apk
             app/android/app/build/outputs/apk/release/*.apk.sha256
-          body: Android 客户端，下载 APK 安装即可。
+          # 不写死 body：保留已有 Release 说明（由 publish-desktop 的
+          # fix-updater-json 统一写入更新日志），避免覆盖成占位文案。
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
