@@ -603,17 +603,17 @@ export function Sidebar() {
       onCancel={() => setConfirmState({ open: false, id: "" })}
     />
     <aside className="w-full h-full flex flex-col bg-sidebar text-sidebar-foreground border-r border-border">
-      <div className="p-4 pt-[28px] flex items-center justify-between gap-2" data-tauri-drag-region>
+      <div className="@container p-4 pt-[28px] pb-2 flex items-center justify-between gap-2" data-tauri-drag-region>
         <h1
           className="text-lg font-semibold flex items-center gap-2 cursor-pointer hover:opacity-80 transition-opacity min-w-0 flex-1"
           role="button"
           onClick={() => { navigate("/chat"); if (window.innerWidth < 768) setSidebarOpen(false); }}
         >
           <img src={`${''}/logo-sidebar.png`} alt={health.agent_name || "Ethan"} className="rounded-full shrink-0 h-7 w-7" />
-          <span className="whitespace-nowrap">{health.agent_name || "Ethan"}</span>
+          <span className="min-w-0 truncate">{health.agent_name || "Ethan"}</span>
           {displayVersion && (
             <span
-              className="text-[9px] font-mono text-muted-foreground/60 bg-muted border border-border/60 rounded-full px-1.5 py-0.5 leading-none shrink-0"
+              className="hidden @[208px]:inline text-[9px] font-mono text-muted-foreground/60 bg-muted border border-border/60 rounded-full px-1.5 py-0.5 leading-none shrink-0"
               title={`ethan-agent v${displayVersion}`}
             >
               v{displayVersion}
@@ -621,20 +621,22 @@ export function Sidebar() {
           )}
         </h1>
         <Button
-          variant="ghost"
-          size="icon"
-          className="h-6 w-6 hover:bg-background"
+          variant="default"
+          size="sm"
+          className="gap-1 px-2.5 text-xs font-medium shadow-sm shrink-0"
           onClick={() => { handleNewSession(); if (window.innerWidth < 768) setSidebarOpen(false); }}
-          title="New chat"
+          title="新建"
+          aria-label="新建"
         >
-          <Plus className="h-4 w-4" />
+          <Plus className="size-3.5" />
+          <span>新建</span>
         </Button>
       </div>
 
-      <div className="flex-1 p-2 flex flex-col gap-2 overflow-y-auto">
+      <div className="flex-1 p-2 pt-0 flex flex-col gap-2 overflow-y-auto">
         <div className="flex flex-col">
           {/* Search + All Sessions：同一行，Home 图标在搜索框前，避免像提交按钮 */}
-          <div className="pl-2 pr-1 py-2 flex items-center gap-2">
+          <div className="pl-2 pr-1 pb-2 flex items-center gap-2">
             <Button
               variant="ghost"
               size="icon"

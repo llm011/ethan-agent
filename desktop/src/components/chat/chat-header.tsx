@@ -202,7 +202,7 @@ export function ChatHeader({ sessionId, title, source, isScheduled, usage, sched
 
   return (
     <>
-    <header ref={headerRef} className="relative h-auto min-h-[42px] border-b border-border flex flex-col justify-center px-4 py-2 shrink-0 bg-sidebar cursor-grab active:cursor-grabbing">
+    <header ref={headerRef} className="relative h-auto min-h-16 border-b border-border flex flex-col justify-center px-4 py-2 shrink-0 bg-sidebar cursor-grab active:cursor-grabbing">
       <HeaderFillet />
       <div className="flex items-center gap-3 w-full">
         {sessionId && title && (
