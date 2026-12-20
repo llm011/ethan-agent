@@ -193,6 +193,7 @@ class RoutingConfig(BaseModel):
         # LarkAgentX 只读工具：查账号/会话/消息/记忆高频且安全，写操作留在 full 档。
         "larkagentx_list_accounts", "larkagentx_list_chats",
         "larkagentx_chat_messages", "larkagentx_memory",
+        "larkagentx_get_settings",
     ])  # fast 档永远挂载的基础系统工具；find_tools 用于「规则工具不够时」兜底激活进阶工具
     # ui_card 纳入 fast 档：短的结构化请求（对比/排行/统计/时间轴等）通常走 fast 档，
     # 若不在此广播，模型连工具都不可见 → A2UI 卡片几乎不触发。纳入后两档都能渲染卡片。
@@ -243,6 +244,7 @@ class RoutingConfig(BaseModel):
         # 启用后必须在这里，否则「只注册不广播」，模型看不见就会绕路用 shell/lark-cli。
         "larkagentx_list_accounts", "larkagentx_list_chats",
         "larkagentx_chat_messages", "larkagentx_send_message", "larkagentx_memory",
+        "larkagentx_get_settings", "larkagentx_set_chat_trigger",
         # mubu_share / mubu_unshare 刻意**不**广播：分享链接是**对外可访问**的，等于把文档
         # 公开出去，而 ChannelGuardProvider 这条「非主人不许跑 side_effect 工具」的硬守卫
         # 只有飞书渠道装了（lark/agent.py 里 owner_claimed 才 set_consent_provider），

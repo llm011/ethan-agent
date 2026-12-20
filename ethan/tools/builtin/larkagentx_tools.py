@@ -1,9 +1,10 @@
 """LarkAgentX 插件工具：让主 Ethan agent 读写 LarkAgentX 账号的本地消息。
 
 所有操作都经由插件 service 层调用本机 LarkAgentX 服务：
-- 只读：账号列表、会话列表、会话/话题消息、长期记忆。
-- 对外副作用：发送消息（`side_effect=True`，受渠道主人守卫与授权流程约束）。
-- 账号增删/扫码/开关等生命周期管理不在这里暴露，仍走设置页。
+- 只读：账号列表、会话列表、会话/话题消息、长期记忆、设置查看。
+- 对外副作用：发送消息、按会话开关触发、修改长期记忆
+  （`side_effect=True`，受渠道主人守卫与授权流程约束）。
+- 账号增删/扫码/启停等生命周期管理不在这里暴露，仍走设置页。
 """
 from __future__ import annotations
 
@@ -260,10 +261,85 @@ class LarkAgentxMemoryTool(_LarkAgentXTool):
         return "LarkAgentX 错误: action 只能是 list/add/update/delete"
 
 
+class LarkAgentxGetSettingsTool(_LarkAgentXTool):
+    name = "larkagentx_get_settings"
+    description = (
+        "查看 LarkAgentX 插件配置、某账号当前生效设置、该账号 account.json 里的手动覆盖"
+        "以及最近一次同步错误（只读）。不返回 token、端口、pid 或凭证。"
+        "用于确认手动改 account.json 是否已生效，或排查回复/触发行为为何与预期不同。"
+    )
+    parameters = {
+        "type": "object",
+        "properties": {
+            "account_id": {
+                "type": "string",
+                "description": "LarkAgentX 账号 id（先用 larkagentx_list_accounts 获取），不要假设为 default",
+                "default": "default",
+            },
+        },
+        "additionalProperties": False,
+    }
+
+    async def run(self, account_id: str = "default") -> str:
+        from ethan.plugins.larkagentx import service
+
+        return await self._run(service.get_settings, account_id)
+
+
+class LarkAgentxSetChatTriggerTool(_LarkAgentXTool):
+    name = "larkagentx_set_chat_trigger"
+    description = (
+        "按会话开启或关闭 LarkAgentX 的自动回复触发（写入账号 triggers 并热生效）。"
+        "chat_id 必须是本地数字会话 id（来自 larkagentx_list_chats）。"
+        "这是配置修改操作，需用户授权。"
+    )
+    parameters = {
+        "type": "object",
+        "properties": {
+            "chat_id": {"type": "string", "description": "会话 id（来自 larkagentx_list_chats）"},
+            "enabled": {
+                "type": "boolean",
+                "description": "true=允许该会话触发自动回复，false=加入排除列表",
+            },
+            "account_id": {
+                "type": "string",
+                "description": "LarkAgentX 账号 id（先用 larkagentx_list_accounts 获取），不要假设为 default",
+                "default": "default",
+            },
+        },
+        "required": ["chat_id", "enabled"],
+        "additionalProperties": False,
+    }
+    side_effect = True
+
+    def consent_check(self, **kwargs) -> str | None:
+        account_id = kwargs.get("account_id") or "default"
+        chat_id = kwargs.get("chat_id", "")
+        action = "开启" if kwargs.get("enabled") else "关闭"
+        return f"{action} LarkAgentX 账号 {account_id} 会话 {chat_id} 的自动回复触发"
+
+    def consent_scope(self, **kwargs) -> str:
+        account_id = kwargs.get("account_id") or "default"
+        chat_id = kwargs.get("chat_id", "")
+        return f"{self.name}:{account_id}:{chat_id}"
+
+    async def run(
+        self,
+        chat_id: str,
+        enabled: bool,
+        account_id: str = "default",
+    ) -> str:
+        from ethan.plugins.larkagentx import service
+
+        return await self._run(service.set_chat_trigger, chat_id, enabled, account_id)
+
+
 LARKAGENTX_TOOLS = (
     LarkAgentxListAccountsTool,
     LarkAgentxListChatsTool,
     LarkAgentxChatMessagesTool,
     LarkAgentxSendMessageTool,
     LarkAgentxMemoryTool,
+    LarkAgentxGetSettingsTool,
+    LarkAgentxSetChatTriggerTool,
 )

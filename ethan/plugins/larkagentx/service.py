@@ -11,7 +11,7 @@ from ethan.core import install_status
 from ethan.core.config import get_config, update_config
 from ethan.core.config_parts.models import LarkAgentXConfig
 from ethan.core.context import get_user_id
-from ethan.plugins.larkagentx import installer, runtime, skills
+from ethan.plugins.larkagentx import installer, monitor, runtime, skills
 from ethan.plugins.larkagentx.constants import (
     ACCOUNT_ID_RE,
     UPSTREAM_PIN,
@@ -21,7 +21,7 @@ from ethan.plugins.larkagentx.constants import (
     update_state,
 )
 from ethan.plugins.larkagentx.runtime import UpstreamError
-from ethan.plugins.larkagentx.settings import to_upstream_settings
+from ethan.plugins.larkagentx.settings import from_upstream_settings
 
 _LOCK = threading.Lock()
 _INSTALL_KEY = "larkagentx"
@@ -122,7 +122,7 @@ def get_plugin_settings() -> dict[str, Any]:
 
 
 async def _push_settings_to_accounts(cfg: LarkAgentXConfig) -> list[str]:
-    """把插件设置推给所有现有上游账号，保留各自的 remark/autostart。"""
+    """把插件设置推给所有现有上游账号，保留 remark/autostart 与账号级手动覆盖。"""
     accounts = await runtime.upstream_call("GET", "/accounts")
     errors: list[str] = []
     if not isinstance(accounts, list):
@@ -135,13 +135,25 @@ async def _push_settings_to_accounts(cfg: LarkAgentXConfig) -> list[str]:
         remark = str((current or {}).get("remark") or "")
         autostart = bool((current or {}).get("autostart", False))
         try:
+            payload, overrides = monitor.desired_push(
+                cfg,
+                account_id,
+                remark=remark,
+                autostart=autostart,
+            )
+        except ValueError as exc:
+            errors.append(f"账号 {account_id}: {sanitize_error(str(exc), 120)}")
+            continue
+        try:
             await runtime.upstream_call(
                 "PUT",
                 f"/accounts/{account_id}/settings",
-                json_body=to_upstream_settings(cfg, remark=remark, autostart=autostart),
+                json_body=payload,
             )
         except UpstreamError as exc:
             errors.append(f"账号 {account_id}: {sanitize_error(exc.detail, 120)}")
+            continue
+        monitor.record_pushed(account_id, payload, overrides)
     return errors
 
 
@@ -302,10 +314,15 @@ async def enable_plugin() -> dict[str, Any]:
         update_config(_mutate)
         _invalidate_tools()
         update_state(owner_user_id=owner)
+        monitor.start_watcher(_plugin_cfg)
         install_status.finish(_INSTALL_KEY)
         return await get_status()
     except Exception as exc:
         install_status.finish(_INSTALL_KEY, sanitize_error(str(exc), 300))
+        try:
+            await monitor.stop_watcher()
+        except Exception:
+            pass
         if started:
             try:
                 await runtime.stop_runtime(quiet=True)
@@ -336,6 +353,10 @@ async def disable_plugin() -> dict[str, Any]:
         return c
     update_config(_mutate)
     _invalidate_tools()
+    try:
+        await monitor.stop_watcher()
+    except Exception:
+        pass
     try:
         await runtime.stop_runtime(quiet=True)
     except Exception as exc:
@@ -556,6 +577,63 @@ async def memory_review(account_id: str) -> dict[str, Any]:
     raise PluginError("409", "自动记忆整理已禁用（上游回顾依赖 lark CLI，桥接模式不可用）；可手动增删改记忆")
 
 
+def _safe_effective_settings(cfg: LarkAgentXConfig, data: dict[str, Any]) -> dict[str, Any]:
+    """把上游账号级 SettingsIn 转回插件语义；仅保留可见字段。"""
+    try:
+        mapped = from_upstream_settings(data, base=cfg).model_dump()
+    except Exception:  # noqa: BLE001
+        mapped = {}
+    mapped["remark"] = str(data.get("remark") or "")
+    mapped["autostart"] = bool(data.get("autostart", False))
+    return mapped
+
+
+async def get_settings(account_id: str = "default") -> dict[str, Any]:
+    """查看插件基线配置、某账号的上游生效设置与手动覆盖（只读）。"""
+    await _ensure_runtime_ready()
+    account_id = await _resolve_account_id(account_id)
+    data = await runtime.upstream_call("GET", f"/accounts/{account_id}/settings")
+    cfg = _plugin_cfg()
+    payload = data if isinstance(data, dict) else {}
+    overrides = monitor.current_overrides(account_id)
+    return {
+        "account_id": account_id,
+        "plugin": cfg.model_dump(),
+        "account_effective": _safe_effective_settings(cfg, payload),
+        "manual_overrides": overrides,
+        "account_file": str(monitor.account_file(account_id)),
+        "last_error": monitor.last_errors().get(account_id),
+    }
+
+
+async def set_chat_trigger(chat_id: str, enabled: bool, account_id: str = "default") -> dict[str, Any]:
+    """按会话开关 agent（写入上游 account.json 的 triggers 并热生效）。"""
+    await _ensure_runtime_ready()
+    account_id = await _resolve_account_id(account_id)
+    if not isinstance(chat_id, str) or not chat_id.strip() or len(chat_id) > 128:
+        raise PluginError("400", "非法 chat_id")
+    chat_id = chat_id.strip()
+    data = await runtime.upstream_call(
+        "PUT",
+        f"/accounts/{account_id}/chats/{chat_id}/agent",
+        json_body={"enabled": bool(enabled)},
+    )
+    # 上游已改 account.json；立刻对齐快照，把该变化登记为账号手动覆盖，避免 watcher 重复 PUT。
+    try:
+        monitor.adopt_account_change(_plugin_cfg(), account_id)
+    except Exception:  # noqa: BLE001
+        pass
+    applied = bool(data.get("agent_enabled")) if isinstance(data, dict) else bool(enabled)
+    return {
+        "ok": True,
+        "account_id": account_id,
+        "chat_id": chat_id,
+        "agent_enabled": applied,
+        "manual_overrides": monitor.current_overrides(account_id),
+        "last_error": monitor.last_errors().get(account_id),
+    }
+
+
 async def on_startup() -> None:
     """应用启动：仅当已启用且已安装时尝试拉起服务；绝不自动安装，失败只记录。"""
     install_status.begin(_INSTALL_KEY, "启动 LarkAgentX 服务")
@@ -570,10 +648,16 @@ async def on_startup() -> None:
         status = await runtime.runtime_status()
         if status["state"] == "running":
             install_status.log(_INSTALL_KEY, "LarkAgentX 服务已在运行")
-            install_status.finish(_INSTALL_KEY)
-            return
-        install_status.phase(_INSTALL_KEY, "启动 LarkAgentX 服务")
-        await runtime.start_runtime(preferred_port=cfg.web_port, autostart=True)
+        else:
+            install_status.phase(_INSTALL_KEY, "启动 LarkAgentX 服务")
+            await runtime.start_runtime(preferred_port=cfg.web_port, autostart=True)
+        # 对齐 config.yaml 与账号 account.json，并启动手动修改的热加载监听。
+        try:
+            await monitor.reconcile(cfg)
+        except Exception:  # noqa: BLE001
+            import logging
+            logging.getLogger(__name__).warning("LarkAgentX 启动同步失败", exc_info=False)
+        monitor.start_watcher(_plugin_cfg)
         install_status.finish(_INSTALL_KEY)
     except Exception as exc:
         install_status.finish(_INSTALL_KEY, sanitize_error(str(exc), 300))
@@ -582,6 +666,10 @@ async def on_startup() -> None:
 
 
 async def on_shutdown() -> None:
+    try:
+        await monitor.stop_watcher()
+    except Exception:
+        pass
     try:
         await runtime.stop_runtime(quiet=True)
     except Exception:

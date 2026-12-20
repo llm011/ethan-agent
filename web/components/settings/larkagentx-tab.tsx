@@ -632,6 +632,9 @@ export function LarkAgentxTab({ onEnabledChange, onGoPlugins }: { onEnabledChang
                 <Textarea rows={2} value={texts[key]} onChange={(e) => setTexts((t) => ({ ...t, [key]: e.target.value }))} />
               </div>
             ))}
+            <p className="text-xs text-muted-foreground">
+              以上是插件级基线。也可编辑账号目录 <code>~/.ethan/plugins/larkagentx/home/accounts/&lt;id&gt;/account.json</code> 的 <code>settings</code> 字段做账号级覆盖，约 3 秒内热生效、无需重启；改回基线值或删除字段即撤销。会话 ID 请用本地数字 id（来自会话列表），<code>oc_...</code> 不生效。详见 <code>docs/larkagentx.md</code>。
+            </p>
             <div className="flex justify-end"><Button onClick={() => void handleSave()} disabled={saving}>{saving && <Loader2 className="h-4 w-4 animate-spin" />}保存并推送设置</Button></div>
           </CardContent>
         </Card>
