@@ -15,6 +15,9 @@ Ethan and replies through a restricted, read-only bridge.
    Installation clones the pinned upstream commit into a private directory
    (`~/.ethan/plugins/larkagentx/`), creates an isolated virtualenv, installs the package and
    verifies `larkx` plus the restricted entry point. Nothing is installed silently.
+   While installing, the card shows the current phase, elapsed time and a collapsible live log
+   (`GET /api/larkagentx/install-status`; other plugins use
+   `GET /api/plugins/install-status/{name}`).
 2. Installation/enablement is a real lifecycle: the privileged profile starts a local
    loopback-only service, pushes plugin settings to accounts and only then sets `enabled`.
    Failure stops the service, removes the managed Skill and rolls back `enabled`.
@@ -32,6 +35,15 @@ QR images are shown from the upstream response; credentials, cookies, web tokens
 process IDs are never returned to the client. Starting an account requires credentials from a
 completed login. Stopping removes it from the running listener. Deleting an account removes its
 local data.
+
+After a successful QR login the runtime and listener start automatically, and the first start
+backfills the last 24 hours of history (messages are stored only, never auto-replied). The
+settings page reports this behavior in the success message and card description.
+
+Agent tools resolve the account on demand. Passing an empty or `default` account ID makes the
+plugin query `GET /accounts`: with one account it is selected automatically, with several
+accounts it uses the unique running (or otherwise uniquely credentialed) one, and otherwise
+rejects the call asking the agent to call `larkagentx_list_accounts` first.
 
 Long-term memory entries can be added, edited or deleted manually per account. The daily
 automatic memory review is disabled because upstream relies on CLI commands that the restricted
@@ -78,11 +90,21 @@ Read-only tools are also in `RoutingConfig.fast_base_tools`; write/memory tools 
 agent tools. Tool output strips addresses/avatars/credentials and maps upstream errors to short
 messages.
 
+The managed Skill instructs the agent to route personal Feishu/Lark conversations to
+`larkagentx_*` tools, list accounts before acting instead of assuming `default`, and to use
+`lark-cli im` only for channel bots or cloud documents, never for personal-account messages.
+
 ## API and data
 
 All REST endpoints are under `/api/larkagentx/...` and require the normal API token. Bridge
 endpoints (`/api/larkagentx/_bridge/run` and `/reset`) additionally accept only loopback
 clients and require the per-run internal bridge token header. Private state and sessions are
 stored under `~/.ethan/plugins/larkagentx/` with `0600` permissions.
+
+Install progress endpoints: `GET /api/larkagentx/install-status` and
+`GET /api/plugins/install-status/{name}` return `{running, phase, logs, error, started_at,
+finished_at}`. Log buffers are in-process only (last 300 lines, secrets redacted). Settings
+deeplinks to `larkagentx` switch the active tab when already on the settings page (both Web and
+Desktop).
 
 See the [documentation index](README.md).

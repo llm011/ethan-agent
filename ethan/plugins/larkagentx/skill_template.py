@@ -29,9 +29,17 @@ category: default
 - `larkagentx_memory`：查看/增删改账号长期记忆
 - `larkagentx_send_message`：以本人身份发送消息（需用户授权）
 
+## 路由规则
+
+- 用户提到个人飞书/Lark 会话、聊天记录、未读消息、历史消息或「帮我回复某某」时，优先使用 `larkagentx_*` 工具，不要用 `lark-cli im` 处理个人账号的消息。
+- 第一次调用前先执行 `larkagentx_list_accounts` 获取真实 `account_id` 和运行状态，不要假设账号 id 是 `default`。
+- `lark-cli` 仅用于渠道机器人、云文档、多维表格等场景，不用于读取或发送个人账号的聊天消息。
+- 不确定对方在哪个会话时，先用 `larkagentx_list_chats` 列出会话再读取消息，不要凭印象猜 chat_id。
+- 扫码登录成功后账号会自动启动监听；首次启动会自动补收最近 24 小时的历史消息（仅入库，不自动回复，也不会把旧消息标为已读）。
+
 账号扫码登录、启停等生命周期操作仍在设置页完成。
 
 ## 使用
 
-在 Ethan 设置 → 插件中启用 LarkAgentX，再进入 LarkAgentX 设置页扫码添加飞书/Lark 账号并启动监听。
+在 Ethan 设置 → 插件中启用 LarkAgentX，再进入 LarkAgentX 设置页扫码添加飞书/Lark 账号（登录成功后会自动启动监听）。
 """

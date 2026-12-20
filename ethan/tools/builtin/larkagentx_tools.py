@@ -52,6 +52,7 @@ class LarkAgentxListAccountsTool(_LarkAgentXTool):
     description = (
         "列出已配置的 LarkAgentX 飞书/Lark 账号及其运行状态（只读）。"
         "返回 id、name、region、state、backend 等，不包含凭证。"
+        "调用其他 larkagentx_* 工具前应先调用本工具获取真实 account_id，不要假设为 default。"
     )
     parameters = {"type": "object", "properties": {}, "additionalProperties": False}
 
@@ -65,14 +66,15 @@ class LarkAgentxListChatsTool(_LarkAgentXTool):
     name = "larkagentx_list_chats"
     description = (
         "列出 LarkAgentX 账号本地已同步的会话（只读），含 chat_id、名称、类型、消息数、"
-        "最近一条消息摘要。发送或读取消息前先用它定位 chat_id。"
+        "最近一条消息摘要。发送或读取消息前先用它定位 chat_id；account_id 应来自 "
+        "larkagentx_list_accounts，不要假设为 default。"
     )
     parameters = {
         "type": "object",
         "properties": {
             "account_id": {
                 "type": "string",
-                "description": "LarkAgentX 账号 id，默认 default",
+                "description": "LarkAgentX 账号 id（先用 larkagentx_list_accounts 获取），不要假设为 default",
                 "default": "default",
             },
             "limit": {
@@ -98,7 +100,8 @@ class LarkAgentxChatMessagesTool(_LarkAgentXTool):
     name = "larkagentx_chat_messages"
     description = (
         "读取 LarkAgentX 账号某个会话或话题的本地消息（只读），按时间正序返回。"
-        "话题/锚点消息可传 anchor；不传则读主会话。"
+        "话题/锚点消息可传 anchor；不传则读主会话。account_id 应来自 "
+        "larkagentx_list_accounts，不要假设为 default。"
     )
     parameters = {
         "type": "object",
@@ -106,7 +109,7 @@ class LarkAgentxChatMessagesTool(_LarkAgentXTool):
             "chat_id": {"type": "string", "description": "会话 id（来自 larkagentx_list_chats）"},
             "account_id": {
                 "type": "string",
-                "description": "LarkAgentX 账号 id，默认 default",
+                "description": "LarkAgentX 账号 id（先用 larkagentx_list_accounts 获取），不要假设为 default",
                 "default": "default",
             },
             "anchor": {
@@ -146,6 +149,7 @@ class LarkAgentxSendMessageTool(_LarkAgentXTool):
     description = (
         "以 LarkAgentX 登录账号本人的身份向指定会话发送一条消息。"
         "这是真实的对外发送操作，发送前需用户授权。返回 msg_id。"
+        "account_id 应来自 larkagentx_list_accounts，不要假设为 default。"
     )
     parameters = {
         "type": "object",
@@ -154,7 +158,7 @@ class LarkAgentxSendMessageTool(_LarkAgentXTool):
             "text": {"type": "string", "description": "消息正文（纯文本/markdown）"},
             "account_id": {
                 "type": "string",
-                "description": "LarkAgentX 账号 id，默认 default",
+                "description": "LarkAgentX 账号 id（先用 larkagentx_list_accounts 获取），不要假设为 default",
                 "default": "default",
             },
             "root_id": {
@@ -197,6 +201,7 @@ class LarkAgentxMemoryTool(_LarkAgentXTool):
     description = (
         "管理 LarkAgentX 账号的长期记忆（list / add / update / delete）。"
         "action=list 查看，add 需要 text，update/delete 需要 index（1-based，来自 list）。"
+        "account_id 应来自 larkagentx_list_accounts，不要假设为 default。"
     )
     parameters = {
         "type": "object",
@@ -208,7 +213,7 @@ class LarkAgentxMemoryTool(_LarkAgentXTool):
             },
             "account_id": {
                 "type": "string",
-                "description": "LarkAgentX 账号 id，默认 default",
+                "description": "LarkAgentX 账号 id（先用 larkagentx_list_accounts 获取），不要假设为 default",
                 "default": "default",
             },
             "text": {"type": "string", "description": "记忆内容（add/update 必填）"},

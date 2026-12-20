@@ -81,6 +81,8 @@ const TAB_GROUPS = [
 export function SettingsView({ models, initialTab = "general" }: SettingsViewProps) {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<TabId>(initialTab);
+  // 通过路由跳转到 /settings/<tab> 时同步当前页签，否则组件复用时停留在旧页签。
+  useEffect(() => { setActiveTab(initialTab); }, [initialTab]);
   const handleTabChange = useCallback((tab: TabId) => {
     setActiveTab(tab);
     router.replace(`/settings/${tab}`, { scroll: false });

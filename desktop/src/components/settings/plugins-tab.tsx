@@ -9,6 +9,7 @@ import { RefreshCw, Plus, Trash2, Power, Loader2 } from "lucide-react";
 import { PluginInstallStatus } from "@ethan/shared/components/plugin-install-status";
 import {
   fetchPlugins, addPlugin, removePlugin, restartServer,
+  fetchPluginInstallStatus,
   PluginInfo, PluginField,
 } from "@/lib/api";
 import { getServerUrl } from "@/lib/api-base";
@@ -31,6 +32,32 @@ export function PluginsTab({ onPluginsChanged }: { onPluginsChanged?: () => void
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [configDialog, setConfigDialog] = useState<PluginInfo | null>(null);
   const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
+  // 启用/安装期间轮询到的实时日志（按插件名）；后端不可用或旧版时为空。
+  const [installLogs, setInstallLogs] = useState<Record<string, string[]>>({});
+
+  useEffect(() => {
+    if (!actionLoading || typeof fetchPluginInstallStatus !== "function") return;
+    const pluginName = actionLoading;
+    let cancelled = false;
+    let timer: number | undefined;
+    const tick = async () => {
+      try {
+        const snapshot = await fetchPluginInstallStatus(pluginName);
+        if (cancelled) return;
+        if (Array.isArray(snapshot?.logs)) {
+          setInstallLogs(prev => ({ ...prev, [pluginName]: snapshot.logs }));
+        }
+      } catch {
+        // 后端旧版 / 插件尚未开始安装：忽略，继续等待接口返回
+      }
+      if (!cancelled) timer = window.setTimeout(tick, 800);
+    };
+    void tick();
+    return () => {
+      cancelled = true;
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [actionLoading]);
 
   const loadPlugins = useCallback(async () => {
     try {
@@ -62,6 +89,7 @@ export function PluginsTab({ onPluginsChanged }: { onPluginsChanged?: () => void
       return;
     }
     setActionLoading(plugin.name);
+    setInstallLogs(prev => ({ ...prev, [plugin.name]: [] }));
     try {
       const res = await addPlugin(plugin.name);
       if (res.ok) {
@@ -82,6 +110,7 @@ export function PluginsTab({ onPluginsChanged }: { onPluginsChanged?: () => void
     if (!configDialog) return;
     setActionLoading(configDialog.name);
     setConfigDialog(null);
+    setInstallLogs(prev => ({ ...prev, [configDialog.name]: [] }));
     try {
       const res = await addPlugin(configDialog.name, fieldValues);
       if (res.ok) {
@@ -191,7 +220,7 @@ export function PluginsTab({ onPluginsChanged }: { onPluginsChanged?: () => void
         {plugins.map(plugin => (
           <Fragment key={plugin.name}>
           <Card>
-            <CardHeader className="pb-3">
+            <CardHeader>
               <div className="flex items-center justify-between">
                 <div className="space-y-1">
                   <CardTitle className="text-base flex items-center gap-2">
@@ -232,8 +261,8 @@ export function PluginsTab({ onPluginsChanged }: { onPluginsChanged?: () => void
               </div>
             </CardHeader>
             {actionLoading === plugin.name && (
-              <CardContent className="pt-0 pb-3">
-                <PluginInstallStatus hint={plugin.install_hint} />
+              <CardContent className="pt-0 pb-0">
+                <PluginInstallStatus hint={plugin.install_hint} logs={installLogs[plugin.name]} />
               </CardContent>
             )}
           </Card>

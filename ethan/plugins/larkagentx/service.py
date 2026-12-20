@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import re
 import threading
 from typing import Any
 
+from ethan.core import install_status
 from ethan.core.config import get_config, update_config
 from ethan.core.config_parts.models import LarkAgentXConfig
 from ethan.core.context import get_user_id
@@ -22,6 +24,7 @@ from ethan.plugins.larkagentx.runtime import UpstreamError
 from ethan.plugins.larkagentx.settings import to_upstream_settings
 
 _LOCK = threading.Lock()
+_INSTALL_KEY = "larkagentx"
 
 
 def _invalidate_tools() -> None:
@@ -176,10 +179,16 @@ async def save_settings(payload: dict[str, Any]) -> dict[str, Any]:
 
 async def install_only() -> dict[str, Any]:
     _require_owner()
+    install_status.begin(_INSTALL_KEY, "安装 LarkAgentX")
     try:
-        result = await asyncio.to_thread(installer.install)
+        result = await _run_install()
     except installer.InstallError as exc:
+        install_status.finish(_INSTALL_KEY, sanitize_error(str(exc), 300))
         raise PluginError("500", sanitize_error(str(exc), 300)) from exc
+    except Exception as exc:
+        install_status.finish(_INSTALL_KEY, sanitize_error(str(exc), 300))
+        raise
+    install_status.finish(_INSTALL_KEY)
     return {"ok": True, **result, "status": await get_status()}
 
 
@@ -209,6 +218,47 @@ def _valid_account_id(account_id: str) -> str:
     return account_id
 
 
+async def _resolve_account_id(account_id: str | None) -> str:
+    """把空值 / "default" 解析成真实账号 id；多账号无法自动判断时提示先列账号。"""
+    raw = str(account_id or "").strip()
+    if raw and raw != "default":
+        return _valid_account_id(raw)
+    try:
+        data = await runtime.upstream_call("GET", "/accounts")
+    except UpstreamError:
+        return "default"
+    if not isinstance(data, list):
+        return "default"
+    accounts = [a for a in data if isinstance(a, dict) and a.get("id")]
+    if not accounts:
+        return "default"
+    if len(accounts) == 1:
+        return _valid_account_id(str(accounts[0]["id"]))
+    running = [a for a in accounts if a.get("state") == "running"]
+    if len(running) == 1:
+        return _valid_account_id(str(running[0]["id"]))
+    creds = [a for a in accounts if a.get("has_credentials")]
+    if len(creds) == 1:
+        return _valid_account_id(str(creds[0]["id"]))
+    ids = ", ".join(str(a["id"]) for a in accounts[:5])
+    raise PluginError("400", f"存在多个账号，请先调用 larkagentx_list_accounts 获取 account_id 再传（可用: {ids}）")
+
+
+def _install_log(line: str) -> None:
+    install_status.log(_INSTALL_KEY, line)
+
+
+async def _run_install() -> dict[str, Any]:
+    """调用 installer.install 并兼容不接受 on_log 的测试替身。"""
+    params = inspect.signature(installer.install).parameters
+    supports_log = "on_log" in params or any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+    )
+    if supports_log:
+        return await asyncio.to_thread(installer.install, on_log=_install_log)
+    return await asyncio.to_thread(installer.install)
+
+
 async def _ensure_runtime_ready() -> None:
     _require_enabled()
     rt = await runtime.runtime_status()
@@ -219,26 +269,32 @@ async def _ensure_runtime_ready() -> None:
 async def enable_plugin() -> dict[str, Any]:
     """真实安装 -> 启动服务 -> 持久化启用 -> 投放 Skill；任一步失败回滚。"""
     _require_owner()
+    install_status.begin(_INSTALL_KEY, "启用 LarkAgentX")
     cfg = _plugin_cfg()
     if cfg.workdir.strip():
         import os
         if not os.path.isdir(cfg.workdir.strip()):
+            install_status.finish(_INSTALL_KEY, "工作目录不存在")
             raise PluginError("400", f"工作目录不存在: {sanitize_error(cfg.workdir.strip(), 120)}")
     owner = get_user_id()
     installed_ok = installer.is_installed()
     if not installed_ok:
         try:
-            await asyncio.to_thread(installer.install)
+            await _run_install()
         except installer.InstallError as exc:
+            install_status.finish(_INSTALL_KEY, sanitize_error(str(exc), 300))
             raise PluginError("500", sanitize_error(str(exc), 300)) from exc
     started = False
     try:
+        install_status.phase(_INSTALL_KEY, "启动 LarkAgentX 服务")
         await runtime.start_runtime(preferred_port=cfg.web_port, autostart=True)
         started = True
+        install_status.phase(_INSTALL_KEY, "推送插件设置到账号")
         try:
             await _push_settings_to_accounts(cfg)
         except UpstreamError as exc:
             raise PluginError(exc.status_code, sanitize_error(exc.detail, 200)) from exc
+        install_status.phase(_INSTALL_KEY, "投放 Skill 并保存启用状态")
         skills.deploy_skill(owner)
         def _mutate(c):
             c.tools.larkagentx.enabled = True
@@ -246,8 +302,10 @@ async def enable_plugin() -> dict[str, Any]:
         update_config(_mutate)
         _invalidate_tools()
         update_state(owner_user_id=owner)
+        install_status.finish(_INSTALL_KEY)
         return await get_status()
-    except Exception:
+    except Exception as exc:
+        install_status.finish(_INSTALL_KEY, sanitize_error(str(exc), 300))
         if started:
             try:
                 await runtime.stop_runtime(quiet=True)
@@ -291,15 +349,25 @@ async def disable_plugin() -> dict[str, Any]:
 
 async def restart_runtime() -> dict[str, Any]:
     _require_enabled()
+    install_status.begin(_INSTALL_KEY, "重启 LarkAgentX 服务")
     cfg = _plugin_cfg()
     if not installer.is_installed():
+        install_status.finish(_INSTALL_KEY, "LarkAgentX 尚未安装")
         raise PluginError("409", "LarkAgentX 尚未安装")
+    install_status.phase(_INSTALL_KEY, "停止旧服务")
     await runtime.stop_runtime()
     try:
+        install_status.phase(_INSTALL_KEY, "启动新服务")
         await runtime.start_runtime(preferred_port=cfg.web_port, autostart=True)
+        install_status.phase(_INSTALL_KEY, "推送插件设置到账号")
         errors = await _push_settings_to_accounts(cfg)
     except UpstreamError as exc:
+        install_status.finish(_INSTALL_KEY, sanitize_error(exc.detail, 200))
         raise PluginError(exc.status_code, sanitize_error(exc.detail, 200)) from exc
+    except Exception as exc:
+        install_status.finish(_INSTALL_KEY, sanitize_error(str(exc), 300))
+        raise
+    install_status.finish(_INSTALL_KEY)
     status = await get_status()
     if errors:
         status["error"] = "服务已启动，但部分账号设置推送失败: " + "; ".join(errors[:2])
@@ -329,7 +397,7 @@ def _safe_fields(data: Any, keys: tuple[str, ...]) -> dict[str, Any]:
 async def list_chats(account_id: str = "default", limit: int = 200) -> list[dict[str, Any]]:
     """列出账号本地已同步的会话摘要（不含头像 URL 等前端字段）。"""
     await _ensure_runtime_ready()
-    account_id = _valid_account_id(account_id or "default")
+    account_id = await _resolve_account_id(account_id)
     try:
         limit = max(1, min(int(limit), 200))
     except (TypeError, ValueError):
@@ -342,7 +410,7 @@ async def list_chats(account_id: str = "default", limit: int = 200) -> list[dict
 
 async def list_topics(account_id: str, chat_id: str) -> list[dict[str, Any]]:
     await _ensure_runtime_ready()
-    account_id = _valid_account_id(account_id or "default")
+    account_id = await _resolve_account_id(account_id)
     if not isinstance(chat_id, str) or not chat_id.strip() or len(chat_id) > 128:
         raise PluginError("400", "非法 chat_id")
     data = await runtime.upstream_call("GET", f"/accounts/{account_id}/chats/{chat_id}/topics")
@@ -360,7 +428,7 @@ async def list_chat_messages(
 ) -> dict[str, Any]:
     """读取某个会话（或话题）的本地消息，按时间正序。"""
     await _ensure_runtime_ready()
-    account_id = _valid_account_id(account_id or "default")
+    account_id = await _resolve_account_id(account_id)
     if not isinstance(chat_id, str) or not chat_id.strip() or len(chat_id) > 128:
         raise PluginError("400", "非法 chat_id")
     try:
@@ -388,7 +456,7 @@ async def list_chat_messages(
 async def send_message(account_id: str, chat_id: str, text: str, root_id: str | None = None) -> dict[str, Any]:
     """以账号本人身份向会话发送消息（真实对外副作用）。"""
     await _ensure_runtime_ready()
-    account_id = _valid_account_id(account_id or "default")
+    account_id = await _resolve_account_id(account_id)
     if not isinstance(chat_id, str) or not chat_id.strip() or len(chat_id) > 128:
         raise PluginError("400", "非法 chat_id")
     if not isinstance(text, str) or not text.strip():
@@ -449,7 +517,7 @@ async def delete_account(account_id: str) -> dict[str, Any]:
 
 async def get_memory(account_id: str) -> dict[str, Any]:
     await _ensure_runtime_ready()
-    account_id = _valid_account_id(account_id)
+    account_id = await _resolve_account_id(account_id)
     data = await runtime.upstream_call("GET", f"/accounts/{account_id}/memory")
     if not isinstance(data, dict):
         return {"entries": [], "used": 0, "limit": 2000, "review_at": ""}
@@ -464,21 +532,21 @@ async def get_memory(account_id: str) -> dict[str, Any]:
 
 async def memory_add(account_id: str, text: str) -> dict[str, Any]:
     await _ensure_runtime_ready()
-    account_id = _valid_account_id(account_id)
+    account_id = await _resolve_account_id(account_id)
     await runtime.upstream_call("POST", f"/accounts/{account_id}/memory", json_body={"text": text})
     return await get_memory(account_id)
 
 
 async def memory_update(account_id: str, n: int, text: str) -> dict[str, Any]:
     await _ensure_runtime_ready()
-    account_id = _valid_account_id(account_id)
+    account_id = await _resolve_account_id(account_id)
     await runtime.upstream_call("PUT", f"/accounts/{account_id}/memory/{int(n)}", json_body={"text": text})
     return await get_memory(account_id)
 
 
 async def memory_delete(account_id: str, n: int) -> dict[str, Any]:
     await _ensure_runtime_ready()
-    account_id = _valid_account_id(account_id)
+    account_id = await _resolve_account_id(account_id)
     await runtime.upstream_call("DELETE", f"/accounts/{account_id}/memory/{int(n)}")
     return await get_memory(account_id)
 
@@ -490,18 +558,24 @@ async def memory_review(account_id: str) -> dict[str, Any]:
 
 async def on_startup() -> None:
     """应用启动：仅当已启用且已安装时尝试拉起服务；绝不自动安装，失败只记录。"""
+    install_status.begin(_INSTALL_KEY, "启动 LarkAgentX 服务")
     try:
         cfg = _plugin_cfg()
         if not cfg.enabled or not installer.is_installed():
+            install_status.finish(_INSTALL_KEY)
             return
         owner = _owner() or ""
         # 每次启动都幂等投放一次托管 Skill（文件被删/升级后也能恢复）
         skills.deploy_skill(owner)
         status = await runtime.runtime_status()
         if status["state"] == "running":
+            install_status.finish(_INSTALL_KEY, "服务已在运行")
             return
+        install_status.phase(_INSTALL_KEY, "启动 LarkAgentX 服务")
         await runtime.start_runtime(preferred_port=cfg.web_port, autostart=True)
-    except Exception:
+        install_status.finish(_INSTALL_KEY)
+    except Exception as exc:
+        install_status.finish(_INSTALL_KEY, sanitize_error(str(exc), 300))
         import logging
         logging.getLogger(__name__).warning("LarkAgentX 自动启动失败", exc_info=False)
 

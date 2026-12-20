@@ -35,7 +35,7 @@ from .constants import (
 UPSTREAM_REPO = _REPO
 UPSTREAM_PIN = _PIN
 MARKER_NAME = "installed.json"
-ENTRY_VERSION = 1
+ENTRY_VERSION = 2
 
 _LOCK = threading.Lock()
 
@@ -49,6 +49,15 @@ _ENV_KEEP = (
 
 class InstallError(RuntimeError):
     """安装/校验失败（信息可安全展示给前端）。"""
+
+
+def _emit(on_log: Callable[[str], None] | None, line: str) -> None:
+    if on_log is None:
+        return
+    try:
+        on_log(line)
+    except Exception:  # noqa: BLE001 — 日志展示失败不能影响安装
+        pass
 
 
 def _clean_env(extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -164,7 +173,8 @@ def _default_fetch(src: Path) -> str:
     return _verify_git_head(src)
 
 
-def _copy_entry(src: Path) -> None:
+def _copy_entry(src: Path, *, on_log: Callable[[str], None] | None = None) -> None:
+    _emit(on_log, f"复制桥接入口到 {src / 'larkx' / 'ethan_entry.py'}")
     entry = Path(__file__).with_name("upstream_entry.py")
     if not entry.is_file():
         raise InstallError("缺少桥接入口文件 upstream_entry.py")
@@ -190,7 +200,9 @@ def _install_into_venv(
     python_executable: str,
     runner: Callable[..., Any] | None = None,
     timeout: int = 900,
+    on_log: Callable[[str], None] | None = None,
 ) -> None:
+    _emit(on_log, f"创建私有虚拟环境: {venv}")
     _run_checked(
         [python_executable, "-m", "venv", str(venv)],
         env=_clean_env(),
@@ -198,6 +210,7 @@ def _install_into_venv(
         runner=runner,
     )
     vpy = _venv_python_in(venv)
+    _emit(on_log, "安装上游依赖（pip install，可能需要几分钟）…")
     _run_checked(
         [
             str(vpy), "-m", "pip", "install", "--disable-pip-version-check",
@@ -207,6 +220,7 @@ def _install_into_venv(
         timeout=timeout,
         runner=runner,
     )
+    _emit(on_log, "校验上游模块可导入")
     check_env = _clean_env(
         {
             "LARKX_NO_DOTENV": "1",
@@ -226,7 +240,8 @@ def _install_into_venv(
         raise InstallError("上游模块导入校验失败")
 
 
-def _write_marker(pin: str, git_head: str) -> None:
+def _write_marker(pin: str, git_head: str, *, on_log: Callable[[str], None] | None = None) -> None:
+    _emit(on_log, "写入安装标记")
     tmp = _marker_path().with_name(f".{MARKER_NAME}.{os.getpid()}.tmp")
     payload = {
         "pin": pin,
@@ -284,6 +299,7 @@ def install(
     fetch_fn: Callable[[Path], str] | None = None,
     runner: Callable[..., Any] | None = None,
     timeout: int = 900,
+    on_log: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """真实安装/更新上游到私有目录；返回 {installed, changed, version, pin}。"""
     with _LOCK:
@@ -294,6 +310,7 @@ def install(
         except OSError:
             pass
         if is_installed() and not force:
+            _emit(on_log, "LarkAgentX 已安装，跳过")
             return {
                 "installed": True,
                 "changed": False,
@@ -304,36 +321,43 @@ def install(
         src_stage = staging / "source"
         venv_stage = staging / ".venv"
         try:
+            _emit(on_log, f"获取上游固定版本 {UPSTREAM_PIN[:12]}")
             head = (fetch_fn or _default_fetch)(src_stage)
             if not head:
                 raise InstallError("无法获取上游提交信息")
+            _emit(on_log, f"校验上游提交: {str(head)[:12]}")
             if head != UPSTREAM_PIN:
                 raise InstallError(f"上游提交 {head[:12]} 与固定版本 {UPSTREAM_PIN[:12]} 不一致")
             if not (src_stage / "larkx").is_dir():
                 raise InstallError("上游源码结构不符合预期")
-            _copy_entry(src_stage)
+            _copy_entry(src_stage, on_log=on_log)
             _install_into_venv(
                 venv_stage,
                 src_stage,
                 python_executable=python_executable or sys.executable,
                 runner=runner,
                 timeout=timeout,
+                on_log=on_log,
             )
             if not _venv_python_in(venv_stage).is_file():
                 raise InstallError("私有 venv 缺少 Python 可执行文件")
+            _emit(on_log, "替换为新的安装目录")
             _atomic_swap(staging)
-            _write_marker(UPSTREAM_PIN, head)
+            _write_marker(UPSTREAM_PIN, head, on_log=on_log)
             shutil.rmtree(staging, ignore_errors=True)
+            _emit(on_log, "LarkAgentX 安装完成")
             return {
                 "installed": True,
                 "changed": True,
                 "version": constants.UPSTREAM_VERSION,
                 "pin": UPSTREAM_PIN,
             }
-        except InstallError:
+        except InstallError as exc:
+            _emit(on_log, f"安装失败: {sanitize_error(str(exc), 200)}")
             shutil.rmtree(staging, ignore_errors=True)
             raise
         except Exception as exc:
+            _emit(on_log, f"安装失败: {sanitize_error(str(exc), 200)}")
             shutil.rmtree(staging, ignore_errors=True)
             raise InstallError(f"安装失败: {sanitize_error(str(exc), 200)}") from exc
 

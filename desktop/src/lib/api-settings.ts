@@ -377,6 +377,21 @@ export async function removePlugin(name: string): Promise<{ ok: boolean; message
   return res.json();
 }
 
+export interface PluginInstallStatus {
+  running: boolean;
+  phase: string;
+  logs: string[];
+  error: string | null;
+  started_at: number | null;
+  finished_at: number | null;
+}
+
+export async function fetchPluginInstallStatus(name: string): Promise<PluginInstallStatus> {
+  const res = await fetchWithTimeout(`${getApiUrl()}/plugins/install-status/${encodeURIComponent(name)}`, { headers: headers() });
+  if (!res.ok) throw new Error("Failed to fetch plugin install status");
+  return res.json();
+}
+
 export async function restartServer(): Promise<{ ok: boolean; message: string }> {
   const res = await fetchWithTimeout(`${getApiUrl()}/server/restart`, {
     method: "POST",
@@ -738,6 +753,12 @@ async function larkagentxError(res: Response, fallback: string): Promise<Error> 
 export async function fetchLarkAgentxStatus(): Promise<LarkAgentxStatus> {
   const res = await fetchWithTimeout(`${getApiUrl()}/larkagentx/status`, { headers: headers() });
   if (!res.ok) throw await larkagentxError(res, "获取 LarkAgentX 状态失败");
+  return res.json();
+}
+
+export async function fetchLarkAgentxInstallStatus(): Promise<PluginInstallStatus> {
+  const res = await fetchWithTimeout(`${getApiUrl()}/larkagentx/install-status`, { headers: headers() });
+  if (!res.ok) throw await larkagentxError(res, "获取 LarkAgentX 安装状态失败");
   return res.json();
 }
 

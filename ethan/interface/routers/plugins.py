@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import os
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
+from ethan.core import install_status
 from ethan.core.config import get_config, save_config
 
 from .deps import verify_token
@@ -101,6 +103,12 @@ def _install_hint_text(preset: dict) -> str:
     if itype in ("skill", "builtin_skill"):
         return "将安装技能文件与依赖"
     return ""
+
+
+@router.get("/plugins/install-status/{name}", dependencies=[Depends(verify_token)])
+async def get_plugin_install_status(name: str):
+    """读取某个插件的安装进度日志（进程内环形缓冲，不落盘）。"""
+    return install_status.snapshot(name)
 
 
 @router.get("/plugins", dependencies=[Depends(verify_token)])
@@ -243,7 +251,16 @@ async def add_plugin(name: str, req: AddPluginRequest) -> PluginActionResponse:
             ws.provider = name
         save_config(config)
         if name == "dida" and values.get("enabled", "").lower() in ("1", "true", "yes", "on"):
-            asyncio.get_event_loop().run_in_executor(None, _install_dida_cli)
+            install_status.begin(name, "安装 dida-cli")
+
+            def _run_dida() -> None:
+                try:
+                    _install_dida_cli(on_log=lambda line: install_status.log(name, line))
+                    install_status.finish(name)
+                except Exception as exc:  # noqa: BLE001
+                    install_status.finish(name, str(exc))
+
+            asyncio.get_running_loop().run_in_executor(None, _run_dida)
         if name == "mubu-internal":
             # 内建工具的开关改的是「注册哪些工具」，ToolRegistry 是按
             # (toolset, channel, mode) 缓存的，不清的话要等重启才生效。
@@ -275,10 +292,25 @@ async def add_plugin(name: str, req: AddPluginRequest) -> PluginActionResponse:
 
     preset = next((p for p in PRESET_PLUGINS if p["name"] == name), None)
     if preset:
+        install_status.begin(name, "安装插件")
         try:
-            await asyncio.to_thread(_do_install, preset)
+            params = inspect.signature(_do_install).parameters
+            supports_log = "on_log" in params or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+            )
+        except (TypeError, ValueError):
+            supports_log = False
+        try:
+            if supports_log:
+                await asyncio.to_thread(
+                    _do_install, preset, on_log=lambda line: install_status.log(name, line)
+                )
+            else:
+                await asyncio.to_thread(_do_install, preset)
         except Exception as e:  # noqa: BLE001
+            install_status.finish(name, str(e))
             return PluginActionResponse(ok=False, message=f"安装失败: {e}", restart_required=False)
+        install_status.finish(name)
         warning = ""
         if preset.get("install_type") == "optional_dep":
             from ethan.interface.commands.setup import probe_external_dep
