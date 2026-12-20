@@ -84,6 +84,40 @@ def _already_handled(message_id: str) -> bool:
     return False
 
 
+# ── 重复消息熔断（防回环）────────────────────────────────────────────────────
+# 场景：另一个本地 agent（如 LarkAgentX）以主人身份向主渠道反复发送同一文本，
+# 与 bot 的回复互相触发形成死循环。同一 (chat, sender) 在窗口内重复同一文本
+# 超过阈值即判定回环并丢弃，冷却期内继续丢弃；文本变化或冷却结束后自动恢复。
+_REPEAT_WINDOW = 60.0      # 统计窗口（秒）
+_REPEAT_LIMIT = 5          # 窗口内允许的最大重复次数
+_REPEAT_COOLDOWN = 300.0   # 触发后静默冷却（秒）
+_repeat_state: dict[tuple[str, str], dict] = {}
+
+
+def _is_repeat_loop(chat_id: str, sender_open_id: str, text: str) -> bool:
+    """命中返回 True（应丢弃并告警）；否则登记并返回 False。同步执行，天然原子。"""
+    if not chat_id or not text:
+        return False
+    now = _time.time()
+    key = (chat_id, sender_open_id)
+    cur = _repeat_state.get(key)
+    if cur is None or cur["text"] != text:
+        _repeat_state[key] = {
+            "text": text, "first": now, "count": 1, "suppressed_until": 0.0,
+        }
+        return False
+    if now < cur["suppressed_until"]:
+        return True
+    if now - cur["first"] > _REPEAT_WINDOW or cur["count"] > _REPEAT_LIMIT:
+        cur["first"] = now
+        cur["count"] = 1
+    cur["count"] += 1
+    if cur["count"] > _REPEAT_LIMIT:
+        cur["suppressed_until"] = now + _REPEAT_COOLDOWN
+        return True
+    return False
+
+
 # ── 转发消息缓存 ───────────────────────────────────────────────────────────────
 _FORWARD_MSG_TYPES = {"merge_forward", "forward", "share_chat", "system_status", "complex"}
 _FORWARD_CONTENT_RE = re.compile(
