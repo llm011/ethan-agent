@@ -17,6 +17,7 @@ test("people items are recognized by people path segment or tags", () => {
   assert.equal(isPeopleKnowledgeItem(item("/vault/work/群消息/群消息-飞书people.md", "群消息", ["work/群消息"])), false);
   assert.equal(isPeopleKnowledgeItem(item("/vault/work/people-archive/a.md", "A", ["work"])), false);
   assert.equal(isPeopleKnowledgeItem(item("/vault/work/a.md", "A", ["people/团队"])), false);
+  assert.equal(isPeopleKnowledgeItem(item("/vault/work/a.md", "A", ["team/people"])), false);
   assert.equal(isPeopleKnowledgeItem(item("/vault/work/a.md", "A", [])), false);
   // 只有直接父目录是 people 才算，避免上级路径同名把整库误判
   assert.equal(isPeopleKnowledgeItem(item("/Users/people/vault/work/a.md", "A", [])), false);

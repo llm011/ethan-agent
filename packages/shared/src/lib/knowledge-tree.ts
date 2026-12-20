@@ -48,16 +48,22 @@ function hasPeoplePathSegment(source: string): boolean {
   return segs.length >= 2 && segs[segs.length - 2].toLowerCase() === "people";
 }
 
-/** tags 是否命中 `people` 或带 scene 前缀的 people 标签（如 work/people）。 */
+/** tags 只认 people-kb 规范里的 `people` / `work/people` / `life/people`。 */
+function peopleTagScene(tag: string): { matched: boolean; scene: string } {
+  const normalized = tag
+    .trim()
+    .split("/")
+    .map(s => s.trim().toLowerCase())
+    .filter(Boolean)
+    .join("/");
+  if (normalized === "people") return { matched: true, scene: "" };
+  if (normalized === "work/people") return { matched: true, scene: "work" };
+  if (normalized === "life/people") return { matched: true, scene: "life" };
+  return { matched: false, scene: "" };
+}
+
 function hasPeopleTag(tags: string[] | undefined): boolean {
-  return (tags ?? []).some((raw) => {
-    const segs = raw
-      .trim()
-      .split("/")
-      .map(s => s.trim().toLowerCase())
-      .filter(Boolean);
-    return segs.length > 0 && segs[segs.length - 1] === "people";
-  });
+  return (tags ?? []).some((raw) => peopleTagScene(raw).matched);
 }
 
 export function isPeopleKnowledgeItem(item: KnowledgeTreeItem): boolean {
@@ -72,15 +78,8 @@ export function peopleScene(item: KnowledgeTreeItem): string {
     if (prev === "work" || prev === "life") return prev;
   }
   for (const raw of item.tags ?? []) {
-    const tagSegs = raw
-      .trim()
-      .split("/")
-      .map(s => s.trim().toLowerCase())
-      .filter(Boolean);
-    if (tagSegs.length >= 2 && tagSegs[tagSegs.length - 1] === "people") {
-      const prev = tagSegs[tagSegs.length - 2];
-      if (prev === "work" || prev === "life") return prev;
-    }
+    const tag = peopleTagScene(raw);
+    if (tag.matched && tag.scene) return tag.scene;
   }
   return "";
 }
