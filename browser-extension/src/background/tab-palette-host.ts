@@ -49,7 +49,9 @@ async function getCachedHistory(): Promise<HistoryTabEntry[]> {
     return historyCache.entries;
   }
   if (!historyInflight) {
-    historyInflight = searchHistory('', { maxResults: HISTORY_MAX_RESULTS })
+    // 必须显式传 startTime：不传时 chrome.history.search 默认只查最近 24 小时，
+    // 昨天及更早的浏览历史会静默搜不到。0 表示从最早开始，配合 maxResults 取最近 1000 条。
+    historyInflight = searchHistory('', { maxResults: HISTORY_MAX_RESULTS, startTime: 0 })
       .then(items => {
         const entries = toHistoryEntries(items);
         historyCache = { at: Date.now(), entries };
@@ -111,9 +113,14 @@ async function ensurePaletteInjected(tabId: number): Promise<boolean> {
  * 在哪一层只有那一层自己知道（`document.hasFocus()` + activeElement 是不是 iframe），
  * 在 background 侧去算跨进程的焦点归属既不可靠也没必要。
  *
- * 所以这里是「广播问一遍，谁有焦点谁接手」：每层自行判断，只有接手的返回
- * `handled: true`。**必须只让一层接手**——都接手的话一次按键会在每层各开一个面板，
- * 用户看到顶层那个、输入却进了 iframe 里被裁掉的那个，比「没反应」更难自查。
+ * 所以这里是「广播问一遍，谁有焦点谁接手」：每层自行判断，只有接手的才应答
+ * `handled: true`（没接手的层不应答，见 content/tab-palette.ts）。**必须只让一层接手**
+ * ——都接手的话一次按键会在每层各开一个面板，用户看到顶层那个、输入却进了 iframe
+ * 里被裁掉的那个，比「没反应」更难自查。
+ *
+ * 没接手的层不应答这一点很关键：Chrome 只把**最先调用 sendResponse 的那层**的响应
+ * 交回给 background。如果没接手的层也立刻回 `handled: false`，焦点在 iframe 时顶层
+ * 可能抢先应答，这里就会误判成「没人接手」，把面板强开到顶层。
  */
 async function requestToggle(tabId: number): Promise<{ responded: boolean; handled: boolean }> {
   try {
@@ -122,7 +129,12 @@ async function requestToggle(tabId: number): Promise<{ responded: boolean; handl
     })) as { handled?: boolean } | undefined;
     // 有框架应答就说明注入是活的，即使它选择不接手（比如焦点在别的框架里）
     return { responded: true, handled: res?.handled === true };
-  } catch {
+  } catch (err) {
+    // 所有框架都没接手时没有层调用 sendResponse，Chrome 会以「消息端口在收到响应前
+    // 关闭」拒绝。这说明脚本是活的，只是焦点不在任何框架里（地址栏 / popup / 别的
+    // 窗口），不能当成注入失败去重注入。
+    const msg = String((err as { message?: string } | undefined)?.message ?? err);
+    if (/message port closed/i.test(msg)) return { responded: true, handled: false };
     return { responded: false, handled: false };
   }
 }

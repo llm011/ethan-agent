@@ -753,9 +753,14 @@ type ElProps = Record<string, unknown>;
     (msg: { target?: string; type?: string; combo?: string; force?: boolean }, _sender, sendResponse) => {
       if (!msg || msg.target !== 'tabPalette') return undefined;
       if (msg.type === 'toggle') {
-        // 只有真正接手的那一层报告 handled，background 据此知道「有人开了」，
-        // 不至于因为「没一个框架响应」就误判成注入失败
-        sendResponse({ ok: true, handled: handleToggleRequest(msg.force === true) });
+        // 只有真正接手的那一层才应答。toggle 是广播给所有框架的，而 Chrome 只把
+        // **最先调用 sendResponse 的那层**的响应交回 background；如果没接手的层也
+        // 立刻回一个 handled:false，焦点在 iframe 时顶层可能抢先应答，background
+        // 就会误判成「没人接手」而把面板强开到顶层（焦点仍在 iframe 里，面板收不到
+        // 按键）。都不应答时 sendMessage 以「消息端口关闭」拒绝，由 background 区分。
+        if (handleToggleRequest(msg.force === true)) {
+          sendResponse({ ok: true, handled: true });
+        }
         return undefined;
       }
       if (msg.type === 'close') {

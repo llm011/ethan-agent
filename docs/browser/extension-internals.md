@@ -261,7 +261,7 @@ popup 里用 `keydown` 直接录按键(不是让用户手打组合串),并强制
 两个历史数据源,优先级 `开着 > 今天关闭 > 浏览历史`:
 
 - `chrome.sessions.getRecentlyClosed()` —— 最近关闭的 tab/窗口(最多 25 条,`MAX_SESSION_RESULTS`),带关闭时间;适合「刚才关掉、现在想找回」的场景,还能带 `sessionId` 恢复。
-- `chrome.history.search({text:'', maxResults:1000})` —— 浏览过的 URL(含没开成 tab 的页面、不只今天),带最近访问时间。**需要在 manifest 声明 `history` 权限**(安装时会多一条读取浏览历史的权限警告)。不在 Chrome 侧按 `query` 过滤:它的文本查询语义和本地「空格切词 OR + 字段权重」的打分不一致,会漏掉只命中一个词的候选;改为拉最近 1000 条再和已开/已关闭结果一起本地匹配。结果在 background 缓存 5 秒(`HISTORY_CACHE_TTL_MS`),避免面板每次按键都重拉上千条。
+- `chrome.history.search({text:'', startTime:0, maxResults:1000})` —— 浏览过的 URL(含没开成 tab 的页面、不只今天),带最近访问时间。`startTime` 必须显式传 `0`:不传时 Chrome 默认只查最近 24 小时,昨天及更早的历史会静默搜不到。**需要在 manifest 声明 `history` 权限**(安装时会多一条读取浏览历史的权限警告)。不在 Chrome 侧按 `query` 过滤:它的文本查询语义和本地「空格切词 OR + 字段权重」的打分不一致,会漏掉只命中一个词的候选;改为拉最近 1000 条再和已开/已关闭结果一起本地匹配。结果在 background 缓存 5 秒(`HISTORY_CACHE_TTL_MS`),避免面板每次按键都重拉上千条。
 
 其余约束(都在 `session-store/tab-history.ts`,纯函数、有单测):
 
