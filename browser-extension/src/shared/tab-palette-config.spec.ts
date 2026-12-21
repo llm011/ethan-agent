@@ -4,7 +4,7 @@
  * 曾经真实出过的坑：content script 编译成经典脚本、不能 import 常量，靠构建时
  * 内联默认值；它读 storage 时漏了兜底 → 全新安装（storage 无此 key）时
  * `applyShortcut(undefined)` → 匹配器为 null → 页面内快捷键**静默失效**，
- * 而 popup 那边有兜底、显示的是 ⌘⇧K。用户表现是「设置里明明写着，按了没反应」。
+ * 而 popup 那边有兜底、显示的是 ⌘⇧U。用户表现是「设置里明明写着，按了没反应」。
  *
  * 这里钉住「默认值本身」以及「兜底逻辑」的形状；三处（popup / background /
  * content script）共用同一个值是靠 `tab-palette-config.ts` 收敛的。
@@ -19,8 +19,8 @@ import {
 } from './tab-palette-config';
 
 describe('tab-palette 快捷键常量', () => {
-  it('默认值是 mod+shift+k（平台无关写法：mac=⌘ / 其它=Ctrl）', () => {
-    expect(DEFAULT_TAB_PALETTE_SHORTCUT).toBe('mod+shift+k');
+  it('默认值是 mod+shift+u（平台无关写法：mac=⌘ / 其它=Ctrl）', () => {
+    expect(DEFAULT_TAB_PALETTE_SHORTCUT).toBe('mod+shift+u');
   });
 
   it('storage key 与 popup/background/content 三处一致', () => {

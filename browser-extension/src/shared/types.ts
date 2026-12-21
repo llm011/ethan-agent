@@ -89,6 +89,10 @@ export interface BrowserSessionTab {
   active?: boolean;
   /** 仅命令面板用：页面图标。agent 侧用不到，但不影响序列化。 */
   favIconUrl?: string;
+  /** 仅命令面板用：最近一次被激活/访问的时间（毫秒）。对应 chrome.tabs.Tab.lastAccessed。 */
+  lastAccessed?: number;
+  /** 仅命令面板用：扩展账本记录的打开时间（毫秒）。存量 tab 可能没有记录。 */
+  openedAt?: number;
 }
 
 export type BrowserSessionListParams = Record<string, never>;
@@ -222,10 +226,10 @@ export interface BrowserTabSearchParams {
   /** 最多返回多少条候选，默认 10，上限 50。 */
   limit?: number;
   /**
-   * 是否把「今天已关闭的 tab」也算进候选（命令面板顶部的开关）。
+   * 是否把「今天已关闭的 tab」和「浏览历史」也算进候选（命令面板顶部的开关）。
    *
    * 只影响命令面板；agent 侧的 tabs.search 不传此参数，永远只搜开着的 tab。
-   * 历史与当前已打开的按 URL 去重，不会重复出现。
+   * 历史与当前已打开/已关闭的按 URL 去重，不会重复出现。
    */
   includeClosed?: boolean;
 }

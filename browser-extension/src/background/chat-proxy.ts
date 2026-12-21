@@ -47,6 +47,11 @@ export interface StreamChatOpts {
   direct?: boolean;
   /** 外部传入的取消信号；streamChat 内部也会自建一个，用哪个都能停。 */
   signal?: AbortSignal;
+  /**
+   * 本轮结束回调（恰好调用一次）：成功时 text 为完整结果、error 为空；失败/取消时
+   * error 非空。供调用方决定是否落缓存——失败或取消的结果不能缓存。
+   */
+  onComplete?: (text: string, error?: string) => void;
 }
 
 /** 正在进行中的流式请求：requestId → {abort}，供扩展侧「停止」按钮中止。 */
@@ -79,9 +84,18 @@ export async function streamChat(
     chrome.tabs.sendMessage(tabId, { target: uiTarget, ...msg }).catch(() => {});
   };
 
+  let fullText = '';
+  let finished = false;
+  const finish = (error?: string) => {
+    if (finished) return;
+    finished = true;
+    try { opts.onComplete?.(fullText, error); } catch { /* 回调异常不影响流式主流程 */ }
+  };
+
   const cfg = await readConfig();
   if (!cfg) {
     push({ type: 'chatDone', requestId, error: '未配置 Ethan Server 地址或 Token' });
+    finish('未配置 Ethan Server 地址或 Token');
     return;
   }
 
@@ -124,8 +138,10 @@ export async function streamChat(
     cleanup();
     if (e?.name === 'AbortError' || combinedSig.aborted) {
       push({ type: 'chatDone', requestId, error: '已取消' });
+      finish('已取消');
     } else {
       push({ type: 'chatDone', requestId, error: '连接不上 Ethan 服务，请确认后端已启动' });
+      finish('连接不上 Ethan 服务，请确认后端已启动');
     }
     return;
   }
@@ -133,6 +149,7 @@ export async function streamChat(
   if (!res.ok || !res.body) {
     cleanup();
     push({ type: 'chatDone', requestId, error: `请求失败 (${res.status})` });
+    finish(`请求失败 (${res.status})`);
     return;
   }
 
@@ -141,6 +158,7 @@ export async function streamChat(
   let buffer = '';
   let sawDone = false;
   let aborted = false;
+  let streamError: string | undefined;
 
   try {
     while (true) {
@@ -158,11 +176,13 @@ export async function streamChat(
           continue;
         }
         if (chunk.error) {
-          push({ type: 'chatDone', requestId, error: String(chunk.error) });
+          streamError = String(chunk.error);
+          push({ type: 'chatDone', requestId, error: streamError });
           sawDone = true;
           continue;
         }
         if (typeof chunk.content === 'string' && chunk.content) {
+          fullText += chunk.content;
           push({ type: 'chatChunk', requestId, delta: chunk.content });
         }
         if (chunk.done) {
@@ -175,13 +195,16 @@ export async function streamChat(
   } catch (e: any) {
     if (e?.name === 'AbortError' || combinedSig.aborted) {
       aborted = true;
+      streamError = '已取消';
       push({ type: 'chatDone', requestId, error: '已取消' });
     } else {
-      push({ type: 'chatDone', requestId, error: String(e?.message || e) });
+      streamError = String(e?.message || e);
+      push({ type: 'chatDone', requestId, error: streamError });
     }
   } finally {
     cleanup();
     // 稳妥：万一 reader 没释放，显式取消一下 reader
     try { if (!aborted) void reader.cancel(); } catch {}
+    finish(streamError);
   }
 }

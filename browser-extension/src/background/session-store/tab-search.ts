@@ -151,25 +151,31 @@ export function clampLimit(limit: number | undefined): number {
   return Math.min(Math.floor(limit), MAX_LIMIT);
 }
 
-interface GroupMeta {
+export interface GroupMeta {
   title?: string;
   color?: string;
 }
 
+/** 匹配后的全部结果（不截断），供需要自己合并/排序的调用方使用。 */
+export interface CollectedTabMatches {
+  query: string;
+  scanned: number;
+  matches: BrowserTabSearchMatch[];
+}
+
 /**
- * 在给定 tab 集合里搜索。
+ * 在给定 tab 集合里匹配并排序（按相关度），但**不按 limit 截断**。
  *
- * groups 用于给命中结果补上分组标题/颜色——分组信息只在扩展侧是完整的，
- * 顺手带上能让 agent 直接说「在 XX 组里」而不用再查一次。
+ * 命令面板要把开着/已关闭/浏览历史三批合并后再按最近使用时间排序，如果各批
+ * 先按 limit 截断，tab 很多时最近用过的那个可能早就被截掉了。
  */
-export function searchTabs(
+export function collectTabMatches(
   allTabs: BrowserSessionTab[],
   params: BrowserTabSearchParams,
   groups: Map<number, GroupMeta> = new Map(),
-): BrowserTabSearchResult {
+): CollectedTabMatches {
   const query = (params.query ?? '').trim();
   const keywords = parseKeywords(query);
-  const limit = clampLimit(params.limit);
 
   // 先按 window/group 过滤出参与搜索的集合。
   let scope = allTabs;
@@ -200,8 +206,7 @@ export function searchTabs(
 
   scored.sort(compareScored);
 
-  const total = scored.length;
-  const matches: BrowserTabSearchMatch[] = scored.slice(0, limit).map(item => {
+  const matches: BrowserTabSearchMatch[] = scored.map(item => {
     const group =
       typeof item.tab.groupId === 'number' ? groups.get(item.tab.groupId) : undefined;
     return {
@@ -214,11 +219,29 @@ export function searchTabs(
     };
   });
 
+  return { query, scanned, matches };
+}
+
+/**
+ * 在给定 tab 集合里搜索。
+ *
+ * groups 用于给命中结果补上分组标题/颜色——分组信息只在扩展侧是完整的，
+ * 顺手带上能让 agent 直接说「在 XX 组里」而不用再查一次。
+ */
+export function searchTabs(
+  allTabs: BrowserSessionTab[],
+  params: BrowserTabSearchParams,
+  groups: Map<number, GroupMeta> = new Map(),
+): BrowserTabSearchResult {
+  const collected = collectTabMatches(allTabs, params, groups);
+  const limit = clampLimit(params.limit);
+  const matches = collected.matches.slice(0, limit);
+
   return {
-    query,
-    scanned,
-    total,
+    query: collected.query,
+    scanned: collected.scanned,
+    total: collected.matches.length,
     matches,
-    truncated: total > matches.length,
+    truncated: collected.matches.length > matches.length,
   };
 }

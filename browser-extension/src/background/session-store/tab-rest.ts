@@ -166,3 +166,13 @@ export function startOfLocalDay(now: number): number {
 export function shouldAutoRest(mode: BrowserTabRestMode | undefined): boolean {
   return (mode ?? 'yesterday') !== 'off';
 }
+
+/**
+ * 定时自动休息是否被 popup 开关启用（`chrome.storage.local.autoRestTabs`）。
+ *
+ * 和 `shouldAutoRest(restMode)` 是两回事：restMode 是单次 organize 调用的档位，
+ * 这个值是扩展设置里「旧标签自动休息」的开关。默认开启，显式 false 才关闭。
+ */
+export function isScheduledAutoRestEnabled(autoRestTabs: unknown): boolean {
+  return autoRestTabs !== false;
+}

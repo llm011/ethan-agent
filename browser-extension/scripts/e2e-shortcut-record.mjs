@@ -16,8 +16,10 @@ const srv = createServer((_req, res) => {
 await new Promise(r => srv.listen(0, '127.0.0.1', r));
 const BASE = `http://127.0.0.1:${srv.address().port}`;
 
+const EXE = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined;
 const ctx = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), 'rec-')), {
   headless: false,
+  ...(EXE ? { executablePath: EXE } : {}),
   args: ['--headless=new', `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
 });
 

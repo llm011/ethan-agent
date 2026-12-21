@@ -11,6 +11,7 @@
 // 经典脚本不能 import，但快捷键组合的解析/匹配必须和单测共用同一份实现——
 // 构建时把下面标记的模块内联进本文件（见 vite.config.ts 的 @inline 处理）。
 /* @inline: shared/shortcut-match */
+/* @inline: shared/open-duration */
 //
 // 内联意味着这些名字在**运行时**已经在本文件的 IIFE 作用域里，但类型检查器看不到
 // （它只读源码，不做构建期的拼接）。所以这里补一份**仅类型**的声明：用 `declare`
@@ -21,6 +22,7 @@ declare const isMacPlatform: typeof import('../shared/shortcut-match').isMacPlat
 declare const comboMatches: typeof import('../shared/shortcut-match').comboMatches;
 declare const hasRealModifier: typeof import('../shared/shortcut-match').hasRealModifier;
 declare const isEditableTargetIn: typeof import('../shared/shortcut-match').isEditableTargetIn;
+declare const formatOpenDuration: typeof import('../shared/open-duration').formatOpenDuration;
 
 interface PaletteMatch {
   tab: {
@@ -30,12 +32,18 @@ interface PaletteMatch {
     title?: string;
     active?: boolean;
     favIconUrl?: string;
+    /** 仅 open：最近一次被激活/访问的时间（毫秒）。 */
+    lastAccessed?: number;
+    /** 仅 open：扩展账本记录的打开时间（毫秒），存量 tab 可能没有。 */
+    openedAt?: number;
   };
   groupTitle?: string;
-  /** 'open' = 当前还开着；'closed' = 历史（今天已关闭）。 */
-  source?: 'open' | 'closed';
+  /** 'open' = 当前还开着；'closed' = 最近关闭（今天）；'history' = 浏览历史。 */
+  source?: 'open' | 'closed' | 'history';
   /** 仅 closed：关闭时间（毫秒）。 */
   closedAt?: number;
+  /** 仅 history：最近访问时间（毫秒）。 */
+  visitedAt?: number;
 }
 
 interface PaletteResults {
@@ -56,7 +64,7 @@ interface PaletteState {
   total: number;
   loading: boolean;
   error: string;
-  /** 是否把「今天已关闭的 tab」也算进来。默认关，每次打开面板都重置。 */
+  /** 是否把「今天已关闭的 tab」和浏览历史也算进来。默认开，每次打开面板都重置为开。 */
   includeClosed: boolean;
   /** 开关开着却取不到历史时的原因，直接显示给用户 */
   closedError: string;
@@ -86,7 +94,7 @@ type ElProps = Record<string, unknown>;
     total: 0,
     loading: false,
     error: '',
-    includeClosed: false,
+    includeClosed: true,
     closedError: '',
     seq: 0,
     lastFocused: null,
@@ -207,7 +215,7 @@ type ElProps = Record<string, unknown>;
   // shared 那份只剩单测在引用、两边会各自漂移——「某个按键落进了哪条 early return」
   // 只看代码看不出来，必须让页面里跑的和你测的是同一段。
 
-  /** 把 "mod+shift+k" 之类的串解析成匹配函数。空串 → null（禁用）。 */
+  /** 把 "mod+shift+u" 之类的串解析成匹配函数。空串 → null（禁用）。 */
   function parseCombo(combo?: string): ((e: KeyboardEvent) => boolean) | null {
     const parsed = parseComboSpec(combo);
     if (!parsed) return null;
@@ -238,13 +246,28 @@ type ElProps = Record<string, unknown>;
     return isEditableTargetIn(target, deep);
   }
 
-  /** 历史条目右侧的标记：能算出时间就显示 HH:MM，否则只写「已关闭」。 */
+  /** 域名旁的「打开了多久」；没有账本记录（存量 tab）就不显示。 */
+  function durationLabel(openedAt?: number): string {
+    const text = formatOpenDuration(openedAt, Date.now());
+    return text ? ' · ' + text : '';
+  }
+
+  /** 历史条目右侧的标记：今天只显示 HH:MM，更早的带月-日；取不到时间只写来源。 */
   function closedLabel(m: PaletteMatch): string {
-    if (!m.closedAt) return '已关闭';
-    const d = new Date(m.closedAt);
+    const at = m.source === 'history' ? m.visitedAt : m.closedAt;
+    if (!at) return m.source === 'history' ? '历史' : '已关闭';
+    const d = new Date(at);
     const hh = String(d.getHours()).padStart(2, '0');
     const mm = String(d.getMinutes()).padStart(2, '0');
-    return '已关闭 ' + hh + ':' + mm;
+    const now = new Date();
+    const sameDay =
+      d.getFullYear() === now.getFullYear() &&
+      d.getMonth() === now.getMonth() &&
+      d.getDate() === now.getDate();
+    const time = sameDay
+      ? hh + ':' + mm
+      : String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    return (m.source === 'history' ? '访问 ' : '已关闭 ') + time;
   }
 
   function render() {
@@ -275,14 +298,16 @@ type ElProps = Record<string, unknown>;
       return;
     }
 
-    // 按窗口分组显示（多窗口时一眼能分清）。
-    // 历史条目没有窗口归属，单独归到「已关闭」一段——它排在最后，
-    // 所以「窗口 N」标题只会出现在前面连续的开着的那批里。
-    let lastWindow: number | undefined;
+    // 结果整体按最近使用时间倒序（后端排好），不再按窗口分段——否则刚用过的
+    // tab 会被「窗口 N」标题切断，看起来不像按时间排的。
+    // 历史条目没有窗口归属，仍给「今天已关闭」/「浏览历史」各加一次小标题。
     let closedHeaderDone = false;
+    let historyHeaderDone = false;
     state.matches.forEach((m, idx) => {
       const tab = m.tab;
       const closed = m.source === 'closed';
+      const historical = m.source === 'history';
+      const history = closed || historical;
       if (closed) {
         if (!closedHeaderDone) {
           closedHeaderDone = true;
@@ -290,9 +315,13 @@ type ElProps = Record<string, unknown>;
             el('div', { class: 'hd', text: '今天已关闭' }),
           );
         }
-      } else if (tab.windowId !== lastWindow) {
-        lastWindow = tab.windowId;
-        listEl!.appendChild(el('div', { class: 'hd', text: '窗口 ' + tab.windowId }));
+      } else if (historical) {
+        if (!historyHeaderDone) {
+          historyHeaderDone = true;
+          listEl!.appendChild(
+            el('div', { class: 'hd', text: '浏览历史' }),
+          );
+        }
       }
       const fav = el('img', { class: 'fav', alt: '' }) as HTMLImageElement;
       // chrome://favicon 在 MV3 里走 _favicon 权限；tab.favIconUrl 更省事
@@ -311,7 +340,7 @@ type ElProps = Record<string, unknown>;
           class:
             'row' +
             (idx === state.activeIndex ? ' sel' : '') +
-            (closed ? ' closed' : ''),
+            (history ? ' closed' : ''),
           onmouseenter: () => {
             if (state.activeIndex === idx) return;
             state.activeIndex = idx;
@@ -325,9 +354,16 @@ type ElProps = Record<string, unknown>;
           fav,
           el('div', { class: 'body' }, [
             el('div', { class: 't', text: tab.title || '(无标题)' }),
-            el('div', { class: 'url', text: hostOf(tab.url) }),
+            el('div', {
+              class: 'url',
+              text:
+                hostOf(tab.url) +
+                (m.source !== 'closed' && m.source !== 'history'
+                  ? durationLabel(tab.openedAt)
+                  : ''),
+            }),
           ]),
-          closed ? el('span', { class: 'src', text: closedLabel(m) }) : null,
+          history ? el('span', { class: 'src', text: closedLabel(m) }) : null,
           m.groupTitle ? el('span', { class: 'tag', text: m.groupTitle }) : null,
           tab.active ? el('span', { class: 'tag', text: '当前' }) : null,
         ],
@@ -355,7 +391,7 @@ type ElProps = Record<string, unknown>;
     const right = el('span', {}, []);
     if (state.includeClosed) {
       right.appendChild(el('kbd', { text: 'Alt+H' }));
-      right.appendChild(document.createTextNode(' 隐藏已关闭  '));
+      right.appendChild(document.createTextNode(' 隐藏历史  '));
     } else {
       right.appendChild(el('kbd', { text: 'Alt+H' }));
       right.appendChild(document.createTextNode(' 搜历史  '));
@@ -427,6 +463,8 @@ type ElProps = Record<string, unknown>;
         type: 'activate',
         tabId: m.tab.tabId,
         windowId: m.tab.windowId,
+        url: m.tab.url,
+        source: m.source,
       });
     } catch (_) {
       /* 忽略 */
@@ -510,7 +548,7 @@ type ElProps = Record<string, unknown>;
     listEl = list;
     metaEl = meta;
 
-    // 历史开关：默认关（只搜还开着的 tab），点了才把「今天已关闭的」并进来。
+    // 历史开关：默认开（一起搜「今天已关闭的 + 浏览历史」），点了可以临时关掉。
     // 用 tabindex=-1 而不是 button：输入框要一直保持焦点，否则用户打不了字；
     // 鼠标点它一下仍然会触发 click，键盘上则用 Alt+H 切换。
     const toggle = el(
@@ -519,14 +557,14 @@ type ElProps = Record<string, unknown>;
         class: 'tgl' + (state.includeClosed ? ' on' : ''),
         role: 'button',
         tabindex: '-1',
-        title: '把今天已关闭的标签页也一起搜（Alt+H）',
+        title: '同时搜索今天已关闭的标签页和浏览历史（Alt+H 可关闭）',
         onclick: () => {
           toggleClosed();
         },
       },
       [
         el('span', { class: 'sw' }),
-        el('span', { text: '含已关闭' }),
+        el('span', { text: '含历史' }),
       ],
     );
 
@@ -559,7 +597,7 @@ type ElProps = Record<string, unknown>;
     search();
   }
 
-  /** 切换「含已关闭」。开关状态不持久化：每次开面板都从默认关开始。 */
+  /** 切换「含历史」（已关闭 + 浏览历史）。开关状态不持久化：每次开面板都从默认开开始。 */
   function toggleClosed() {
     state.includeClosed = !state.includeClosed;
     // 开关要立刻反映在视觉上，不等 search 回来
@@ -583,8 +621,8 @@ type ElProps = Record<string, unknown>;
     state.matches = [];
     state.activeIndex = 0;
     state.error = '';
-    // 下次打开回到默认「只搜还开着的 tab」——用户按快捷键时多半是想找开着的
-    state.includeClosed = false;
+    // 下次打开回到默认「含历史」
+    state.includeClosed = true;
     state.closedError = '';
     state.seq++; // 让在途响应失效
 
@@ -664,10 +702,16 @@ type ElProps = Record<string, unknown>;
    * 而是让每层自行判断。只有真正接手的框架会 `sendResponse({ handled: true })`，
    * background 据此确认「有人接住了」。
    */
-  function handleToggleRequest(): boolean {
+  function handleToggleRequest(force = false): boolean {
     // 已经开着面板的那层：这次就是「关掉它」，总是接手
     if (state.open) {
       toggle();
+      return true;
+    }
+    // 强制模式：全局快捷键/popup 触发时焦点可能不在页面里（地址栏、popup 等），
+    // 此时没有任何一层 hasFocus()，必须由顶层框架无条件打开。
+    if (force) {
+      open();
       return true;
     }
     // 焦点在子框架里 → 那层才是主体，让给它
@@ -706,12 +750,17 @@ type ElProps = Record<string, unknown>;
   );
 
   chrome.runtime.onMessage.addListener(
-    (msg: { target?: string; type?: string; combo?: string }, _sender, sendResponse) => {
+    (msg: { target?: string; type?: string; combo?: string; force?: boolean }, _sender, sendResponse) => {
       if (!msg || msg.target !== 'tabPalette') return undefined;
       if (msg.type === 'toggle') {
-        // 只有真正接手的那一层报告 handled，background 据此知道「有人开了」，
-        // 不至于因为「没一个框架响应」就误判成注入失败
-        sendResponse({ ok: true, handled: handleToggleRequest() });
+        // 只有真正接手的那一层才应答。toggle 是广播给所有框架的，而 Chrome 只把
+        // **最先调用 sendResponse 的那层**的响应交回 background；如果没接手的层也
+        // 立刻回一个 handled:false，焦点在 iframe 时顶层可能抢先应答，background
+        // 就会误判成「没人接手」而把面板强开到顶层（焦点仍在 iframe 里，面板收不到
+        // 按键）。都不应答时 sendMessage 以「消息端口关闭」拒绝，由 background 区分。
+        if (handleToggleRequest(msg.force === true)) {
+          sendResponse({ ok: true, handled: true });
+        }
         return undefined;
       }
       if (msg.type === 'close') {
@@ -743,7 +792,7 @@ type ElProps = Record<string, unknown>;
   // 经典脚本不能 import，所以这里内联一份与 shared/tab-palette-config.ts 的
   // resolveShortcut 相同的语义（没存过→默认；显式空串→停用）。改一边要改另一边，
   // shared/tab-palette-config.spec.ts 里有断言钉住默认值本身。
-  const DEFAULT_SHORTCUT = 'mod+shift+k';
+  const DEFAULT_SHORTCUT = 'mod+shift+u';
   function resolve(combo: unknown): string {
     return typeof combo === 'string' ? combo : DEFAULT_SHORTCUT;
   }

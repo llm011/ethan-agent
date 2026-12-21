@@ -6,7 +6,10 @@ import {
   normalizeClosedAt,
   searchTabsWithHistory,
   toClosedEntries,
+  toHistoryEntries,
+  excludeHistoryEntries,
   type ClosedTabEntry,
+  type HistoryTabEntry,
 } from './tab-history';
 import type { BrowserSessionTab } from '../../shared';
 
@@ -165,9 +168,9 @@ describe('searchTabsWithHistory', () => {
     expect(res.matches).toEqual([]);
   });
 
-  it('同分时还开着的排在历史前面', () => {
+  it('同分时最近用过的排在历史前面', () => {
     const both = [
-      tab(1, 'https://a.com/shared', 'shared page'),
+      { ...tab(1, 'https://a.com/shared', 'shared page'), lastAccessed: TODAY },
       tab(2, 'https://b.com/other', 'other'),
     ];
     const hist = [closed(90, 'https://c.com/shared', 1, 'shared page')];
@@ -333,5 +336,172 @@ describe('toClosedEntries（真实 sessions 负载）', () => {
     );
     expect(res.matches).toHaveLength(1);
     expect(res.matches[0]!.source).toBe('closed');
+  });
+});
+
+describe('浏览历史（chrome.history）合并与去重', () => {
+  const hist = (url: string, minutesAgo: number, title = ''): HistoryTabEntry => ({
+    tab: { tabId: -1_000_000 - Math.round(minutesAgo) - 1, windowId: -1, url, title },
+    visitedAt: TODAY - minutesAgo * 60_000,
+  });
+
+  it('toHistoryEntries 过滤空 url 并归一 lastVisitTime（秒/毫秒都认）', () => {
+    const entries = toHistoryEntries([
+      { url: 'https://a.com/', title: 'A', lastVisitTime: Math.floor(TODAY / 1000) },
+      { url: 'https://b.com/', title: 'B', lastVisitTime: TODAY },
+      { url: '', title: '空' },
+      { title: '无 url' },
+    ]);
+    expect(entries.map(e => e.tab.url)).toEqual(['https://a.com/', 'https://b.com/']);
+    expect(entries[0]!.visitedAt).toBe(Math.floor(TODAY / 1000) * 1000);
+    expect(entries[1]!.visitedAt).toBe(TODAY);
+    // 用负数区间兜底，和已关闭条目的 -1..-N 拉开
+    expect(entries.every(e => e.tab.tabId <= -1_000_000)).toBe(true);
+  });
+
+  it('excludeHistoryEntries：历史内部同 URL 只留最近一次', () => {
+    const out = excludeHistoryEntries(
+      [hist('https://a.com/x', 30), hist('https://a.com/x', 2), hist('https://a.com/x#p', 1)],
+      [],
+    );
+    expect(out).toHaveLength(1);
+    // visitedAt 最大的（1 分钟前）优先
+    expect(out[0]!.visitedAt).toBe(TODAY - 60_000);
+  });
+
+  it('excludeHistoryEntries：忽略 hash/根末尾斜杠/query，历史里还开着的去掉', () => {
+    const out = excludeHistoryEntries(
+      [hist('https://a.com/#top', 5), hist('https://a.com/x?tab=1', 5), hist('https://a.com/x?tab=2', 4), hist('https://b.com/x', 5)],
+      ['https://a.com', 'https://a.com/x'],
+    );
+    expect(out.map(e => e.tab.url)).toEqual(['https://b.com/x']);
+  });
+
+  it('历史里同页不同 query 只留最近一次', () => {
+    const out = excludeHistoryEntries(
+      [hist('https://a.com/settings?tab=1', 10), hist('https://a.com/settings?tab=2', 2), hist('https://a.com/settings', 30)],
+      [],
+    );
+    expect(out).toHaveLength(1);
+    expect(out[0]!.visitedAt).toBe(TODAY - 2 * 60_000);
+  });
+
+  it('开关打开时浏览历史也参与搜索并标 history + visitedAt', () => {
+    const res = searchTabsWithHistory(
+      [tab(1, 'https://open.com/page', 'open page')],
+      [],
+      { query: 'spec', includeClosed: true },
+      new Map(),
+      TODAY,
+      [hist('https://docs.example.com/spec', 10, 'Spec page')],
+    );
+    expect(res.matches).toHaveLength(1);
+    expect(res.matches[0]!.source).toBe('history');
+    expect(res.matches[0]!.visitedAt).toBe(TODAY - 10 * 60_000);
+    expect(res.scanned).toBe(2);
+  });
+
+  it('开关关闭时不搜浏览历史', () => {
+    const res = searchTabsWithHistory(
+      [tab(1, 'https://open.com/page', 'open page')],
+      [],
+      { query: 'spec' },
+      new Map(),
+      TODAY,
+      [hist('https://docs.example.com/spec', 10, 'Spec page')],
+    );
+    expect(res.matches).toEqual([]);
+  });
+
+  it('去重优先级：开着 > 今天已关闭 > 浏览历史（URL 归一后比较）', () => {
+    const openTabs = [tab(1, 'https://same.com/page', 'same open')];
+    const closedTabs = [
+      { tab: tab(90, 'https://closed.com/page', 'closed page'), closedAt: TODAY - 3_600_000 },
+    ];
+    const historyTabs = [
+      hist('https://same.com/page#sec', 1, 'same history'),
+      hist('https://closed.com/page', 2, 'closed history'),
+      hist('https://only-history.com/page', 3, 'only history'),
+    ];
+    const res = searchTabsWithHistory(
+      openTabs,
+      closedTabs,
+      { query: 'page', includeClosed: true },
+      new Map(),
+      TODAY,
+      historyTabs,
+    );
+    const byUrl = new Map(res.matches.map(m => [m.tab.url, m.source]));
+    expect(byUrl.get('https://same.com/page')).toBe('open');
+    expect(byUrl.get('https://closed.com/page')).toBe('closed');
+    expect(byUrl.get('https://only-history.com/page')).toBe('history');
+    expect(res.total).toBe(3);
+  });
+
+  it('按来源分段：开着 > 今天已关闭 > 浏览历史；同来源内按最近使用时间倒序', () => {
+    const res = searchTabsWithHistory(
+      [{ ...tab(1, 'https://a.com/x', 'shared'), lastAccessed: TODAY }],
+      [{ tab: tab(90, 'https://b.com/x', 'shared'), closedAt: TODAY - 120_000 }],
+      { query: 'shared', includeClosed: true },
+      new Map(),
+      TODAY,
+      [hist('https://c.com/x', 10, 'shared'), hist('https://d.com/x', 1, 'shared')],
+    );
+    expect(res.matches.map(m => m.source)).toEqual(['open', 'closed', 'history', 'history']);
+    expect(res.matches.map(m => m.tab.url)).toEqual([
+      'https://a.com/x',
+      'https://b.com/x',
+      'https://d.com/x',
+      'https://c.com/x',
+    ]);
+  });
+
+  it('最近激活的 tab 排最上面，哪怕它命中词更少', () => {
+    const res = searchTabsWithHistory(
+      [
+        { ...tab(1, 'https://old.com/foo', 'foo bar baz'), lastAccessed: TODAY - 3600_000 },
+        { ...tab(2, 'https://fresh.com/foo', 'foo'), lastAccessed: TODAY - 10_000 },
+        { ...tab(3, 'https://mid.com/foo', 'foo bar'), lastAccessed: TODAY - 600_000 },
+      ],
+      [],
+      { query: 'foo bar', includeClosed: true },
+      new Map(),
+      TODAY,
+    );
+    expect(res.matches.map(m => m.tab.tabId)).toEqual([2, 3, 1]);
+  });
+
+  it('没有最近激活时间时用账本打开时间兜底', () => {
+    const res = searchTabsWithHistory(
+      [
+        { ...tab(1, 'https://a.com/foo', 'foo'), openedAt: TODAY - 7200_000 },
+        { ...tab(2, 'https://b.com/foo', 'foo'), openedAt: TODAY - 60_000 },
+      ],
+      [],
+      { query: 'foo', includeClosed: true },
+      new Map(),
+      TODAY,
+    );
+    expect(res.matches.map(m => m.tab.tabId)).toEqual([2, 1]);
+  });
+
+  it('合并后的 limit 对三批一起生效', () => {
+    const openMany = Array.from({ length: 5 }, (_, i) => tab(i + 1, `https://o${i}.com/page`, 'page'));
+    const closedMany = Array.from({ length: 5 }, (_, i) => ({
+      tab: tab(100 + i, `https://c${i}.com/page`, 'page'),
+      closedAt: TODAY - 60_000,
+    }));
+    const historyMany = Array.from({ length: 5 }, (_, i) => hist(`https://h${i}.com/page`, 10 + i, 'page'));
+    const res = searchTabsWithHistory(
+      openMany,
+      closedMany,
+      { query: 'page', includeClosed: true, limit: 6 },
+      new Map(),
+      TODAY,
+      historyMany,
+    );
+    expect(res.matches).toHaveLength(6);
+    expect(res.truncated).toBe(true);
+    expect(res.total).toBe(15);
   });
 });

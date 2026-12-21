@@ -25,6 +25,11 @@ export const BROWSER_RPC_VERSION = 1;
 // chrome.alarms 名称：定期唤醒 SW / 确保 offscreen 存活。
 export const KEEPALIVE_ALARM = 'ethan-browser-keepalive';
 
+// 定时自动休息：定期扫描所有 tab，把「昨天及更早打开」且不在保护名单里的
+// tab discard 掉（见 background/index.ts 与 session-store/tab-rest.ts）。
+export const AUTO_REST_ALARM = 'ethan-browser-auto-rest';
+export const AUTO_REST_INTERVAL_MINUTES = 30;
+
 export interface ServerConfig {
   serverUrl: string; // 如 ws://localhost:8900/ws/browser
   token: string;
@@ -132,74 +137,102 @@ export interface EthanCommand {
   builtin?: boolean;         // 内置指令（不可删，可改）
 }
 
-// 翻译等轻量指令默认走的小模型 id。取值需与 Ethan 服务端 config.models 里的 id 一致，
-// 用户可在指令里改。当前默认取一个 flash-lite 级小模型。
-export const DEFAULT_LITE_MODEL = 'gemini-3.1-flash-lite';
-
 export const DEFAULT_COMMANDS: EthanCommand[] = [
-  {
-    id: 'summary', label: '摘要', icon: '📝', scope: 'page', builtin: true,
-    promptTemplate:
-      '下面是一篇网页的正文，请用中文输出结构化摘要：\n\n## 概述\n用 1-2 句话概括主旨。\n\n## 要点\n分条列出 3-6 个关键信息。\n\n正文如下：\n\n{content}',
-  },
-  {
-    id: 'translate', label: '翻译', icon: '🌐', scope: 'page', model: DEFAULT_LITE_MODEL, builtin: true,
-    promptTemplate:
-      '把下面的内容翻译好，中文译成英文、其它语言译成中文，只输出译文不要解释：\n\n{content}',
-  },
-  {
-    id: 'translate-sel', label: '翻译选中', icon: '🌐', scope: 'selection', model: DEFAULT_LITE_MODEL, builtin: true,
-    promptTemplate:
-      '把下面的文字翻译好，中文译成英文、其它语言译成中文，只输出译文不要解释：\n\n{selection}',
-  },
-  {
-    id: 'explain', label: '解释一下', icon: '💡', scope: 'selection', builtin: true,
-    promptTemplate:
-      '用简洁的中文解释下面这段文字的含义{query}：\n\n{selection}',
-  },
-  {
-    id: 'ask-selection', label: '就选中提问', icon: '❓', scope: 'selection', builtin: true,
-    promptTemplate:
-      '下面是我选中的一段文字：\n\n{selection}\n\n请针对它回答我的问题{query}。',
-  },
   {
     id: 'ask-page', label: '问本页', icon: '💬', scope: 'page', builtin: true,
     promptTemplate:
-      '下面是一篇网页的正文，请阅读后等待我的提问（我接下来会追问）。先用一句话说明你已读完，可以开始提问。\n\n正文如下：\n\n{content}',
-  },
-  // ── 写作助手（scope=selection）────────────────────────────
-  {
-    id: 'polish', label: '润色', icon: '✨', scope: 'selection', builtin: true,
-    promptTemplate:
-      '请润色下面这段文字，使其更通顺、专业、地道，保持原意与语言不变，只输出润色后的文字{query}：\n\n{selection}',
+      '下面是一篇网页的正文。请先用中文给出结构化摘要，然后等待我的后续提问。\n\n## 概述\n用 1-2 句话概括主旨。\n\n## 要点\n分条列出 3-6 个关键信息。\n\n正文如下：\n\n{content}',
   },
   {
-    id: 'rewrite', label: '改写', icon: '🔄', scope: 'selection', builtin: true,
+    id: 'ask-selection', label: '就选中提问', icon: '🎯', scope: 'selection', builtin: true,
     promptTemplate:
-      '请换一种表达方式改写下面这段文字，保持原意，只输出改写后的文字{query}：\n\n{selection}',
-  },
-  {
-    id: 'expand', label: '扩写/续写', icon: '➕', scope: 'selection', builtin: true,
-    promptTemplate:
-      '请在保持风格与语气一致的前提下，扩写或续写下面这段文字{query}：\n\n{selection}',
-  },
-  // ── 生词卡片（scope=selection）────────────────────────────
-  {
-    id: 'vocab', label: '生词卡片', icon: '📖', scope: 'selection', builtin: true,
-    promptTemplate:
-      '为下面的词或短语生成一张学习卡片，用 Markdown 输出，包含：\n' +
-      '- **词条**\n- **释义**（中文）\n- **词性 / 用法**\n- **例句**（原文语言 + 中文翻译各一句）\n\n词条如下：\n\n{selection}',
+      '下面是我选中的一段文字：\n\n{selection}\n\n请针对它回答我的问题{query}。',
   },
 ];
+
+/**
+ * 已下线的内置指令 id：升级后要把用户 storage 里残留的旧内置项一并清掉，
+ * 否则删掉的指令会一直留在弹窗/右键菜单里。
+ */
+export const REMOVED_BUILTIN_COMMAND_IDS = [
+  'translate',
+  'translate-sel',
+  'explain',
+  'rewrite',
+  'expand',
+  'vocab',
+  'polish',
+  'summary',
+] as const;
+
+/**
+ * 旧版内置指令的默认字段值 → 新版默认值。
+ *
+ * 只做「完全匹配」的迁移：用户自己改过的提示词/图标不动，避免升级覆盖用户定制。
+ * 背景：`ask-page` 的默认提示词从「读完等提问」改成了「先输出结构化摘要再等提问」，
+ * 但升级时 `withBuiltinDefaults` 只补缺失项、不会更新已存在的内置项，导致老用户
+ * 点了「问本页」还是只回一句「已读完」。
+ */
+export const LEGACY_BUILTIN_FIELDS: Record<
+  string,
+  Array<{ field: 'promptTemplate' | 'icon' | 'label'; from: string; to: string }>
+> = {
+  'ask-page': [
+    {
+      field: 'promptTemplate',
+      from:
+        '下面是一篇网页的正文，请阅读后等待我的提问（我接下来会追问）。先用一句话说明你已读完，可以开始提问。\n\n正文如下：\n\n{content}',
+      to: DEFAULT_COMMANDS[0]!.promptTemplate,
+    },
+  ],
+  'ask-selection': [
+    { field: 'icon', from: '❓', to: '🎯' },
+  ],
+};
+
+/** 把旧版默认值迁移到新版（只迁移完全匹配旧默认值的字段）。 */
+export function migrateBuiltinDefaults(saved: EthanCommand[]): EthanCommand[] {
+  return saved.map(cmd => {
+    if (cmd.builtin !== true) return cmd;
+    const rules = LEGACY_BUILTIN_FIELDS[cmd.id];
+    if (!rules) return cmd;
+    let next = cmd;
+    for (const rule of rules) {
+      if (next[rule.field] !== rule.from) continue;
+      if (next === cmd) next = { ...cmd };
+      next[rule.field] = rule.to;
+    }
+    return next;
+  });
+}
+
+function isRemovedBuiltin(cmd: EthanCommand): boolean {
+  return (
+    cmd.builtin === true &&
+    (REMOVED_BUILTIN_COMMAND_IDS as readonly string[]).includes(cmd.id)
+  );
+}
 
 /**
  * 把内置默认集里「用户列表中缺失」的指令补进来（按 id 合并）。
  * 保证扩展升级后新增的内置指令会自动出现，同时保留用户对已有指令的改动。
  */
 export function withBuiltinDefaults(saved: EthanCommand[]): EthanCommand[] {
-  const ids = new Set(saved.map(c => c.id));
+  const cleaned = migrateBuiltinDefaults(saved).filter(c => !isRemovedBuiltin(c));
+  const removedAny = cleaned.length !== saved.length;
+  let ordered = cleaned;
+  // 从旧版本升级过来（脚本里删掉了旧内置项）时，把「问本页」挪到第一位；
+  // 之后用户再在管理页手动调整顺序则照旧保留。
+  if (removedAny) {
+    const idx = ordered.findIndex(c => c.id === 'ask-page');
+    if (idx > 0) {
+      const [ask] = ordered.splice(idx, 1);
+      if (ask) ordered = [ask, ...ordered];
+    }
+  }
+  const ids = new Set(ordered.map(c => c.id));
   const missing = DEFAULT_COMMANDS.filter(c => !ids.has(c.id));
-  return [...saved, ...missing];
+  return [...ordered, ...missing];
 }
 
 /** 读用户指令；storage 为空时回落到内置默认集，并补齐缺失的内置项。 */

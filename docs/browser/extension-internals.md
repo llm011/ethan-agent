@@ -212,7 +212,7 @@ flowchart LR
 
 **时间判据只在自动模式生效**,用独立的 `enforceRecency` 布尔量控制,而不是把 `startOfToday` 压成哨兵值:那种写法会被 `openedAt === undefined` 那条早退绕过(没有记录时照样判成「今天」),显式点名就失效了。所以 `rest`/`rest_group`(用户说了算)传 `enforceRecency: false`,今天打开的也能休息;`rest_auto` 传 `true`。
 
-**开关**:按时间自动休息默认开启,popup 里「旧标签自动休息」可关(`chrome.storage.local` 的 `autoRestTabs`,默认 `true`,显式 `false` 才关)。`organizeTabs` 的 dispatch 在调用方没传 `restMode` 时读这个开关,注入 `'yesterday'`(开)或 `'off'`(关);工具侧显式传的 `rest_mode` 优先,可逐次覆盖。`restMode: 'off'` 只拦 `rest_auto`,`rest`/`rest_group` 是显式指令,不受开关影响。
+**开关与定时**:按时间自动休息默认开启,popup 里「旧标签自动休息」可关(`chrome.storage.local` 的 `autoRestTabs`,默认 `true`,显式 `false` 才关)。background 里有一个每 30 分钟的 `ethan-browser-auto-rest` alarm(`AUTO_REST_INTERVAL_MINUTES`)调用 `autoRestIdleTabs()`,扫描全部 tab、按同一套 `decideRest` + `enforceRecency` 判据休息,只 rest 不关闭/分组/折叠;首次创建 alarm 时会立即跑一轮。`organizeTabs` 的 dispatch 在调用方没传 `restMode` 时读这个开关,注入 `'yesterday'`(开)或 `'off'`(关);工具侧显式传的 `rest_mode` 优先,可逐次覆盖。`restMode: 'off'` 只拦 `rest_auto`,`rest`/`rest_group` 是显式指令,不受开关影响。
 
 结果按 `applied.rest.rested` / `restSkipped`(带中文原因) / `restFailed` 三桶上报。另外一个坑:进 `restTabs` 时要先拿到 CDP 占用集合,拿不到就**整批放弃**并把所有 tab 记入 `restFailed` —— 不能猜一个空集合继续动手,那可能把挂着调试器的 tab 给 discard 了。
 
@@ -224,8 +224,8 @@ flowchart LR
 
 **两层快捷键**(Chrome 的限制决定的,不是设计选择):
 
-- **扩展层**:`chrome.commands` 的 `open-tab-palette`(默认 `Cmd/Ctrl+Shift+K`)。它**不能**被改成任意按键 —— `chrome.commands` 只接受「修饰键 + 主键」的形式,且键位由浏览器统一管理;这一层的价值是页面**没有焦点时也能开**(比如焦点在地址栏),以及 `chrome://` 页面上仍可用。
-- **页面内层**(`content/tab-palette.ts`):content script 自己监听 keydown。这一层**可以**是任意组合,也是 popup 里给用户配的那一个(`chrome.storage.local` 的 `tabPaletteShortcut`,默认 `mod+shift+k`)。`mod` 是平台无关写法(mac=Cmd / 其它=Ctrl),存成 `mod` 让同一份配置跨平台可读。默认值定义在 `shared/tab-palette-config.ts`,**popup / background / content script 三处必须共用同一个默认**:content script 编译成经典脚本不能 import,靠构建时内联,曾经因为漏了兜底导致「全新安装时 popup 显示 ⌘⇧K 但快捷键不生效」。
+- **扩展层**:`chrome.commands` 的 `open-tab-palette`(默认 `Cmd/Ctrl+Shift+U`)。它**不能**被改成任意按键 —— `chrome.commands` 只接受「修饰键 + 主键」的形式,且键位由浏览器统一管理;这一层的价值是页面**没有焦点时也能开**(比如焦点在地址栏),以及 `chrome://` 页面上仍可用。
+- **页面内层**(`content/tab-palette.ts`):content script 自己监听 keydown。这一层**可以**是任意组合,也是 popup 里给用户配的那一个(`chrome.storage.local` 的 `tabPaletteShortcut`,默认 `mod+shift+u`)。`mod` 是平台无关写法(mac=Cmd / 其它=Ctrl),存成 `mod` 让同一份配置跨平台可读。默认值定义在 `shared/tab-palette-config.ts`,**popup / background / content script 三处必须共用同一个默认**:content script 编译成经典脚本不能 import,靠构建时内联,曾经因为漏了兜底导致「全新安装时 popup 显示 ⌘⇧U 但快捷键不生效」。
 
 popup 里用 `keydown` 直接录按键(不是让用户手打组合串),并强制要求至少一个真修饰键(`Cmd`/`Ctrl`/`Alt`)——**只按 Shift 或裸键会和页面自身的输入/快捷键冲突**。`Backspace`/`Delete` 清空 = 停用页面内那一层(此时只剩扩展层生效)。录到 `Cmd/Ctrl+T/N/W/Q`、`Ctrl+Tab` 这类会被浏览器/系统**先**吃掉的组合时给警告,因为扩展根本收不到。
 
@@ -246,39 +246,42 @@ popup 里用 `keydown` 直接录按键(不是让用户手打组合串),并强制
 
 `e2e-shortcut.mjs` 里为此有三个「多 iframe」场景(焦点分别在外层/第一个/第二个 iframe),并且断言的是**面板总数恰好为 1** 而不是「至少有一个」——只查「有没有」是查不出这个回归的,顶层那个总会命中。
 
-**搜索面板本体按需注入**（`tab-palette-host.ts::ensurePaletteInjected`），导航后清除 injectedTabs 标记；manifest 的声明式 content_scripts 另有 selection-bar，不是搜索面板。页面内快捷键依赖页面脚本实际已加载，不能因 popup 显示了配置就保证特权页可用。`chrome://`、扩展页、应用商店等特权页无法注入 —— 这种情况**发系统通知说明原因**,而不是静默无反应。过去 popup 也会「转圈没反馈」,这类「不知道在等什么」的问题比慢本身更糟。
+**搜索面板本体常驻注入**：manifest 的 `content_scripts` 声明 `content/tab-palette.js`（`http/https`、`all_frames`、`document_idle`），所以常规页面加载后页面内快捷键立即可用；`tab-palette-host.ts::ensurePaletteInjected` 仍保留按需注入兜底（覆盖扩展安装/重载时已打开的旧页面，以及脚本被干扰的情况），安装/更新/浏览器启动时也会补注入已打开的普通页面，导航后清除 injectedTabs 标记。全局快捷键/popup 触发时焦点可能不在页面里（地址栏、popup 等），各框架 `document.hasFocus()` 都为 false，此时由顶层框架 `force` 模式无条件打开/关闭面板。`chrome://`、扩展页、应用商店等特权页无法注入 —— 这种情况**发系统通知说明原因**,而不是静默无反应。过去 popup 也会「转圈没反馈」,这类「不知道在等什么」的问题比慢本身更糟。
 
 **适用边界**：常规 http(s) 页面可注入，iframe 覆盖仍受权限限制。chrome://、扩展页、应用商店等特权页无法注入搜索面板；扩展层快捷键虽然可由 Chrome 派发，仍不能突破页面注入限制，失败可发系统通知。页面内按键监听器未注入时不能保证收到按键或发出通知。
 
-**匹配语义**(`session-store/tab-search.ts`,纯函数、有单测):空格切词、**任一命中即匹配(OR)**、大小写不敏感、`title` 权重高于 `url`、词边界区分「完全/前缀/子串」匹配(`hub.docker.com` 搜 `hub` 优于 `github.com`),按「命中词数 → 分数 → 活动优先」排序。
+**匹配语义**(`session-store/tab-search.ts`,纯函数、有单测):空格切词、**任一命中即匹配(OR)**、大小写不敏感、`title` 权重高于 `url`、词边界区分「完全/前缀/子串」匹配(`hub.docker.com` 搜 `hub` 优于 `github.com`)。`searchTabs`(agent 侧)按「命中词数 → 分数 → 活动优先」排序;命令面板用的 `searchTabsWithHistory` 先取回各批不截断的全部匹配,再按**来源分段**(开着 > 今天已关闭 > 浏览历史,浏览历史永远垫底)排,同来源内按**最近使用时间倒序**——开着看 `lastAccessed`(缺失用账本 `openedAt` 兜底),今天关闭看 `closedAt`,浏览历史看 `visitedAt`;时间相同再按命中词数 → 分数 → tabId。
 
 一个易踩的坑:`scoreField` 返回 **`null`** 而不是 `0` 表示未命中 —— 子串命中的加成本来就是 0 分,若用 `0` 兼作「未命中」哨兵,`github.com` 里搜 `hub` 会被当成没命中而漏掉候选。命中与否必须和得分高低分开表达。
 
-### 7.1 历史(已关闭的 tab)
+### 7.1 历史(已关闭的 tab + 浏览历史)
 
-面板顶部有个**默认关**的「含已关闭」开关:关着只搜还开着的 tab(默认行为,和以前一致),打开才把「已关闭的」并进候选。理由是快捷键按下去时最常见的心智是「找我现在开着的那个」,历史是少数场景;默认关也意味着默认路径不碰历史权限。
+面板顶部有个**默认开**的「含历史」开关:打开时把「今天关闭的 tab」和「浏览历史(`chrome.history`)」也并进候选,按 `Alt+H` 或点开关可临时关掉(关着只搜还开着的 tab)。默认开意味着默认路径会请求 `sessions`/`history` 数据,缺权限/失败时通过 `closedError` 在面板里明确提示。
 
-**数据源选 `chrome.sessions` 而不是 `chrome.history`**:用户说的「历史」是**已经被关掉的 tab**,而 `sessions.getRecentlyClosed()` 就是为这个语义设计的 —— 它返回的正是最近关闭的 tab/窗口,还带 `sessionId` 可直接恢复。`chrome.history` 是「访问过的 URL」(包含根本没开成 tab 的页面),而且要 `history` 权限,安装时会多一条吓人的警告(「在所有已登录设备上读取和更改浏览历史」)。`sessions` 权限的警告轻得多。代价是**浏览器硬限制最多 25 条**(`MAX_SESSION_RESULTS`),无法调大 —— 对我们够用。
+两个历史数据源,优先级 `开着 > 今天关闭 > 浏览历史`:
+
+- `chrome.sessions.getRecentlyClosed()` —— 最近关闭的 tab/窗口(最多 25 条,`MAX_SESSION_RESULTS`),带关闭时间;适合「刚才关掉、现在想找回」的场景,还能带 `sessionId` 恢复。
+- `chrome.history.search({text:'', startTime:0, maxResults:1000})` —— 浏览过的 URL(含没开成 tab 的页面、不只今天),带最近访问时间。`startTime` 必须显式传 `0`:不传时 Chrome 默认只查最近 24 小时,昨天及更早的历史会静默搜不到。**需要在 manifest 声明 `history` 权限**(安装时会多一条读取浏览历史的权限警告)。不在 Chrome 侧按 `query` 过滤:它的文本查询语义和本地「空格切词 OR + 字段权重」的打分不一致,会漏掉只命中一个词的候选;改为拉最近 1000 条再和已开/已关闭结果一起本地匹配。结果在 background 缓存 5 秒(`HISTORY_CACHE_TTL_MS`),避免面板每次按键都重拉上千条。
 
 其余约束(都在 `session-store/tab-history.ts`,纯函数、有单测):
 
-- **只含今天**:按 `sessions.Session.lastModified` 与本地当天 00:00 比较。跨零点时结果自然清空,不需要额外清理任务。这个字段的**单位有分歧**——Chrome 官方文档写「seconds since the epoch」,而 `@types/chrome` 的类型注释写 milliseconds。猜错的后果是「只搜今天」静默失效(按秒当毫秒算成 1970 年,一条都留不下;按毫秒当秒溢出到未来,昨天的也算今天),而且不报错、只是搜不到,极难发现。所以 `normalizeClosedAt` 不赌单位,用**量级判断**(秒级 ≈1.7e9 / 毫秒级 ≈1.7e12,分界取 1e11)。
-- **截断在合并之后**:两批各自 `searchTabs` 会各自截到 limit 条,直接并起来等于把上限**翻倍**(面板一次列出 2×limit 行)。所以合并排序后再按 `clampLimit(params.limit)` 统一切一次,`truncated` 也只看合并后的总数。
-- **与开着的去重**:按 URL 去重(`dedupeKey`,忽略 hash,根路径的末尾斜杠也归一)。同一个 URL 现在还开着就不算「历史」 —— 用户要的是「刚才关掉了、现在能找回来的」。历史内部同 URL 重复也只留最近一次。
-- **归并排序**:两批各自算分后合并,按「命中词数 → 分数 → 还开着的优先」排。所以不会出现「先一堆开着的、再一堆关掉的」,而是整体按相关度;同分时开着的在前。渲染上历史条目排在最后并单独加「今天已关闭」小标题,行右侧标 `已关闭 HH:MM`。
-- **窗口归属**:历史条目没有窗口,所以「窗口 N」小标题只出现在前面那批还开着的行上,不会串到历史段。
+- **今天已关闭只含今天**:按 `sessions.Session.lastModified` 与本地当天 00:00 比较。跨零点时结果自然清空,不需要额外清理任务。这个字段的**单位有分歧**——Chrome 官方文档写「seconds since the epoch」,而 `@types/chrome` 的类型注释写 milliseconds。猜错的后果是「只搜今天」静默失效(按秒当毫秒算成 1970 年,一条都留不下;按毫秒当秒溢出到未来,昨天的也算今天),而且不报错、只是搜不到,极难发现。所以 `normalizeClosedAt` 不赌单位,用**量级判断**(秒级 ≈1.7e9 / 毫秒级 ≈1.7e12,分界取 1e11)。浏览历史的 `lastVisitTime` 用同一个函数归一。
+- **截断在合并之后**:三批各自 `searchTabs` 会各自截到 limit 条,直接并起来等于把上限**翻倍/三倍**(面板一次列出 3×limit 行)。所以合并排序后再按 `clampLimit(params.limit)` 统一切一次,`truncated` 也只看合并后的总数。
+- **去重**:按 URL 去重(`dedupeKey`,忽略 hash,根路径的末尾斜杠也归一)。还开着的 URL 不出现在历史里;今天已关闭里出现过的 URL 不再出现在浏览历史里;每类历史内部同 URL 只留最近一次(已关闭取最近关闭、浏览历史取 `visitedAt` 最大)。
+- **归并排序**:三批各自匹配后合并(各批先不截断,合并后再统一按 `limit` 截),整体按「来源优先级(开着 > 关闭 > 历史) → 最近使用时间倒序 → 命中词数 → 分数 → tabId」排。开着的时间取 `tab.lastAccessed`,缺失时用账本 `openedAt` 兜底;关闭取 `closedAt`;浏览历史取 `visitedAt`。渲染上不再按窗口分段(否则会把刚用过的 tab 用「窗口 N」标题切断),历史条目仍带「今天已关闭」/「浏览历史」小标题,行右侧标 `已关闭 HH:MM` / `访问 HH:MM`。
+- **打开时长**:命令面板搜索时会把打开时间账本(`tab-open-times.ts` 的 `snapshotOpenTimes`)附到每个开着 tab 的 `openedAt` 上,域名旁显示 `· 打开 N 分钟/小时/天`(纯函数 `shared/open-duration.ts` 的 `formatOpenDuration`,不到 1 分钟显示「刚刚打开」)。账本只记录本版本安装后 `onCreated` 的 tab,存量 tab 没有 `openedAt`,不显示时长;已关闭/浏览历史不显示。
+- **不能用 `toSessionTab` 转历史条目**。它内部走 `getTabId`,而 `id` 缺失时直接 throw。`sessions` 返回的是**已经不存在的** tab —— `id` 基本取不到,`windowId`/`groupId` 也没有意义(实测就是 `Missing Chrome tab id`)。这个异常会被降级逻辑吞掉,表现成「开关点了完全没反应、且毫无线索」。所以历史走独立的 `closedToSessionTab` / `toHistoryEntries`:id 用负数序号兜底(只求唯一键,浏览历史用 `-1000000` 起与已关闭的区分),`windowId` 置 -1,只保留 URL/标题/图标这些真正有用的字段。
+- **打开历史条目**:活着的 tab 走 `updateTab` 切换;已关闭/浏览历史没有活着的 tabId,不能 `updateTab`,改为 `chrome.tabs.create({url, active:true})` 重新打开该 URL(面板 activate 消息里带上 `url` 与 `source`)。
 
-- **不能用 `toSessionTab` 转历史条目**。它内部走 `getTabId`,而 `id` 缺失时直接 throw。`sessions` 返回的是**已经不存在的** tab —— `id` 基本取不到,`windowId`/`groupId` 也没有意义(实测就是 `Missing Chrome tab id`)。这个异常会被降级逻辑吞掉,表现成「开关点了完全没反应、且毫无线索」。所以历史走独立的 `closedToSessionTab`:id 用负数序号兜底(只求唯一键),`windowId` 置 -1,只保留 URL/标题/图标这些真正有用的字段。
-
-**取不到历史不能拖垮搜索**:`getRecentlyClosed` 包了一层 —— 失败(缺权限、API 不可用)返回空数组,已打开的 tab 结果照常返回。开关关着时**根本不会调用** `sessions`,所以默认路径不依赖该权限。
+**取不到历史不能拖垮搜索**:`getRecentlyClosed` 失败(缺权限、API 不可用)返回空数组;`searchHistory` 失败时 reject,由调用方 catch 成空数组——两边都不影响已打开的 tab 结果。开关关着时**根本不会调用** `sessions` / `history`;默认开时若取不到会在面板里提示原因。
 
 但**降级可以静默,错误不可以**:失败原因会随 `closedError` 回到面板并显示出来(「历史读取失败:…」)。这条正是被上面那个 `toSessionTab` 的 bug 逼出来的 —— 当时异常被静默吞掉,用户只看到「点了没反应」,从现象完全推不出原因。开关开着却一条历史都没有时,一定要说清是「今天确实没关过」还是「取不到」。
 
-键盘上不用去点开关:`Alt+H` 切换(和 `Enter`/`↑↓` 一样在输入框里也能按)。开关状态**不持久化**,每次打开面板都回到默认关。
+键盘上不用去点开关:`Alt+H` 切换(和 `Enter`/`↑↓` 一样在输入框里也能按)。开关状态**不持久化**,每次打开面板都回到默认开。
 
 ## 8. 页面指令:执行、排序与弹窗展示
 
-「页面指令」是短指令(摘要/翻译/润色/生词卡片…),从 **popup 列表、右键菜单、选中工具条**三处触发,结果流式进页面右上角的结果面板。定义存 `chrome.storage.local` 的 `commands`,内置默认集在 `shared/index.ts` 的 `DEFAULT_COMMANDS`(升级后新增的内置项由 `withBuiltinDefaults` 按 id 补齐,不会覆盖用户改动)。
+「页面指令」是短指令(问本页/就选中提问;原「摘要」已并入「问本页」——首轮先输出结构化摘要，之后可继续追问),从 **popup 列表、右键菜单、选中工具条**三处触发,结果流式进页面右上角的结果面板(高 `40vh`,内容区可滚动)。整页指令(如「问本页」)的完整结果会缓存到 `chrome.storage.session` 的 `resultCacheV1`(键为 `commandId::URL`,最多 50 条,超出按 `updatedAt` 淘汰最旧):同一页面在本次浏览器会话内再次点击直接展示缓存、不再请求模型;面板里出现「来自本次会话缓存」提示和「刷新」按钮,点刷新会带 `refresh: true` 跳过缓存重新生成并原地覆盖当前条目与缓存。缓存只写入成功且非空的结果,失败/取消/选区指令不缓存;浏览器关闭后 session storage 自动清空。结果面板的 Markdown 由共享纯函数 `shared/markdown.ts` 渲染(标题/段落/粗斜体/删除线/行内代码/代码块/链接/图片/引用/分隔线/有序无序列表含缩进层级/表格,输出带内联样式,单测覆盖),content script 通过 `@inline` 在构建时内联同一份实现。定义存 `chrome.storage.local` 的 `commands`,内置默认集在 `shared/index.ts` 的 `DEFAULT_COMMANDS`(升级后新增的内置项由 `withBuiltinDefaults` 按 id 补齐,不会覆盖用户改动)。已下线的旧内置指令(`translate`/`translate-sel`/`explain`/`rewrite`/`expand`/`vocab`/`polish`/`summary`)在读取时会被过滤掉;旧版默认字段(如 `ask-page` 旧提示词、`ask-selection` 旧图标)按「完全匹配旧默认值才替换」的方式迁移(`migrateBuiltinDefaults`),用户改过的不覆盖;从旧版本升级且确实清理过旧项时,「问本页」会被挪到第一位。
 
 **三件事分得很开,别混**(纯语义在 `shared/command-prefs.ts`,有单测):
 
@@ -288,9 +291,9 @@ popup 里用 `keydown` 直接录按键(不是让用户手打组合串),并强制
 
 `popup` 侧只调 `readPopupCommands()`(读指令 → 读偏好 → 筛选),不在 UI 里自己判断顺序或裁剪。
 
-**弹窗顶部的「打开搜索 Tab」入口**放在「快捷操作」区,和页面指令并列:点击后请 background(`tabPaletteHost` 的 `open`)在当前页面打开标签页搜索面板,再把 popup 收起来(popup 一旦失焦就会关闭,所以必须先派发再 `window.close()`)。按钮右侧会显示当前配置的快捷键,没配置则隐藏,不留空壳。
+**弹窗里的「打开搜索 Tab」入口**和页面指令并列在同一个网格里(固定排在最后),点击后请 background(`tabPaletteHost` 的 `open`)在当前页面打开标签页搜索面板,再把 popup 收起来(popup 一旦失焦就会关闭,所以必须先派发再 `window.close()`)。按钮不再重复展示快捷键(快捷键只在下面「标签页搜索快捷键」卡片里配置)。
 
-**历史 e2e 覆盖**：`browser-extension/scripts/` 下有三个真实浏览器脚本（`npm run e2e`）；下述数量/结果是此前验证记录，不代表本次审计执行，因为「快捷键失效」和「拖动排序」这类问题**只看代码判断不了**,必须在真实 Chromium 里跑:
+**历史 e2e 覆盖**：`browser-extension/scripts/` 下有三个真实浏览器脚本（`npm run e2e`），另有 `npm run e2e:history` 专门验证「含历史」搜索（浏览历史命中、按 URL 去重、点击历史条目重新打开）；下述数量/结果是此前验证记录，不代表本次审计执行，因为「快捷键失效」和「拖动排序」这类问题**只看代码判断不了**,必须在真实 Chromium 里跑:
 
 - `e2e-shortcut.mjs`:11 个场景(普通页 / input / textarea / select / contenteditable / shadow DOM / iframe / 滚动后 / 三个多 iframe 焦点位置)验证快捷键都开得出面板,**且面板总数恰好为 1**。修复前是 3/8,现在是 11/11。
 - `e2e-commands.mjs`:16 项断言覆盖排序(含真实 HTML5 拖拽事件序列)、展示数量、移出并找回,以及「点击入口真的出现面板」。

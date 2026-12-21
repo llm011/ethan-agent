@@ -38,8 +38,10 @@ const srv = createServer((req, res) => {
 await new Promise(r => srv.listen(0, '127.0.0.1', r));
 const BASE = `http://127.0.0.1:${srv.address().port}`;
 
+const EXE = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined;
 const ctx = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), 'full-')), {
   headless: false,
+  ...(EXE ? { executablePath: EXE } : {}),
   args: ['--headless=new', `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
 });
 
@@ -92,7 +94,7 @@ try {
   }
 
   /** 用例模板：先关掉可能残留的面板，再按快捷键。 */
-  async function runCase(name, url, prep, keys = 'Meta+Shift+K') {
+  async function runCase(name, url, prep, keys = 'Meta+Shift+U') {
     await page.goto(url, { timeout: TIMEOUT });
     await page.keyboard.press('Escape').catch(() => {});
     await page.waitForTimeout(150);

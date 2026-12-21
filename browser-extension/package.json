@@ -1,6 +1,6 @@
 {
   "name": "ethan-browser-extension",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "private": true,
   "description": "Ethan Browser Chrome extension (WebSocket bridge)",
   "type": "module",
@@ -11,7 +11,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "e2e:shortcut": "node scripts/e2e-shortcut.mjs",
+    "e2e:history": "node scripts/e2e-tab-history.mjs",
     "e2e:commands": "node scripts/e2e-commands.mjs",
+    "e2e:cache": "node scripts/e2e-result-cache.mjs",
     "e2e": "npm run build && npm run e2e:shortcut && npm run e2e:commands && npm run e2e:record",
     "e2e:record": "node scripts/e2e-shortcut-record.mjs"
   },

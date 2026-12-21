@@ -1,6 +1,6 @@
 // 端到端验证三个交付点：
 //   1. 管理界面：排序（上移/下移/拖动）、展示数量、移出并找回
-//   2. popup 顶部「打开搜索 Tab」入口，点击真的打开面板
+//   2. popup「页面指令」网格里的「打开搜索 Tab」入口，点击真的打开面板
 //   3. 快捷键在常规页面（含输入框）稳定可用（由 probe-full.mjs 覆盖）
 //
 // 全程在真实 Chromium + 真实扩展里跑，每步带超时。
@@ -28,8 +28,10 @@ const srv = createServer((req, res) => {
 await new Promise(r => srv.listen(0, '127.0.0.1', r));
 const BASE = `http://127.0.0.1:${srv.address().port}`;
 
+const EXE = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined;
 const ctx = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), 'feat-')), {
   headless: false,
+  ...(EXE ? { executablePath: EXE } : {}),
   args: ['--headless=new', `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
 });
 
@@ -90,8 +92,8 @@ try {
   check('「上移」恢复顺序', stored.commands[0].id === firstId && stored.commands[1].id === secondId,
     `now=[${stored.commands.slice(0, 2).map(c => c.id)}]`);
 
-  // 拖动第 3 张卡片到第 1 张的位置
-  const thirdIdBeforeDrag = (await readStorage()).commands[2].id;
+  // 拖动第 2 张卡片到第 1 张的位置
+  const secondIdBeforeDrag = (await readStorage()).commands[1].id;
   // 用真实的 HTML5 拖拽事件序列（Playwright 的 dragTo 对原生 HTML5 DnD 不稳，
   // 会走到我们代码里 onDragStart/onDrop 都不触发的路径上）
   await opt.evaluate(({ fromIdx, toIdx }) => {
@@ -103,13 +105,13 @@ try {
     dst.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
     dst.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
     src.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
-  }, { fromIdx: 2, toIdx: 0 });
+  }, { fromIdx: 1, toIdx: 0 });
   await opt.waitForTimeout(500);
 
   stored = await readStorage();
   const draggedId = stored.commands[0].id;
-  check('拖动把第 3 条搬到首位', draggedId === thirdIdBeforeDrag,
-    `newFirst=${draggedId} expect=${thirdIdBeforeDrag}`);
+  check('拖动把第 2 条搬到首位', draggedId === secondIdBeforeDrag,
+    `newFirst=${draggedId} expect=${secondIdBeforeDrag}`);
 
   // ── 限流：设成只展示 2 条 ──
   await opt.locator('#limitInput').fill('2');
@@ -160,7 +162,7 @@ try {
   const allCount = (await readStorage()).commands.length;
   check('limit=0 表示不限量', ids.length === allCount, `shown=${ids.length} all=${allCount}`);
 
-  // ── 2. popup 的「打开搜索 Tab」入口 ──
+  // ── 2. popup 的「打开搜索面板」入口 ──
   const page = await ctx.newPage();
   await page.goto(BASE, { timeout: TIMEOUT });
 
@@ -170,7 +172,7 @@ try {
   await pop.waitForTimeout(400);
 
   const hasQuickBtn = await pop.locator('#quickSearchTab').count();
-  check('popup 有「打开搜索 Tab」入口', hasQuickBtn === 1);
+  check('popup 有打开搜索面板入口', hasQuickBtn === 1);
 
   // 让 popup 对应的活动 tab 是刚才那个页面
   await page.bringToFront();

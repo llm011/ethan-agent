@@ -69,7 +69,7 @@ Hub id 单调递增，仅用于 request/Future 配对。auth/ping/pong 无 id；
 | page_upload / save_pdf | `pages.upload/savePdf` |
 | network_start / stop / list / detail | `network.start/stop/list/detail` |
 
-`tabs.search` 还开着的 tab 是默认搜索源；扩展搜索面板可按需加入今天已关闭的 tab，见 [扩展内核](extension-internals.md)。`tabs.open` 在同 session 内规范化 URL 去重复用，返回 reused 标识；不意味着所有变更请求幂等。
+`tabs.search` 还开着的 tab 是默认搜索源；扩展搜索面板可按需加入今天已关闭的 tab 与浏览历史（`chrome.history`，按 URL 去重），见 [扩展内核](extension-internals.md)。`tabs.open` 在同 session 内规范化 URL 去重复用，返回 reused 标识；不意味着所有变更请求幂等。
 
 ## 请求生命周期与 timeout
 
