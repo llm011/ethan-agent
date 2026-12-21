@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""社区热度扫描：并行拉取 HN / GitHub / arXiv / Reddit，按参与度打分排序。
+"""社区热度扫描：并行拉取 HN / GitHub / arXiv / Reddit / V2EX，按参与度打分排序。
 
 Usage:
     python3 pulse.py "AI agents"
@@ -7,12 +7,14 @@ Usage:
     python3 pulse.py "LLM serving" --sources hn,github
     python3 pulse.py "GRPO" --sources arxiv --json
     python3 pulse.py "local llm" --sources reddit --sub LocalLLaMA
+    python3 pulse.py "AI" --sources v2ex --sub claude
 
 数据源（全部免费、无需 API key）:
     hn      Hacker News，Algolia 官方 API，直连可用
     github  GitHub 仓库，走 gh CLI（需 gh auth login）
     arxiv   arXiv 论文，国内网络通常需代理
     reddit  Reddit 帖子，部分网络环境不可达，默认不启用
+    v2ex    V2EX 主题，公开 API，客户端按关键词过滤（--sub 可指定节点）
 
 代理：urllib 自动读取 HTTP_PROXY / HTTPS_PROXY 环境变量，不要在脚本里硬编码：
     export HTTPS_PROXY=http://127.0.0.1:7890
@@ -32,7 +34,7 @@ from datetime import datetime, timezone
 
 UA = "EthanAgent/1.0"
 DEFAULT_SOURCES = "hn,github,arxiv"
-ALL_SOURCES = ("hn", "github", "arxiv", "reddit")
+ALL_SOURCES = ("hn", "github", "arxiv", "reddit", "v2ex")
 PER_SOURCE_TIMEOUT = 20
 # 时间衰减指数：越大越偏向"新"，越小越偏向"高参与"。0.6 是偏重热度的折中。
 DECAY_EXP = 0.6
@@ -299,11 +301,93 @@ def fetch_reddit(query, days, limit, now, sub=None, **_):
     return out
 
 
+def _v2ex_text(value):
+    """把 V2EX 的纯文本正文压成单行摘要。"""
+    return " ".join(str(value or "").split())
+
+
+def fetch_v2ex(query, days, limit, now, sub=None, **_):
+    """V2EX 公开 API：带 --sub 时取节点主题，否则合并 hot + latest。
+
+    V2EX 没有官方关键词搜索接口，这里拉列表后在客户端按关键词过滤
+    （多个词要求全部出现在标题或正文中，不区分大小写）。
+    """
+    urls = (
+        ["https://www.v2ex.com/api/topics/show.json?node_name=" + urllib.parse.quote(sub)]
+        if sub
+        else [
+            "https://www.v2ex.com/api/topics/hot.json",
+            "https://www.v2ex.com/api/topics/latest.json",
+        ]
+    )
+    topics = {}
+    errors = []
+    for url in urls:
+        try:
+            data = _get_json(url)
+        except Exception as e:  # noqa: BLE001 - 单个列表失败时继续试另一个
+            errors.append(e)
+            continue
+        if not isinstance(data, list):
+            errors.append(SourceError("V2EX 返回非预期内容"))
+            continue
+        for t in data:
+            if isinstance(t, dict) and t.get("id") is not None:
+                topics[t["id"]] = t
+    if not topics:
+        raise SourceError("V2EX 不可达：" + (str(errors[0])[:100] if errors else "空响应"))
+
+    tokens = [w for w in str(query or "").lower().split() if w]
+    out = []
+    for t in topics.values():
+        if str(t.get("deleted") or "0") == "1":
+            continue
+        created = t.get("created")
+        try:
+            dt = datetime.fromtimestamp(int(created), tz=timezone.utc) if created else None
+        except (TypeError, ValueError, OSError):
+            dt = None
+        age = _age_days(dt, now)
+        if age is not None and age > days:
+            continue
+        title = str(t.get("title") or "").strip()
+        if not title:
+            continue
+        content = _v2ex_text(t.get("content"))
+        if tokens:
+            haystack = (title + "\n" + content).lower()
+            if not all(tok in haystack for tok in tokens):
+                continue
+        replies = t.get("replies") or 0
+        node = t.get("node") or {}
+        member = t.get("member") or {}
+        topic_id = t["id"]
+        out.append(
+            _mk(
+                "V2EX",
+                title,
+                "https://www.v2ex.com/t/" + str(topic_id),
+                replies,
+                dt,
+                now,
+                {"replies": replies},
+                {
+                    "summary": content[:200],
+                    "node": node.get("name") if isinstance(node, dict) else None,
+                    "author": member.get("username") if isinstance(member, dict) else None,
+                    "topic_id": topic_id,
+                },
+            )
+        )
+    return out
+
+
 FETCHERS = {
     "hn": fetch_hn,
     "github": fetch_github,
     "arxiv": fetch_arxiv,
     "reddit": fetch_reddit,
+    "v2ex": fetch_v2ex,
 }
 
 
@@ -333,15 +417,16 @@ def collect(query, days, limit, sources, sub=None, new_only=False):
     return items, status
 
 
-# item["source"] 存的是显示名（HN/GitHub/arXiv/Reddit），与 ALL_SOURCES 的小写 key 不同，
+# item["source"] 存的是显示名（HN/GitHub/arXiv/Reddit/V2EX），与 ALL_SOURCES 的小写 key 不同，
 # 分组遍历要用显示名顺序，否则匹配不上（status 那边才用小写 key）。
-SOURCE_ORDER = ("HN", "GitHub", "arXiv", "Reddit")
+SOURCE_ORDER = ("HN", "GitHub", "arXiv", "Reddit", "V2EX")
 
 GROUP_LABEL = {
     "HN": "Hacker News",
     "GitHub": "GitHub 仓库（stars 是累积量，用 created / updated 判断新近度）",
     "arXiv": "arXiv 论文（按提交时间倒序，无热度指标）",
     "Reddit": "Reddit 帖子",
+    "V2EX": "V2EX 主题（按回复数与时间衰减排序）",
 }
 
 
@@ -356,6 +441,8 @@ def _meta_line(it):
         bits.append("{} stars".format(m["stars"]))
     if "comments" in m:
         bits.append("{} 评论".format(m["comments"]))
+    if "replies" in m:
+        bits.append("{} 回复".format(m["replies"]))
     if it.get("published"):
         bits.append(it["published"])
     elif it.get("age_days") is not None:
@@ -366,6 +453,8 @@ def _meta_line(it):
         bits.append("更新 {}".format(it["updated"]))
     if it.get("subreddit"):
         bits.append("r/{}".format(it["subreddit"]))
+    if it.get("node"):
+        bits.append("/{}".format(it["node"]))
     return " · ".join(bits)
 
 
@@ -450,12 +539,12 @@ def render(items, status, query, days, limit, mix=False):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="社区热度扫描（HN / GitHub / arXiv / Reddit）")
+    ap = argparse.ArgumentParser(description="社区热度扫描（HN / GitHub / arXiv / Reddit / V2EX）")
     ap.add_argument("query", help="主题词")
     ap.add_argument("--days", type=int, default=30, help="时间窗口天数（默认 30）")
     ap.add_argument("--limit", type=int, default=15, help="最终展示条数（默认 15）")
     ap.add_argument("--sources", default=DEFAULT_SOURCES, help="逗号分隔，可选：" + ",".join(ALL_SOURCES))
-    ap.add_argument("--sub", default=None, help="Reddit 子版块（配合 --sources reddit）")
+    ap.add_argument("--sub", default=None, help="Reddit 子版块或 V2EX 节点（配合 reddit / v2ex）")
     ap.add_argument("--new", action="store_true", help="GitHub 只保留窗口内新建的仓库")
     ap.add_argument("--mix", action="store_true", help="跨源混排（各源内归一化后排序），默认按源分组")
     ap.add_argument("--json", action="store_true", help="输出结构化 JSON")
