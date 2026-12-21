@@ -491,6 +491,11 @@ async def chat(req: ChatRequest, request: Request, user_id: str = Depends(verify
         checkpoint = RunCheckpointRecorder(store, req.session_id, checkpoint_row, messages)
         await checkpoint({"kind": "created"})
         agent._checkpoint_callback = checkpoint
+    # 非流式路径：用户消息已落库，标题也在提交后第一时间后台生成，不等整轮结束。
+    if req.session_id:
+        from .tasks import _maybe_regen_title as _early_regen_title
+        asyncio.create_task(_early_regen_title(req.session_id))
+
     # 非流式路径也必须安装 consent provider：agent.chat 的工具授权阶段会读取它。
     # auto_consent 沿用与流式分支一致的来源限制（仅本地/私有网段生效）；
     # WebConsentProvider 在非流式下没有 SSE 弹窗通道，需授权的操作会被快速拒绝。

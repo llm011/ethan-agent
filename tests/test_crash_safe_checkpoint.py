@@ -126,6 +126,7 @@ def test_real_producer_persists_wire_and_terminal_paths(tmp_path, monkeypatch, t
         return None
     for name in ("_maybe_consolidate", "_maybe_generate_skill", "_maybe_regen_title", "_close_browser_sessions"):
         monkeypatch.setattr(producers, name, noop)
+    monkeypatch.setattr("ethan.interface.routers.tasks._maybe_regen_title", noop)
 
     class Tool(BaseTool):
         name = "fixture_read"

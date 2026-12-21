@@ -74,6 +74,9 @@ class ChatRun:
     retry_skip_event: asyncio.Event | None = None
     # 本 run 当前进度消息行。watchdog 崩溃兜底只能更新这一行，绝不能按 session 批量改。
     progress_msg_id: int | None = None
+    # 早标题任务：首条 query 发出后立即启动的智能标题生成，不等整轮生成结束。
+    # finish() 时取消，避免已结束的 run 之后继续写库或 emit。
+    title_task: asyncio.Task | None = None
 
     def emit(self, event: dict) -> None:
         """记录一个事件并扇出给所有当前订阅者（同步，无 await）。"""
@@ -170,6 +173,8 @@ class ChatRun:
         self.done = True
         if self.watchdog_task is not None and not self.watchdog_task.done():
             self.watchdog_task.cancel()
+        if self.title_task is not None and not self.title_task.done():
+            self.title_task.cancel()
         for q in self.subscribers:
             q.put_nowait(_SENTINEL)
 

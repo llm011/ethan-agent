@@ -2,11 +2,11 @@
 
 import { useRef, useCallback } from "react";
 
-import { ChatMessage, createSession, streamChat, updateSessionModel, renameSession } from "@/lib/api";
+import { ChatMessage, createSession, streamChat, updateSessionModel } from "@/lib/api";
 
 import type { Message } from "@ethan/shared/chat/types";
 
-import { placeholderTitle, isFirstQuerySignificant, pendingFileToImagePayload } from "@/components/chat/chat-helpers";
+import { placeholderTitle, pendingFileToImagePayload } from "@/components/chat/chat-helpers";
 import { consumeStream } from "@/components/chat/use-chat-stream";
 import { handleCommand } from "@/components/chat/chat-commands";
 
@@ -122,15 +122,6 @@ export function useChatSend(state: ChatState, actions: ChatActions) {
           const pTitle = placeholderTitle(text);
           setSessionTitle(pTitle);
           window.dispatchEvent(new CustomEvent("session:title-updated", { detail: { sessionId: s.id, title: pTitle } }));
-          // 首轮：如果 query 信息量足够，同时 fire-and-forget 把占位标题写入后端，
-          // 作为与后端 chat.py init_title 逻辑的双重保障：
-          //   (1) 后端会在 chat 请求到达时按同一阈值写 init_title；
-          //   (2) 前端再写一次 PATCH 保证 3s 会话轮询不会把本地标题覆盖回"新对话"
-          //       （竞态：createSession 先返回"新对话"，若后端 init_title 还没执行完，
-          //         侧边栏的第一次 list/fetchSessions 读到的仍是"新对话"）。
-          if (isFirstQuerySignificant(text) && pTitle && pTitle !== "新对话") {
-            renameSession(s.id, pTitle).catch(() => { /* PATCH 失败静默忽略，后端稍后会补 */ });
-          }
           justFinishedRef.current = s.id;
           // 用 router 导航（replace 语义）而不是 window.history.replaceState：
           // App Router 的 history 由 router 内部维护，直接改 URL 会让 router 的

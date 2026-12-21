@@ -50,6 +50,7 @@ def env(tmp_path, monkeypatch):
 
     for name in ("_maybe_consolidate", "_maybe_generate_skill", "_maybe_regen_title", "_close_browser_sessions"):
         monkeypatch.setattr(producers, name, noop)
+    monkeypatch.setattr("ethan.interface.routers.tasks._maybe_regen_title", noop)
     removed = []
 
     def capture_removal(session_id, run=None):
@@ -198,6 +199,7 @@ def test_post_save_cleanup_failure_keeps_completed_and_finishes(env, monkeypatch
 
             if failure == "title":
                 monkeypatch.setattr(producers, "_maybe_regen_title", explode)
+                monkeypatch.setattr("ethan.interface.routers.tasks._maybe_regen_title", explode)
             elif failure == "browser":
                 monkeypatch.setattr(producers, "_close_browser_sessions", explode)
             elif failure == "polling":
@@ -478,12 +480,17 @@ def test_cancel_after_save_emits_done_without_downgrading(env, monkeypatch):
                 entered.set()
                 await asyncio.Event().wait()
 
-            monkeypatch.setattr(producers, "_maybe_regen_title", block_title)
+            monkeypatch.setattr("ethan.interface.routers.tasks._maybe_regen_title", block_title)
             env.agent.stream_chat = env.runner.stream_chat
             wrapped = asyncio.create_task(producers._run_generation(
                 run, env.agent, [Message("user", "goal")], env.store, session.id,
             ))
             await asyncio.wait_for(entered.wait(), 2)
+            for _ in range(100):
+                rows = await loaded(env, session)
+                if rows and rows[0].status == "completed":
+                    break
+                await asyncio.sleep(0.01)
             assert (await loaded(env, session))[0].status == "completed"
             wrapped.cancel()
             with pytest.raises(asyncio.CancelledError):

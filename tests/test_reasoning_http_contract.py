@@ -25,6 +25,7 @@ def test_producer_sqlite_next_actual_http(tmp_path, monkeypatch, transport, fina
 
     for name in ("_maybe_consolidate", "_maybe_generate_skill", "_maybe_regen_title", "_close_browser_sessions"):
         monkeypatch.setattr(producers, name, noop)
+    monkeypatch.setattr("ethan.interface.routers.tasks._maybe_regen_title", noop)
     monkeypatch.setattr(producers, "_RunManager_schedule_removal", lambda *args: None)
     monkeypatch.setenv("ETHAN_DATA_DIR", str(tmp_path / "data"))
     import ethan.core.paths as paths

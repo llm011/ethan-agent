@@ -243,6 +243,19 @@ export async function consumeStream(
   // 返回 true 表示本事件终结整条流（error/stopped），调用方应停止读取。
   const handleChunk = (chunk: StreamChunk): boolean => {
     if (trackTtft && ttft === undefined) ttft = Date.now() - sendTime;
+    // 标题事件是独立的（首条 query 发出后后端立即生成并推送），不随 done/usage 到达；
+    // 统一在入口处理，前端收到即可刷新侧栏/标题栏，不等回复结束。
+    if (chunk.title) {
+      // 只更新「当前会话」的标题栏；侧边栏那条事件按会话 id 定位，切走后照样要发
+      writeActive(() => setSessionTitle(chunk.title!));
+      window.dispatchEvent(new CustomEvent("session:title-updated", {
+        detail: { sessionId: activeSession, title: chunk.title }
+      }));
+      // 纯标题事件（只有 title/event_id/run_id）：立即返回，避免落入后续消息处理；
+      // done/stopped 等携带 title 的复合事件仍走完整终态流程。
+      const onlyTitle = Object.keys(chunk).every(k => k === "title" || k === "event_id" || k === "run_id");
+      if (onlyTitle) return false;
+    }
 
     // 模型在回复一开始就被后端 emit，立即记下并刷新气泡底部（与开始时间并列显示），
     // 不再等到 done 事件才出现。done 事件也带 model（error/stopped 不带），但各事件要走自己的分支逻辑，
@@ -472,13 +485,6 @@ export async function consumeStream(
       if (chunk.kernel_session_id) {
         writeActive(() => setKernelSessionId(chunk.kernel_session_id as string));
         writeActive(() => setKernelKind((chunk.kernel_kind as string) || ""));
-      }
-      if (chunk.title) {
-        // 只更新「当前会话」的标题栏；侧边栏那条事件按会话 id 定位，切走后照样要发
-        writeActive(() => setSessionTitle(chunk.title!));
-        window.dispatchEvent(new CustomEvent("session:title-updated", {
-          detail: { sessionId: activeSession, title: chunk.title }
-        }));
       }
       writeActive(() => setSessionUsage(prev => ({
         input: prev.input + finalUsage!.input,
