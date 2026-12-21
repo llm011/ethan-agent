@@ -83,7 +83,7 @@ knowledge_read(source="搜索返回的ref", full=True, max_chars=6000, offset=0,
 
 `sessions.db` 中的历史会话可以导出为 Markdown 笔记写入当前知识库后端（filesystem / obsidian / external / notion 都走 `add`/`update` 契约），默认落到 `conversations/<来源>/`（标签 `conversations/<source>`）。实现见 [history_import.py](../ethan/knowledge/history_import.py)。
 
-- **范围**：可按 `start`/`end`（`YYYY-MM-DD` 或 ISO 时间，仅日期时结束日含当天）、`source`、`mode` 筛选，或传 `session_ids` 精确多选；默认列出最近 20 条，单次上限 200 条（超过会截断，预览响应 `has_more` 标记是否还有更多）。批量筛选默认排除定时/心跳会话（显式按 `source=schedule` 等筛选时包含），最多扫描 2000 条候选。
+- **范围**：可按 `start`/`end`（`YYYY-MM-DD` 或 ISO 时间，仅日期时结束日含当天）、`source`、`mode` 筛选，或传 `session_ids` 精确多选；默认列出最近 20 条，单次上限 200 条（超过会截断，预览响应 `has_more` 标记是否还有更多）。`session_ids` 优先于 `limit`（仅受 200 条总上限约束，超出部分忽略），`limit` 只作用于按条件筛选。批量筛选按 `created_at` 过滤、按 `updated_at` 倒序，默认排除定时/心跳会话（显式按 `source=schedule` 等筛选时包含）。
 - **导出格式**：标题取会话标题（无标题时取首条用户消息前 30 字），正文含来源、模式、模型、起止时间、原会话 ID，以及 `## 用户` / `## 助手` 分段；跳过 tool 角色与空消息，单条对话最多导出约 20000 字符，超出时截断并标记。
 - **幂等**：正文开头写入 `<!-- conversation-meta {"session_id":"...","updated_at":...} -->` 标记（Obsidian 同时写 `source_session_id` / `session_updated_at` frontmatter）。重复导入时 `updated_at` 未变则跳过；已变化默认跳过，传 `overwrite=true` 才原地 `update`，不会产生副本。文件名冲突时在标题后追加会话 ID 前缀。
 - **HTTP**：`POST /api/knowledge/import/preview`（返回候选及 `status`: `new`/`changed`/`unchanged`/`empty`、标题、消息数、来源、时间）与 `POST /api/knowledge/import`（返回 `imported`/`updated`/`skipped`/`errors`），请求体为 `{session_ids?, start?, end?, source?, mode?, limit?, scene?, overwrite?}`。

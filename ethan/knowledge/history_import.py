@@ -272,12 +272,59 @@ async def _filter_sessions(
     end_ts: float | None,
     limit: int,
 ) -> list[Session]:
+    """Select candidate sessions with SQL filters (bounded by ``limit``).
+
+    Time range applies to ``created_at`` while ordering is by ``updated_at``
+    descending.  Bulk selection ignores scheduled/heartbeat noise unless the
+    caller explicitly targets those sources.
+    """
+    where: list[str] = []
+    params: list = []
+    if source:
+        where.append("COALESCE(source, 'web') = ?")
+        params.append(source)
+    if mode is not None:
+        where.append("COALESCE(mode, '') = ?")
+        params.append(mode)
+    if start_ts is not None:
+        where.append("created_at >= ?")
+        params.append(start_ts)
+    if end_ts is not None:
+        where.append("created_at < ?")
+        params.append(end_ts)
+    if source not in ("schedule", "heartbeat"):
+        where.append(
+            "NOT (COALESCE(source, 'web') IN ('schedule', 'heartbeat') "
+            "OR COALESCE(title, '') LIKE '[定时]%' OR COALESCE(title, '') LIKE '[心跳]%')"
+        )
+    where_sql = (" WHERE " + " AND ".join(where)) if where else ""
+    db = getattr(store, "_db", None)
+    if db is not None:
+        sql = (
+            "SELECT id, title, model, created_at, updated_at, "
+            "COALESCE(source, 'web'), COALESCE(mode, ''), "
+            "(SELECT substr(m.content, 1, 80) FROM messages m "
+            " WHERE m.session_id = sessions.id AND m.role = 'user' ORDER BY m.id LIMIT 1) "
+            f"FROM sessions{where_sql} ORDER BY updated_at DESC LIMIT ?"
+        )
+        try:
+            async with db.execute(sql, tuple([*params, limit])) as cursor:
+                rows = await cursor.fetchall()
+            return [
+                Session(
+                    id=row[0], title=row[1], model=row[2],
+                    created_at=row[3], updated_at=row[4],
+                    source=row[5], mode=row[6], snippet=row[7],
+                )
+                for row in rows
+            ]
+        except Exception:
+            pass  # fall through to the public API loop
+
     page_size = 100
     offset = 0
     scanned = 0
     matches: list[Session] = []
-    # Bulk selection ignores scheduled/heartbeat noise unless the caller
-    # explicitly targets those sources.
     exclude_sources = [] if source in ("schedule", "heartbeat") else ["schedule", "heartbeat"]
     exclude_prefixes = [] if source in ("schedule", "heartbeat") else ["[定时]", "[心跳]"]
     while len(matches) < limit and scanned < _SCAN_CAP:
@@ -362,7 +409,9 @@ async def _select_metadata(
                 continue
             session.snippet = await _first_query(store, session_id)
             selected.append(session)
-            if len(selected) >= limit:
+            # Explicit ids take precedence over the small default `limit`;
+            # only the global single-run ceiling applies.
+            if len(selected) >= MAX_LIMIT:
                 break
         return selected, missing
     found = await _filter_sessions(
@@ -392,7 +441,7 @@ async def preview_sessions(
     limit = clamp_limit(limit)
     items = await asyncio.to_thread(kb.list_all)
     by_session, used_titles, used_slugs = await asyncio.to_thread(_index_existing, kb, items)
-    fetch_limit = limit if session_ids else limit + 1
+    fetch_limit = MAX_LIMIT if session_ids else limit + 1
     sessions, missing = await _select_metadata(
         store,
         session_ids=session_ids,
@@ -402,8 +451,9 @@ async def preview_sessions(
         end_ts=end_ts,
         limit=fetch_limit,
     )
-    has_more = len(sessions) > limit
-    sessions = sessions[:limit]
+    has_more = not session_ids and len(sessions) > limit
+    if not session_ids:
+        sessions = sessions[:limit]
     results = []
     for session in sessions:
         count = await _count_exportable(store, session.id)
@@ -470,7 +520,7 @@ async def import_sessions(
         mode=(mode or None),
         start_ts=start_ts,
         end_ts=end_ts,
-        limit=limit,
+        limit=MAX_LIMIT if session_ids else limit,
     )
     imported: list[dict] = []
     updated: list[dict] = []

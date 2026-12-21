@@ -334,3 +334,21 @@ def test_bulk_selection_skips_scheduled_and_heartbeat_sessions(backend):
         await store.close()
 
     asyncio.run(run())
+
+
+def test_explicit_session_ids_ignore_small_limit(backend):
+    kind, root = backend
+
+    async def run():
+        store = await _store(root.parent)
+        ids = [f"id-{i:02d}" for i in range(8)]
+        for sid in ids:
+            await _seed(store, sid, title=f"多选 {sid}")
+        kb = _kb_backend(kind, root)
+        preview = await preview_sessions(store, kb, session_ids=ids, limit=2)
+        assert len(preview["sessions"]) == 8
+        result = await import_sessions(store, kb, session_ids=ids, limit=2)
+        assert len(result["imported"]) == 8
+        await store.close()
+
+    asyncio.run(run())
