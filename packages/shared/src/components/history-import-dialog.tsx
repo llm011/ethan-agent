@@ -112,7 +112,7 @@ export function HistoryImportDialog({
 
   async function handleImport() {
     const ids = Array.from(selected);
-    const batchSize = 10;
+    const batchSize = 50;
     setImporting(true);
     setProgress({ done: 0, total: ids.length });
     setError("");

@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
@@ -118,7 +119,20 @@ def _index_existing(kb: KnowledgeBase, items: list[KnowledgeItem]) -> tuple[dict
     by_session: dict[str, dict] = {}
     titles: set[str] = set()
     slugs: set[str] = set()
-    fetched = 0
+    # Collect entries whose list view has no body; fetch them concurrently.
+    needs_body: list[tuple[KnowledgeItem, str]] = []
+    getter = getattr(kb, "get", None) if callable(getattr(kb, "get", None)) else None
+
+    def _consume(item: KnowledgeItem, content: str) -> None:
+        meta = extract_meta(content)
+        session_id = str(meta.get("session_id") or "")
+        if session_id and session_id not in by_session:
+            by_session[session_id] = {
+                "source": item.source,
+                "title": item.title,
+                "updated_at": meta.get("updated_at"),
+            }
+
     for item in items:
         title = (item.title or "").strip()
         if title:
@@ -131,22 +145,26 @@ def _index_existing(kb: KnowledgeBase, items: list[KnowledgeItem]) -> tuple[dict
             if stem:
                 slugs.add(stem.lower())
         content = item.content or ""
-        if not content and fetched < _REMOTE_FETCH_CAP and callable(getattr(kb, "get", None)):
-            fetched += 1
+        if content or getter is None or len(needs_body) >= _REMOTE_FETCH_CAP:
+            _consume(item, content)
+        else:
+            needs_body.append((item, content))
+
+    if needs_body:
+        def _fetch(pair: tuple[KnowledgeItem, str]) -> tuple[KnowledgeItem, str]:
+            item, content = pair
             try:
-                full = kb.get(item.source)
+                full = getter(item.source)
             except Exception:
                 full = None
             if full is not None:
                 content = full.content or ""
-        meta = extract_meta(content)
-        session_id = str(meta.get("session_id") or "")
-        if session_id and session_id not in by_session:
-            by_session[session_id] = {
-                "source": item.source,
-                "title": item.title,
-                "updated_at": meta.get("updated_at"),
-            }
+            return item, content
+
+        workers = min(8, len(needs_body))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for item, content in pool.map(_fetch, needs_body):
+                _consume(item, content)
     return by_session, titles, slugs
 
 
