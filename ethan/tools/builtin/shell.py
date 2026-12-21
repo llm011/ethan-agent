@@ -608,11 +608,17 @@ class ShellTool(BaseTool):
         return None
 
     async def run(self, command: str, timeout: int = 120) -> str:
+        from ethan.tools.self_stop_guard import self_stop_error
         from ethan.tools.service_restart_guard import self_restart_error
 
         restart_error = self_restart_error(command)
         if restart_error:
             return restart_error
+        # 防止 agent 用 curl 调 /api/chat/<当前 session>/stop 杀掉自己所在的 run
+        # （2026-12-21 fe61 会话两次中断的直接原因）。
+        self_stop = self_stop_error(command)
+        if self_stop:
+            return self_stop
         # 拦截直接访问 .secrets 目录的命令——密钥只能通过 list_secrets / get_secret 访问
         if ".secrets" in command:
             return (
