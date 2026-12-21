@@ -83,12 +83,18 @@ def test_classification_paging_and_filters(client, store, q):
 
 def test_metadata_poll_and_status(client, store, monkeypatch):
     seed(store)
-    monkeypatch.setattr(chat.RunManager, "instance", lambda: SimpleNamespace(has_active=lambda sid, user_id: sid == "execution"))
+    monkeypatch.setattr(chat.RunManager, "instance", lambda: SimpleNamespace(
+        has_active=lambda sid, user_id: sid == "execution",
+        active_session_ids=lambda user_id=None: ["execution", "legacy"],
+    ))
     body = client.get("/poll").json()
     assert body["active_sessions"] == ["execution"]
+    # 权威全集不受 hide_scheduled / recent 切片影响
+    assert body["active_sessions_all"] == ["execution", "legacy"]
     assert {s["id"] for s in body["sessions"] if s["is_scheduled"]} == {"execution", "legacy"}
     hidden = client.get("/poll", params={"hide_scheduled": True}).json()
     assert hidden["active_sessions"] == []
+    assert hidden["active_sessions_all"] == ["execution", "legacy"]
     assert {s["id"] for s in hidden["sessions"]} == {"creation", "normal"}
     pinned = client.get("/sessions/pinned").json()["sessions"]
     assert {s["id"] for s in pinned if s["is_scheduled"]} == {"execution", "legacy"}

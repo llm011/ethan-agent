@@ -15,6 +15,7 @@ import { mapDetailMessages, historicUsageOf } from "@/components/chat/chat-helpe
 import { consumeStream } from "@/components/chat/use-chat-stream";
 
 import { IDLE_SESSION_REFRESH_EVENT } from "@/components/chat/use-live-sessions";
+import { useZombieStreamGuard } from "@ethan/shared/chat/use-zombie-stream-guard";
 
 import type { ChatState } from "./use-chat-state";
 
@@ -39,6 +40,7 @@ export function useChatActions(state: ChatState) {
     setShareMessage, shareDefaultKey, setShareDefaultKey, inputStore, pendingFiles,
     setPendingFiles, inputStoreRef, preview, previewOpen, panelWidthRef,
     panelWidth, setPanelWidth, containerRef, handleResize, handleResizeEnd,
+    serverActiveSessions,
   } = state;
   const fetchAnnotationsFor = async (msgs: Message[]) => {
     const ids = msgs.filter((m) => m.role === "assistant" && m.id != null).map((m) => m.id as number);
@@ -235,9 +237,11 @@ export function useChatActions(state: ChatState) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSession, loadingOlder]);
 
-  const handleRefreshSession = useCallback(async () => {
+  const handleRefreshSession = useCallback(async (force = false) => {
     const sid = activeSession;
-    if (!sid || streaming || bgPolling) return;
+    // force=true 仅供僵尸 streaming 对账使用：那时 streaming 已被复位/正在复位，
+    // 不能被下面的 streaming 守卫挡掉，否则权威落库内容拉不回来。
+    if (!sid || (!force && (streaming || bgPolling))) return;
     // 会话加载 / 流式续接正持有这个会话的消息列表：此时再拉一页并替换，两条路径会
     // 交错覆盖同一份状态（见 sessionLoadRef 的注释）。放弃这次刷新是安全的 ——
     // 加载路径本身会渲染最新一页，而它在途期间的任何变化都会被下一次轮询捕获。
@@ -295,6 +299,25 @@ export function useChatActions(state: ChatState) {
     window.addEventListener(IDLE_SESSION_REFRESH_EVENT, handler);
     return () => window.removeEventListener(IDLE_SESSION_REFRESH_EVENT, handler);
   }, [handleRefreshSession]);
+
+  // 僵尸 streaming 兜底：服务端 RunManager 权威集合确认当前会话已无 run、
+  // 但本地 streaming 残留超过宽限期时，abort 挂起的读流，强制拉取定稿页，
+  // 并复位 streaming/stopping。注意不调 /stop —— 服务端 run 已结束。
+  const reconcileZombieStream = useCallback(() => {
+    const sid = activeSessionRef.current;
+    if (!sid) return;
+    streamAbortRef.current?.abort();
+    setStopping(false);
+    _setStreaming(false);
+    void handleRefreshSession(true);
+  }, [activeSessionRef, streamAbortRef, setStopping, _setStreaming, handleRefreshSession]);
+
+  useZombieStreamGuard({
+    streaming,
+    sessionId: activeSession,
+    activeSessionIds: serverActiveSessions,
+    onReconcile: reconcileZombieStream,
+  });
 
   const handleResume = useCallback(async (msg: Message) => {
     // 续跑要指定「从哪条消息之后继续」，必须是后端认得的真实 id

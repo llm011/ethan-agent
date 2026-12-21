@@ -311,6 +311,20 @@ class RunManager:
         run = self.get(session_id, user_id)
         return run is not None and not run.done
 
+    def active_session_ids(self, user_id: str | None = None) -> list[str]:
+        """所有「未完成」run 的会话 id（权威全集，不经过会话列表切片）。
+
+        /poll 的 active_sessions 早期实现只遍历 list_recent(50) 的切片，
+        超长会话或定时任务很多时，当前会话可能滑出切片而被误报为「不活跃」，
+        前端据此做僵尸 streaming 对账会误判。这里直接读 RunManager。
+        传 user_id 时只返回该用户的 run（多用户隔离）。
+        """
+        return [
+            sid
+            for sid, run in self._runs.items()
+            if not run.done and (user_id is None or run.user_id == user_id)
+        ]
+
     def stop(self, session_id: str, user_id: str | None = None) -> bool:
         """用户主动停止某 session 的进行中生成：标记 stop_requested 并取消 producer 任务。
 

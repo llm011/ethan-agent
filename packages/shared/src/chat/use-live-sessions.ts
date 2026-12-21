@@ -7,8 +7,11 @@ export interface LiveSessionsDeps {
     hideScheduled?: boolean,
   ) => Promise<{
     sessions?: { id: string; updated_at: number }[];
-    /** 服务端 RunManager 里「还在产出」的会话（含别的端/渠道/定时任务发起的）。 */
+    /** 服务端 RunManager 里「还在产出」的会话，与本次 sessions 切片同口径。 */
     active_sessions?: string[];
+    /** RunManager 权威活跃全集（不受 recent-50 切片/标题过滤影响）。
+     *  新后端提供；旧后端缺失时回退 active_sessions。 */
+    active_sessions_all?: string[];
   }>;
 }
 
@@ -133,7 +136,9 @@ export function useLiveSessions(deps: LiveSessionsDeps): Set<string> {
       const sessions = data.sessions || [];
 
       // 正在运行的集合每轮都刷新（含第一次），只在内容变化时 setState 避免无谓重渲染。
-      const nextActive = data.active_sessions || [];
+      // 优先用后端权威全集 active_sessions_all（不受 recent-50 切片限制）；
+      // 旧后端没有该字段时回退切片口径 active_sessions。
+      const nextActive = data.active_sessions_all || data.active_sessions || [];
       const activeKey = nextActive.join(",");
       if (activeKey !== lastActiveKey) {
         lastActiveKey = activeKey;
