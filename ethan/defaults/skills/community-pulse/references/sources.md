@@ -1,6 +1,6 @@
 # 数据源细节与故障排查
 
-`scripts/pulse.py` 的四个源都走免费公开 API，不需要 key。这里记录每个源的接口细节、
+`scripts/pulse.py` 的五个源都走免费公开 API，不需要 key。这里记录每个源的接口细节、
 字段含义和常见故障，排查问题时再读这个文件。
 
 ## 打分公式
@@ -22,6 +22,7 @@ score      = engagement / (age_days + 2) ** 0.6
 | Reddit | `score + 2 * num_comments` |
 | GitHub | `stargazersCount` |
 | arXiv | 固定 10.0（无热度指标，组内靠时间排序，`rankable=False`） |
+| V2EX | `replies`（回复数） |
 
 评论权重取 2 倍：一条引发 100 条讨论的帖子，比一个 100 分但无人讨论的帖子信号更强。
 
@@ -87,9 +88,27 @@ https://www.reddit.com/search.json?q=<q>&sort=top&t=<week|month>&limit=<n>
 - **国内网络经常不可达**（SSL 握手超时），属预期行为。脚本会降级跳过并打印 `[warn]`，不算失败。
 - 不带 `--sub` 时走全站搜索，噪音较大；能确定子版块就尽量用 `--sub LocalLLaMA` 这类精确指定。
 
+## V2EX
+
+公开 API（`www.v2ex.com/api/`，需带 User-Agent，脚本统一用 `EthanAgent/1.0`）：
+
+```
+https://www.v2ex.com/api/topics/hot.json                     热门主题
+https://www.v2ex.com/api/topics/latest.json                  最新主题
+https://www.v2ex.com/api/topics/show.json?node_name=<node>   指定节点主题
+```
+
+- V2EX 没有官方关键词搜索 API。脚本拉列表后在客户端过滤：`query` 按空白拆词，
+  要求所有词都出现在标题或正文中（不区分大小写）。
+- 不带 `--sub` 时合并 hot + latest 去重；带 `--sub` 时只取指定节点。
+- 时间戳 `created` 是秒级 Unix 时间，按 `--days` 过滤；已删除（`deleted=1`）跳过。
+- 热度用回复数 `replies` 参与统一衰减打分。
+- `api.v2ex.com` 可能 SSL 握手失败，统一走 `www.v2ex.com`。
+- 国内网络可能间歇不可达；失败按既有降级写 `[warn]`。
+
 ## 并发与降级
 
-四个源用 `ThreadPoolExecutor` 并发拉取，单源超时 20 秒。任一源抛异常都被捕获，
+五个源用 `ThreadPoolExecutor` 并发拉取，单源超时 20 秒。任一源抛异常都被捕获，
 转成 `status[src] = ("skip", 原因)`，stdout 照常输出其他源的结果，stderr 打印：
 
 ```

@@ -1,7 +1,7 @@
 ---
 name: community-pulse
-description: "查技术社区最近在聊什么：并行扫描 Hacker News / GitHub / arXiv / Reddit，按参与度排序出简报。用户问「最近有什么火」「社区在聊什么」「HN 热帖」「技术趋势」「最近动态」时使用。全部免费 API，无需 key。"
-version: 1.0.0
+description: "查技术社区最近在聊什么：并行扫描 Hacker News / GitHub / arXiv / Reddit / V2EX，按参与度排序出简报。用户问「最近有什么火」「社区在聊什么」「HN 热帖」「V2EX 热帖」「技术趋势」「最近动态」时使用。全部免费 API，无需 key。"
+version: 1.1.0
 author: Ethan Agent
 license: MIT
 trigger:
@@ -13,12 +13,14 @@ trigger:
   - HN
   - Hacker News
   - Reddit
+  - V2EX
+  - V 站
   - 最近动态
   - community pulse
 platforms: [linux, macos, windows]
 metadata:
   ethan:
-    tags: [Research, Community, Trending, HackerNews, GitHub, arXiv]
+    tags: [Research, Community, Trending, HackerNews, GitHub, arXiv, V2EX]
     related_skills: [deep-research, arxiv, rss-briefing, xiaohongshu]
 source: internal (hermes agent)
 ---
@@ -55,6 +57,10 @@ python3 scripts/pulse.py "RAG" --days 7 --sources hn --limit 10
 # 只看最近新建的 GitHub 仓库
 python3 scripts/pulse.py "MCP server" --sources github --new
 
+# V2EX 热帖/最新主题，或指定节点
+python3 scripts/pulse.py "AI" --sources v2ex --limit 10
+python3 scripts/pulse.py "python" --sources v2ex --sub python
+
 # 跨源混排（各源归一化后竞争，arXiv 无热度指标、附在末尾）
 python3 scripts/pulse.py "AI agents" --mix --limit 10
 
@@ -66,8 +72,8 @@ python3 scripts/pulse.py "GRPO" --sources arxiv --json
 |------|------|------|
 | `--days N` | 30 | 时间窗口。GitHub 按 updatedAt 过滤，arXiv 按提交时间过滤 |
 | `--limit N` | 15 | **每组**展示条数（分组模式下是每源各 N 条） |
-| `--sources a,b` | hn,github,arxiv | 可选 hn / github / arxiv / reddit |
-| `--sub NAME` | — | 指定 subreddit（配合 `--sources reddit`） |
+| `--sources a,b` | hn,github,arxiv | 可选 hn / github / arxiv / reddit / v2ex |
+| `--sub NAME` | — | 指定 subreddit 或 V2EX 节点（配合 `--sources reddit` / `v2ex`） |
 | `--new` | 关 | GitHub 只保留窗口内**新建**的仓库 |
 | `--mix` | 关 | 跨源混排，默认按源分组 |
 | `--json` | 关 | 输出结构化 JSON |
@@ -82,6 +88,7 @@ python3 scripts/pulse.py "GRPO" --sources arxiv --json
 | **github** | stars | 需 `gh auth login` | stars 是**累积量**，按 updatedAt 排序/过滤找「近期有动静」的仓库 |
 | **arxiv** | 提交时间 | 国内通常需代理 | 论文没有热度指标，只按时间倒序 |
 | **reddit** | score + comments | 国内常不可达 | 默认关闭，显式 `--sources reddit` 才启用 |
+| **v2ex** | replies | 直连可用 | 公开 API；无搜索接口，客户端按关键词过滤，`--sub` 指定节点 |
 
 **某个源取不到时只降级跳过**（stderr 打印 `[warn]`），不影响其他源，整体不算失败。
 看到 `[skip]` 就说明那个源这次没取到，换网络或放宽参数再试。
