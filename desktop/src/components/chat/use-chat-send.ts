@@ -223,6 +223,8 @@ export function useChatSend(state: ChatState, actions: ChatActions) {
         images: m.images ? await Promise.all(m.images.map(pendingFileToImagePayload)) : undefined,
       })));
 
+      if (ac.signal.aborted || streamAbortRef.current !== ac) return;
+
       // 显式把「当前显示的会话」指派为本次发送的会话：新建会话时 sessionId 先于路由生效，
       // 不指派的话流启动瞬间 ref 仍停在旧值，这个流自己的 chunk 会被守卫误丢。
       displayedSessionRef.current = sessionId;
@@ -231,7 +233,7 @@ export function useChatSend(state: ChatState, actions: ChatActions) {
         newMessages,
         {
           setMessages, setConsentRequest, setCleanupConfirm, setAskUserRequest, setWaitForUserRequest, setBgPolling,
-          setSessionTitle, setKernelSessionId, setKernelKind, setSessionUsage, setStopping, setStreaming: _setStreaming, setPendingInjected,
+          setSessionTitle, setKernelSessionId, setKernelKind, setSessionUsage, setStopping: (v) => { if (streamAbortRef.current === ac) setStopping(v); }, setStreaming: (v) => { if (streamAbortRef.current === ac) _setStreaming(v); }, setPendingInjected,
           activeSession: sessionId,
           isSessionActive: sessionActiveChecker(sessionId),
         },
@@ -239,6 +241,7 @@ export function useChatSend(state: ChatState, actions: ChatActions) {
         ac.signal,
       );
     } catch (e) {
+      if (ac.signal.aborted || streamAbortRef.current !== ac) return;
       // consumeStream 内部已兜底绝大多数错误并复位 streaming；这里只防
       // 「进入 consumeStream 之前」的抛错（如图片转 base64 失败）——否则
       // streamingRef 永久 true，发送被静默拦截、停止按钮僵尸。

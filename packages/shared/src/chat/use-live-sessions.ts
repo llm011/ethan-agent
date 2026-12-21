@@ -104,7 +104,9 @@ export function collectChangedSessions(
  * 而消费方那侧可能正开着一条被过滤掉的会话。两边口径一旦不一致，基线就会永久地
  * 一边刷个不停、一边永远不刷。只比「本次与上一次」的相对变化，则与过滤口径完全无关。
  */
-export function useLiveSessions(deps: LiveSessionsDeps): Set<string> {
+export const ACTIVE_POLL_MAX_AGE_MS = 10_000;
+
+export function useLiveSessions(deps: LiveSessionsDeps) {
   // deps 常在调用方写成对象字面量，身份每帧都变。用 ref 读最新值、依赖数组留空，
   // 否则轮询会被反复清掉重建（刚建立的基线也一起丢，然后永远停在「第一次建基线」）。
   const depsRef = useRef(deps);
@@ -113,7 +115,11 @@ export function useLiveSessions(deps: LiveSessionsDeps): Set<string> {
   // 服务端当前正在产出（任何端/渠道发起）的会话集合；供输入框旁的停止按钮用。
   const [activeSessions, setActiveSessions] = useState<Set<string>>(() => new Set());
 
+  const authoritativeActivePoll = useRef<{ ids: ReadonlySet<string>; requestedAt: number } | null>(null);
+
   useEffect(() => {
+    let disposed = false;
+    let polling = false;
     let timer: ReturnType<typeof setInterval> | null = null;
     const baseline: LivePollBaseline = { updatedAt: new Map() };
     let primed = false;
@@ -121,7 +127,9 @@ export function useLiveSessions(deps: LiveSessionsDeps): Set<string> {
 
     const tick = async () => {
       // 隐藏标签页不轮询：用户看不见，刷新纯属浪费；重新可见那一刻会立刻补一次。
-      if (document.hidden) return;
+      if (disposed || polling || document.hidden) return;
+      polling = true;
+      const requestedAt = Date.now();
       let data;
       try {
         // hideHeartbeat=true：心跳会话是纯内部噪声，用户不会打开，滤掉省带宽。
@@ -130,9 +138,15 @@ export function useLiveSessions(deps: LiveSessionsDeps): Set<string> {
         // 那条会话的 updated_at 变化永远不会进入比对，它自己反而刷不上来。
         data = await depsRef.current.fetchPoll(true, false);
       } catch {
-        // 网络/后端暂时不可用：保留上一次的基线，下一轮再比。
+        // 网络失败不能作为运行已结束的依据。
+        authoritativeActivePoll.current = null;
         return;
+      } finally {
+        polling = false;
       }
+      if (disposed || document.hidden) return;
+      authoritativeActivePoll.current = Array.isArray(data.active_sessions_all)
+        ? { ids: new Set(data.active_sessions_all), requestedAt } : null;
       const sessions = data.sessions || [];
 
       // 正在运行的集合每轮都刷新（含第一次），只在内容变化时 setState 避免无谓重渲染。
@@ -167,6 +181,7 @@ export function useLiveSessions(deps: LiveSessionsDeps): Set<string> {
     // 回到前台立刻补一次：否则用户切回来以后要空等一个轮询间隔才看到新内容。
     const onVisibility = () => {
       if (document.hidden) {
+        authoritativeActivePoll.current = null;
         stop();
       } else {
         void tick();
@@ -177,10 +192,11 @@ export function useLiveSessions(deps: LiveSessionsDeps): Set<string> {
     start();
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
+      disposed = true;
       stop();
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, []);
 
-  return activeSessions;
+  return { serverActiveSessions: activeSessions, authoritativeActivePoll };
 }

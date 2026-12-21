@@ -40,7 +40,7 @@ export function useChatActions(state: ChatState) {
     setShareMessage, shareDefaultKey, setShareDefaultKey, inputStore, pendingFiles,
     setPendingFiles, inputStoreRef, preview, previewOpen, panelWidthRef,
     panelWidth, setPanelWidth, containerRef, handleResize, handleResizeEnd,
-    serverActiveSessions,
+    authoritativeActivePoll,
   } = state;
   const fetchAnnotationsFor = async (msgs: Message[]) => {
     const ids = msgs.filter((m) => m.role === "assistant" && m.id != null).map((m) => m.id as number);
@@ -249,18 +249,22 @@ export function useChatActions(state: ChatState) {
     // 同一时刻只允许一次在途刷新：串行化用「上一次的 promise」而不是一个 boolean ——
     // 订阅者（占位条的 5s 轮询 / 后台变化的 3s 轮询）随时可能在上一发还没回来时再触发，
     // 用 boolean 的话第二发会被直接丢掉，而第二发往往才是真正需要的那次（新内容到了）。
+    const owner = streamAbortRef.current;
+    const stillCurrent = () => displayedSessionRef.current === sid
+      && streamAbortRef.current === owner && !streamingRef.current;
     const prev = refreshChainRef.current;
     let release!: () => void;
     refreshChainRef.current = new Promise<void>((r) => (release = r));
     try {
       if (prev) await prev;
+      if (!stillCurrent()) return;
       // 只拉最近一页：这里是「后台会话执行中」的静默刷新，全量拉长会话要好几秒。
       // 用 replaceTailKeepOlder 保留用户已上滚翻出来的更早历史，不能整表替换。
       const detail = await fetchSessionPage(sid, { limit: MESSAGE_PAGE_SIZE }).catch(() => null);
-      if (!detail) return;
+      if (!detail || !stillCurrent()) return;
       setSessionTitle(detail.title || "");
       const loaded = mapDetailMessages(detail);
-      setMessages((prev) => replaceTailKeepOlder(prev, loaded));
+      setMessages((prev) => stillCurrent() ? replaceTailKeepOlder(prev, loaded) : prev);
       fetchAnnotationsFor(loaded);
       setSessionUsage(historicUsageOf(detail));
     } finally {
@@ -315,7 +319,8 @@ export function useChatActions(state: ChatState) {
   useZombieStreamGuard({
     streaming,
     sessionId: activeSession,
-    activeSessionIds: serverActiveSessions,
+    authoritativeActivePoll,
+    streamOwner: streamAbortRef,
     onReconcile: reconcileZombieStream,
   });
 

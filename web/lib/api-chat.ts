@@ -64,8 +64,8 @@ async function readSSEChunk(
   const idle = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
       // 取消挂起的读取，释放连接；cancel 失败不影响抛错。
-      reader.cancel().catch(() => {});
       reject(new Error("SSE connection dropped: read idle timeout"));
+      void reader.cancel().catch(() => {});
     }, idleTimeoutMs);
   });
   try {

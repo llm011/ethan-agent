@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { ACTIVE_POLL_MAX_AGE_MS } from "./use-live-sessions";
 import { shouldReconcileZombieStream } from "./zombie-stream";
 
 /** 本地 streaming 残留多久后允许对账复位。
@@ -12,7 +13,8 @@ interface Options {
   streaming: boolean;
   sessionId: string | null;
   /** /poll 的权威 active_sessions 集合（后端 RunManager 全集）。 */
-  activeSessionIds: ReadonlySet<string>;
+  authoritativeActivePoll: { readonly current: { ids: ReadonlySet<string>; requestedAt: number } | null };
+  streamOwner: { readonly current: AbortController | null };
   /** 命中僵尸判定时执行：abort 挂起的流 + 拉取服务端定稿 + 复位 streaming。 */
   onReconcile: () => void;
 }
@@ -28,47 +30,39 @@ interface Options {
 export function useZombieStreamGuard({
   streaming,
   sessionId,
-  activeSessionIds,
+  authoritativeActivePoll,
+  streamOwner,
   onReconcile,
 }: Options): void {
-  const startedAtRef = useRef(0);
-  const reconciledRef = useRef(false);
-  const activeRef = useRef(activeSessionIds);
   const reconcileRef = useRef(onReconcile);
-  activeRef.current = activeSessionIds;
-  reconcileRef.current = onReconcile;
+  useEffect(() => { reconcileRef.current = onReconcile; }, [onReconcile]);
 
+  const owner = streamOwner.current;
   useEffect(() => {
-    if (streaming) {
-      if (!startedAtRef.current) startedAtRef.current = Date.now();
-      reconciledRef.current = false;
-    } else {
-      startedAtRef.current = 0;
-      reconciledRef.current = false;
-    }
-  }, [streaming, sessionId]);
-
-  useEffect(() => {
-    if (!streaming || !sessionId) return;
+    if (!streaming || !sessionId || !owner) return;
+    const startedAt = Date.now();
+    let reconciled = false;
     const check = () => {
-      if (reconciledRef.current) return;
+      if (reconciled || document.hidden || streamOwner.current !== owner) return;
       const now = Date.now();
+      const poll = authoritativeActivePoll.current;
+      if (!poll || poll.requestedAt < startedAt || now - poll.requestedAt > ACTIVE_POLL_MAX_AGE_MS) return;
       if (
         shouldReconcileZombieStream(
           true,
           sessionId,
-          activeRef.current,
-          startedAtRef.current,
+          poll.ids,
+          startedAt,
           now,
           ZOMBIE_STREAM_GRACE_MS,
         )
       ) {
-        reconciledRef.current = true;
+        reconciled = true;
         reconcileRef.current();
       }
     };
     // 立即检查一次（覆盖宽限期已过、集合未再变化的情况），之后定时复查。
     const timer = setInterval(check, CHECK_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [streaming, sessionId]);
+  }, [streaming, sessionId, owner, streamOwner, authoritativeActivePoll]);
 }
