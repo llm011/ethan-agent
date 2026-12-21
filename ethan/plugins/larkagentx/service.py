@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import os
 import re
 import threading
 from typing import Any
@@ -602,6 +603,40 @@ async def get_settings(account_id: str = "default") -> dict[str, Any]:
         "account_effective": _safe_effective_settings(cfg, payload),
         "manual_overrides": overrides,
         "account_file": str(monitor.account_file(account_id)),
+        "last_error": monitor.last_errors().get(account_id),
+    }
+
+
+async def update_settings(
+    account_id: str = "default",
+    updates: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """更新某账号的设置覆盖（写入手动覆盖并立即 PUT 热生效，不影响插件基线）。"""
+    await _ensure_runtime_ready()
+    account_id = await _resolve_account_id(account_id)
+    if not isinstance(updates, dict) or not updates:
+        raise PluginError("400", "updates 必须是非空对象")
+    try:
+        monitor.validate_updates(updates)
+    except ValueError as exc:
+        raise PluginError("400", str(exc)) from exc
+    clean = dict(updates)
+    workdir = clean.get("workdir")
+    if isinstance(workdir, str):
+        workdir = workdir.strip()
+        if workdir and not os.path.isdir(workdir):
+            raise PluginError("400", f"工作目录不存在: {sanitize_error(workdir, 120)}")
+        clean["workdir"] = workdir
+    cfg = _plugin_cfg()
+    try:
+        payload, overrides = await monitor.update_account_settings(cfg, account_id, clean)
+    except ValueError as exc:
+        raise PluginError("400", f"设置校验失败: {sanitize_error(str(exc), 200)}") from exc
+    return {
+        "ok": True,
+        "account_id": account_id,
+        "manual_overrides": overrides,
+        "account_effective": _safe_effective_settings(cfg, payload),
         "last_error": monitor.last_errors().get(account_id),
     }
 

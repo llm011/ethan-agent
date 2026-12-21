@@ -131,6 +131,12 @@ the plugin is disabled, and the ToolRegistry cache is invalidated on enable/disa
 - `larkagentx_get_settings` (read-only): show plugin config, the effective upstream settings of
   one account, its `manual_overrides`, the `account.json` path and the last sync error. Secrets
   (tokens/cookies/ports/pid) are not returned.
+- `larkagentx_update_settings` (side effect, requires consent): update one account's
+  account-level `settings` as manual overrides and push them immediately. `updates` is an
+  object keyed by upstream settings fields (`mark_read`, `reply_mode`, `deny_reply`,
+  `context_scope`, `memory_enabled`, `agent_timeout`, `system_prompt`, `triggers`, ...);
+  `triggers` is merged per key. A field set to `null` removes that override and falls back to
+  the plugin baseline. `remark`/`autostart` are not touched.
 - `larkagentx_set_chat_trigger` (side effect, requires consent): enable/disable automatic
   replies for one chat by writing the account's `triggers`; `chat_id` must be a local numeric
   id from `larkagentx_list_chats`.
@@ -138,7 +144,8 @@ the plugin is disabled, and the ToolRegistry cache is invalidated on enable/disa
 Read-only tools are also in `RoutingConfig.fast_base_tools`; write/memory tools are in
 `base_tools` and reachable from the fast tier through `find_tools`. Account lifecycle actions
 (QR login, start/stop/delete) and plugin-level settings stay in the plugins settings UI and are
-not exposed as agent tools; settings inspection and per-chat trigger toggles are. Tool output
+not exposed as agent tools; settings inspection, account-level settings updates and per-chat
+trigger toggles are. Tool output
 strips addresses/avatars/credentials and maps upstream errors to short messages.
 
 The managed Skill instructs the agent to route personal Feishu/Lark conversations to

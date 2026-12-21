@@ -244,7 +244,8 @@ class RoutingConfig(BaseModel):
         # 启用后必须在这里，否则「只注册不广播」，模型看不见就会绕路用 shell/lark-cli。
         "larkagentx_list_accounts", "larkagentx_list_chats",
         "larkagentx_chat_messages", "larkagentx_send_message", "larkagentx_memory",
-        "larkagentx_get_settings", "larkagentx_set_chat_trigger",
+        "larkagentx_get_settings", "larkagentx_update_settings",
+        "larkagentx_set_chat_trigger",
         # mubu_share / mubu_unshare 刻意**不**广播：分享链接是**对外可访问**的，等于把文档
         # 公开出去，而 ChannelGuardProvider 这条「非主人不许跑 side_effect 工具」的硬守卫
         # 只有飞书渠道装了（lark/agent.py 里 owner_claimed 才 set_consent_provider），
