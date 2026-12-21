@@ -198,7 +198,7 @@ Web/Desktop 的 `/agenda` 同步提供多标签筛选、按首标签区分背景
 
 每个 EventKey 一个 consumer；message_id 内存去重。命令和精确自然语言停止有快速路径；普通消息通过 THINKING_FACE 给收件反馈。回复为独立执行卡片 + CardKit 答案卡片，失败回退普通卡片，详见 [飞书进度卡片](lark-progress-cards.md)。不要继续称当前工具进度为 post 气泡。
 
-`lark-cli event consume` 的订阅/校验错误打在 **stderr** 的 JSON envelope 里（stdout 只输出事件）。`failed_precondition` 同时用于「未在飞书后台订阅」和 `another consumer (pid N) is already running`（single_consumer 的 EventKey 被别的进程占用）：前者永久停止监听并给出后台订阅指引，后者只按 5s→60s 指数退避重试；`invalid_argument` 等其余 validation 停止监听并记录原始错误。退避只在消费进程稳定运行 ≥30s 后重置，避免冲突时每 5s 刷日志。不要用 `event stop --force` / `--all` 清理，那会连共享 bus 一起杀掉。
+`lark-cli event consume` 的订阅/校验错误打在 **stderr** 的 JSON envelope 里（stdout 只输出事件）。`failed_precondition` 同时用于「未在飞书后台订阅」（message 含 `not subscribed in console`）和 `another consumer (pid N) is already running`（single_consumer 的 EventKey 被别的进程占用）：前者永久停止监听并给出后台订阅指引，后者只按 5s→60s 指数退避重试；未知的 `failed_precondition` 也按暂时错误退避，`invalid_argument` 等参数错误停止监听并记录原始错误。退避只在消费进程稳定运行 ≥30s 后重置，避免冲突时每 5s 刷日志。不要用 `event stop --force` / `--all` 清理，那会连共享 bus 一起杀掉。
 
 新答案卡片不再渲染重新生成、复制原文按钮；`card.action.trigger` 仍保留这两个回调以兼容历史卡片，并处理测试按钮。reaction handler 会把答案上的有效反馈写入会话，不是仅日志 stub。答案登记表是内存态，重启后旧卡片可能找不到上下文。群聊背景与用户身份 API 取决于平台权限和 lark-cli 授权；缺失/过期 user token 可触发节流的授权引导，不保证解决网络/参数错误。
 

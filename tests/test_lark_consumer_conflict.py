@@ -112,6 +112,18 @@ def test_invalid_argument_stops_listener():
     terminate.assert_awaited_once()
 
 
+def test_unknown_failed_precondition_retries_instead_of_stopping():
+    stderr = _envelope(
+        "validation",
+        "failed_precondition",
+        "some futures prerequisite is not ready yet",
+    )
+    sleep_calls, terminate, outcome = _run_loop(stderr)
+    assert outcome == "cancelled"
+    assert sleep_calls == [5, 10]
+    terminate.assert_not_awaited()
+
+
 def test_parse_consume_error_ignores_plain_stderr_and_stdout_events():
     assert events._parse_consume_error("[event] consuming as app") == {}
     assert events._parse_consume_error('{"ok": true, "event": {}}') == {}

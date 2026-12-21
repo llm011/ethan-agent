@@ -123,6 +123,15 @@ def _is_consumer_conflict(err: dict) -> bool:
     )
 
 
+def _is_not_subscribed(err: dict) -> bool:
+    """EventKey 确实未在飞书开发者后台订阅（需要人工去后台勾选）。"""
+    return (
+        err.get("type") == "validation"
+        and err.get("subtype") == "failed_precondition"
+        and "not subscribed in console" in str(err.get("message", ""))
+    )
+
+
 async def _event_loop(event_key: str) -> None:
     """持续运行 lark-cli event consume <event_key>，断线自动重连。
 
@@ -226,10 +235,10 @@ async def _event_loop(event_key: str) -> None:
                 stderr_bytes = await proc.stderr.read()
                 stderr_out = stderr_bytes.decode(errors="replace").strip()
             # consume 的订阅/校验错误以 JSON envelope 输出在 stderr（不是 stdout），
-            # 未订阅 / 参数无效才永久停止；consumer 被占用的暂时冲突只退避重试。
+            # 只有「确认未订阅」或参数无效才永久停止；consumer 被占用等暂时冲突退避重试。
             err = _parse_consume_error(stderr_out)
             if err.get("type") == "validation" and not _is_consumer_conflict(err):
-                if err.get("subtype") == "failed_precondition":
+                if _is_not_subscribed(err):
                     logger.error(
                         "[Lark] EventKey '%s' not subscribed in Feishu console — listener stopped.\n"
                         "  → 前往 https://open.feishu.cn → 你的应用 → [事件与回调] → [长连接] \n"
@@ -238,14 +247,22 @@ async def _event_loop(event_key: str) -> None:
                         "  → 原始错误：%s",
                         event_key, event_key, err.get("message", "")
                     )
-                else:
+                    await _terminate_proc_group(proc)
+                    return
+                if err.get("subtype") == "invalid_argument":
                     logger.error(
                         "[Lark] EventKey '%s' consumer invalid configuration — listener stopped: %s",
                         event_key, err.get("message", ""),
                     )
-                await _terminate_proc_group(proc)
-                return
-            if _is_consumer_conflict(err):
+                    await _terminate_proc_group(proc)
+                    return
+                # 未知的 failed_precondition / 其它 prerequisite：按暂时错误退避重试，
+                # 不要因为新增的前置条件就误停监听器。
+                logger.warning(
+                    "[Lark] EventKey '%s' validation failed (%s); retrying in %ss: %s",
+                    event_key, err.get("subtype", ""), backoff, err.get("message", ""),
+                )
+            elif _is_consumer_conflict(err):
                 logger.warning(
                     "[Lark] EventKey '%s' consumer busy (another consumer is running); retrying in %ss: %s",
                     event_key, backoff, err.get("message", ""),
