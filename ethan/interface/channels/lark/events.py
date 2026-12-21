@@ -100,6 +100,14 @@ async def _event_loop(event_key: str) -> None:
     """
     import os
 
+    # 先看渠道开关：停用后不再触发 lark-cli 自动安装，也不建立连接。
+    from ethan.core.config import get_config
+    cfg = get_config()
+    lark_cfg = getattr(cfg, "lark", None)
+    if lark_cfg and getattr(lark_cfg, "enabled", True) is False:
+        logger.info("[Lark] channel disabled (lark.enabled=false) — skipping event listener")
+        return
+
     lark_cli = shutil.which("lark-cli")
     if not lark_cli:
         # 镜像不再内置 lark-cli（插件化：由 plugin/channel 配置或此处自动补装）。
@@ -121,12 +129,6 @@ async def _event_loop(event_key: str) -> None:
             logger.error("[Lark] lark-cli auto-install failed%s — event listener not started", detail)
             return
 
-    from ethan.core.config import get_config
-    cfg = get_config()
-    lark_cfg = getattr(cfg, "lark", None)
-    if lark_cfg and getattr(lark_cfg, "enabled", True) is False:
-        logger.info("[Lark] channel disabled (lark.enabled=false) — skipping event listener")
-        return
     if not lark_cfg or not lark_cfg.app_id or not lark_cfg.app_secret:
         logger.info("[Lark] app_id/app_secret not configured — skipping event listener")
         return

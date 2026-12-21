@@ -81,6 +81,21 @@ for (const [name, Component] of [["Desktop", DesktopChannelsTab], ["Web", WebCha
     expect(screen.queryByText("已保存")).toBeNull();
   });
 
+  it(`${name} lark channel with saved credentials shows 已停用 when disabled`, async () => {
+    mocks.fetchChannels.mockResolvedValue([
+      {
+        ...larkChannel,
+        enabled: false,
+        config: { app_id: "cli_xxx", app_secret: "secret" },
+      },
+    ]);
+    mocks.fetchLarkDepsStatus.mockResolvedValue(depsStatus());
+
+    render(<Component />);
+    expect(await screen.findByText("已停用")).toBeTruthy();
+    expect(screen.queryByText("未配置")).toBeNull();
+  });
+
   it(`${name} wechat logged out never sends enabled=true for stale config`, async () => {
     // 配置里残留 enabled=true 但凭证已失效：复选框禁用，保存也不会把 true 发出去
     mocks.fetchChannels.mockResolvedValue([

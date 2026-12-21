@@ -201,6 +201,10 @@ export function ChannelConfigPanel({ api }: { api: ChannelApi }) {
       if (ch.config.logged_in) return { label: "已登录", variant: "secondary" };
       return { label: "未登录", variant: "secondary" };
     }
+    if (ch.id === "lark" && !ch.enabled
+      && String(ch.config.app_id || "").trim() && String(ch.config.app_secret || "").trim()) {
+      return { label: "已停用", variant: "secondary" };
+    }
     return ch.enabled ? { label: "已连接", variant: "default" } : { label: "未配置", variant: "secondary" };
   };
 

@@ -159,6 +159,16 @@ def test_start_lark_listener_skips_when_disabled(monkeypatch):
     assert events._listeners == []
 
 
+def test_event_loop_disabled_does_not_touch_deps_or_spawn(monkeypatch):
+    from ethan.interface.channels.lark import events
+
+    _write_config(None, monkeypatch, enabled=False)
+    monkeypatch.setattr(events.shutil, "which", lambda *a, **kw: (_ for _ in ()).throw(
+        AssertionError("停用状态不应探测或自动安装 lark-cli")
+    ))
+    asyncio.run(events._event_loop("im.message.receive_v1"))
+
+
 def test_list_plugins_reports_lark_channel_disabled(monkeypatch):
     from ethan.interface.commands import setup
 

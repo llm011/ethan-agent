@@ -304,10 +304,15 @@ async def add_plugin(name: str, req: AddPluginRequest) -> PluginActionResponse:
             from ethan.interface.commands.setup import _is_lark_channel_ready
 
             if not _is_lark_channel_ready():
+                install_status.begin(name, "安装飞书渠道依赖")
                 try:
-                    await asyncio.to_thread(_do_install, preset)
+                    await asyncio.to_thread(
+                        _do_install, preset, on_log=lambda line: install_status.log(name, line)
+                    )
                 except Exception as e:  # noqa: BLE001
+                    install_status.finish(name, str(e))
                     return PluginActionResponse(ok=False, message=f"安装失败: {e}", restart_required=False)
+                install_status.finish(name)
             if not _is_lark_channel_ready():
                 return PluginActionResponse(
                     ok=False,
