@@ -58,6 +58,7 @@ export function HistoryImportDialog({
   const [overwrite, setOverwrite] = useState(false);
   const [previewing, setPreviewing] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [error, setError] = useState("");
   const [preview, setPreview] = useState<HistoryImportPreviewResult | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -73,6 +74,7 @@ export function HistoryImportDialog({
     setOverwrite(false);
     setPreviewing(false);
     setImporting(false);
+    setProgress(null);
     setError("");
     setPreview(null);
     setSelected(new Set());
@@ -110,22 +112,35 @@ export function HistoryImportDialog({
 
   async function handleImport() {
     const ids = Array.from(selected);
+    const batchSize = 10;
     setImporting(true);
+    setProgress({ done: 0, total: ids.length });
     setError("");
+    const total: HistoryImportResult = { imported: [], updated: [], skipped: [], errors: [], total: 0 };
     try {
-      const data = await onImport(buildFilter({ session_ids: ids, overwrite }));
-      setResult(data);
-      if (data.imported.length || data.updated.length) {
+      for (let i = 0; i < ids.length; i += batchSize) {
+        const batch = ids.slice(i, i + batchSize);
+        const data = await onImport(buildFilter({ session_ids: batch, overwrite }));
+        total.imported.push(...data.imported);
+        total.updated.push(...data.updated);
+        total.skipped.push(...data.skipped);
+        total.errors.push(...data.errors);
+        total.total += data.total;
+        setProgress({ done: Math.min(i + batch.length, ids.length), total: ids.length });
+        setResult({ ...total });
+      }
+      if (total.imported.length || total.updated.length) {
         await onImported();
         const fresh = await onPreview(buildFilter({ session_ids: ids }));
         setPreview(fresh);
-        const done = new Set([...data.imported, ...data.updated].map((r) => r.session_id));
+        const done = new Set([...total.imported, ...total.updated].map((r) => r.session_id));
         setSelected((prev) => new Set(Array.from(prev).filter((id) => !done.has(id))));
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "导入失败");
     } finally {
       setImporting(false);
+      setProgress(null);
     }
   }
 
@@ -260,6 +275,12 @@ export function HistoryImportDialog({
           </div>
         )}
 
+        {progress && (
+          <div className="text-xs text-muted-foreground">
+            正在导入 {progress.done}/{progress.total} 条…
+          </div>
+        )}
+
         {result && (
           <div className="rounded-lg bg-muted/40 p-2 text-xs">
             已导入 {result.imported.length} 条、更新 {result.updated.length} 条、跳过 {result.skipped.length} 条
@@ -278,7 +299,7 @@ export function HistoryImportDialog({
           <Button variant="outline" onClick={onClose} disabled={importing}>关闭</Button>
           <Button onClick={handleImport} disabled={preview === null || selected.size === 0 || importing || previewing}>
             {importing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-            导入所选（{selected.size}）
+            {importing && progress ? `导入中 ${progress.done}/${progress.total}` : `导入所选（${selected.size}）`}
           </Button>
         </DialogFooter>
       </DialogContent>
