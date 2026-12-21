@@ -224,7 +224,7 @@ def test_upstream_error_is_recorded_and_retried_next_round(monkeypatch):
 
 
 def test_enable_starts_watcher_and_disable_stops_it(monkeypatch):
-    cfg = _setup_cfg(monkeypatch)
+    _setup_cfg(monkeypatch)
     _write_account("a123", {"name": "号", "pending": False})
     puts = []
     monkeypatch.setattr(runtime, "upstream_call", _fake_upstream(puts))
@@ -401,3 +401,73 @@ def test_on_startup_running_aligns_account_settings(monkeypatch):
     assert body["triggers"]["group_at_only"] is True
     # on_shutdown 取消 watcher 不报错
     run(service.on_shutdown())
+
+
+def test_update_settings_tool_merges_overrides_and_null_resets(monkeypatch):
+    from ethan.tools.builtin.larkagentx_tools import LarkAgentxUpdateSettingsTool
+
+    _setup_cfg(monkeypatch, exclude=["111"], group_at_only=True)
+    _write_account("a123", {"name": "号", "pending": False})
+    puts = []
+
+    async def ready():
+        return None
+
+    monkeypatch.setattr(service, "_ensure_runtime_ready", ready)
+
+    async def fake_call(method, path, *, json_body=None, timeout=15.0):
+        if method == "GET" and path == "/accounts/a123/settings":
+            meta = _read_meta("a123")
+            body = {
+                "remark": meta.get("name", ""),
+                "autostart": bool(meta.get("autostart", False)),
+                **{k: v for k, v in (meta.get("settings") or {}).items()},
+            }
+            return body
+        if method == "PUT" and path == "/accounts/a123/settings":
+            puts.append(json_body)
+            meta = _read_meta("a123")
+            body = dict(json_body or {})
+            meta["name"] = body.get("remark", meta.get("name", ""))
+            meta["autostart"] = bool(body.get("autostart", False))
+            meta["settings"] = {k: v for k, v in body.items() if k not in ("remark", "autostart")}
+            _write_account("a123", meta)
+            return {"applied": True}
+        return {"applied": True}
+
+    monkeypatch.setattr(runtime, "upstream_call", fake_call)
+    tool = LarkAgentxUpdateSettingsTool()
+    assert tool.side_effect is True
+    assert "a123" in tool.consent_check(account_id="a123", updates={"mark_read": False})
+    assert tool.consent_scope(account_id="a123", updates={"mark_read": False}) != tool.consent_scope(
+        account_id="a123", updates={"ack_reaction": True}
+    )
+
+    out = json.loads(run(tool.run(updates={"mark_read": False}, account_id="a123")))
+    assert out["ok"] is True
+    assert out["manual_overrides"]["mark_read"] is False
+    assert puts[-1]["mark_read"] is False
+    assert puts[-1]["triggers"]["exclude_chats"] == ["111"]  # 基线保留
+    assert puts[-1]["remark"] == "号" and puts[-1]["autostart"] is False
+
+    out2 = json.loads(run(tool.run(updates={"triggers": {"group_at_only": False}}, account_id="a123")))
+    assert out2["manual_overrides"] == {
+        "mark_read": False,
+        "triggers": {"group_at_only": False},
+    }
+    assert out2["account_effective"]["group_at_only"] is False
+    assert out2["account_effective"]["backend"] == "ethan"
+
+    out3 = json.loads(
+        run(tool.run(updates={"mark_read": None, "triggers": None}, account_id="a123"))
+    )
+    assert out3["manual_overrides"] == {}
+    assert out3["account_effective"]["mark_read"] is True
+    assert out3["account_effective"]["group_at_only"] is True
+
+    bad = run(tool.run(updates={"nope": 1}, account_id="a123"))
+    assert "不支持的设置字段" in bad
+    bad2 = run(tool.run(updates={"triggers": {"nope": 1}}, account_id="a123"))
+    assert "不支持的 triggers 字段" in bad2
+    bad3 = run(tool.run(updates="[]", account_id="a123"))
+    assert "必须是对象" in bad3

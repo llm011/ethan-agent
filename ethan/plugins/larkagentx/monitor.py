@@ -312,6 +312,87 @@ def _prune_overrides(overrides: dict[str, Any], baseline: dict[str, Any]) -> dic
     return result
 
 
+def validate_updates(updates: dict[str, Any]) -> None:
+    """校验账号级设置更新入参的字段名；值由 validate_payload 统一校验。"""
+    if not isinstance(updates, dict) or not updates:
+        raise ValueError("updates 必须是非空对象")
+    unknown = sorted(k for k in updates if k not in SETTING_KEYS)
+    if unknown:
+        raise ValueError(f"不支持的设置字段: {', '.join(unknown)}")
+    triggers = updates.get("triggers")
+    if "triggers" in updates:
+        if triggers is not None and not isinstance(triggers, dict):
+            raise ValueError("triggers 必须是对象")
+        if isinstance(triggers, dict):
+            bad = sorted(k for k in triggers if k not in TRIGGER_KEYS)
+            if bad:
+                raise ValueError(f"不支持的 triggers 字段: {', '.join(bad)}")
+
+
+def merge_updates(overrides: dict[str, Any], baseline: dict[str, Any], updates: dict[str, Any]) -> dict[str, Any]:
+    """把更新合并进手动覆盖集合；值为 None 表示撤销该覆盖。"""
+    result = json.loads(json.dumps(overrides or {}))
+    for key, value in updates.items():
+        if key == "triggers":
+            continue
+        if value is None:
+            result.pop(key, None)
+        else:
+            result[key] = value
+    if "triggers" in updates and updates.get("triggers") is None:
+        result.pop("triggers", None)
+    triggers = updates.get("triggers")
+    if isinstance(triggers, dict):
+        merged = dict(result.get("triggers") or {})
+        for key, value in triggers.items():
+            if value is None:
+                merged.pop(key, None)
+            else:
+                merged[key] = value
+        if merged:
+            result["triggers"] = merged
+        else:
+            result.pop("triggers", None)
+    return _prune_overrides(result, baseline)
+
+
+async def update_account_settings(
+    cfg: LarkAgentXConfig,
+    account_id: str,
+    updates: dict[str, Any],
+    *,
+    remark: str = "",
+    autostart: bool = False,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """把账号级设置更新并入手动覆盖，校验后直接 PUT 给上游热生效。"""
+    validate_updates(updates)
+    async with _get_lock():
+        meta = read_account_meta(account_id)
+        baseline = _baseline(cfg, meta, remark=remark, autostart=autostart)
+        entry = _load_sync().get(account_id) or {}
+        current = _current_settings(meta)
+        if "snapshot" not in entry:
+            overrides = diff_against_baseline(current, baseline)
+        else:
+            snapshot = settings_view(entry.get("snapshot") or {})
+            stored = entry.get("overrides") if isinstance(entry.get("overrides"), dict) else {}
+            overrides = update_overrides(current, snapshot, baseline, stored)
+        overrides = merge_updates(overrides, baseline, updates)
+        payload = validate_payload(apply_overrides(baseline, overrides))
+        try:
+            await runtime.upstream_call(
+                "PUT", f"/accounts/{account_id}/settings", json_body=payload
+            )
+        except UpstreamError as exc:
+            _note_error(account_id, exc.detail)
+            raise
+        except Exception as exc:  # noqa: BLE001
+            _note_error(account_id, str(exc))
+            raise
+        record_pushed(account_id, payload, overrides)
+        return payload, overrides
+
+
 def record_pushed(
     account_id: str,
     payload: dict[str, Any],

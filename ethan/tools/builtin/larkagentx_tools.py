@@ -2,7 +2,7 @@
 
 所有操作都经由插件 service 层调用本机 LarkAgentX 服务：
 - 只读：账号列表、会话列表、会话/话题消息、长期记忆、设置查看。
-- 对外副作用：发送消息、按会话开关触发、修改长期记忆
+- 对外副作用：发送消息、按会话开关触发、更新账号级设置、修改长期记忆
   （`side_effect=True`，受渠道主人守卫与授权流程约束）。
 - 账号增删/扫码/启停等生命周期管理不在这里暴露，仍走设置页。
 """
@@ -286,10 +286,70 @@ class LarkAgentxGetSettingsTool(_LarkAgentXTool):
         return await self._run(service.get_settings, account_id)
 
 
+class LarkAgentxUpdateSettingsTool(_LarkAgentXTool):
+    name = "larkagentx_update_settings"
+    description = (
+        "更新 LarkAgentX 某账号的账号级设置（写入手动覆盖并立即热生效，不改插件基线）。"
+        "updates 是对象，键为上游 settings 字段：mark_read、reply_in_topic、reply_mode、"
+        "reply_signature、ack_reaction、deny_reply、context_scope、memory_enabled、"
+        "memory_review_at、system_prompt、agent_model、workdir、agent_timeout 或 triggers"
+        "（triggers 支持 prefix、chat_types、include_chats、exclude_chats、include_senders、"
+        "exclude_senders、keywords、group_at_only、dm_enabled、self_chat_enabled，逐键合并）。"
+        "某字段传 null 表示撤销该字段的手动覆盖、回退到插件基线。不改 remark/autostart；"
+        "这是配置修改操作，需用户授权。"
+    )
+    parameters = {
+        "type": "object",
+        "properties": {
+            "updates": {
+                "type": "object",
+                "description": "要覆盖的 settings 字段（键值对象；字段值为 null 表示撤销该覆盖）",
+            },
+            "account_id": {
+                "type": "string",
+                "description": "LarkAgentX 账号 id（先用 larkagentx_list_accounts 获取），不要假设为 default",
+                "default": "default",
+            },
+        },
+        "required": ["updates"],
+        "additionalProperties": False,
+    }
+    side_effect = True
+
+    def consent_check(self, **kwargs) -> str | None:
+        account_id = kwargs.get("account_id") or "default"
+        updates = kwargs.get("updates")
+        keys = ", ".join(sorted(updates)) if isinstance(updates, dict) else ""
+        return f"修改 LarkAgentX 账号 {account_id} 的设置（{keys or 'settings'}）"
+
+    def consent_scope(self, **kwargs) -> str:
+        account_id = kwargs.get("account_id") or "default"
+        updates = kwargs.get("updates")
+        keys = ",".join(sorted(updates)) if isinstance(updates, dict) else ""
+        return f"{self.name}:{account_id}:{keys}"
+
+    async def run(
+        self,
+        updates: dict[str, Any],
+        account_id: str = "default",
+    ) -> str:
+        from ethan.plugins.larkagentx import service
+
+        if isinstance(updates, str):
+            try:
+                updates = json.loads(updates)
+            except ValueError:
+                return "LarkAgentX 错误: updates 必须是 JSON 对象"
+        if not isinstance(updates, dict):
+            return "LarkAgentX 错误: updates 必须是对象"
+        return await self._run(service.update_settings, account_id, updates)
+
+
 class LarkAgentxSetChatTriggerTool(_LarkAgentXTool):
     name = "larkagentx_set_chat_trigger"
     description = (
-        "按会话开启或关闭 LarkAgentX 的自动回复触发（写入账号 triggers 并热生效）。"
+        "按会话开启或关闭 LarkAgentX 的自动回复触发（等价于 larkagentx_update_settings 更新 "
+        "triggers 的 include_chats/exclude_chats，保留其他设置）。"
         "chat_id 必须是本地数字会话 id（来自 larkagentx_list_chats）。"
         "这是配置修改操作，需用户授权。"
     )
@@ -341,5 +401,6 @@ LARKAGENTX_TOOLS = (
     LarkAgentxSendMessageTool,
     LarkAgentxMemoryTool,
     LarkAgentxGetSettingsTool,
+    LarkAgentxUpdateSettingsTool,
     LarkAgentxSetChatTriggerTool,
 )
