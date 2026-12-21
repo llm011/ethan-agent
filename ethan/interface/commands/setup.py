@@ -302,6 +302,8 @@ def _menu_plugins() -> None:
             installed = _is_optional_dep_installed(p)
         elif p["install_type"] == "skill":
             installed = name in installed_skills
+        elif p["install_type"] == "lark_channel":
+            installed = _check_plugin_installed(p)
         else:
             installed = name in installed_plugins
         mark = "✓" if installed else "✗"
@@ -890,6 +892,8 @@ def _setup_lark() -> None:
     # 保存
     for k, v in values.items():
         setattr(config.lark, k, v)
+    # 重新填写凭证即视为启用飞书渠道
+    config.lark.enabled = True
     save_config(config)
     console.print()
     console.print("[green]✓ 飞书配置已保存[/green]")

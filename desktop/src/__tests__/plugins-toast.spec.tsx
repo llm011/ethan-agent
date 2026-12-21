@@ -76,4 +76,39 @@ for (const [name, Component] of [["Desktop", Desktop], ["Web", Web]] as const) {
     resolveAdd({ ok: true, message: "已安装", restart_required: true });
     await waitFor(() => expect(mocks.success).toHaveBeenCalled());
   });
+
+  it(`${name} lark-channel enabled shows 停用 and calls removePlugin`, async () => {
+    mocks.fetchPlugins.mockResolvedValue([{
+      name: "lark-channel", label: "飞书渠道依赖", description: "", category: "preset",
+      status: "enabled", fields: [], current_values: {},
+    }]);
+    mocks.removePlugin.mockResolvedValue({
+      ok: true, message: "飞书渠道已停用（已断开与飞书的长连接，本机依赖与凭证保留）", restart_required: false,
+    });
+    render(<Component />);
+    expect(screen.queryByText("移除")).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "停用" }));
+    await waitFor(() => expect(mocks.removePlugin).toHaveBeenCalledWith("lark-channel"));
+    await waitFor(() => expect(mocks.success).toHaveBeenCalledWith(
+      "飞书渠道已停用（已断开与飞书的长连接，本机依赖与凭证保留）",
+    ));
+    expect(mocks.fetchPlugins).toHaveBeenCalledTimes(2);
+  });
+
+  it(`${name} lark-channel disabled shows 已停用 and re-enables via addPlugin`, async () => {
+    mocks.fetchPlugins.mockResolvedValue([{
+      name: "lark-channel", label: "飞书渠道依赖", description: "", category: "preset",
+      status: "disabled", fields: [], current_values: {},
+      install_hint: "将重新连接飞书渠道（保留本机依赖与凭证）",
+    }]);
+    mocks.addPlugin.mockResolvedValue({
+      ok: true, message: "飞书渠道已启用（已连接飞书）", restart_required: false,
+    });
+    render(<Component />);
+    expect(await screen.findByText("已停用")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "启用" }));
+    expect(await screen.findByText("启用中…")).toBeTruthy();
+    await waitFor(() => expect(mocks.addPlugin).toHaveBeenCalledWith("lark-channel"));
+    await waitFor(() => expect(mocks.success).toHaveBeenCalledWith("飞书渠道已启用（已连接飞书）"));
+  });
 }

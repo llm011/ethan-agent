@@ -171,6 +171,11 @@ Web/Desktop 的 `/agenda` 同步提供多标签筛选、按首标签区分背景
 
 ## 飞书渠道
 
+设置页「插件管理 → 飞书渠道依赖」的启用/停用只控制渠道开关 `lark.enabled`：
+停用会断开当前长连接并落盘 `enabled: false`（下次启动也不连接），但保留本机
+`lark-oapi` / `lark-cli` 依赖与 `app_id` / `app_secret` 等凭证；`enabled` 未写
+的旧配置按启用处理以保持兼容。重新填写飞书凭证或在渠道页保存会重新启用。
+
 当前职责比旧 `events → stream → send → render` 四模块图更细：
 
 | 模块 | 职责 |

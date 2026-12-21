@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
 from ethan.core import install_status
-from ethan.core.config import get_config, save_config
+from ethan.core.config import get_config, reload_config, save_config
 
 from .deps import verify_token
 
@@ -178,14 +178,21 @@ async def list_plugins():
         if p.get("install_type") == "plugin":
             continue
         installed = _check_plugin_installed(p)
+        status = "enabled" if installed else "not_installed"
+        # 飞书渠道：依赖装好但被显式停用（lark.enabled=false）时显示「已停用」
+        if installed and p.get("install_type") == "lark_channel" and config.lark.enabled is False:
+            status = "disabled"
+        hint = _install_hint_text(p)
+        if installed and p.get("install_type") == "lark_channel":
+            hint = "将重新连接飞书渠道（保留本机依赖与凭证）"
         plugins.append(
             PluginOut(
                 name=p["name"],
                 label=p.get("label", p["name"]),
                 description=p.get("description", ""),
                 category="preset",
-                status="enabled" if installed else "not_installed",
-                install_hint=_install_hint_text(p),
+                status=status,
+                install_hint=hint,
             ).model_dump()
         )
 
@@ -316,6 +323,47 @@ async def add_plugin(name: str, req: AddPluginRequest) -> PluginActionResponse:
 
     preset = next((p for p in PRESET_PLUGINS if p["name"] == name), None)
     if preset:
+        if preset.get("install_type") == "lark_channel":
+            # 启用飞书渠道：保留本机依赖与凭证，只恢复长连接。
+            from ethan.interface.commands.setup import _is_lark_channel_ready
+
+            if not _is_lark_channel_ready():
+                install_status.begin(name, "安装飞书渠道依赖")
+                try:
+                    await asyncio.to_thread(
+                        _do_install, preset, on_log=lambda line: install_status.log(name, line)
+                    )
+                except Exception as e:  # noqa: BLE001
+                    install_status.finish(name, str(e))
+                    return PluginActionResponse(ok=False, message=f"安装失败: {e}", restart_required=False)
+                install_status.finish(name)
+            if not _is_lark_channel_ready():
+                return PluginActionResponse(
+                    ok=False,
+                    message="飞书渠道依赖（lark-oapi / lark-cli）未就绪，未能启用",
+                    restart_required=False,
+                )
+            config = get_config()
+            config.lark.enabled = True
+            save_config(config)
+            reload_config()
+            from ethan.interface import api as api_mod
+
+            api_mod.reset_lark_ready_cache()
+            if api_mod._lark_ready():
+                from ethan.interface.channels.lark.events import start_lark_listener
+
+                start_lark_listener()
+                return PluginActionResponse(
+                    ok=True,
+                    message="飞书渠道已启用（已连接飞书）",
+                    restart_required=False,
+                )
+            return PluginActionResponse(
+                ok=True,
+                message="飞书渠道已启用（未配置飞书应用凭证，配置后重启生效）",
+                restart_required=False,
+            )
         install_status.begin(name, "安装插件")
         try:
             params = inspect.signature(_do_install).parameters
@@ -386,6 +434,40 @@ async def remove_plugin(name: str) -> PluginActionResponse:
                     return PluginActionResponse(ok=True, message=f"插件 {name} 当前未安装")
                 return PluginActionResponse(ok=False, message=f"移除失败: {exc}")
             return PluginActionResponse(ok=True, message=f"插件 {name} 已移除", restart_required=True)
+        if preset and preset.get("install_type") == "lark_channel":
+            # 停用飞书渠道：只断开长连接并持久化 enabled=false，
+            # 不删除 lark-oapi / lark-cli，也不清空 app_id / app_secret 等凭证。
+            config = get_config()
+            config.lark.enabled = False
+            save_config(config)
+            reload_config()
+            from ethan.interface import api as api_mod
+
+            api_mod.reset_lark_ready_cache()
+            try:
+                from ethan.interface.channels.lark.events import (
+                    _wait_lark_listener_stopped,
+                    stop_lark_listener,
+                )
+
+                stop_lark_listener()
+                await _wait_lark_listener_stopped()
+            except Exception:  # noqa: BLE001
+                import logging
+
+                logging.getLogger(__name__).warning(
+                    "停用飞书渠道时停止事件监听失败，重启服务后生效", exc_info=True
+                )
+                return PluginActionResponse(
+                    ok=True,
+                    message="飞书渠道已停用（下次启动不再连接；当前连接将在重启后断开）",
+                    restart_required=True,
+                )
+            return PluginActionResponse(
+                ok=True,
+                message="飞书渠道已停用（已断开与飞书的长连接，本机依赖与凭证保留）",
+                restart_required=False,
+            )
         if preset:
             return PluginActionResponse(ok=False, message=f"插件 {name} 不支持在此卸载，请使用对应安装工具管理")
         return PluginActionResponse(ok=False, message=f"未知插件: {name}", restart_required=False)

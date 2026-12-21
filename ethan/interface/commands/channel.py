@@ -59,9 +59,16 @@ def list_channels(ctx: typer.Context):
     if lark.encrypt_key:
         lark_fields.append("encrypt_key")
     lark_ok = bool(lark.app_id and lark.app_secret)
+    lark_stopped = lark_ok and lark.enabled is False
+    if lark_stopped:
+        lark_status = "[yellow]已停用[/yellow]"
+    elif lark_ok:
+        lark_status = "[green]✓ 已启用[/green]"
+    else:
+        lark_status = "[dim]✗ 未配置[/dim]"
     table.add_row(
         "lark (飞书)",
-        "[green]✓ 已启用[/green]" if lark_ok else "[dim]✗ 未配置[/dim]",
+        lark_status,
         ", ".join(lark_fields) or "—",
     )
 
@@ -87,11 +94,14 @@ def list_channels(ctx: typer.Context):
     lark_cli = shutil.which("lark-cli")
     console.print(table)
     console.print()
-    if lark_ok and not lark_cli:
+    if lark_ok and not lark_stopped and not lark_cli:
         console.print("[yellow]⚠ 已配置飞书但未检测到 lark-cli，事件监听不会启动。[/yellow]")
         console.print("  自动安装：[cyan]ethan channel set lark --app-id <id> --app-secret <secret>[/cyan]")
         console.print("  或仅装依赖：[cyan]ethan plugin add lark-channel[/cyan]")
-    console.print("[dim]提示：ethan serve 启动时若有 app_id+app_secret 会自动建立飞书长连接。[/dim]")
+    if lark_stopped:
+        console.print("[dim]提示：飞书渠道已停用（lark.enabled=false），下次启动不会建立长连接。[/dim]")
+    else:
+        console.print("[dim]提示：ethan serve 启动时若有 app_id+app_secret 会自动建立飞书长连接。[/dim]")
 
 
 @app.command("add")
@@ -164,6 +174,7 @@ def set_channel(
         config.lark.verification_token = verification_token
     if encrypt_key:
         config.lark.encrypt_key = encrypt_key
+    config.lark.enabled = True
     save_config(config)
     reload_config()
     console.print(f"[green]✓ {channel} 已更新[/green]")
@@ -198,6 +209,7 @@ def unset_channel(
         config.lark.app_secret = ""
         config.lark.verification_token = ""
         config.lark.encrypt_key = ""
+        config.lark.enabled = False
         save_config(config)
         reload_config()
         console.print("[green]✓ lark 配置已清除[/green]")
@@ -269,6 +281,7 @@ def _save_lark(values: dict) -> None:
     for k, v in values.items():
         if hasattr(config.lark, k):
             setattr(config.lark, k, v)
+    config.lark.enabled = True
     save_config(config)
     reload_config()
 
