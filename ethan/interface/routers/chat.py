@@ -177,7 +177,13 @@ async def poll(hide_heartbeat: bool = False, hide_scheduled: bool = False,
             }
             for s in sessions
         ],
+        # active_sessions 保持「与本次会话切片同口径」的既有契约：侧边栏用
+        # hide_scheduled/hide_heartbeat 轮询，活跃点也要按同样过滤口径展示。
         "active_sessions": [s.id for s in sessions if rm.has_active(s.id, user_id)],
+        # 权威全集（不经过 recent-50 切片、不做标题前缀过滤）：供聊天页的
+        # 僵尸 streaming 对账使用——会话滑出切片后切片口径会漏报，可能把
+        # 仍在跑的会话误判为已结束。
+        "active_sessions_all": rm.active_session_ids(user_id),
     }
 
 

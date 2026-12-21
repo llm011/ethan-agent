@@ -75,6 +75,8 @@ The published image is `ghcr.io/llm011/ethan-agent`. Validate credentials and mo
 
 Native `chat` and `stream_chat` share orchestration while preserving their transport policies. Tool calls, results and reasoning protocol history are distinct from the final assistant summary. Checkpoints preserve completed work; unknown side effects are not automatically replayed after interruption. Streaming replay uses event/run identity rather than deleting repeated text. Hosted agent shells reject common commands that restart their own service; restart recovery explains interrupted runs instead of treating process shutdown as a network retry failure. A durable recovery queue and independent recovery worker can resume eligible interrupted runs after the server returns; uncertain side effects require confirmation, and user-stopped work is not automatically replayed. See [durable recovery](docs/durable-run-recovery.md).
 
+Web and Desktop reconnect when the chat stream stops delivering bytes. Hosted agent shells also reject common commands that would stop their own run.
+
 See [agent loop](docs/agent-loop.md), [wire history](docs/wire-transcripts.md), [checkpoints](docs/run-checkpoints.md), [startup recovery](docs/session-startup-recovery.md), and [stream replay](docs/chat-stream-replay.md).
 
 ### Kernels

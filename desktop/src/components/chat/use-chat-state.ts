@@ -141,7 +141,7 @@ export function useChatState(initialSessionId?: string) {
   // ChatView 自己的状态。事件消费见下面那个 useEffect。
   // 服务端「正在产出」的会话集合（含别的端/渠道/定时任务发起的）：供停止按钮用。
   // 其它端发起的任务在本端没有 SSE，本地 streaming 为 false，但要能停止。
-  const serverActiveSessions = useLiveSessions();
+  const { serverActiveSessions, authoritativeActivePoll } = useLiveSessions();
 
   // 当前**正在显示**的会话 id（实时）。
   //
@@ -214,7 +214,7 @@ export function useChatState(initialSessionId?: string) {
     });
   }, []);
 
-  return { initialSessionId, navigate, pathname, messages, setMessages, messagesRef, streaming, setStreaming, hasOlder, setHasOlder, loadingOlder, setLoadingOlder, olderReqSessionRef, streamingRef, _setStreaming, bgTasks, setBgTasks, bgPolling, setBgPolling, stopping, setStopping, activeSession, setActiveSession, sessionTitle, setSessionTitle, kernelSessionId, setKernelSessionId, kernelKind, setKernelKind, sessionSource, setSessionSource, sessionIsScheduled, setSessionIsScheduled, sessionPinnedAt, setSessionPinnedAt, pinTogglingRef, sessionUsage, setSessionUsage, models, setModels, selectedModel, setSelectedModel, quote, setQuote, schedules, setSchedules, showOnboarding, setShowOnboarding, consentRequest, setConsentRequest, consentExpired, setConsentExpired, cleanupConfirm, setCleanupConfirm, askUserRequest, setAskUserRequest, waitforUserRequest, setWaitForUserRequest, mode, setMode, autoConsent, setAutoConsent, handleAutoConsentChange, loadingSession, setLoadingSession, modes, setModes, annotationsByMessage, setAnnotationsByMessage, readingMessage, setReadingMessage, shareMessage, setShareMessage, shareDefaultKey, setShareDefaultKey, streamAbortRef, refreshChainRef, sessionLoadRef, lastLoadedSessionRef, displayedSessionRef, lastRouteSessionRef, routeSessionId, sessionActiveChecker, inputStore, pendingFiles, setPendingFiles, inputStoreRef, preview, previewOpen, panelWidth, setPanelWidth, panelWidthRef, containerRef, handleResize, handleResizeEnd, serverActiveSessions };
+  return { initialSessionId, navigate, pathname, messages, setMessages, messagesRef, streaming, setStreaming, hasOlder, setHasOlder, loadingOlder, setLoadingOlder, olderReqSessionRef, streamingRef, _setStreaming, bgTasks, setBgTasks, bgPolling, setBgPolling, stopping, setStopping, activeSession, setActiveSession, sessionTitle, setSessionTitle, kernelSessionId, setKernelSessionId, kernelKind, setKernelKind, sessionSource, setSessionSource, sessionIsScheduled, setSessionIsScheduled, sessionPinnedAt, setSessionPinnedAt, pinTogglingRef, sessionUsage, setSessionUsage, models, setModels, selectedModel, setSelectedModel, quote, setQuote, schedules, setSchedules, showOnboarding, setShowOnboarding, consentRequest, setConsentRequest, consentExpired, setConsentExpired, cleanupConfirm, setCleanupConfirm, askUserRequest, setAskUserRequest, waitforUserRequest, setWaitForUserRequest, mode, setMode, autoConsent, setAutoConsent, handleAutoConsentChange, loadingSession, setLoadingSession, modes, setModes, annotationsByMessage, setAnnotationsByMessage, readingMessage, setReadingMessage, shareMessage, setShareMessage, shareDefaultKey, setShareDefaultKey, streamAbortRef, refreshChainRef, sessionLoadRef, lastLoadedSessionRef, displayedSessionRef, lastRouteSessionRef, routeSessionId, sessionActiveChecker, inputStore, pendingFiles, setPendingFiles, inputStoreRef, preview, previewOpen, panelWidth, setPanelWidth, panelWidthRef, containerRef, handleResize, handleResizeEnd, serverActiveSessions, authoritativeActivePoll };
 }
 
 export type ChatState = ReturnType<typeof useChatState>;

@@ -46,10 +46,43 @@ export interface ChatMessage {
 
 export type StreamChunk = { event_id?: number; run_id?: string; content?: string; done?: boolean; stopped?: boolean; error?: string; model?: string; usage?: Record<string, number>; ttfb_ms?: number; total_ms?: number; message_id?: number; title?: string; tool?: string; args?: string; intent?: string; state?: string; id?: string; duration_ms?: number; gen_ms?: number | null; ended_at?: number | null; result_preview?: string; result_detail?: string; entity_type?: string; entity_id?: string; injected?: string[]; injected_added?: { id: string; content: string }; injected_removed?: string; sub_steps?: Array<{ tool: string; args: string; state: string; duration_ms?: number | null; result_preview?: string }>; ui?: unknown[]; mcp_app?: { uri: string; data?: Record<string, unknown>; html?: string; csp?: Record<string, string[]> }; cards?: Array<{ type: string; [key: string]: unknown }>; consent_request?: boolean; request_id?: string; description?: string; detail?: string; thinking?: boolean; heartbeat?: boolean; elapsed?: number; skills_matched?: Array<{ name: string; is_default?: boolean }>; kernel?: string; kernel_name?: string; kernel_session_id?: string; kernel_kind?: string; background_polling?: boolean; bg_polling?: boolean; polling_message?: string; new_message?: boolean; confirm_browser_cleanup?: boolean; sessions?: Array<{ sessionId: string; title: string; tabCount: number }>; ask_user_request?: boolean; question?: string; options?: Array<{ label: string; value: string }>; default?: string; timeout?: number; wait_for_user_request?: boolean; prompt?: string; input_type?: string; placeholder?: string; confirm_label?: string; cancel_label?: string };
 
+/** SSE 读空闲超时：后端 _sse_from_run 每 15s 必发一行 `: keepalive` 注释，
+ *  所以正常连接最多 15s 就有字节。取 45s（3 个 keepalive 周期）作为「连接半死」
+ *  判据。fetchWithTimeout 的超时只覆盖建连，管不到这里的 reader.read()；不加这层，
+ *  WebKit/休眠唤醒/代理切换导致的半死连接会让 read() 永久 pending，
+ *  consumeStream 末尾的 setStreaming(false) 永远不执行 —— 停止按钮僵尸、
+ *  发送被 streamingRef 静默拦截（2026-12-21 fe61 会话 23 分钟僵尸态事故，
+ *  发生在桌面端 v1.0.15/WebKit）。 */
+const SSE_READ_IDLE_TIMEOUT_MS = 45_000;
+
+/** 带空闲超时的 reader.read()：超时后取消底层流并抛错，错误消息含
+ *  "SSE connection dropped"，复用 use-chat-stream 已有的断线重连/定稿链。 */
+async function readSSEChunk(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  idleTimeoutMs: number,
+): Promise<ReadableStreamReadResult<Uint8Array>> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const idle = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error("SSE connection dropped: read idle timeout"));
+      void reader.cancel().catch(() => {});
+    }, idleTimeoutMs);
+  });
+  try {
+    return await Promise.race([reader.read(), idle]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /** 把一个 SSE Response body 解析成事件流（streamChat / streamResume 共用）。
  *  SSE 的 `id:` 行是恢复游标的权威来源，覆盖 JSON 数据里的同名字段。
- *  如果连接被静默断开（未收到 done 事件就 EOF），抛错让调用方触发重连。 */
-export async function* parseSSE(res: Response): AsyncGenerator<StreamChunk> {
+ *  如果连接被静默断开（未收到 done 事件就 EOF），或长时间无任何字节（半死连接），
+ *  抛错让调用方触发重连。 */
+export async function* parseSSE(
+  res: Response,
+  idleTimeoutMs: number = SSE_READ_IDLE_TIMEOUT_MS,
+): AsyncGenerator<StreamChunk> {
   const reader = res.body?.getReader();
   if (!reader) throw new Error("No response body");
 
@@ -59,7 +92,7 @@ export async function* parseSSE(res: Response): AsyncGenerator<StreamChunk> {
   let eventId: number | undefined;
 
   while (true) {
-    const { done, value } = await reader.read();
+    const { done, value } = await readSSEChunk(reader, idleTimeoutMs);
     if (done) {
       // 连接关闭：如果没收到过 done 事件，说明是被静默断开（如 WebKit 空闲超时）
       if (!sawDone) throw new Error("SSE connection dropped");

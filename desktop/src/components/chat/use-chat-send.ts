@@ -214,29 +214,50 @@ export function useChatSend(state: ChatState, actions: ChatActions) {
     streamAbortRef.current = ac;
 
     setPendingInjected([]); // 新 run：待处理队列重新开始
-    const chatMessages: ChatMessage[] = await Promise.all(newMessages.map(async (m) => ({
-      role: m.role,
-      content: m.content,
-      // 非图片附件只传元数据（正文留在服务端 uploads/），后端落库时归位到会话目录
-      files: m.files && m.files.length > 0 ? m.files : undefined,
-      images: m.images ? await Promise.all(m.images.map(pendingFileToImagePayload)) : undefined,
-    })));
+    try {
+      const chatMessages: ChatMessage[] = await Promise.all(newMessages.map(async (m) => ({
+        role: m.role,
+        content: m.content,
+        // 非图片附件只传元数据（正文留在服务端 uploads/），后端落库时归位到会话目录
+        files: m.files && m.files.length > 0 ? m.files : undefined,
+        images: m.images ? await Promise.all(m.images.map(pendingFileToImagePayload)) : undefined,
+      })));
 
-    // 显式把「当前显示的会话」指派为本次发送的会话：新建会话时 sessionId 先于路由生效，
-    // 不指派的话流启动瞬间 ref 仍停在旧值，这个流自己的 chunk 会被守卫误丢。
-    displayedSessionRef.current = sessionId;
-    await consumeStream(
-      streamChat(chatMessages, selectedModel, sessionId, { quote: sentQuote, mode, btw: isBtw, review: isReview, autoConsent, signal: ac.signal }),
-      newMessages,
-      {
-        setMessages, setConsentRequest, setCleanupConfirm, setAskUserRequest, setWaitForUserRequest, setBgPolling,
-        setSessionTitle, setKernelSessionId, setKernelKind, setSessionUsage, setStopping, setStreaming: _setStreaming, setPendingInjected,
-        activeSession: sessionId,
-        isSessionActive: sessionActiveChecker(sessionId),
-      },
-      true,
-      ac.signal,
-    );
+      if (ac.signal.aborted || streamAbortRef.current !== ac) return;
+
+      // 显式把「当前显示的会话」指派为本次发送的会话：新建会话时 sessionId 先于路由生效，
+      // 不指派的话流启动瞬间 ref 仍停在旧值，这个流自己的 chunk 会被守卫误丢。
+      displayedSessionRef.current = sessionId;
+      await consumeStream(
+        streamChat(chatMessages, selectedModel, sessionId, { quote: sentQuote, mode, btw: isBtw, review: isReview, autoConsent, signal: ac.signal }),
+        newMessages,
+        {
+          setMessages, setConsentRequest, setCleanupConfirm, setAskUserRequest, setWaitForUserRequest, setBgPolling,
+          setSessionTitle, setKernelSessionId, setKernelKind, setSessionUsage, setStopping: (v) => { if (streamAbortRef.current === ac) setStopping(v); }, setStreaming: (v) => { if (streamAbortRef.current === ac) _setStreaming(v); }, setPendingInjected,
+          activeSession: sessionId,
+          isSessionActive: sessionActiveChecker(sessionId),
+        },
+        true,
+        ac.signal,
+      );
+    } catch (e) {
+      if (ac.signal.aborted || streamAbortRef.current !== ac) return;
+      // consumeStream 内部已兜底绝大多数错误并复位 streaming；这里只防
+      // 「进入 consumeStream 之前」的抛错（如图片转 base64 失败）——否则
+      // streamingRef 永久 true，发送被静默拦截、停止按钮僵尸。
+      if ((e as { name?: string })?.name === "AbortError") {
+        setStopping(false);
+        _setStreaming(false);
+        return;
+      }
+      setMessages(prev => [...prev, {
+        role: "assistant",
+        content: `⚠️ 发送失败：${e instanceof Error ? e.message : "未知错误"}\n\n请重试。`,
+        created_at: Date.now() / 1000,
+      }]);
+      setStopping(false);
+      _setStreaming(false);
+    }
   };
   handleSendRef.current = handleSend;
 

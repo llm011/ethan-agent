@@ -4,6 +4,7 @@ import { fetchSession, fetchSessionPage, deleteMessage, resumeFromMessage, injec
 
 import { mergeSessionPageIntoCache } from "@/lib/session-cache";
 import { IDLE_SESSION_REFRESH_EVENT } from "@/components/chat/use-live-sessions";
+import { useZombieStreamGuard } from "@ethan/shared/chat/use-zombie-stream-guard";
 
 import { MESSAGE_PAGE_SIZE, isPersistedId, prependOlderMessages, replaceTailKeepOlder } from "@ethan/shared/chat/history";
 import type { Message } from "@ethan/shared/chat/types";
@@ -36,7 +37,7 @@ export function useChatActions(state: ChatState) {
     sessionLoadRef, lastLoadedSessionRef, displayedSessionRef, lastRouteSessionRef, routeSessionId,
     sessionActiveChecker, inputStore, pendingFiles, setPendingFiles, inputStoreRef,
     preview, previewOpen, panelWidth, setPanelWidth, panelWidthRef,
-    containerRef, handleResize, handleResizeEnd,
+    containerRef, handleResize, handleResizeEnd, authoritativeActivePoll,
   } = state;
   const fetchAnnotationsFor = async (msgs: Message[]) => {
     const ids = msgs.filter((m) => m.role === "assistant" && m.id != null).map((m) => m.id as number);
@@ -229,9 +230,11 @@ export function useChatActions(state: ChatState) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSession, loadingOlder]);
 
-  const handleRefreshSession = useCallback(async () => {
+  const handleRefreshSession = useCallback(async (force = false) => {
     const sid = activeSession;
-    if (!sid || streaming || bgPolling) return;
+    // force=true 仅供僵尸 streaming 对账使用：那时 streaming 正在复位，
+    // 不能被下面的 streaming 守卫挡掉。
+    if (!sid || (!force && (streaming || bgPolling))) return;
     // 会话加载 / 流式续接正持有这个会话的消息列表：此时再拉一页并替换，两条路径会
     // 交错覆盖同一份状态（见 sessionLoadRef 的注释）。放弃这次刷新是安全的 ——
     // 加载路径本身会渲染最新一页，而它在途期间的任何变化都会被下一次轮询捕获。
@@ -239,20 +242,24 @@ export function useChatActions(state: ChatState) {
     // 同一时刻只允许一次在途刷新：串行化用「上一次的 promise」而不是一个 boolean ——
     // 订阅者（占位条的 5s 轮询 / 后台变化的 3s 轮询）随时可能在上一发还没回来时再触发，
     // 用 boolean 的话第二发会被直接丢掉，而第二发往往才是真正需要的那次（新内容到了）。
+    const owner = streamAbortRef.current;
+    const stillCurrent = () => displayedSessionRef.current === sid
+      && streamAbortRef.current === owner && !streamingRef.current;
     const prev = refreshChainRef.current;
     let release!: () => void;
     refreshChainRef.current = new Promise<void>((r) => (release = r));
     try {
       if (prev) await prev;
+      if (!stillCurrent()) return;
       // 只拉最近一页：这里是「后台会话执行中」的静默刷新，全量拉长会话要好几秒。
       // 用 replaceTailKeepOlder 保留用户已上滚翻出来的更早历史，不能整表替换。
       const detail = await fetchSessionPage(sid, { limit: MESSAGE_PAGE_SIZE }).catch(() => null);
-      if (!detail) return;
+      if (!detail || !stillCurrent()) return;
       // 只合并进已有全量缓存，不覆盖（这一页只有最近 30 条）
       mergeSessionPageIntoCache(sid, detail);
       setSessionTitle(detail.title || "");
       const loaded = mapDetailMessages(detail);
-      setMessages((prev) => replaceTailKeepOlder(prev, loaded));
+      setMessages((prev) => stillCurrent() ? replaceTailKeepOlder(prev, loaded) : prev);
       fetchAnnotationsFor(loaded);
       const historicUsage = detail.messages
         .filter((m: any) => m.role === "assistant" && m.usage)
@@ -298,6 +305,24 @@ export function useChatActions(state: ChatState) {
     window.addEventListener(IDLE_SESSION_REFRESH_EVENT, handler);
     return () => window.removeEventListener(IDLE_SESSION_REFRESH_EVENT, handler);
   }, [handleRefreshSession]);
+
+  // 僵尸 streaming 兜底：服务端权威集合确认当前会话已无 run、本地 streaming
+  // 残留超过宽限期时，abort 挂起的读流，强制拉取定稿页并复位。不调 /stop。
+  const reconcileZombieStream = useCallback(() => {
+    if (!activeSession) return;
+    streamAbortRef.current?.abort();
+    setStopping(false);
+    _setStreaming(false);
+    void handleRefreshSession(true);
+  }, [activeSession, streamAbortRef, setStopping, _setStreaming, handleRefreshSession]);
+
+  useZombieStreamGuard({
+    streaming,
+    sessionId: activeSession,
+    authoritativeActivePoll,
+    streamOwner: streamAbortRef,
+    onReconcile: reconcileZombieStream,
+  });
 
   const handleResume = useCallback(async (msg: Message) => {
     // 续跑要指定「从哪条消息之后继续」，必须是后端认得的真实 id
