@@ -361,8 +361,8 @@ async def update_account_settings(
     account_id: str,
     updates: dict[str, Any],
     *,
-    remark: str = "",
-    autostart: bool = False,
+    remark: str | None = None,
+    autostart: bool | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """把账号级设置更新并入手动覆盖，校验后直接 PUT 给上游热生效。"""
     validate_updates(updates)

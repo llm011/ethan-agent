@@ -627,17 +627,9 @@ async def update_settings(
         if workdir and not os.path.isdir(workdir):
             raise PluginError("400", f"工作目录不存在: {sanitize_error(workdir, 120)}")
         clean["workdir"] = workdir
-    current = await runtime.upstream_call("GET", f"/accounts/{account_id}/settings")
-    current = current if isinstance(current, dict) else {}
     cfg = _plugin_cfg()
     try:
-        payload, overrides = await monitor.update_account_settings(
-            cfg,
-            account_id,
-            clean,
-            remark=str(current.get("remark") or ""),
-            autostart=bool(current.get("autostart", False)),
-        )
+        payload, overrides = await monitor.update_account_settings(cfg, account_id, clean)
     except ValueError as exc:
         raise PluginError("400", f"设置校验失败: {sanitize_error(str(exc), 200)}") from exc
     return {
