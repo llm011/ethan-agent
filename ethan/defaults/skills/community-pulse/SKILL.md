@@ -88,7 +88,7 @@ python3 scripts/pulse.py "GRPO" --sources arxiv --json
 | **github** | stars | 需 `gh auth login` | stars 是**累积量**，按 updatedAt 排序/过滤找「近期有动静」的仓库 |
 | **arxiv** | 提交时间 | 国内通常需代理 | 论文没有热度指标，只按时间倒序 |
 | **reddit** | score + comments | 国内常不可达 | 默认关闭，显式 `--sources reddit` 才启用 |
-| **v2ex** | replies | 直连可用 | 公开 API；无搜索接口，客户端按关键词过滤，`--sub` 指定节点 |
+| **v2ex** | replies | 直连可用 | 公开 API；无搜索接口，客户端按关键词过滤；`--sub` 指定节点时接口只返回该节点最近 10 条 |
 
 **某个源取不到时只降级跳过**（stderr 打印 `[warn]`），不影响其他源，整体不算失败。
 看到 `[skip]` 就说明那个源这次没取到，换网络或放宽参数再试。

@@ -100,7 +100,8 @@ https://www.v2ex.com/api/topics/show.json?node_name=<node>   指定节点主题
 
 - V2EX 没有官方关键词搜索 API。脚本拉列表后在客户端过滤：`query` 按空白拆词，
   要求所有词都出现在标题或正文中（不区分大小写）。
-- 不带 `--sub` 时合并 hot + latest 去重；带 `--sub` 时只取指定节点。
+- 不带 `--sub` 时合并 hot + latest 去重；带 `--sub` 时只取指定节点。`topics/show.json?node_name=`
+  固定只返回该节点最近 **10** 条主题，不支持分页，关键词过滤后可能少于 `--limit`。
 - 时间戳 `created` 是秒级 Unix 时间，按 `--days` 过滤；已删除（`deleted=1`）跳过。
 - 热度用回复数 `replies` 参与统一衰减打分。
 - `api.v2ex.com` 可能 SSL 握手失败，统一走 `www.v2ex.com`。
