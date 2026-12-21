@@ -143,6 +143,74 @@ def test_early_title_failure_is_silent_and_falls_back_to_finalize(env, monkeypat
     asyncio.run(scenario())
 
 
+def test_early_title_success_not_reemitted_in_done_after_user_rename(env, monkeypatch):
+    """早标题已 emit 后用户改名：done 不带旧标题，DB 保持用户改名。"""
+
+    async def scenario():
+        try:
+            session, run = await _start(env)
+            title_sent = asyncio.Event()
+            env.runner.gate = asyncio.Event()
+
+            async def eager(sid):
+                await env.store.update_title(sid, "早标题")
+                title_sent.set()
+                return "早标题"
+
+            monkeypatch.setattr(env.tasks, "_maybe_regen_title", eager)
+            env.agent.stream_chat = env.runner.stream_chat
+            task = asyncio.create_task(
+                producers._run_generation(
+                    run, env.agent, [Message("user", "帮我分析一下这个复杂问题")], env.store, session.id,
+                )
+            )
+            await asyncio.wait_for(title_sent.wait(), 2)
+            for _ in range(50):
+                if any(e.get("title") == "早标题" for e in run.events):
+                    break
+                await asyncio.sleep(0.01)
+            await env.store.update_title(session.id, "用户改名")
+            env.runner.gate.set()
+            await asyncio.wait_for(task, 2)
+            done = [e for e in run.events if e.get("done")]
+            assert done and "title" not in done[0]
+            assert (await env.store.load(session.id)).title == "用户改名"
+        finally:
+            await env.store.close()
+
+    asyncio.run(scenario())
+
+
+def test_early_title_none_is_not_retried_in_finalize(env, monkeypatch):
+    """早任务正常返回 None（如并发改名保护）时，收尾不再重算覆盖用户改名。"""
+
+    async def scenario():
+        try:
+            session, run = await _start(env)
+            calls = {"finalize": 0}
+
+            async def eager_none(sid):
+                return None
+
+            async def finalize_title(sid):
+                calls["finalize"] += 1
+                return "收尾标题"
+
+            monkeypatch.setattr(env.tasks, "_maybe_regen_title", eager_none)
+            monkeypatch.setattr(producers, "_maybe_regen_title", finalize_title)
+            env.agent.stream_chat = env.runner.stream_chat
+            await producers._run_generation(
+                run, env.agent, [Message("user", "帮我分析一下这个复杂问题")], env.store, session.id
+            )
+            assert calls["finalize"] == 0
+            done = [e for e in run.events if e.get("done")]
+            assert done and "title" not in done[0]
+        finally:
+            await env.store.close()
+
+    asyncio.run(scenario())
+
+
 def test_finish_cancels_pending_title_task():
     async def scenario():
         run = ChatRun("s")
