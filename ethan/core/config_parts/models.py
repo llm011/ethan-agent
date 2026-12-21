@@ -194,6 +194,8 @@ class RoutingConfig(BaseModel):
         "larkagentx_list_accounts", "larkagentx_list_chats",
         "larkagentx_chat_messages", "larkagentx_memory",
         "larkagentx_get_settings",
+        # GitHub 只读工具：与 LarkAgentX 同款，未启用时不注册、白名单名字无匹配零开销。
+        "github_notifications", "github_prs", "github_ci",
     ])  # fast 档永远挂载的基础系统工具；find_tools 用于「规则工具不够时」兜底激活进阶工具
     # ui_card 纳入 fast 档：短的结构化请求（对比/排行/统计/时间轴等）通常走 fast 档，
     # 若不在此广播，模型连工具都不可见 → A2UI 卡片几乎不触发。纳入后两档都能渲染卡片。
@@ -246,6 +248,8 @@ class RoutingConfig(BaseModel):
         "larkagentx_chat_messages", "larkagentx_send_message", "larkagentx_memory",
         "larkagentx_get_settings", "larkagentx_update_settings",
         "larkagentx_set_chat_trigger",
+        # GitHub 集成工具：未启用时工具不注册，白名单名字无匹配 → 零开销。
+        "github_notifications", "github_prs", "github_ci", "github_sync_knowledge",
         # mubu_share / mubu_unshare 刻意**不**广播：分享链接是**对外可访问**的，等于把文档
         # 公开出去，而 ChannelGuardProvider 这条「非主人不许跑 side_effect 工具」的硬守卫
         # 只有飞书渠道装了（lark/agent.py 里 owner_claimed 才 set_consent_provider），
@@ -439,6 +443,16 @@ class FlomoConfig(BaseModel):
     url: str = "https://flomoapp.com/mcp"  # 官方端点；一般不用改
 
 
+class GitHubConfig(BaseModel):
+    """GitHub 集成（走本机已登录的 `gh` CLI，Ethan 不保存 token）。"""
+
+    enabled: bool = False
+    # 静音的仓库 owner/name，逗号分隔：这些仓库的通知与失败 CI 不再展示/同步。
+    mute_repos: str = ""
+    # 失败 CI 的默认范围：all=全部；mine=我触发的或关联 PR；off=关闭 CI 工具。
+    ci_scope: Literal["all", "mine", "off"] = "mine"
+
+
 class MubuConfig(BaseModel):
     # 幕布内建工具开关：true 时注册 mubu_* 内建工具（走内部 API，普通会员可用）。
     # 凭据（JWT + userId）落 ~/.ethan/.secrets/mubu.json，不写 config.yaml。
@@ -524,6 +538,7 @@ class ToolsConfig(BaseModel):
     dida: DidaConfig = Field(default_factory=DidaConfig)
     agenda: AgendaConfig = Field(default_factory=AgendaConfig)
     flomo: FlomoConfig = Field(default_factory=FlomoConfig)
+    github: GitHubConfig = Field(default_factory=GitHubConfig)
     mubu: MubuConfig = Field(default_factory=MubuConfig)
     larkagentx: LarkAgentXConfig = Field(default_factory=LarkAgentXConfig)
     # 信任目录白名单：这些目录（含子目录）内的文件写入/编辑不再弹授权提示。

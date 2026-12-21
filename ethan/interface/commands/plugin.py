@@ -121,6 +121,31 @@ PLUGIN_REGISTRY: dict[str, _PluginDef] = {
         ],
         config_path="tools.flomo",
     ),
+    "github": _PluginDef(
+        name="github",
+        label="GitHub",
+        description=(
+            "GitHub 通知/PR/失败 Actions 集成 — 复用本机已登录的 gh CLI，不在 Ethan 里保存 token。"
+        ),
+        fields=[
+            _PluginField(
+                "enabled", "启用 GitHub 集成",
+                boolean=True,
+                default="true",
+                hint="需要本机已安装 gh 并执行过 gh auth login。",
+            ),
+            _PluginField(
+                "mute_repos", "静音仓库",
+                hint="owner/name，逗号分隔；这些仓库的通知与失败 CI 不展示也不归档。",
+            ),
+            _PluginField(
+                "ci_scope", "失败 CI 默认范围",
+                default="mine",
+                hint="all=全部 / mine=我触发的或关联 PR（默认） / off=关闭",
+            ),
+        ],
+        config_path="tools.github",
+    ),
 }
 
 
@@ -254,6 +279,10 @@ def _is_enabled(config, plugin: _PluginDef) -> bool:
     obj = _resolve_config_obj(config, plugin.config_path)
     if obj is None:
         return False
+    # 有显式 enabled 开关的插件以开关为准：否则带非空默认值的附加字段
+    # （如 github 的 ci_scope="mine"）会让插件在关闭状态下也显示为已启用。
+    if any(f.key == "enabled" and f.boolean for f in plugin.fields):
+        return bool(getattr(obj, "enabled", False))
     for field in plugin.fields:
         if getattr(obj, field.key, ""):
             return True
@@ -289,7 +318,9 @@ def _clear_plugin_config(config, plugin: _PluginDef) -> None:
             # pydantic 走 bool_parsing 校验会直接 ValidationError，导致整个配置加载崩溃。
             setattr(obj, field.key, False)
         else:
-            setattr(obj, field.key, "")
+            # 清空后回到插件字段声明里的默认值（如 github 的 ci_scope="mine"），
+            # 避免写入 "" 让 Literal 字段在下次加载时校验失败。
+            setattr(obj, field.key, field.default or "")
 
 
 def _resolve_config_obj(config, path: str):

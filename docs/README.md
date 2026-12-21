@@ -59,6 +59,7 @@
 | [心跳](heartbeat.md) | 周期维护与可选检查 |
 | [后台任务](background-tasks.md) | 即时异步任务、取消与渠道回灌 |
 | [外部事件](event-triggers.md) | 签名、去重及受限处理 |
+| [GitHub 集成](github-integration.md) | gh CLI 通知/PR/CI 查询与知识库归档 |
 
 ## 渠道、界面与外部能力
 
