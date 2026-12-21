@@ -56,12 +56,12 @@
 > `github_sync_knowledge`，避免插件内再维护一套调度。见 [GitHub 集成](../github-integration.md)。
 
 ### 3. 知识库历史导入（中）
-- [ ] 后端：`ethan/knowledge/history_import.py`，从 `sessions.db` 选择历史会话导出为 Markdown（标题/时间/来源/消息角色），按 `conversations/` 写入当前知识库后端（仅本地 filesystem/obsidian 写，external/notion 走 `add` 契约）。
-- [ ] 范围选择：时间范围、source、模式、按 session id 多选；先预览（列出会话标题/消息数/将写入条数）。
-- [ ] 幂等：写入 frontmatter/元数据记录来源 `session_id + updated_at`，重复导入跳过或覆盖；单次数量与长度上限。
-- [ ] API：`POST /api/knowledge/import/preview`、`POST /api/knowledge/import`（传 session_ids 或筛选条件）；工具 `knowledge_import_history`（写操作需授权）。
-- [ ] UI：知识库页新增「导入历史对话」入口（筛选 + 预览 + 勾选 + 导入进度）；Web/Desktop 同步。
-- [ ] 文档与测试（临时 sessions.db + 临时知识目录）。
+- [x] 后端：`ethan/knowledge/history_import.py`，从 `sessions.db` 选择历史会话导出为 Markdown（标题/时间/来源/消息角色），按 `conversations/` 写入当前知识库后端（仅本地 filesystem/obsidian 写，external/notion 走 `add` 契约）。
+- [x] 范围选择：时间范围、source、模式、按 session id 多选；先预览（列出会话标题/消息数/将写入条数）。
+- [x] 幂等：写入 frontmatter/元数据记录来源 `session_id + updated_at`，重复导入跳过或覆盖；单次数量与长度上限。
+- [x] API：`POST /api/knowledge/import/preview`、`POST /api/knowledge/import`（传 session_ids 或筛选条件）；工具 `knowledge_import_history`（写操作需授权）。
+- [x] UI：知识库页新增「导入历史对话」入口（筛选 + 预览 + 勾选 + 导入进度）；Web/Desktop 同步。
+- [x] 文档与测试（临时 sessions.db + 临时知识目录）。
 
 ### 4. 邮箱（中）
 - [ ] 账号存储：`~/.ethan/.secrets/mail-accounts.json`（0600），保存 IMAP/SMTP 主机端口、用户名、密码/授权码（加密或限制文件权限，日志/工具输出脱敏）。

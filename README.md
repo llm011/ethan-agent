@@ -145,6 +145,8 @@ Optional plugins include **LarkAgentX**, which connects a personal Feishu/Lark w
 
 Optional **GitHub** integration reuses the local `gh` CLI login (no token stored in Ethan) to expose `github_notifications`, `github_prs` and `github_ci` read-only tools plus `github_sync_knowledge` to archive unread notifications and failed Actions into knowledge `work/github/`. Enable it from the Plugins page or `tools.github`; configure muted repositories and the failed-CI scope (`all`/`mine`/`off`). See [GitHub integration](docs/github-integration.md).
 
+History chats can be imported into the knowledge base: the Knowledge page in Web and Desktop has an "Import history chats" button for filtering by date/source/mode, previewing candidates, selecting sessions and importing with progress. Imported conversations are stored under `conversations/<source>/` with an inline metadata marker so re-imports skip unchanged sessions and only overwrite updated ones on request; see [knowledge](docs/knowledge.md#历史对话导入) and the `knowledge_import_history` tool.
+
 Browser control uses the Ethan extension and the server's WebSocket bridge to the real browser. Desktop control and optional TTS/ASR have their own runtime requirements. See [browser](docs/browser/overview.md), [computer-use bridge](docs/computer-use-bridge.md), [search](docs/web-search.md), and [TTS](docs/tts.md).
 
 ## Configuration and data

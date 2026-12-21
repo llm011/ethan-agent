@@ -37,7 +37,13 @@ from ethan.tools.builtin.find_tools import FindToolsTool
 from ethan.tools.builtin.heartbeat import HeartbeatAddTool, HeartbeatListTool, HeartbeatRemoveTool
 from ethan.tools.builtin.image_search import ImageSearchTool
 from ethan.tools.builtin.install_skill import InstallSkillTool
-from ethan.tools.builtin.knowledge import KnowledgeAddTool, KnowledgeEditTool, KnowledgeReadTool, KnowledgeSearchTool
+from ethan.tools.builtin.knowledge import (
+    KnowledgeAddTool,
+    KnowledgeEditTool,
+    KnowledgeImportHistoryTool,
+    KnowledgeReadTool,
+    KnowledgeSearchTool,
+)
 from ethan.tools.builtin.lark_tools import (
     LarkAuthCompleteTool,
     LarkAuthStartTool,
@@ -348,6 +354,7 @@ def build_tool_registry(user_id: str = "", toolset: str = "full", channel: str =
     registry.register(KnowledgeReadTool(user_id=user_id))
     registry.register(KnowledgeAddTool(user_id=user_id))
     registry.register(KnowledgeEditTool(user_id=user_id))
+    registry.register(KnowledgeImportHistoryTool(user_id=user_id))
     registry.register(MemoryWriteTool(user_id=user_id))
     registry.register(RecallMemoryTool(mode=mode))
     registry.register(ProcedureWriteTool(user_id=user_id))

@@ -94,6 +94,55 @@ class KnowledgeAddRequest(BaseModel):
     tags: list[str] | None = None
 
 
+class HistoryImportRequest(BaseModel):
+    session_ids: list[str] | None = None
+    start: str = ""
+    end: str = ""
+    source: str = ""
+    mode: str = ""
+    limit: int = 20
+    scene: str = ""
+    overwrite: bool = False
+
+
+async def _history_store():
+    from ethan.memory.session import get_session_store
+    return await get_session_store()
+
+
+@router.post("/import/preview")
+async def preview_history_import(req: HistoryImportRequest, user_id: str = Depends(verify_token)):
+    from ethan.knowledge.history_import import clamp_limit, preview_sessions
+
+    store = await _history_store()
+    manager = get_knowledge_manager(user_id, req.scene)
+    try:
+        return await preview_sessions(
+            store, manager,
+            session_ids=req.session_ids, start=req.start, end=req.end,
+            source=req.source, mode=req.mode or None, limit=clamp_limit(req.limit),
+        )
+    except ValueError as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/import")
+async def import_history(req: HistoryImportRequest, user_id: str = Depends(verify_token)):
+    from ethan.knowledge.history_import import clamp_limit, import_sessions
+
+    store = await _history_store()
+    manager = get_knowledge_manager(user_id, req.scene)
+    try:
+        return await import_sessions(
+            store, manager,
+            session_ids=req.session_ids, start=req.start, end=req.end,
+            source=req.source, mode=req.mode or None,
+            limit=clamp_limit(req.limit), overwrite=req.overwrite,
+        )
+    except ValueError as exc:
+        raise _error(exc) from exc
+
+
 @router.post("")
 async def add_knowledge(req: KnowledgeAddRequest, user_id: str = Depends(verify_token)):
     manager = get_knowledge_manager(user_id)

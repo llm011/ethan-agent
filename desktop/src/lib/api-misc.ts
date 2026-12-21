@@ -400,6 +400,45 @@ export async function updateKnowledge(source: string, item: { title: string; con
   if (!res.ok) throw new Error("Failed");
 }
 
+export type {
+  HistoryImportSession,
+  HistoryImportFilter,
+  HistoryImportPreviewResult,
+  HistoryImportResult,
+} from "@ethan/shared/lib/knowledge-import-types";
+import type {
+  HistoryImportFilter,
+  HistoryImportPreviewResult,
+  HistoryImportResult,
+} from "@ethan/shared/lib/knowledge-import-types";
+
+function knowledgeImportError(status: number, body: unknown, fallback: string): string {
+  const detail = (body as { detail?: string } | null)?.detail;
+  return typeof detail === "string" && detail ? detail : `${fallback} (${status})`;
+}
+
+export async function previewKnowledgeImport(filter: HistoryImportFilter, timeoutMs = 60_000): Promise<HistoryImportPreviewResult> {
+  const res = await fetchWithTimeout(`${getApiUrl()}/knowledge/import/preview`, {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify(filter),
+    timeoutMs,
+  });
+  if (!res.ok) throw new Error(knowledgeImportError(res.status, await res.json().catch(() => null), "预览失败"));
+  return res.json();
+}
+
+export async function importKnowledgeHistory(filter: HistoryImportFilter, timeoutMs = 120_000): Promise<HistoryImportResult> {
+  const res = await fetchWithTimeout(`${getApiUrl()}/knowledge/import`, {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify(filter),
+    timeoutMs,
+  });
+  if (!res.ok) throw new Error(knowledgeImportError(res.status, await res.json().catch(() => null), "导入失败"));
+  return res.json();
+}
+
 export async function deleteKnowledge(source: string): Promise<void> {
   const res = await fetchWithTimeout(`${getApiUrl()}/knowledge/${encodeURIComponent(source)}`, {
     method: "DELETE",
