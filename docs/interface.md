@@ -119,6 +119,8 @@ ETHAN_NO_WATCHDOG=1 .venv/bin/ethan serve --host 127.0.0.1 --port "$PORT"
 
 正数 `Last-Event-ID` 必须同时带 `run_id`（否则 400）；旧 run 游标遇到替换后的新 run 返回 409，无可续接运行返回 204。活跃 run 按用户校验归属。
 
+普通 ChatRun 每 15 秒在空闲 SSE 连接上发送保活注释。Web 和桌面端等待数据超过 45 秒会走断线恢复；恢复订阅不等于重发消息，也不会停止服务端任务。`/api/poll` 的 `active_sessions` 保留会话列表过滤口径，`active_sessions_all` 返回当前用户完整的活跃运行集合。服务内 Agent 的 shell 会拦截常见的当前会话自停命令，用户在界面点击停止不受影响。
+
 | SSE 字段 | 含义 |
 |---|---|
 | `content`、`thought` | 正文 / 思考增量（是否展示由渠道决定） |
