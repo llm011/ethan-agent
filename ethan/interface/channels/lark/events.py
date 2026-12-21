@@ -14,6 +14,7 @@ import asyncio
 import json
 import logging
 import shutil
+import time
 
 from ethan.interface.channels.lark.send import (  # re-export: 外部（browser/定时任务）依赖这些
     send_lark_image,
@@ -93,6 +94,35 @@ _EVENT_KEYS = [
 ]
 
 
+def _parse_consume_error(stderr_out: str) -> dict:
+    """从 lark-cli `event consume` 的 stderr 提取错误 envelope。
+
+    lark-cli 在失败时把 JSON 打在 stderr（前面可能还有 `[event] consuming as ...`
+    等提示行），stdout 只输出事件。返回 error 对象；非错误输出返回空 dict。
+    """
+    lines = stderr_out.splitlines()
+    for idx, line in enumerate(lines):
+        if not line.lstrip().startswith("{"):
+            continue
+        try:
+            data, _ = json.JSONDecoder().raw_decode("\n".join(lines[idx:]).lstrip())
+        except json.JSONDecodeError:
+            continue
+        if isinstance(data, dict) and data.get("ok") is False:
+            err = data.get("error")
+            return err if isinstance(err, dict) else {}
+    return {}
+
+
+def _is_consumer_conflict(err: dict) -> bool:
+    """single_consumer 的 EventKey 被其他进程占用（暂时冲突，可自行恢复）。"""
+    return (
+        err.get("type") == "validation"
+        and err.get("subtype") == "failed_precondition"
+        and "another consumer" in str(err.get("message", ""))
+    )
+
+
 async def _event_loop(event_key: str) -> None:
     """持续运行 lark-cli event consume <event_key>，断线自动重连。
 
@@ -155,6 +185,7 @@ async def _event_loop(event_key: str) -> None:
         # 正确做法：用 os.pipe()，把读端给子进程，写端留在父进程不关，子进程永远拿不到 EOF。
         r_fd = w_fd = -1
         proc = None
+        connected_at = 0.0
         try:
             r_fd, w_fd = os.pipe()
             proc = await asyncio.create_subprocess_exec(
@@ -169,8 +200,8 @@ async def _event_loop(event_key: str) -> None:
             )
             os.close(r_fd)  # 子进程已继承读端，父进程关掉自己的副本
             r_fd = -1
+            connected_at = time.monotonic()
             logger.info("[Lark] Connected to Feishu event bus for %s (pid=%s)", event_key, proc.pid)
-            backoff = 5  # reset backoff on successful connect
 
             async for line in proc.stdout:
                 raw = line.decode(errors="replace").strip()
@@ -180,19 +211,6 @@ async def _event_loop(event_key: str) -> None:
                     data = json.loads(raw)
                 except json.JSONDecodeError:
                     continue
-
-                # lark-cli 报 validation 错误（未在后台订阅该事件）→ 停止重连并给出可操作指引
-                if data.get("ok") is False and data.get("error", {}).get("type") == "validation":
-                    logger.error(
-                        "[Lark] EventKey '%s' not subscribed in Feishu console — listener stopped.\n"
-                        "  → 前往 https://open.feishu.cn → 你的应用 → [事件与回调] → [长连接] \n"
-                        "    勾选事件：%s\n"
-                        "  → 保存后无需重启，下次 ethan serve 启动时自动恢复监听。\n"
-                        "  → 原始错误：%s",
-                        event_key, event_key, data["error"].get("message", "")
-                    )
-                    await _terminate_proc_group(proc)
-                    return
 
                 # Events have nested structure: data.event.message
                 event = data.get("event", data)
@@ -207,7 +225,32 @@ async def _event_loop(event_key: str) -> None:
             if proc.stderr:
                 stderr_bytes = await proc.stderr.read()
                 stderr_out = stderr_bytes.decode(errors="replace").strip()
-            if stderr_out:
+            # consume 的订阅/校验错误以 JSON envelope 输出在 stderr（不是 stdout），
+            # 未订阅 / 参数无效才永久停止；consumer 被占用的暂时冲突只退避重试。
+            err = _parse_consume_error(stderr_out)
+            if err.get("type") == "validation" and not _is_consumer_conflict(err):
+                if err.get("subtype") == "failed_precondition":
+                    logger.error(
+                        "[Lark] EventKey '%s' not subscribed in Feishu console — listener stopped.\n"
+                        "  → 前往 https://open.feishu.cn → 你的应用 → [事件与回调] → [长连接] \n"
+                        "    勾选事件：%s\n"
+                        "  → 保存后无需重启，下次 ethan serve 启动时自动恢复监听。\n"
+                        "  → 原始错误：%s",
+                        event_key, event_key, err.get("message", "")
+                    )
+                else:
+                    logger.error(
+                        "[Lark] EventKey '%s' consumer invalid configuration — listener stopped: %s",
+                        event_key, err.get("message", ""),
+                    )
+                await _terminate_proc_group(proc)
+                return
+            if _is_consumer_conflict(err):
+                logger.warning(
+                    "[Lark] EventKey '%s' consumer busy (another consumer is running); retrying in %ss: %s",
+                    event_key, backoff, err.get("message", ""),
+                )
+            elif stderr_out:
                 logger.warning("[Lark] Event stream for %s ended (exit=%s), stderr: %s",
                                event_key, proc.returncode, stderr_out[:500])
             else:
@@ -234,6 +277,10 @@ async def _event_loop(event_key: str) -> None:
             except OSError:
                 pass
 
+        # 稳定运行过一段时间才清零退避；consumer 冲突/启动即退则继续指数退避，
+        # 否则每次“启动成功”都会把 backoff 重置回 5s，冲突时变成每 5s 刷一次日志。
+        if connected_at and time.monotonic() - connected_at >= 30:
+            backoff = 5
         await asyncio.sleep(backoff)
         backoff = min(backoff * 2, 60)
 
