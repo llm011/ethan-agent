@@ -261,11 +261,13 @@ async def _should_respond_to_group_message(text: str, lark_cfg, event_data: dict
                             return True
                     # 有 mentions 但都不匹配本 bot → 别人 @ 了其它对象，不响应
                     return False
-                # 没配 bot_name 无法精确判断，回退到文本匹配
+                # 没配 bot_name 无法精确判断：按 LarkConfig.bot_name 的契约「空则任意 @ 都触发」，
+                # 有结构化 mentions 即视为 @ 了 bot（旧实例认主时不会回填 bot_name，不能因此静默丢消息）。
+                return True
         # 兜底文本匹配
+        # 没有 bot_name 配置且无结构化 mentions → 无法判断是否 @ 了 bot，不响应
         if bot_name and f"@{bot_name}" in text:
             return True
-        # 没有 bot_name 配置且无结构化 mentions → 无法判断是否 @ 了 bot，不响应
         return False
     if mode == "keywords":
         keywords = getattr(lark_cfg, "group_keywords", []) or []
