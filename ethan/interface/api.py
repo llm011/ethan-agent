@@ -91,18 +91,30 @@ def _lark_ready() -> bool:
             from ethan.core.config import get_config
             lark_cfg = getattr(get_config(), "lark", None)
             if lark_cfg and lark_cfg.app_id:
-                if not lark_cfg.enabled:
-                    # 向下兼容：老用户配了 app_id 但没有 enabled 字段，
-                    # 不静默失效，而是提示并仍然启用。
-                    logging.getLogger(__name__).warning(
-                        "飞书已配置 app_id 但 enabled 未设为 true，"
-                        "为向下兼容仍启动飞书渠道。"
-                        "建议在 config.yaml 的 lark 段添加 enabled: true"
+                if lark_cfg.enabled is False:
+                    logging.getLogger(__name__).info(
+                        "飞书渠道已停用（lark.enabled=false），不启动事件监听。"
                     )
-                _lark_available = True
+                    _lark_available = False
+                else:
+                    if lark_cfg.enabled is None:
+                        # 向下兼容：老用户配了 app_id 但没有 enabled 字段，
+                        # 不静默失效，而是提示并仍然启用。
+                        logging.getLogger(__name__).warning(
+                            "飞书已配置 app_id 但 enabled 未显式设置，"
+                            "为向下兼容仍启动飞书渠道。"
+                            "可在设置页插件管理里启用/停用飞书渠道。"
+                        )
+                    _lark_available = True
             else:
                 _lark_available = False
     return _lark_available
+
+
+def reset_lark_ready_cache() -> None:
+    """清空飞书渠道可用性缓存，让下次判定重新读取配置（启停切换后调用）。"""
+    global _lark_available
+    _lark_available = None
 
 
 import os as _os  # noqa: E402

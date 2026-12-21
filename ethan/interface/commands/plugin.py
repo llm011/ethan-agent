@@ -154,7 +154,13 @@ def list_plugins() -> None:
         if p["name"] in PLUGIN_REGISTRY:
             continue  # 避免重复
         installed = _check_plugin_installed(p)
-        status = "[green]已安装[/green]" if installed else "[dim]未安装[/dim]"
+        if p.get("install_type") == "lark_channel" and installed:
+            from ethan.core.config import get_config as _gc
+
+            stopped = _gc().lark.enabled is False
+            status = "[yellow]已停用[/yellow]" if stopped else "[green]已启用[/green]"
+        else:
+            status = "[green]已安装[/green]" if installed else "[dim]未安装[/dim]"
         table.add_row(p["name"], p["description"], status)
 
     # duckduckgo 作为内置兜底

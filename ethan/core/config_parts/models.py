@@ -98,7 +98,11 @@ class WeChatConfig(BaseModel):
 
 
 class LarkConfig(BaseModel):
-    enabled: bool = False  # 设为 true 后 ethan serve 自动启动飞书事件监听
+    # 飞书渠道开关：
+    #   None  = 未显式设置（兼容旧配置：配了 app_id 就自动启动监听）
+    #   True  = 启用（ethan serve 启动时建立长连接）
+    #   False = 已停用（断开长连接，下次启动也不连接；保留 lark-oapi/lark-cli 与凭证）
+    enabled: bool | None = None
     app_id: str = ""
     app_secret: str = ""
     verification_token: str = ""  # for event subscription verification

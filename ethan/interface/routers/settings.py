@@ -529,12 +529,13 @@ async def get_channels():
     config = get_config()
     from ethan.interface.channels.wechat.ilink import load_credentials as _load_wechat_creds
     wechat_creds = _load_wechat_creds()
+    lark_configured = bool(config.lark.app_id and config.lark.app_secret)
     return {
         "channels": [
             {
                 "id": "lark",
                 "name": "飞书 (Feishu/Lark)",
-                "enabled": bool(config.lark.app_id and config.lark.app_secret),
+                "enabled": lark_configured and config.lark.enabled is not False,
                 "config": {"app_id": config.lark.app_id, "app_secret": config.lark.app_secret},
             },
             {
@@ -559,6 +560,9 @@ async def patch_channel(req: ChannelPatchRequest):
             config.lark.app_id = req.config["app_id"]
         if "app_secret" in req.config:
             config.lark.app_secret = req.config["app_secret"]
+        if config.lark.app_id and config.lark.app_secret:
+            # 在渠道页保存凭证即视为启用飞书渠道
+            config.lark.enabled = True
         save_config(config)
         reload_config()
         # 后台触发依赖安装（lark-oapi + lark-cli + app sync），不阻塞 API 响应。

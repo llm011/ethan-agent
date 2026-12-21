@@ -182,12 +182,12 @@ export function PluginsTab({ onPluginsChanged }: { onPluginsChanged?: () => void
     poll();
   };
 
-  const statusBadge = (status: string) => {
+  const statusBadge = (status: string, pluginName?: string) => {
     switch (status) {
       case "enabled":
         return <Badge variant="default" className="bg-green-600">已启用</Badge>;
       case "disabled":
-        return <Badge variant="secondary">未配置</Badge>;
+        return <Badge variant="secondary">{pluginName === "lark-channel" ? "已停用" : "未配置"}</Badge>;
       case "not_installed":
         return <Badge variant="secondary">未安装</Badge>;
       case "always":
@@ -233,22 +233,34 @@ export function PluginsTab({ onPluginsChanged }: { onPluginsChanged?: () => void
                 <div className="space-y-1">
                   <CardTitle className="text-base flex items-center gap-2">
                     {plugin.label || plugin.name}
-                    {statusBadge(plugin.status)}
+                    {statusBadge(plugin.status, plugin.name)}
                   </CardTitle>
                   <CardDescription>{plugin.description}</CardDescription>
                 </div>
                 <div>
                   {plugin.category !== "builtin" && (
                     plugin.status === "enabled" ? (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleRemove(plugin)}
-                        disabled={actionLoading === plugin.name}
-                      >
-                        <Trash2 className="h-4 w-4 mr-1" />
-                        移除
-                      </Button>
+                      plugin.name === "lark-channel" ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleRemove(plugin)}
+                          disabled={actionLoading === plugin.name}
+                        >
+                          <Power className="h-4 w-4 mr-1" />
+                          {actionLoading === plugin.name ? "停用中…" : "停用"}
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleRemove(plugin)}
+                          disabled={actionLoading === plugin.name}
+                        >
+                          <Trash2 className="h-4 w-4 mr-1" />
+                          移除
+                        </Button>
+                      )
                     ) : plugin.status !== "always" ? (
                       <Button
                         variant="outline"
@@ -261,7 +273,9 @@ export function PluginsTab({ onPluginsChanged }: { onPluginsChanged?: () => void
                         ) : (
                           <Plus className="h-4 w-4 mr-1" />
                         )}
-                        {actionLoading === plugin.name ? "安装中…" : "启用"}
+                        {actionLoading === plugin.name
+                          ? (plugin.name === "lark-channel" ? "启用中…" : "安装中…")
+                          : "启用"}
                       </Button>
                     ) : null
                   )}
@@ -270,7 +284,10 @@ export function PluginsTab({ onPluginsChanged }: { onPluginsChanged?: () => void
             </CardHeader>
             {actionLoading === plugin.name && actionKind === "install" && (
               <CardContent className="pt-0 pb-0">
-                <PluginInstallStatus hint={plugin.install_hint} logs={installLogs[plugin.name]} />
+                <PluginInstallStatus
+                  hint={plugin.name === "lark-channel" ? "正在恢复与飞书的长连接…" : plugin.install_hint}
+                  logs={installLogs[plugin.name]}
+                />
               </CardContent>
             )}
           </Card>

@@ -124,6 +124,9 @@ async def _event_loop(event_key: str) -> None:
     from ethan.core.config import get_config
     cfg = get_config()
     lark_cfg = getattr(cfg, "lark", None)
+    if lark_cfg and getattr(lark_cfg, "enabled", True) is False:
+        logger.info("[Lark] channel disabled (lark.enabled=false) — skipping event listener")
+        return
     if not lark_cfg or not lark_cfg.app_id or not lark_cfg.app_secret:
         logger.info("[Lark] app_id/app_secret not configured — skipping event listener")
         return
@@ -259,6 +262,9 @@ def start_lark_listener() -> None:
         return
     from ethan.core.config import get_config
     cfg = getattr(get_config(), "lark", None)
+    if cfg is not None and getattr(cfg, "enabled", True) is False:
+        logger.info("[Lark] channel disabled (lark.enabled=false) — not starting event listener")
+        return
     _listener_app_id = getattr(cfg, "app_id", "") if cfg else ""
     _listeners = [asyncio.create_task(_start_listener_group(_listener_app_id))]
     logger.info("[Lark] Event listener tasks created: %s", ", ".join(_EVENT_KEYS))
