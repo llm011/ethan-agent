@@ -50,6 +50,7 @@ def env(tmp_path, monkeypatch):
 
     for name in ("_maybe_consolidate", "_maybe_generate_skill", "_maybe_regen_title", "_close_browser_sessions"):
         monkeypatch.setattr(producers, name, noop)
+    monkeypatch.setattr("ethan.interface.routers.tasks._maybe_regen_title", noop)
     removed = []
 
     def capture_removal(session_id, run=None):

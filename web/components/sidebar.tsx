@@ -595,12 +595,12 @@ export function Sidebar() {
       onCancel={() => setConfirmState({ open: false, id: "" })}
     />
     <aside className="w-full h-full flex flex-col bg-sidebar">
-      <div className="@container pl-4 pr-3 pt-4 pb-1 flex items-center justify-between gap-2">
+      <div className="@container pl-4 pr-3 h-16 flex items-center justify-between gap-2">
         <h1
           className="text-lg font-semibold flex items-center gap-2 cursor-pointer hover:opacity-80 transition-opacity min-w-0 flex-1"
           onClick={() => { navigate("/chat"); if (window.innerWidth < 768) setSidebarOpen(false); }}
         >
-          <Image src={`${process.env.NEXT_PUBLIC_BASE_PATH || ''}/logo-sidebar.png`} alt={health.agent_name || "Ethan"} width={28} height={28} className="rounded-full shrink-0" />
+          <Image src={`${process.env.NEXT_PUBLIC_BASE_PATH || ''}/logo-sidebar.png`} alt={health.agent_name || "Ethan"} width={32} height={32} className="rounded-full shrink-0 h-8 w-8" />
           <span className="min-w-0 truncate">{health.agent_name || "Ethan"}</span>
           {health.version && (
             <span
@@ -614,7 +614,7 @@ export function Sidebar() {
         <Button
           variant="default"
           size="sm"
-          className="gap-1 px-2.5 text-xs font-medium shadow-sm shrink-0"
+          className="h-9 gap-1 px-3 text-xs font-medium shadow-sm shrink-0"
           onClick={() => { handleNewSession(); if (window.innerWidth < 768) setSidebarOpen(false); }}
           title="新建"
           aria-label="新建"
@@ -626,7 +626,7 @@ export function Sidebar() {
         <Button
           variant="ghost"
           size="icon"
-          className="h-8 w-8 md:hidden hover:bg-background"
+          className="h-9 w-9 md:hidden hover:bg-background"
           onClick={() => setSidebarOpen(false)}
           aria-label="Close menu"
         >
@@ -641,7 +641,7 @@ export function Sidebar() {
             <Button
               variant="ghost"
               size="icon"
-              className={`h-8 w-8 shrink-0 ${
+              className={`h-9 w-9 shrink-0 ${
                 pathname === "/sessions"
                   ? "bg-accent text-accent-foreground"
                   : "text-muted-foreground hover:text-foreground"
@@ -654,7 +654,7 @@ export function Sidebar() {
             </Button>
             <div className="relative flex-1 min-w-0">
               <Search
-                className={`absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 ${
+                className={`absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 ${
                   searchLoading
                     ? "text-primary animate-pulse"
                     : "text-muted-foreground"
@@ -664,7 +664,7 @@ export function Sidebar() {
                 placeholder="搜索历史..."
                 value={sessionSearch}
                 onChange={(e) => setSessionSearch(e.target.value)}
-                className="h-8 pl-8 text-xs bg-background"
+                className="h-9 pl-9 text-sm bg-background"
               />
             </div>
           </div>

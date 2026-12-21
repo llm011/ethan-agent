@@ -1,10 +1,10 @@
 import { useRef, useCallback } from "react";
 
-import { ChatMessage, createSession, streamChat, updateSessionModel, renameSession } from "@/lib/api";
+import { ChatMessage, createSession, streamChat, updateSessionModel } from "@/lib/api";
 
 import type { Message } from "@ethan/shared/chat/types";
 
-import { placeholderTitle, isFirstQuerySignificant, pendingFileToImagePayload } from "@/components/chat/chat-helpers";
+import { placeholderTitle, pendingFileToImagePayload } from "@/components/chat/chat-helpers";
 import { consumeStream } from "@/components/chat/use-chat-stream";
 import { handleCommand } from "@/components/chat/chat-commands";
 
@@ -130,12 +130,6 @@ export function useChatSend(state: ChatState, actions: ChatActions) {
           window.dispatchEvent(new CustomEvent("session:title-updated", {
             detail: { sessionId: s.id, title: pTitle }
           }));
-          // 首轮：如果 query 信息量足够，同时 fire-and-forget 把占位标题写入后端，
-          // 防止 3s 会话列表轮询把本地标题覆盖回"新对话"（createSession 返回"新对话"与后端
-          // chat.py init_title 之间存在竞态）。
-          if (isFirstQuerySignificant(text) && pTitle && pTitle !== "新对话") {
-            renameSession(s.id, pTitle).catch(() => { /* 失败静默忽略，后端稍后会补 */ });
-          }
           justFinishedRef.current = s.id;
           // 用 router 导航（replace 语义）而不是 window.history.replaceState：
           // HashRouter 的 history 是内部维护的，replaceState 直接改 URL 会让 Router

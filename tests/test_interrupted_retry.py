@@ -95,6 +95,7 @@ def test_real_producer_never_strands_running_row_when_final_save_fails(tmp_path,
 
     for name in ("_maybe_consolidate", "_maybe_generate_skill", "_maybe_regen_title", "_close_browser_sessions"):
         monkeypatch.setattr(producers, name, noop)
+    monkeypatch.setattr("ethan.interface.routers.tasks._maybe_regen_title", noop)
 
     class Provider:
         model = "fake"

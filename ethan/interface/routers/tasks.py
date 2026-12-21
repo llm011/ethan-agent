@@ -20,8 +20,21 @@ async def _maybe_regen_title(session_id: str) -> str | None:
         from ethan.memory.session_classification import is_scheduled_session
         if is_scheduled_session(session):
             return None
+        base_title = session.title
         title = await decide_title(session.messages, session.title)
-        if title and title != session.title:
+        if title and title != base_title:
+            # decide_title 可能耗时数秒（LLM 重试）；期间用户可能手动改名、或有并发任务
+            # 写入新标题。重新加载后仅当标题仍是我们读到的 base_title 才写入，
+            # 避免覆盖用户改名或其他刚生成的标题。
+            current = await store.load(session_id)
+            if not current or current.title != base_title:
+                logger.debug(
+                    "_maybe_regen_title: skip %s (title changed %r -> %r)",
+                    session_id,
+                    base_title,
+                    getattr(current, "title", None),
+                )
+                return None
             await store.update_title(session_id, title)
             logger.debug("_maybe_regen_title: updated %s -> %s", session_id, title)
             return title

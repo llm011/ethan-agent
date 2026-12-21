@@ -204,9 +204,11 @@ def test_nonstream_chat_triggers_consolidation(isolated_env, monkeypatch):
 
     consolidate = AsyncMock(return_value=None)
     gen_skill = AsyncMock(return_value=None)
+    regen_title = AsyncMock(return_value=None)
     monkeypatch.setattr(chat_mod, "create_agent", lambda *a, **k: FakeAgent())
     monkeypatch.setattr("ethan.interface.routers.tasks._maybe_consolidate", consolidate)
     monkeypatch.setattr("ethan.interface.routers.tasks._maybe_generate_skill", gen_skill)
+    monkeypatch.setattr("ethan.interface.routers.tasks._maybe_regen_title", regen_title)
 
     # 测试传了不存在的 session_id，需先 create，否则 save_message 撞 FK 约束
     import asyncio as _asyncio
@@ -230,4 +232,5 @@ def test_nonstream_chat_triggers_consolidation(isolated_env, monkeypatch):
     time.sleep(0.2)  # 让 portal 循环跑一下后台 task
     assert consolidate.await_count >= 1, "非流式 chat 未触发 _maybe_consolidate"
     assert gen_skill.await_count >= 1, "非流式 chat 未触发 _maybe_generate_skill"
+    assert regen_title.await_count >= 1, "非流式 chat 未触发 _maybe_regen_title"
     app.dependency_overrides.clear()

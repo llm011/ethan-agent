@@ -169,13 +169,64 @@ async def _handle_cancelled_generation(
     await _finish_checkpoint(checkpoint, "stopped")
     stopped_evt = {"stopped": True, "usage": collector.usage_dict, "message_id": msg_id}
     if session_id:
-        try:
-            stopped_title = await _maybe_regen_title(session_id)
-            if stopped_title:
-                stopped_evt["title"] = stopped_title
-        except Exception:
-            logger.debug("停止后生成标题失败 session=%s", session_id, exc_info=True)
+        stopped_title = _early_title_result(run)
+        if not stopped_title:
+            _cancel_early_title(run)
+            try:
+                stopped_title = await _maybe_regen_title(session_id)
+            except Exception:
+                logger.debug("停止后生成标题失败 session=%s", session_id, exc_info=True)
+        if stopped_title:
+            stopped_evt["title"] = stopped_title
     run.emit(stopped_evt)
+
+
+def _early_title_result(run) -> str | None:
+    """取早标题任务已完成的结果；未完成/被取消/失败返回 None。"""
+    task = getattr(run, "title_task", None)
+    if task is None or not task.done() or task.cancelled():
+        return None
+    try:
+        return task.result()
+    except Exception:
+        return None
+
+
+def _cancel_early_title(run) -> None:
+    """取消尚未完成的早标题任务，避免与收尾阶段的标题写入并发。"""
+    task = getattr(run, "title_task", None)
+    if task is not None and not task.done():
+        task.cancel()
+
+
+async def _eager_title(run, session_id: str) -> str | None:
+    """首条 query 发出后立即生成智能标题，不等整轮生成结束。
+
+    直接调用 tasks 模块的函数（而非 producer_native 顶层导入名）：producers 门面会
+    把导入名重绑定到 producers 命名空间，测试通过 patch producers._maybe_regen_title
+    控制收尾行为；早标题走 tasks 本体，避免被收尾 patch 意外拦住/重复。
+    """
+    from . import tasks as _tasks
+
+    try:
+        title = await _tasks._maybe_regen_title(session_id)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.debug("早标题生成失败 session=%s", session_id, exc_info=True)
+        return None
+    if title and not getattr(run, "done", False):
+        try:
+            run.emit({"title": title})
+        except Exception:
+            logger.debug("早标题 emit 失败 session=%s", session_id, exc_info=True)
+    return title
+
+
+def _consume_task_error(task: asyncio.Task) -> None:
+    """done callback：消费异常，避免未检索异常告警。"""
+    if not task.cancelled():
+        task.exception()
 
 
 async def _clear_pending_injected(store, session_id) -> None:
@@ -357,11 +408,23 @@ async def _finalize_generation(
     except Exception as exc:
         warn("后台轮询", exc)
 
-    new_title = None
-    try:
-        new_title = await _maybe_regen_title(session_id)
-    except Exception as exc:
-        warn("标题生成", exc)
+    # 早标题任务若已成功产出，标题已实时推给前端，这里不重复调用模型；
+    # 仍在运行则等它（与原收尾路径的耗时一致），失败/取消则回退到原有收尾调用。
+    early_task = getattr(run, "title_task", None)
+    early_result = None
+    if early_task is not None:
+        try:
+            early_result = await early_task
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.debug("早标题任务失败 session=%s", session_id, exc_info=True)
+    new_title = early_result
+    if not new_title:
+        try:
+            new_title = await _maybe_regen_title(session_id)
+        except Exception as exc:
+            warn("标题生成", exc)
     try:
         await _close_browser_sessions(session_id, run=run)
     except Exception as exc:
@@ -475,6 +538,10 @@ async def _run_generation(
             logger.debug("恢复遗留补充信息失败 session=%s", session_id, exc_info=True)
 
     collector = StreamCollector().bind(runner)
+    # 首条 query 发出后第一时间生成智能标题，不等整轮生成结束（前端收到 title 即更新侧栏）。
+    if session_id:
+        run.title_task = asyncio.create_task(_eager_title(run, session_id))
+        run.title_task.add_done_callback(_consume_task_error)
     # 工具过程实时持久化：每条工具事件 emit 给前端的同时，也把步骤快照落库。
     # 这样即便后续 finalize 失败 / 进程崩溃 / 用户关页面，工具调用过程也留存，不会白干。
     # 落的是一条 role=assistant、content 为占位、tool_steps 为当前全部步骤的「进度消息」，
