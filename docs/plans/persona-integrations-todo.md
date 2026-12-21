@@ -40,18 +40,20 @@
 ## 任务清单
 
 ### 1. V2EX（小）
-- [ ] `community-pulse` 新增 `v2ex` 数据源：热门/最新主题列表 + 主题正文与回复读取（公开内容，只读）。
-- [ ] `pulse.py` 支持 `--sources v2ex`，参与统一热度排序；无热度字段时附在末尾。
-- [ ] 网络不可达/API 限流时按既有 `SourceError` 降级，提示走代理环境变量。
-- [ ] 更新 SKILL.md、文档与测试（mock HTTP）。
+- [x] `community-pulse` 新增 `v2ex` 数据源：热门/最新主题列表 + 主题正文与回复读取（公开内容，只读）。
+- [x] `pulse.py` 支持 `--sources v2ex`，参与统一热度排序；无热度字段时附在末尾。
+- [x] 网络不可达/API 限流时按既有 `SourceError` 降级，提示走代理环境变量。
+- [x] 更新 SKILL.md、文档与测试（mock HTTP）。
 
 ### 2. GitHub 集成（中）
-- [ ] 新增 `ethan/tools/builtin/github_tools.py`：基于 `gh` CLI（沿用本机登录态，不存 token）。
-- [ ] 工具：`github_notifications`（未读通知/提及/评审请求）、`github_prs`（我创建的/待我评审的）、`github_ci`（失败运行，可按仓库/是否我的 PR 过滤）、`github_sync`（同步到知识库，支持静音仓库与 CI 过滤）。
-- [ ] 配置 `tools.github`：`enabled`、`mute_repos`、`ci_scope`（all/mine/off）；Web/Desktop 设置项（先放插件/工具配置区，沿用现有 setting 组件）。
-- [ ] 同步内容写入知识库 `work/github/`（按日期去重合并），只读查询进 fast 名单，同步工具需授权。
-- [ ] 可选：注册一个每日定时摘要（默认关闭，由用户开启），复用 `schedule_create` 或插件内定时。
-- [ ] 文档与测试（gh 输出 mock）。
+- [x] 新增 `ethan/tools/builtin/github_tools.py`：基于 `gh` CLI（沿用本机登录态，不存 token）。
+- [x] 工具：`github_notifications`（未读通知/提及/评审请求）、`github_prs`（我创建的/待我评审的）、`github_ci`（失败运行，可按仓库/是否我的 PR 过滤）、`github_sync_knowledge`（同步到知识库，支持静音仓库与 CI 过滤）。
+- [x] 配置 `tools.github`：`enabled`、`mute_repos`、`ci_scope`（all/mine/off）；Web/Desktop 插件卡片沿用现有通用配置弹窗（仅后端改动，双端共用）。
+- [x] 同步内容写入知识库 `work/github/`（按日期分笔记，同一天重跑覆盖），只读查询进 fast 名单，同步工具需授权。
+- [x] 文档与测试（gh 输出 mock）。
+
+> 每日定时摘要（默认关闭）暂未内置：可用 `schedule_create` 定时调用
+> `github_sync_knowledge`，避免插件内再维护一套调度。见 [GitHub 集成](../github-integration.md)。
 
 ### 3. 知识库历史导入（中）
 - [ ] 后端：`ethan/knowledge/history_import.py`，从 `sessions.db` 选择历史会话导出为 Markdown（标题/时间/来源/消息角色），按 `conversations/` 写入当前知识库后端（仅本地 filesystem/obsidian 写，external/notion 走 `add` 契约）。

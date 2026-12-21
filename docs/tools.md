@@ -208,6 +208,14 @@ Token 在 flomo 网页版 设置 → MCP / API → 添加其他应用 → Token 
 要一次拿全量笔记时仍可走 skill（私有 API 单次能拿全量，但属逆向接口，可能失效）。
 如果 `tools.mcp.servers` 里已经手写了一个 `name: flomo` 的 server，插件提供的那份会被跳过。
 
+**GitHub 插件（复用 `gh` 登录态）**:
+设置页 → 插件 → 「GitHub」卡片，或 `ethan plugin add github` / `config.yaml` 的
+`tools.github`。依赖本机 `gh auth login`，Ethan 不保存 token；提供
+`github_notifications` / `github_prs` / `github_ci` 只读工具（进 `fast_base_tools` 与
+`base_tools`）和 `github_sync_knowledge` 写工具（仅 `base_tools`，需授权）。
+`mute_repos` 静音仓库，`ci_scope` 控制失败 CI 默认范围（`all`/`mine`/`off`）。
+详见 [GitHub 集成](github-integration.md)。
+
 **幕布（两张卡合成一张：一个启用开关 + 左右二选一）**:
 设置页 → 插件 → **只有一张「幕布」卡片**，两个控件各管一件事：
 

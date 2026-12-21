@@ -34,6 +34,16 @@ def _reset_mcp_manager() -> None:
         pass
 
 
+def _invalidate_tool_cache() -> None:
+    """清 ToolRegistry 缓存：条件注册的工具（如 github_*）下一条消息生效。"""
+    try:
+        from ethan.core.agent_factory import invalidate_tool_cache
+
+        invalidate_tool_cache()
+    except Exception:  # noqa: BLE001 — 复位失败不该让开关本身报错
+        pass
+
+
 # ── 幕布 MCP ──────────────────────────────────────────────────────
 # 不走通用 PLUGIN_REGISTRY：_PluginDef 的 config_path 是点分路径，tools.mcp 只
 # 解析到 MCPConfig（没有 enabled 字段），_apply_plugin_config 靠 hasattr 静默
@@ -203,6 +213,7 @@ _DISPLAY_ORDER = (
     "obsidian-cli",               # Obsidian CLI 增强
     "flomo",
     # 「幕布」卡片由前端插在这里
+    "github",
     "dida",                       # 滴答清单
     "task-and-schedule-manager",  # 任务与日程
     "searxng",
@@ -244,6 +255,12 @@ async def add_plugin(name: str, req: AddPluginRequest) -> PluginActionResponse:
             for f in plugin.fields:
                 if f.boolean:
                     values[f.key] = "true"
+        elif "enabled" not in values and any(
+            f.key == "enabled" and f.boolean for f in plugin.fields
+        ):
+            # 配置弹窗只提交非 boolean 字段（如 github 的 mute_repos / ci_scope），
+            # 不补上的话插件卡片会显示已配置但 enabled 仍是 False、工具不注册。
+            values["enabled"] = "true"
         _apply_plugin_config(config, plugin, values)
         # tavily/searxng: 启用时自动切换 web_search.provider
         if name in ("tavily", "searxng"):
@@ -265,6 +282,13 @@ async def add_plugin(name: str, req: AddPluginRequest) -> PluginActionResponse:
             # 内建工具的开关改的是「注册哪些工具」，ToolRegistry 是按
             # (toolset, channel, mode) 缓存的，不清的话要等重启才生效。
             _reset_mcp_manager()
+            return PluginActionResponse(
+                ok=True, message=f"插件 {name} 已启用", restart_required=False
+            )
+        if name == "github":
+            # 工具按 tools.github.enabled 条件注册；清 ToolRegistry 缓存即可
+            # 下一条消息生效，不需要重启，也不必断开 MCP 连接。
+            _invalidate_tool_cache()
             return PluginActionResponse(
                 ok=True, message=f"插件 {name} 已启用", restart_required=False
             )
@@ -386,6 +410,11 @@ async def remove_plugin(name: str) -> PluginActionResponse:
     if name == "flomo":
         # 同上：断开缓存的 MCP 连接，让 flomo_* 工具立刻从新 agent 的工具表里消失。
         _reset_mcp_manager()
+    if name == "github":
+        _invalidate_tool_cache()
+        return PluginActionResponse(
+            ok=True, message=f"插件 {name} 已移除", restart_required=False
+        )
     return PluginActionResponse(ok=True, message=f"插件 {name} 已移除", restart_required=True)
 
 

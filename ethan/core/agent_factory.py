@@ -314,6 +314,19 @@ def build_tool_registry(user_id: str = "", toolset: str = "full", channel: str =
         import logging as _logging
 
         _logging.getLogger(__name__).debug("LarkAgentX 工具未注册", exc_info=True)
+    # GitHub 集成工具 —— 仅 tools.github.enabled=true 时注册。
+    try:
+        from ethan.core.config import get_config as _get_cfg
+
+        if _get_cfg().tools.github.enabled:
+            from ethan.tools.builtin.github_tools import GITHUB_TOOLS
+
+            for _cls in GITHUB_TOOLS:
+                registry.register(_cls(user_id=user_id))
+    except Exception:
+        import logging as _logging
+
+        _logging.getLogger(__name__).debug("GitHub 工具未注册", exc_info=True)
     # progress_note：中途进展汇报，所有渠道可用（结果就是那句话，渠道各自决定怎么上屏）。
     registry.register(ProgressNoteTool())
     # note_gap：信息缺口随检查点跨轮保留（记录由 RunCheckpointRecorder 从调用参数里做）。

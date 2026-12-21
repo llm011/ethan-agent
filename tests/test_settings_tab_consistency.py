@@ -186,17 +186,17 @@ def test_plugins_list_display_order():
     from ethan.interface.routers.plugins import _sorted_for_display
 
     names = [
-        "dida", "tavily", "searxng", "flomo", "legal-assistant",
+        "dida", "tavily", "searxng", "flomo", "github", "legal-assistant",
         "task-and-schedule-manager", "computer-use", "lark-channel",
         "obsidian-cli", "duckduckgo",
     ]
     got = [p["name"] for p in _sorted_for_display([{"name": n} for n in names])]
-    assert got[:7] == [
-        "computer-use", "obsidian-cli", "flomo", "dida",
+    assert got[:8] == [
+        "computer-use", "obsidian-cli", "flomo", "github", "dida",
         "task-and-schedule-manager", "searxng", "tavily",
     ]
     # 其余保持原相对顺序
-    assert got[7:] == ["legal-assistant", "lark-channel", "duckduckgo"]
+    assert got[8:] == ["legal-assistant", "lark-channel", "duckduckgo"]
 
 
 def test_dida_card_title_is_chinese():
