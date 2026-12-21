@@ -664,6 +664,8 @@ def test_agent_tools_hidden_until_plugin_enabled(monkeypatch):
     assert {
         "larkagentx_list_accounts", "larkagentx_list_chats",
         "larkagentx_chat_messages", "larkagentx_send_message", "larkagentx_memory",
+        "larkagentx_get_settings", "larkagentx_update_settings",
+        "larkagentx_set_chat_trigger",
     } <= names
 
 

@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from typing import Any
 
@@ -324,9 +325,10 @@ class LarkAgentxUpdateSettingsTool(_LarkAgentXTool):
 
     def consent_scope(self, **kwargs) -> str:
         account_id = kwargs.get("account_id") or "default"
-        updates = kwargs.get("updates")
-        keys = ",".join(sorted(updates)) if isinstance(updates, dict) else ""
-        return f"{self.name}:{account_id}:{keys}"
+        updates = kwargs.get("updates") if isinstance(kwargs.get("updates"), dict) else {}
+        canonical = json.dumps(updates, ensure_ascii=False, sort_keys=True, default=str)
+        digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:12]
+        return f"{self.name}:{account_id}:{digest}"
 
     async def run(
         self,

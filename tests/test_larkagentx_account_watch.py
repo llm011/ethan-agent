@@ -442,6 +442,9 @@ def test_update_settings_tool_merges_overrides_and_null_resets(monkeypatch):
     assert tool.consent_scope(account_id="a123", updates={"mark_read": False}) != tool.consent_scope(
         account_id="a123", updates={"ack_reaction": True}
     )
+    assert tool.consent_scope(account_id="a123", updates={"mark_read": False}) != tool.consent_scope(
+        account_id="a123", updates={"mark_read": True}
+    )
 
     out = json.loads(run(tool.run(updates={"mark_read": False}, account_id="a123")))
     assert out["ok"] is True
@@ -471,3 +474,5 @@ def test_update_settings_tool_merges_overrides_and_null_resets(monkeypatch):
     assert "不支持的 triggers 字段" in bad2
     bad3 = run(tool.run(updates="[]", account_id="a123"))
     assert "必须是对象" in bad3
+    bad4 = run(tool.run(updates={"reply_mode": "bogus"}, account_id="a123"))
+    assert "设置校验失败" in bad4
