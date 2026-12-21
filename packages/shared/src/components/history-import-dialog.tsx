@@ -98,7 +98,9 @@ export function HistoryImportDialog({
     try {
       const data = await onPreview(buildFilter());
       setPreview(data);
-      setSelected(new Set(data.sessions.filter((s) => s.status === "new" || s.status === "changed").map((s) => s.session_id)));
+      // Only new sessions are selected by default: changed sessions are skipped
+      // unless the user opts into overwriting them.
+      setSelected(new Set(data.sessions.filter((s) => s.status === "new").map((s) => s.session_id)));
     } catch (err) {
       setError(err instanceof Error ? err.message : "预览失败");
     } finally {
@@ -205,7 +207,10 @@ export function HistoryImportDialog({
         {preview && (
           <div className="rounded-lg border border-border/50">
             <div className="flex items-center justify-between border-b border-border/40 px-3 py-2 text-xs text-muted-foreground">
-              <span>共 {preview.sessions.length} 条会话（单次上限 {preview.limit}）</span>
+              <span>
+                共 {preview.sessions.length} 条会话（单次上限 {preview.limit}
+                {preview.has_more ? "，还有更多，请缩小时间范围或提高上限" : ""}）
+              </span>
               <span>已选 {selected.size} 条</span>
             </div>
             {preview.sessions.length === 0 ? (
@@ -237,6 +242,9 @@ export function HistoryImportDialog({
                             {STATUS_LABEL[session.status]}
                           </span>
                         </div>
+                        {session.status === "changed" && (
+                          <div className="mt-0.5 text-[11px] text-amber-600">对话有更新，勾选并启用「覆盖」后才会更新</div>
+                        )}
                         <div className="mt-0.5 flex flex-wrap gap-x-3 text-[11px] text-muted-foreground">
                           <span>{session.source}</span>
                           {session.mode && <span>模式 {session.mode}</span>}

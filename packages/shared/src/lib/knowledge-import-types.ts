@@ -31,6 +31,7 @@ export interface HistoryImportPreviewResult {
   sessions: HistoryImportSession[];
   missing?: { session_id: string; error: string }[];
   limit: number;
+  has_more?: boolean;
   max_chars?: number;
 }
 

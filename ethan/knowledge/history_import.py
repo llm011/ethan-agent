@@ -22,6 +22,7 @@ DEFAULT_LIMIT = 20
 MAX_LIMIT = 200
 MAX_SESSION_CHARS = 20_000
 _SCAN_CAP = 2_000
+_REMOTE_FETCH_CAP = 300
 _META_RE = re.compile(r"<!--\s*conversation-meta\s+(\{.*?\})\s*-->", re.S)
 _SOURCE_RE = re.compile(r"[^a-z0-9_-]+")
 _FALLBACK_TITLES = {"", "新对话", "untitled", "new chat"}
@@ -108,11 +109,16 @@ def _same_updated(existing_updated, updated_at: float) -> bool:
         return False
 
 
-def _index_existing(items: list[KnowledgeItem]) -> tuple[dict[str, dict], set[str], set[str]]:
-    """Map imported session ids and collect used titles / local file stems."""
+def _index_existing(kb: KnowledgeBase, items: list[KnowledgeItem]) -> tuple[dict[str, dict], set[str], set[str]]:
+    """Map imported session ids and collect used titles / local file stems.
+
+    Some remote backends (Notion / external) return list entries without bodies;
+    read those bodies lazily (bounded) so idempotency still works there.
+    """
     by_session: dict[str, dict] = {}
     titles: set[str] = set()
     slugs: set[str] = set()
+    fetched = 0
     for item in items:
         title = (item.title or "").strip()
         if title:
@@ -124,7 +130,16 @@ def _index_existing(items: list[KnowledgeItem]) -> tuple[dict[str, dict], set[st
                 stem = stem[:-3]
             if stem:
                 slugs.add(stem.lower())
-        meta = extract_meta(item.content or "")
+        content = item.content or ""
+        if not content and fetched < _REMOTE_FETCH_CAP and callable(getattr(kb, "get", None)):
+            fetched += 1
+            try:
+                full = kb.get(item.source)
+            except Exception:
+                full = None
+            if full is not None:
+                content = full.content or ""
+        meta = extract_meta(content)
         session_id = str(meta.get("session_id") or "")
         if session_id and session_id not in by_session:
             by_session[session_id] = {
@@ -376,7 +391,8 @@ async def preview_sessions(
     start_ts, end_ts = parse_range(start, end)
     limit = clamp_limit(limit)
     items = await asyncio.to_thread(kb.list_all)
-    by_session, used_titles, used_slugs = _index_existing(items)
+    by_session, used_titles, used_slugs = await asyncio.to_thread(_index_existing, kb, items)
+    fetch_limit = limit if session_ids else limit + 1
     sessions, missing = await _select_metadata(
         store,
         session_ids=session_ids,
@@ -384,8 +400,10 @@ async def preview_sessions(
         mode=(mode or None),
         start_ts=start_ts,
         end_ts=end_ts,
-        limit=limit,
+        limit=fetch_limit,
     )
+    has_more = len(sessions) > limit
+    sessions = sessions[:limit]
     results = []
     for session in sessions:
         count = await _count_exportable(store, session.id)
@@ -423,6 +441,7 @@ async def preview_sessions(
         "sessions": results,
         "missing": missing,
         "limit": limit,
+        "has_more": has_more,
         "max_chars": MAX_SESSION_CHARS,
     }
 
@@ -443,7 +462,7 @@ async def import_sessions(
     start_ts, end_ts = parse_range(start, end)
     limit = clamp_limit(limit)
     items = await asyncio.to_thread(kb.list_all)
-    by_session, used_titles, used_slugs = _index_existing(items)
+    by_session, used_titles, used_slugs = await asyncio.to_thread(_index_existing, kb, items)
     metadata, missing = await _select_metadata(
         store,
         session_ids=session_ids,
@@ -459,6 +478,24 @@ async def import_sessions(
     errors: list[dict] = list(missing)
 
     for meta in metadata:
+        existing = by_session.get(meta.id)
+        # Decide skips from lightweight metadata before loading full messages;
+        # re-running a bulk import should not re-read huge unchanged chats.
+        if existing:
+            if _same_updated(existing.get("updated_at"), meta.updated_at):
+                skipped.append({
+                    "session_id": meta.id,
+                    "title": meta.title or existing.get("title") or "",
+                    "reason": "unchanged",
+                })
+                continue
+            if not overwrite:
+                skipped.append({
+                    "session_id": meta.id,
+                    "title": meta.title or existing.get("title") or "",
+                    "reason": "changed",
+                })
+                continue
         session = await store.load(meta.id)
         if session is None:
             errors.append({"session_id": meta.id, "error": "会话不存在"})
@@ -472,22 +509,7 @@ async def import_sessions(
             })
             continue
         tag = _tag_for(session)
-        existing = by_session.get(session.id)
         if existing:
-            if _same_updated(existing.get("updated_at"), session.updated_at):
-                skipped.append({
-                    "session_id": session.id,
-                    "title": session.title or "",
-                    "reason": "unchanged",
-                })
-                continue
-            if not overwrite:
-                skipped.append({
-                    "session_id": session.id,
-                    "title": session.title or "",
-                    "reason": "changed",
-                })
-                continue
             try:
                 await asyncio.to_thread(
                     kb.update,
