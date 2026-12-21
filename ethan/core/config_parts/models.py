@@ -452,6 +452,13 @@ class GitHubConfig(BaseModel):
     # 失败 CI 的默认范围：all=全部；mine=我触发的或关联 PR；off=关闭 CI 工具。
     ci_scope: Literal["all", "mine", "off"] = "mine"
 
+    @field_validator("ci_scope", mode="before")
+    @classmethod
+    def _coerce_ci_scope(cls, value):
+        # 插件弹窗是自由文本输入框：写进未知值时不要让整个配置加载失败。
+        text = str(value or "").strip().lower()
+        return text if text in ("all", "mine", "off") else "mine"
+
 
 class MubuConfig(BaseModel):
     # 幕布内建工具开关：true 时注册 mubu_* 内建工具（走内部 API，普通会员可用）。

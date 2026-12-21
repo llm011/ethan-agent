@@ -358,7 +358,7 @@ class GitHubSyncKnowledgeTool(_GitHubTool):
     name = "github_sync_knowledge"
     description = (
         "把未读 GitHub 通知与失败的 Actions 归档到知识库（work/github/），"
-        "按日期合并去重。静音仓库会被跳过。写操作。"
+        "按日期分笔记，同一天重跑覆盖当天内容。静音仓库会被跳过。写操作。"
     )
     side_effect = True
     parameters = {
@@ -397,6 +397,8 @@ class GitHubSyncKnowledgeTool(_GitHubTool):
                 errors.append(f"PR 拉取失败：{exc}")
 
         when = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        title = f"github-daily-{day}"
         lines = ["# GitHub 每日同步", "", f"生成时间：{when}", ""]
         if notes:
             lines.append(f"## 未读通知（{len(notes)}）")
@@ -423,13 +425,18 @@ class GitHubSyncKnowledgeTool(_GitHubTool):
         body = "\n".join(lines)
         try:
             kb = get_knowledge_backend(self._user_id, scene=scene or "work")
-            path = await asyncio.to_thread(
-                kb.add,
-                "github-daily",
-                body,
-                tags=["work/github"],
-                frontmatter={"type": "github-sync", "generated_at": when},
-            )
+            tags = ["work/github"]
+            meta = {"type": "github-sync", "generated_at": when}
+
+            def _write() -> str:
+                # 按天分笔记；同一天重跑时覆盖当天已有内容，避免追加重复。
+                for item in kb.list_all():
+                    if item.title == title:
+                        kb.update(item.source, title, body, tags=tags, frontmatter=meta)
+                        return item.source
+                return kb.add(title, body, tags=tags, frontmatter=meta)
+
+            path = await asyncio.to_thread(_write)
         except Exception as exc:  # noqa: BLE001 — 返回可读错误给模型，不泄露堆栈
             return f"写入知识库失败：{type(exc).__name__}: {exc}"
         return (

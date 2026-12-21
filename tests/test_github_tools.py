@@ -168,9 +168,17 @@ def test_sync_writes_to_knowledge(monkeypatch):
     saved = {}
 
     class FakeKB:
+        items = []
+
+        def list_all(self):
+            return list(self.items)
+
         def add(self, title, content, tags=None, frontmatter=None):
             saved.update(title=title, content=content, tags=tags, frontmatter=frontmatter)
-            return "/tmp/kb/github-daily.md"
+            return f"/tmp/kb/{title}.md"
+
+        def update(self, source, title, content, tags=None, frontmatter=None):
+            saved.update(title=title, content=content, tags=tags, frontmatter=frontmatter)
 
     import ethan.knowledge.registry as reg
     monkeypatch.setattr(reg, "get_knowledge_backend", lambda *a, **k: FakeKB())
@@ -181,7 +189,7 @@ def test_sync_writes_to_knowledge(monkeypatch):
     monkeypatch.setattr(gh, "_resolve_repo", fake_resolve)
     out = _run(gh.GitHubSyncKnowledgeTool().run(scene="work"))
     assert "已同步到知识库" in out
-    assert saved["title"] == "github-daily"
+    assert saved["title"].startswith("github-daily-")
     assert "# GitHub 每日同步" in saved["content"]
     assert "fix: something" in saved["content"]
     assert any("notifications" in c[1] for c in calls)
@@ -196,6 +204,33 @@ def test_sync_writes_to_knowledge(monkeypatch):
     monkeypatch.setattr(gh, "_run_gh", failing)
     out = _run(gh.GitHubSyncKnowledgeTool().run())
     assert "拉取异常" in saved["content"] or "已同步" in out
+
+
+def test_sync_same_day_updates_existing(monkeypatch):
+    _cfg(monkeypatch, ci_scope="off")
+    _fake_gh(monkeypatch, lambda a: _out([NOTIFICATION]))
+    from types import SimpleNamespace
+
+    updated = []
+
+    class FakeKB:
+        def list_all(self):
+            return [SimpleNamespace(title=saved_title, source="/tmp/kb/day.md")]
+
+        def add(self, *a, **k):
+            raise AssertionError("同一天已有笔记时应 update 而不是 add")
+
+        def update(self, source, title, content, tags=None, frontmatter=None):
+            updated.append((source, title, content))
+
+    saved_title = __import__("datetime").datetime.now(
+        __import__("datetime").timezone.utc
+    ).strftime("github-daily-%Y-%m-%d")
+    import ethan.knowledge.registry as reg
+    monkeypatch.setattr(reg, "get_knowledge_backend", lambda *a, **k: FakeKB())
+    out = _run(gh.GitHubSyncKnowledgeTool().run())
+    assert "已同步到知识库" in out
+    assert updated and updated[0][0] == "/tmp/kb/day.md"
 
 
 def _json(data):

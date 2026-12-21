@@ -49,7 +49,7 @@
 - [x] 新增 `ethan/tools/builtin/github_tools.py`：基于 `gh` CLI（沿用本机登录态，不存 token）。
 - [x] 工具：`github_notifications`（未读通知/提及/评审请求）、`github_prs`（我创建的/待我评审的）、`github_ci`（失败运行，可按仓库/是否我的 PR 过滤）、`github_sync_knowledge`（同步到知识库，支持静音仓库与 CI 过滤）。
 - [x] 配置 `tools.github`：`enabled`、`mute_repos`、`ci_scope`（all/mine/off）；Web/Desktop 插件卡片沿用现有通用配置弹窗（仅后端改动，双端共用）。
-- [x] 同步内容写入知识库 `work/github/`（按日期去重合并），只读查询进 fast 名单，同步工具需授权。
+- [x] 同步内容写入知识库 `work/github/`（按日期分笔记，同一天重跑覆盖），只读查询进 fast 名单，同步工具需授权。
 - [x] 文档与测试（gh 输出 mock）。
 
 > 每日定时摘要（默认关闭）暂未内置：可用 `schedule_create` 定时调用
