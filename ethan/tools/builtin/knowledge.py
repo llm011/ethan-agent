@@ -214,3 +214,91 @@ class KnowledgeEditTool(BaseTool):
             return f"已追加到知识库条目：{item.source}"
 
         return await asyncio.to_thread(edit)
+
+
+class KnowledgeImportHistoryTool(BaseTool):
+    fast_path = False  # low-frequency bulk write; available in full mode
+    side_effect = True  # writes notes into the knowledge base
+    cacheable = False
+    no_compress = True  # returns session ids / note paths the model may reuse
+    name = "knowledge_import_history"
+    description = (
+        "把历史对话（sessions.db）导入知识库，按 conversations/<来源>/ 存成 Markdown 笔记。"
+        "先用 preview=true 查看候选会话（标题/消息数/是否已导入），再用 session_ids 多选或按"
+        " start/end/source/mode 筛选导入。重复导入自动跳过未变化的会话；已导入但已更新的"
+        "会话默认跳过，overwrite=true 时覆盖。单次最多 200 条，单条对话最多导入约 2 万字符。"
+    )
+    parameters = {
+        "type": "object",
+        "properties": {
+            "preview": {"type": "boolean", "default": False, "description": "Only list candidates, do not write"},
+            "session_ids": {"type": "array", "items": {"type": "string"}, "description": "Specific session ids to import"},
+            "start": {"type": "string", "description": "Start date/time, e.g. 2026-01-01"},
+            "end": {"type": "string", "description": "End date/time (inclusive for date-only), e.g. 2026-01-31"},
+            "source": {"type": "string", "description": "Filter by session source (web/lark/cli/desktop/...)"},
+            "mode": {"type": "string", "description": "Filter by conversation mode"},
+            "limit": {"type": "integer", "default": 20, "description": "Max sessions per run (1-200)"},
+            "overwrite": {"type": "boolean", "default": False, "description": "Overwrite already-imported sessions that changed"},
+            "scene": {"type": "string", "description": _SCENE_DESC, "default": ""},
+        },
+    }
+
+    def __init__(self, user_id: str = ""):
+        self._user_id = user_id
+
+    async def run(self, preview: bool = False, session_ids: list[str] | None = None,
+                  start: str = "", end: str = "", source: str = "", mode: str = "",
+                  limit: int = 20, overwrite: bool = False, scene: str = "") -> str:
+        from ethan.knowledge.history_import import (
+            clamp_limit,
+            import_sessions,
+            preview_sessions,
+        )
+        from ethan.memory.session import get_session_store
+
+        try:
+            store = await get_session_store()
+            kb = _kb_for(self._user_id, scene)
+            if preview:
+                result = await preview_sessions(
+                    store, kb, session_ids=session_ids, start=start, end=end,
+                    source=source, mode=mode or None, limit=clamp_limit(limit),
+                )
+            else:
+                result = await import_sessions(
+                    store, kb, session_ids=session_ids, start=start, end=end,
+                    source=source, mode=mode or None,
+                    limit=clamp_limit(limit), overwrite=overwrite,
+                )
+        except ValueError as exc:
+            return f"导入参数错误：{exc}"
+        except Exception as exc:  # noqa: BLE001
+            return f"历史对话导入失败：{str(exc)[:300]}"
+
+        if preview:
+            sessions = result.get("sessions") or []
+            if not sessions:
+                return "没有匹配的历史会话。"
+            labels = {"new": "未导入", "changed": "有更新", "unchanged": "已导入", "empty": "空会话"}
+            from ethan.knowledge.history_import import _format_time
+
+            lines = [f"匹配 {len(sessions)} 条会话（单次上限 {result.get('limit')}）："]
+            for row in sessions:
+                when = _format_time(row["created_at"]) if row.get("created_at") else ""
+                lines.append(
+                    f"- [{labels.get(row['status'], row['status'])}] {row['session_id']} | "
+                    f"{row['title']} | {row['source']} | 消息数 {row['message_count']} | {when}"
+                )
+            lines.append("用 session_ids 指定要导入的会话，或用上述筛选项直接导入。")
+            return "\n".join(lines)
+
+        imported = result.get("imported") or []
+        updated = result.get("updated") or []
+        skipped = result.get("skipped") or []
+        errors = result.get("errors") or []
+        lines = [f"已导入 {len(imported)} 条、更新 {len(updated)} 条、跳过 {len(skipped)} 条、失败 {len(errors)} 条。"]
+        for row in imported + updated:
+            lines.append(f"- {row.get('title')} → {row.get('source_path')}")
+        for row in errors:
+            lines.append(f"- 失败: {row.get('session_id')} {row.get('error')}")
+        return "\n".join(lines)

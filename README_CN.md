@@ -146,6 +146,8 @@ Web/Desktop 定时任务支持创建/编辑多个标签与 OR 标签筛选（工
 
 可选 **GitHub** 集成复用本机已登录的 `gh` CLI（Ethan 不保存 token）：提供 `github_notifications`、`github_prs`、`github_ci` 三个只读工具，以及把未读通知与失败 Actions 归档到知识库 `work/github/` 的 `github_sync_knowledge`。在插件页或 `tools.github` 开启，可配置静音仓库与失败 CI 范围（`all`/`mine`/`off`）。详见 [GitHub 集成](docs/github-integration.md)。
 
+历史对话可导入知识库：Web 与 Desktop 知识库页侧栏有「导入历史对话」按钮，可按时间/来源/模式筛选、预览候选、勾选会话并查看导入进度。导入的对话落在 `conversations/<来源>/`，正文带元信息标记，重复导入会跳过未变化的会话，已更新的默认跳过、勾选覆盖后才原地更新；详见 [知识库](docs/knowledge.md#历史对话导入) 与 `knowledge_import_history` 工具。
+
 浏览器控制经 Ethan 扩展和服务端 WebSocket 桥操作真实浏览器。桌面控制、TTS/ASR 各有独立运行依赖，详见 [浏览器](docs/browser/overview.md)、[桌面控制桥](docs/computer-use-bridge.md)、[搜索](docs/web-search.md)、[语音](docs/tts.md)。
 
 ## 配置与数据

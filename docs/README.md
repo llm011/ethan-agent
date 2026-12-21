@@ -42,6 +42,7 @@
 | [工具经验](experience.md) | 按需检索的踩坑笔记 |
 | [知识库](knowledge.md) | 后端、文档分块、检索与证据引用 |
 | [知识排序](knowledge-ranking.md) | 本地排序优化与评测边界 |
+| [历史对话导入](knowledge.md#历史对话导入) | 会话导出 Markdown、幂等与预览 |
 | [协议历史](wire-transcripts.md) | 逐轮 wire transcript 与最终 UI 消息 |
 | [运行检查点](run-checkpoints.md) | 完成事实、续跑条件与副作用边界 |
 | [启动恢复](session-startup-recovery.md) | 启动对账与遗留运行评估 |

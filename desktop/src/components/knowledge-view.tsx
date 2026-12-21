@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Loader2, Plus, Trash2, Search, Book, Save, Pencil, X, ChevronRight, ChevronDown, Folder, FolderOpen, FileText, Copy, Check } from "lucide-react";
+import { Loader2, Plus, History, Trash2, Search, Book, Save, Pencil, X, ChevronRight, ChevronDown, Folder, FolderOpen, FileText, Copy, Check } from "lucide-react";
 import { Button } from "@ethan/shared/ui/button";
 import { Input } from "@ethan/shared/ui/input";
 import { ScrollArea } from "@ethan/shared/ui/scroll-area";
@@ -17,8 +17,11 @@ import {
   updateKnowledge,
   deleteKnowledge,
   searchKnowledgeWithStatus,
+  previewKnowledgeImport,
+  importKnowledgeHistory,
 } from "@/lib/api";
 import { ConfirmDialog } from "@ethan/shared/components/confirm-dialog";
+import { HistoryImportDialog } from "@ethan/shared/components/history-import-dialog";
 import {
   buildKnowledgeTree,
   collectFolderPaths,
@@ -50,6 +53,7 @@ export function KnowledgeView() {
   const listRequest = useRef(0);
   const detailRequest = useRef(0);
   const [confirmState, setConfirmState] = useState<{ open: boolean; source: string }>({ open: false, source: "" });
+  const [importOpen, setImportOpen] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [userToggled, setUserToggled] = useState(false);
   const [peopleKbEnabled, setPeopleKbEnabled] = useState(false);
@@ -272,6 +276,13 @@ export function KnowledgeView() {
         onConfirm={doDelete}
         onCancel={() => setConfirmState({ open: false, source: "" })}
       />
+      <HistoryImportDialog
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onPreview={previewKnowledgeImport}
+        onImport={importKnowledgeHistory}
+        onImported={() => loadData(search.trim() || undefined, searchMode)}
+      />
 
       {/* Sidebar */}
       <div className="w-64 border-r border-border/40 flex flex-col bg-muted/10 shrink-0">
@@ -280,9 +291,14 @@ export function KnowledgeView() {
             <Book className="w-4 h-4" />
             知识库
           </h2>
-          <Button variant="ghost" size="icon" onClick={handleNewClick} title="添加知识">
-            <Plus className="w-4 h-4" />
-          </Button>
+          <div className="flex items-center gap-0.5">
+            <Button variant="ghost" size="icon" onClick={() => setImportOpen(true)} title="导入历史对话">
+              <History className="w-4 h-4" />
+            </Button>
+            <Button variant="ghost" size="icon" onClick={handleNewClick} title="添加知识">
+              <Plus className="w-4 h-4" />
+            </Button>
+          </div>
         </div>
 
         {/* Search */}

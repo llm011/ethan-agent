@@ -68,6 +68,7 @@ knowledge_search(query="Python 异步编程")
 knowledge_read(source="...md")
 knowledge_add(content="...", title="笔记", tags=["python"])
 knowledge_edit(source="...md", content="...", mode="append")
+knowledge_import_history(preview=True, start="2026-01-01", end="2026-01-31")
 ```
 - 语义搜索 + 全文管理
 - 支持追加或替换模式
