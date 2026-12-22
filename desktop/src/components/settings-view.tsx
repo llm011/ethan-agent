@@ -76,15 +76,10 @@ const TAB_GROUPS = [
       { id: "prompt-preview" as TabId, label: "Prompt 预览" },
     ],
   },
-  ...(isDesktop ? [{
-    group: "桌面端",
-    items: [
-      { id: "countdown" as TabId, label: "倒计时" },
-    ],
-  }] : []),
   {
-    group: "关于",
+    group: "其它",
     items: [
+      ...(isDesktop ? [{ id: "countdown" as TabId, label: "倒计时" }] : []),
       { id: "about" as TabId, label: "版本与更新" },
     ],
   },
@@ -444,17 +439,17 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
               key={group.group}
               className={idx > 0 ? "mt-2 pt-2 border-t border-border/50" : ""}
             >
-              <div className="px-4 py-1.5 text-xs font-semibold text-foreground/80 tracking-wide">
+              <div className="px-4 py-1.5 text-[11px] font-medium tracking-wide text-muted-foreground/70">
                 {group.group}
               </div>
               {[...group.items, ...(group.group === "基础配置" && larkagentxEnabled ? [{ id: "larkagentx" as TabId, label: "LarkAgentX" }] : [])].map(item => (
                 <button
                   key={item.id}
                   onClick={() => handleTabChange(item.id)}
-                  className={`w-full text-left px-4 py-2 text-sm transition-colors border-l-2 ${
+                  className={`mx-2 w-[calc(100%_-_1rem)] text-left px-3 py-2 rounded-lg text-sm transition-colors ${
                     activeTab === item.id
-                      ? "border-primary text-foreground font-medium bg-muted/40"
-                      : "border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/20"
+                      ? "bg-sidebar-accent text-sidebar-accent-foreground font-medium"
+                      : "text-foreground/80 hover:bg-muted hover:text-foreground"
                   }`}
                 >
                   {item.label}

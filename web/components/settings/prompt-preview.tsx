@@ -2,15 +2,24 @@
 
 import { useState, useEffect } from "react";
 import { Button } from "@ethan/shared/ui/button";
-import ReactMarkdown from "react-markdown";
-import { markdownRemarkPlugins } from "@ethan/shared/lib/markdown";
+import { MarkdownWithLineNumbers } from "@ethan/shared/components/md-with-line-numbers";
 import { fetchSystemPromptPreview, SystemPromptPreview } from "@/lib/api";
 
 export function PromptPreview() {
   const [data, setData] = useState<SystemPromptPreview | null>(null);
   const [loading, setLoading] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [openSections, setOpenSections] = useState<Set<number>>(new Set());
   const [promptView, setPromptView] = useState<"raw" | "md">("md");
+
+  const toggleSection = (i: number) => {
+    setOpenSections(prev => {
+      const next = new Set(prev);
+      if (next.has(i)) next.delete(i);
+      else next.add(i);
+      return next;
+    });
+  };
 
   const load = async () => {
     setLoading(true);
@@ -145,18 +154,27 @@ export function PromptPreview() {
         </pre>
       ) : (
         <div className="flex-1 overflow-auto space-y-2 pb-4">
-          {data ? parseSections(data.system_prompt).map((section, i) => (
-            <div key={i} className="rounded-lg border border-border/60 overflow-hidden">
-              {section.tag && (
-                <div className="px-4 py-1.5 bg-muted/40 border-b border-border/40 flex items-center gap-2">
-                  <span className="text-xs font-mono text-muted-foreground">{section.tag}.md</span>
-                </div>
-              )}
-              <div className="px-4 py-3 prose prose-sm dark:prose-invert max-w-none">
-                <ReactMarkdown remarkPlugins={markdownRemarkPlugins()}>{section.content}</ReactMarkdown>
+          {data ? parseSections(data.system_prompt).map((section, i) => {
+            const open = openSections.has(i);
+            return (
+              <div key={i} className="rounded-lg border border-border/60 overflow-hidden">
+                <button
+                  className="w-full px-4 py-1.5 bg-muted/40 hover:bg-muted/60 transition-colors border-b border-border/40 flex items-center justify-between gap-2"
+                  onClick={() => toggleSection(i)}
+                >
+                  <span className="text-xs font-mono text-muted-foreground">
+                    {section.tag ? `${section.tag}.md` : "正文"}
+                  </span>
+                  <span className="text-[11px] text-muted-foreground">{open ? "收起 ▲" : "展开 ▼"}</span>
+                </button>
+                {open && (
+                  <div className="px-4 py-3 prose prose-sm dark:prose-invert max-w-none">
+                    <MarkdownWithLineNumbers content={section.content} />
+                  </div>
+                )}
               </div>
-            </div>
-          )) : (
+            );
+          }) : (
             <p className="text-muted-foreground italic text-sm">{loading ? "加载中..." : ""}</p>
           )}
         </div>
