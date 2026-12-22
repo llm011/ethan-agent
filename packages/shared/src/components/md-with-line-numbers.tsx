@@ -90,6 +90,8 @@ function renderInlineNodes(m: Marked, tokens: Tok[]): ReactNode {
       case "br":
         return <br key={i} />;
       case "html":
+        if (/^<br\s*\/?>$/i.test(t.raw.trim())) return <br key={i} />;
+        return <span key={i}>{t.raw}</span>;
       case "checkbox":
         return <span key={i}>{t.raw}</span>;
       default:
@@ -219,8 +221,10 @@ export interface MarkdownWithLineNumbersProps {
 export function MarkdownWithLineNumbers({ content, startLine = 1, className }: MarkdownWithLineNumbersProps) {
   const { m, rows } = useMemo(() => {
     const instance = getMarked();
-    const sourceLines = content === "" ? [] : content.split("\n");
-    const blocks = (content ? instance.lexer(content) : []) as unknown as Tok[];
+    // marked 会把 \r\n 归一化成 \n，先统一换行符，保证 block.raw 拼接后与源文本对齐。
+    const normalized = content.replace(/\r\n?/g, "\n");
+    const sourceLines = normalized === "" ? [] : normalized.split("\n");
+    const blocks = (normalized ? instance.lexer(normalized) : []) as unknown as Tok[];
 
     // 用 block.raw 的累积长度确定每个 block 覆盖的字符区间，再把每个源行起点映射到所属 block。
     const ranges: { start: number; end: number; block: Tok }[] = [];
@@ -230,7 +234,7 @@ export function MarkdownWithLineNumbers({ content, startLine = 1, className }: M
       ranges.push({ start: offset, end: offset + raw.length, block });
       offset += raw.length;
     }
-    const aligned = blocks.map((b) => b.raw).join("") === content;
+    const aligned = blocks.map((b) => b.raw).join("") === normalized;
 
     const lineStarts: number[] = [];
     let pos = 0;

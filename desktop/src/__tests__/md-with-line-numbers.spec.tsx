@@ -106,4 +106,25 @@ describe("MarkdownWithLineNumbers", () => {
     expect(got[1].querySelector("strong")).toBeNull();
     expect(container.querySelector("pre")).toBeNull();
   });
+
+  it("normalizes CRLF so inline markdown still renders", () => {
+    const content = "# 标题\r\n\r\n**加粗** `code`\r\n";
+    const { container } = render(<MarkdownWithLineNumbers content={content} />);
+    const got = rows(container);
+    expect(got).toHaveLength(4);
+    expect(got[0].textContent).toBe("1标题");
+    expect(got[2].querySelector("strong")).toHaveTextContent("加粗");
+    expect(got[2].querySelector("code")).toHaveTextContent("code");
+  });
+
+  it("renders inline <br> as a line break and keeps other html literal", () => {
+    const content = "| 名称 | 说明 |\n| --- | --- |\n| A<br>B | `<tag>` |";
+    const { container } = render(<MarkdownWithLineNumbers content={content} />);
+    const got = rows(container);
+    expect(got).toHaveLength(3);
+    expect(got[2].querySelector("br")).not.toBeNull();
+    expect(got[2].textContent).not.toContain("<br>");
+    expect(container.querySelector("tag")).toBeNull();
+    expect(container.textContent).toContain("<tag>");
+  });
 });
