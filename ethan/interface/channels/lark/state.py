@@ -243,29 +243,36 @@ async def _should_respond_to_group_message(text: str, lark_cfg, event_data: dict
     if mode == "always":
         return True
     if mode == "mention_only":
-        # 优先用结构化 mentions 判断（lark-cli 展平后格式: {'key': '@_user_1', 'id': 'ou_xxx', 'name': 'xxx'}）
-        # ⚠️ 不能只看 mentions 非空——群消息事件会带上所有被 @ 的对象（包括 @ 别的 bot / @ 普通人），
-        # 必须校验 mentions 里是否包含本 bot。
-        bot_name = getattr(lark_cfg, "bot_name", "") or ""
+        # 群消息事件会带上所有被 @ 的对象（包括 @ 别的 bot / @ 普通人），必须精确判断
+        # 是否 @ 了本 bot。判定优先级：
+        #   1. mentions 中 id == bot_open_id（最可靠，重名/改名都不受影响）
+        #   2. mentions 中 name == bot_name（兼容没拿到 open_id 的旧配置）
+        #   3. 纯文本 @bot_name 兜底
+        # 注意：不能因为「有 mentions 但没配 bot_name」就放行——那会把群里所有 @ 都当成
+        # 叫本 bot，导致 @ 别人时机器人乱回复（线上已复现）。bot 身份会自动从
+        # /open-apis/bot/v3/info 解析并缓存，见 client._resolve_bot_identity。
+        from ethan.interface.channels.lark.client import _resolve_bot_identity
+
+        bot_open_id, bot_name = await _resolve_bot_identity(lark_cfg)
+        bot_open_id = getattr(lark_cfg, "bot_open_id", "") or bot_open_id or ""
+        bot_name = getattr(lark_cfg, "bot_name", "") or bot_name or ""
         if event_data:
-            # lark-cli 提供的明确标志，优先级最高
-            if event_data.get("is_mentioned") or event_data.get("mentioned_bot"):
-                return True
             mentions = event_data.get("mentions") or []
             if mentions:
-                # 校验是否有某个 mention 的 name 等于本 bot_name
-                if bot_name:
-                    for m in mentions:
-                        _m_name = (m.get("name", "") or m.get("key", "") or "").lstrip("@")
-                        if _m_name and _m_name == bot_name:
-                            return True
-                    # 有 mentions 但都不匹配本 bot → 别人 @ 了其它对象，不响应
-                    return False
-                # 没配 bot_name 无法精确判断：按 LarkConfig.bot_name 的契约「空则任意 @ 都触发」，
-                # 有结构化 mentions 即视为 @ 了 bot（旧实例认主时不会回填 bot_name，不能因此静默丢消息）。
-                return True
-        # 兜底文本匹配
-        # 没有 bot_name 配置且无结构化 mentions → 无法判断是否 @ 了 bot，不响应
+                for m in mentions:
+                    _m_id = (m.get("id", "") or "").strip()
+                    _m_name = (m.get("name", "") or m.get("key", "") or "").lstrip("@")
+                    if bot_open_id and _m_id and _m_id == bot_open_id:
+                        return True
+                    if bot_name and _m_name and _m_name == bot_name:
+                        return True
+                # 有 mentions 但都不是本 bot → 别人 @ 了其它对象，不响应
+                return False
+            # 没有结构化 mentions：lark-cli 的 is_mentioned/mentioned_bot 仅作为
+            # 在确认是 @ 事件时的辅助信号（仍要求能对上本 bot，避免误信）。
+            if event_data.get("is_mentioned") or event_data.get("mentioned_bot"):
+                return bool(bot_open_id or bot_name) and bool(text)
+        # 兜底文本匹配（结构化 mentions 缺失时）
         if bot_name and f"@{bot_name}" in text:
             return True
         return False
