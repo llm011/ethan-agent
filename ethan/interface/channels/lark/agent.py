@@ -89,9 +89,15 @@ async def _handle_agent_message(
                     # 首次写入群聊响应配置，让用户知道可以调整
                     if not cfg.lark.group_response_mode:
                         cfg.lark.group_response_mode = "mention_only"
-                    if not cfg.lark.bot_name:
-                        # 首次认主时 bot_name 跟随 agent_name，避免硬编码导致 @ 识别失败
-                        cfg.lark.bot_name = cfg.defaults.agent_name or "Ethan"
+                    # bot 身份以飞书实际信息为准（app_name / open_id），不能用 agent_name 顶替，
+                    # 否则飞书里 bot 显示名与配置不一致时 @ 识别会失败。
+                    if not cfg.lark.bot_name or not cfg.lark.bot_open_id:
+                        from ethan.interface.channels.lark.client import _resolve_bot_identity
+                        _bot_open_id, _bot_name = await _resolve_bot_identity(cfg.lark)
+                        if not cfg.lark.bot_name and _bot_name:
+                            cfg.lark.bot_name = _bot_name
+                        if not cfg.lark.bot_open_id and _bot_open_id:
+                            cfg.lark.bot_open_id = _bot_open_id
                     save_config(cfg)
                     reload_config()
                     owner_open_id = sender_open_id

@@ -125,8 +125,11 @@ class LarkConfig(BaseModel):
     group_keywords: list[str] = Field(default_factory=list)
     # llm_filter 模式的自定义过滤提示词（空则用内置默认提示）
     group_llm_filter_hint: str = ""
-    # bot 在飞书群里的显示名（mention_only 模式用于识别 @bot），空则任意 @ 都触发
+    # 本 bot 在飞书群里的显示名 / open_id（mention_only 模式用于识别是否 @ 了本 bot）。
+    # 留空时运行时会通过 /open-apis/bot/v3/info 自动解析并缓存（见 lark/client.py），
+    # 不再把「任意 @」当成 @ 本 bot。显式填写可覆盖自动解析结果（例如多 bot 重名时填 open_id）。
     bot_name: str = ""
+    bot_open_id: str = ""
 
 
 class FastRule(BaseModel):
