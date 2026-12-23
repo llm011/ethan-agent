@@ -22,27 +22,8 @@ export const HIDDEN_COMMAND_IDS_KEY = 'hiddenCommandIds';
 /** 默认不限量：与其猜一个数字，不如默认把用户排好的都显示出来。 */
 export const DEFAULT_POPUP_COMMAND_LIMIT = 0;
 
-/**
- * 全新安装时默认移出 popup 的内置指令。
- *
- * 弹窗里摆 10 个指令格子，实际高频的只有「问本页」——其余（摘要/翻译/润色…）
- * 都在右键菜单和选中工具条里同样能用，没必要挤在弹窗首屏。所以默认只把
- * 「问本页」留在弹窗，其它内置指令移出去，用户想加回来在「管理」里一键即可。
- *
- * **只作用于全新安装**：已经是老用户的（storage 里已有 hiddenCommandIds 或
- * commands），按他们自己的排布来，不能被这次默认值变更偷偷改掉。
- */
-export const DEFAULT_HIDDEN_COMMAND_IDS: string[] = [
-  'summary',
-  'translate',
-  'translate-sel',
-  'explain',
-  'ask-selection',
-  'polish',
-  'rewrite',
-  'expand',
-  'vocab',
-];
+/** 默认显示两个内置指令；已保存的隐藏偏好不受默认值变更影响。 */
+export const DEFAULT_HIDDEN_COMMAND_IDS: string[] = [];
 
 export interface CommandPrefs {
   /** 移出 popup 的指令 id（指令本身仍存在，只是不在弹窗里展示）。 */
@@ -131,6 +112,17 @@ export function hideFromPopup(id: string, prefs: CommandPrefs): CommandPrefs {
 /** 把一条指令重新加回弹窗（幂等）。 */
 export function showInPopup(id: string, prefs: CommandPrefs): CommandPrefs {
   return { ...prefs, hiddenIds: prefs.hiddenIds.filter(x => x !== id) };
+}
+
+/** 加回后若仍超出上限，把该指令移进最后一个可见位置，保留其它指令的相对顺序。 */
+export function restorePopupCommand<T extends { id: string }>(all: T[], id: string, prefs: CommandPrefs) {
+  const from = all.findIndex(c => c.id === id);
+  if (from < 0) return { commands: all, prefs };
+  const nextPrefs = showInPopup(id, prefs);
+  const shown = selectPopupCommands(all, nextPrefs);
+  if (shown.some(c => c.id === id)) return { commands: all, prefs: nextPrefs };
+  const lastShown = shown[shown.length - 1]!;
+  return { commands: moveItem(all, from, all.indexOf(lastShown)), prefs: nextPrefs };
 }
 
 /**

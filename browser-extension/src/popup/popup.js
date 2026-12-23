@@ -406,7 +406,7 @@ function setupShortcutUI() {
     await saveShortcut(DEFAULT_SHORTCUT);
   });
 
-  // 「打开搜索 Tab」：和页面指令并列在同一个网格里（固定排在最后一项）。
+  // 「打开搜索 Tab」固定在网格第一位，不受页面指令的排序与数量限制。
   // popup 会失焦关闭，所以先派发给 background 再收起窗口。
   $('quickSearchTab')?.addEventListener('click', async () => {
     await openTabPalette();

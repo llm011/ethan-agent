@@ -146,13 +146,35 @@ try {
   check('管理界面出现「已移出」区', hiddenSectionVisible);
 
   // ── 找回：从「已移出」区加回 ──
-  await opt.locator('#hiddenList button').first().click({ timeout: 5000 });
+  check('移出的指令不再占用完整卡片', await opt.locator('#list .card').count() === allCount0 - 1);
+  await opt.locator('#hiddenList [data-act="restore"]').first().click({ timeout: 5000 });
   await opt.waitForTimeout(500);
   stored = await readStorage();
   check('「加回弹窗」清掉隐藏标记', !(stored.hiddenCommandIds || []).includes(hiddenId),
     `hidden=[${stored.hiddenCommandIds}]`);
   ids = await popupIdsViaBackground();
   check('加回后重新出现在 popup 列表', ids.includes(hiddenId), `ids=[${ids}]`);
+
+  // 模拟旧配置：「就选中提问」在展示上限外且被隐藏。
+  await opt.evaluate(async () => {
+    const { commands } = await chrome.storage.local.get('commands');
+    const ask = commands.find(c => c.id === 'ask-selection');
+    await chrome.storage.local.set({
+      commands: [...commands.filter(c => c.id !== ask.id), { ...ask, label: '改过的提问' }],
+      hiddenCommandIds: [ask.id],
+      popupCommandLimit: 1,
+    });
+  });
+  await opt.reload();
+  await opt.locator('#hiddenList [data-act="restore"]').click({ timeout: 5000 });
+  await opt.locator('#list .name').filter({ hasText: /^改过的提问$/ }).waitFor({ timeout: 5000 });
+  check('有上限时，加回仍实际出现', (await popupIdsViaBackground()).join() === 'ask-selection');
+
+  const selectionCard = opt.locator('#list .card').filter({ hasText: '改过的提问' });
+  await selectionCard.locator('[data-act="vis"]').click({ timeout: 5000 });
+  await opt.locator('#hiddenList [data-act="del"]').click({ timeout: 5000 });
+  await opt.locator('#list .name').filter({ hasText: /^就选中提问$/ }).waitFor({ timeout: 5000 });
+  check('重置恢复默认名称，并让指令在弹窗显示', (await popupIdsViaBackground()).join() === 'ask-selection');
 
   // ── 上限改成 0 = 不限，全部回来 ──
   await opt.locator('#limitInput').fill('0');
@@ -161,6 +183,8 @@ try {
   ids = await popupIdsViaBackground();
   const allCount = (await readStorage()).commands.length;
   check('limit=0 表示不限量', ids.length === allCount, `shown=${ids.length} all=${allCount}`);
+  await opt.locator('#add').click({ timeout: 5000 });
+  await opt.locator('#list .name').filter({ hasText: /^新指令$/ }).waitFor({ timeout: 5000 });
 
   // ── 2. popup 的「打开搜索面板」入口 ──
   const page = await ctx.newPage();
@@ -169,10 +193,11 @@ try {
   // popup 里点按钮 → 面板应当出现在页面里
   const pop = await ctx.newPage();
   await pop.goto(popupUrl, { timeout: TIMEOUT });
-  await pop.waitForTimeout(400);
+  await pop.locator('#commandList .cmd-label').filter({ hasText: /^新指令$/ }).waitFor({ timeout: 5000 });
 
   const hasQuickBtn = await pop.locator('#quickSearchTab').count();
   check('popup 有打开搜索面板入口', hasQuickBtn === 1);
+  check('新建指令后，搜索入口仍固定在第一位', await pop.locator('.cmd-list .cmd-btn').first().getAttribute('id') === 'quickSearchTab');
 
   // 让 popup 对应的活动 tab 是刚才那个页面
   await page.bringToFront();
