@@ -40,32 +40,8 @@ export interface ConsumeStreamActions {
    * 否则流开始时是 true、切走后仍是 true，守卫就失效了。
    */
   isSessionActive: () => boolean;
-}
-
-/**
- * 给所有「**按会话展示**的状态写入」套一层会话守卫。
- *
- * 为什么需要它（真实 bug）：用户在会话 A 里发 query，回复还在流式输出时切到会话 B，
- * A 的流片段会写进 B 的消息列表 —— 因为：
- *  1. `for await` 循环每收到一个 chunk 就 `setMessages`，全程没有任何「这条流还属于
- *     当前会话吗」的判断；
- *  2. 切会话时的 `abort()` 是**异步**生效的（`reader.read()` 要到下一个 tick 才 reject），
- *     已经 yield 出来、正在被消费的 chunk 仍会走完这一轮写入；
- *  3. 与此同时新会话已经在 `setMessages([])` + 拉自己的历史。三者交错，旧内容就落到新会话里。
- *
- * 修法不是「早点 abort」（那只是缩小窗口，仍有竞态），而是**每次写入前重新确认身份**：
- * 只要流所属会话已不是当前显示的会话，就整体丢弃这次写入。
- *
- * 适用范围是「按会话展示」的全部状态，不只消息列表：标题、token 用量、待处理补充信息
- * 同样是当前会话的展示态，旧流一样会把 A 的写进 B（A 的标题盖掉 B 的、用量加到 B 头上）。
- * 反过来，全局态（streaming / stopping / 授权弹窗）和按会话 id 定位的侧边栏事件不受守卫约束。
- *
- * 丢弃是安全的：切走时新会话会重新拉历史，切回时原会话也会从 DB 重新加载，
- * 后端落库的内容不会丢。
- */
-function guardedWrite(isSessionActive: () => boolean, write: () => void): void {
-  if (!isSessionActive()) return;
-  write();
+  /** A new consumer for the same session does not revive the old one. */
+  isStreamOwner?: () => boolean;
 }
 
 // 把本地刚发出的 user 消息补回后端返回的消息列表，避免后端漏存时用户那条
@@ -148,13 +124,16 @@ export async function consumeStream(
   const {
     setMessages, setConsentRequest, setCleanupConfirm, setAskUserRequest, setWaitForUserRequest, setBgPolling,
     setSessionTitle, setKernelSessionId, setKernelKind, setSessionUsage, setStopping, setStreaming, setPendingInjected,
-    activeSession, isSessionActive,
+    activeSession, isSessionActive, isStreamOwner,
   } = actions;
 
-  // 本函数内所有「按会话展示」的写入都必须过守卫：消息列表 / 标题 / 用量 / 补充信息。
-  // 中途切会话后旧流的在途 chunk 要整体丢弃，否则会污染新会话（见 guardedWrite 注释）。
-  const writeActive = (write: () => void) => guardedWrite(isSessionActive, write);
-  const writeMsgs = (next: React.SetStateAction<Message[]>) => writeActive(() => setMessages(next));
+  const isCurrent = () => isSessionActive() && (isStreamOwner?.() ?? true);
+  const canConsume = () => (isStreamOwner?.() ?? true) && !signal?.aborted;
+  const canWrite = () => isSessionActive() && canConsume();
+  const writeActive = (write: () => void) => { if (canWrite()) write(); };
+  // React can apply an already queued updater after a route/owner change.
+  const writeMsgs = (update: (prev: Message[]) => Message[]) =>
+    writeActive(() => setMessages(prev => canWrite() ? update(prev) : prev));
 
   let failed = false;
   let lastEventId = 0;
@@ -238,6 +217,22 @@ export async function consumeStream(
     cancelScheduledFlush();
   };
 
+  const interrupt = () => {
+    finishFlushes();
+    // An obsolete stream must not clear its successor's progress or prompts.
+    if (isCurrent()) {
+      setBgPolling(null);
+      setConsentRequest(null);
+      setCleanupConfirm(null);
+      setAskUserRequest(null);
+      setWaitForUserRequest(null);
+      setPendingInjected([]);
+      setStopping(false);
+      setStreaming(false);
+    }
+  };
+  if (!canConsume()) return interrupt();
+
   // 首发与断线重连共用同一套 chunk 语义，避免重连漏掉终态、新工具或元数据。
   // 返回 true 表示本事件终结整条流（error/stopped），调用方应停止读取。
   const handleChunk = (chunk: StreamChunk): boolean => {
@@ -253,6 +248,8 @@ export async function consumeStream(
       const onlyTitle = Object.keys(chunk).every(k => k === "title" || k === "event_id" || k === "run_id");
       if (onlyTitle) return false;
     }
+
+    if (!canWrite()) return false;
 
     // 模型在回复一开始就被后端 emit，立即记下并刷新气泡底部（与开始时间并列显示），
     // 不再等到 done 事件才出现。done 事件也带 model（error/stopped 不带），但各事件要走自己的分支逻辑，
@@ -507,28 +504,13 @@ export async function consumeStream(
   };
   try {
     for await (const chunk of stream) {
+      if (!canConsume()) return interrupt();
       if (chunk.event_id !== undefined) lastEventId = chunk.event_id;
       if (chunk.run_id) runId = chunk.run_id;
       if (handleChunk(chunk)) break;
     }
   } catch (err) {
-    if ((err as { name?: string })?.name === "AbortError") {
-      // 切换会话/发新消息 abort 旧流：清理残留的交互卡片状态，避免新会话误显示。
-      // 授权/清理弹窗是全局态，直接清；待处理补充信息是按会话展示的，走守卫 ——
-      // 切会话时新会话自己会从后端加载它那份，这里不该把新会话的擦掉。
-      finishFlushes();
-      setConsentRequest(null);
-      setCleanupConfirm(null);
-      setAskUserRequest(null);
-      setWaitForUserRequest(null);
-      writeActive(() => setPendingInjected([]));
-      // 被 abort（切会话/新发送抢占）同样要收尾 streaming：早前这里是裸 return，
-      // 跳过了函数末尾的 setStreaming(false)，streamingRef 会永久留在 true，
-      // 之后每次 handleSend 都在守卫处静默返回，表现为「发了消息没反应」。
-      setStopping(false);
-      setStreaming(false);
-      return;
-    }
+    if (!canWrite() || (err as { name?: string })?.name === "AbortError") return interrupt();
     const errMsg = err instanceof Error ? err.message : "";
     // 超时也要走重连：断网时 socket 半死，fetchWithTimeout 会抛「请求超时（Ns）」，
     // 若不算作掉线就会直接判失败，白白丢掉后面的已生成内容。
@@ -536,13 +518,15 @@ export async function consumeStream(
     if (isNetworkDrop && activeSession) {
       // SSE 静默断开 — 尝试重连活跃 run，失败再拉最终结果
       try {
-        if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+        if (!canWrite()) return interrupt();
         const { streamResume } = await import("@/lib/api-chat");
+        if (!canWrite()) return interrupt();
         const resumed = await streamResume(activeSession, signal, lastEventId, runId);
-        if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+        if (!canWrite()) return interrupt();
         if (resumed) {
           // 后端按游标只回放新事件；若服务端仍返回旧事件，再按 event_id 去重兜底。
           for await (const chunk of resumed) {
+            if (!canWrite()) return interrupt();
             if (chunk.event_id !== undefined) {
               if (chunk.event_id <= lastEventId) continue;
               lastEventId = chunk.event_id;
@@ -550,22 +534,17 @@ export async function consumeStream(
             if (chunk.run_id) runId = chunk.run_id;
             if (handleChunk(chunk)) break;
           }
-          setBgPolling(null);
-          setConsentRequest(null);
-          setCleanupConfirm(null);
-          setAskUserRequest(null);
-          setWaitForUserRequest(null);
-          writeActive(() => setPendingInjected([]));
-          setStopping(false);
-          setStreaming(false);
         } else {
           // 无活跃 run：后端已完成，拉最终结果。
           // 只拉最近一页而不是全量：长会话全量拉要好几秒，而这里只是为了定稿
           // 最后一条 assistant 消息，更早的历史前端已经按页加载过了。
           const { fetchSessionPage } = await import("@/lib/api-sessions");
+          if (!canWrite()) return interrupt();
           const fresh = await fetchSessionPage(activeSession, { limit: MESSAGE_PAGE_SIZE });
+          if (!canWrite()) return interrupt();
           if (fresh?.messages?.length) {
             const { mapDetailMessages } = await import("@/components/chat/chat-helpers");
+            if (!canWrite()) return interrupt();
             const freshMsgs = mapDetailMessages(fresh);
             // 后端可能压根没存下用户刚发的那条 query（如建 agent 阶段就失败，
             // 或落库异常）。若这里直接用后端结果整表替换，用户会看到自己发的
@@ -593,26 +572,18 @@ export async function consumeStream(
           }
         }
       } catch (reconnectErr) {
-        // reconnect 中被 abort：与顶层 AbortError 同处理
-        if ((reconnectErr as { name?: string })?.name === "AbortError") {
-          finishFlushes();
-          setConsentRequest(null);
-          setCleanupConfirm(null);
-          setAskUserRequest(null);
-          setWaitForUserRequest(null);
-          // 同上：abort 也要收尾，别把 streaming 留在 true。
-          setStopping(false);
-          setStreaming(false);
-          return;
-        }
+        if (!canWrite() || (reconnectErr as { name?: string })?.name === "AbortError") return interrupt();
         // 只有后端明确确认「没有活跃 run」时才拉最终结果；恢复出错要显示错误，
         // 不能把旧游标误用到同会话的新 run 上。
         if (reconnectErr instanceof Error && reconnectErr.message.includes("（409）")) {
           try {
             const { fetchSessionPage } = await import("@/lib/api-sessions");
+            if (!canWrite()) return interrupt();
             const fresh = await fetchSessionPage(activeSession, { limit: MESSAGE_PAGE_SIZE });
+            if (!canWrite()) return interrupt();
             if (fresh?.messages?.length) {
               const { mapDetailMessages } = await import("@/components/chat/chat-helpers");
+              if (!canWrite()) return interrupt();
               const mergedMsgs = mergeMissingUserMessages(baseMessages, mapDetailMessages(fresh));
               finishFlushes();
               writeMsgs(prev => settleFromFreshPage(prev, mergedMsgs));
@@ -637,6 +608,7 @@ export async function consumeStream(
     }
   }
 
+  if (!canWrite()) return interrupt();
   // 先封闭调度；已排队的增量 updater 按快照执行，随后这次纯定稿 updater 归并身份。
   finishFlushes();
   const finalSnapshot = buildMsg();

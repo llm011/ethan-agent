@@ -97,7 +97,9 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
       setStopping(false);
       setBgPolling(null);
       setConsentRequest(null);
+      setCleanupConfirm(null);
       setAskUserRequest(null);
+      setWaitForUserRequest(null);
       // 新建会话显式回到配置的默认模型，而不是沿用上一个会话/手动选择的模型。
       // 旧实现这里直接 return，selectedModel 保持旧值——用户改了默认模型后新建对话
       // 仍是上一个模型。归一化裸 id（唯一命中补 provider，重名保留歧义）。
@@ -124,7 +126,9 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
     setStopping(false);
     setBgPolling(null);
     setConsentRequest(null);
+    setCleanupConfirm(null);
     setAskUserRequest(null);
+    setWaitForUserRequest(null);
 
     // SWR：先尝试读本地缓存，命中则立即渲染（避免白屏等待网络）
     const cached = readSessionCache(initialSessionId);
@@ -160,15 +164,26 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
     }
 
     let cancelled = false;
+    const ownerAtLoad = streamAbortRef.current;
+    let resumeOwner: AbortController | undefined;
+    const isSessionActive = sessionActiveChecker(initialSessionId);
+    const isCurrentRoute = () => !cancelled && isSessionActive();
+    const isCurrentLoad = () => isCurrentRoute()
+      && streamAbortRef.current === (resumeOwner ?? ownerAtLoad) && !resumeOwner?.signal.aborted;
 
     fetchSessionPage(initialSessionId, { limit: MESSAGE_PAGE_SIZE })
       .then(async (detail) => {
-        if (cancelled) return;
+        if (!isCurrentRoute()) return;
         // 竞态保护（对齐 web 端）：如果 handleSend 已经基于 initialSessionId 启动了流式响应，
         // 就不要再用 DB 里的旧消息覆盖正在写入的实时消息；也不要重设 activeSession/title 等。
         if (justFinishedRef.current === initialSessionId) {
           justFinishedRef.current = null;
           // The live send owns the list now; release find's initial-page wait.
+          historyReadyRef.current = true;
+          return;
+        }
+        if (!isCurrentLoad()) {
+          // A send or manual resume may have taken ownership while cached history was visible.
           historyReadyRef.current = true;
           return;
         }
@@ -206,9 +221,10 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
         if (detail.active_run) {
           _setStreaming(true);
           const resumeAc = new AbortController();
+          resumeOwner = resumeAc;
           streamAbortRef.current = resumeAc;
           const stream = await streamResume(initialSessionId, resumeAc.signal);
-          if (cancelled) { resumeAc.abort(); return; }
+          if (!isCurrentLoad()) { resumeAc.abort(); return; }
           if (stream) {
             const base = loaded.length > 0 && loaded[loaded.length - 1].role === "assistant"
               ? loaded.slice(0, -1)
@@ -217,21 +233,22 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
               setMessages, setConsentRequest, setCleanupConfirm, setAskUserRequest, setWaitForUserRequest, setBgPolling,
               setSessionTitle, setKernelSessionId, setKernelKind, setSessionUsage, setStopping, setStreaming: _setStreaming, setPendingInjected,
               activeSession: initialSessionId,
-              isSessionActive: sessionActiveChecker(initialSessionId),
+              isSessionActive,
+              isStreamOwner: () => !cancelled && streamAbortRef.current === resumeAc,
             }, false, resumeAc.signal);
           } else {
             _setStreaming(false);
             // 只取一页：不带 limit 会拉回整个会话历史（含每条 tool_steps 的大字段），
             // 长会话下这是「点进去要等很久」的主要来源之一。
             const fresh = await fetchSessionPage(initialSessionId, { limit: MESSAGE_PAGE_SIZE }).catch(() => null);
-            if (cancelled) return;
+            if (!isCurrentLoad()) return;
             if (fresh) {
               // 用 merge 而非 writeSessionCache：这只拿到一页，直接覆盖会把全量缓存
               // 降级成残页（离线打开长会话只剩 30 条，更早历史永久不可达）。
               mergeSessionPageIntoCache(initialSessionId, fresh);
               const freshMsgs = mapDetailMessages(fresh);
               // 只替换尾部、保住已翻出来的更早历史（同上：整表替换会丢历史且滚不回来）。
-              setMessages(prev => replaceTailKeepOlder(prev, freshMsgs));
+              setMessages(prev => isCurrentLoad() ? replaceTailKeepOlder(prev, freshMsgs) : prev);
               // 这一页的 has_more 说的是「它的最旧一条之上还有没有」，与本地已加载
               // 到哪无关：用户可能已上滚翻过好几页（replaceTailKeepOlder 刚把它们保住），
               // 此时用 has_more=false 覆盖会把 hasOlder 压成 false，用户滚到已加载的
@@ -244,8 +261,9 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
         }
       })
       .catch((err) => {
-        if (cancelled) return;
+        if (!isCurrentRoute()) return;
         historyReadyRef.current = true;
+        if (!isCurrentLoad()) return;
         // streamResume 只有 204 才返回 null；网络/HTTP 错误必须显式提示并退出 streaming，
         // 不能被误当成「run 已结束」后继续拉一份过期的最终结果。
         const message = err instanceof Error ? err.message : "连接中断";

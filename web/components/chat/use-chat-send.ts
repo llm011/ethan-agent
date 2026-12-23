@@ -221,7 +221,13 @@ export function useChatSend(state: ChatState, actions: ChatActions) {
       await consumeStream(
         streamChat(chatMessages, selectedModel, sessionId, { quote: sentQuote, mode, btw: isBtw, review: isReview, autoConsent, signal: ac.signal }),
         newMessages,
-        { setMessages, setConsentRequest, setCleanupConfirm, setAskUserRequest, setWaitForUserRequest, setBgPolling, setSessionTitle, setKernelSessionId, setKernelKind, setSessionUsage, setStopping: (v) => { if (streamAbortRef.current === ac) setStopping(v); }, setStreaming: (v) => { if (streamAbortRef.current === ac) _setStreaming(v); }, setPendingInjected, activeSession: sessionId, isSessionActive: sessionActiveChecker(sessionId) },
+        {
+          setMessages, setConsentRequest, setCleanupConfirm, setAskUserRequest, setWaitForUserRequest, setBgPolling,
+          setSessionTitle, setKernelSessionId, setKernelKind, setSessionUsage, setStopping, setStreaming: _setStreaming, setPendingInjected,
+          activeSession: sessionId,
+          isSessionActive: sessionActiveChecker(sessionId),
+          isStreamOwner: () => streamAbortRef.current === ac,
+        },
         true,
         ac.signal,
       );
