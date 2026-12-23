@@ -155,10 +155,9 @@ class Agent:
         cfg = get_config()
         workspace = cfg.defaults.workspace
         # system/*.md 全局共享（ethan 角色定义）；user_profile.md 按 profile 隔离
-        # 这些文件全文进每次请求的 system prompt，超限截断（只拦读不改盘），
-        # 防止 agent 自写/心跳追加把文件养到 MB 级吃掉整个上下文（线上 badcase：
-        # tools.md 被心跳日志养到 1.7M 字符 ≈ 100 万 token）。
+        # tools.md 必须先按原文大小判断是否回退，避免通用截断把旧日志头部伪装成短指南。
         from ethan.core.system_file_guard import guard_system_file_content
+        from ethan.core.system_prompt import bounded_tools_reference
 
         system_dir = _system_dir()
         for name in ("identity", "soul", "agent", "tools"):
@@ -166,6 +165,8 @@ class Agent:
             if p.exists():
                 content = p.read_text(encoding="utf-8").strip()
                 content = content.replace("{workspace}", workspace)
+                if name == "tools":
+                    content = bounded_tools_reference(content)
                 self._system_files[name] = guard_system_file_content(content, name)
 
         profile_p = user_profile_path()

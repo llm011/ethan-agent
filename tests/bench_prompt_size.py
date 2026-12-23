@@ -25,10 +25,7 @@ import sys
 # 具体字符数会随时间戳等动态内容小幅浮动，精确值以实时输出为准，不在此写死。
 # 注意：这些阈值是「防止继续增长」的护栏，**不代表 prompt 已经够小**。
 BUDGETS: dict[str, int] = {
-    # tools.md 拆分后（2026-11-21，PR #477）tools_reference 为 14,282 字符；
-    # 但 11-28 实测已回涨到 25,085。上限 18,000 用于把回涨挡在护栏外，
-    # 超出说明又有「某次任务的经过」类内容混进了操作手册。
-    "tools_reference": 18_000,
+    "tools_reference": 4_000,
     "available_skills": 6_000,
     "agent_protocols": 6_000,
     "soul": 4_000,

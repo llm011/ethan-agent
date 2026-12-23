@@ -7,6 +7,7 @@ including identity, persona, skills injection, memory signals, and mode hints.
 from __future__ import annotations
 
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 
 from ethan.core.config import get_config
@@ -14,6 +15,32 @@ from ethan.core.tool_format import _INTENT_SYSTEM_INSTRUCTION
 from ethan.memory.procedures import ProcedureStore
 from ethan.providers.base import Message
 from ethan.skills.registry import SkillRegistry
+
+TOOLS_REFERENCE_MAX_CHARS = 4_000
+
+_TOOL_NOTES_POLICY = (
+    "<tool_notes_policy>\n"
+    "除非用户明确要求，不要写入或追加 system/tools.md；这是短小的全局工具使用指南，不是经验日志。"
+    "这条规则取代旧 agent.md 中要求追加 tools.md 的指引。"
+    "工具专属的可复用用法和排坑记入 experience/<工具名>.md（标题含工具名，供按需召回），"
+    "已有技能优先参考其用法；任务结果放回复或知识库，心跳结果不写回 system 文件。\n"
+    "</tool_notes_policy>"
+)
+
+
+@lru_cache(maxsize=1)
+def _default_tools_reference() -> str:
+    template = Path(__file__).resolve().parents[1] / "defaults" / "system" / "tools.md"
+    try:
+        text = template.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+    return text if len(text) <= TOOLS_REFERENCE_MAX_CHARS else ""
+
+
+def bounded_tools_reference(text: str) -> str:
+    """Don't let the beginning of an overgrown notes file become permanent instructions."""
+    return text if len(text) <= TOOLS_REFERENCE_MAX_CHARS else _default_tools_reference()
 
 
 # 文档库协议：fast 与 full 两条分支都要注入。历史教训——它曾只写在 fast 分支里，
@@ -421,7 +448,6 @@ def build_system_prompt(
 
     soul_content = system_files.get("soul", "")
     agent_content = system_files.get("agent", "")
-    tools_content = system_files.get("tools", "")
 
     # ── 精简模式：system prompt 只保留基础原则（soul）+ 身份，不注入记忆/人格/技能/历史摘要 ──
     from ethan.core.modes import resolve_mode
@@ -460,6 +486,7 @@ def build_system_prompt(
             parts.append(mode_identity)
         if agent_content:
             parts.append(f"<agent_protocols>\n{agent_content}\n</agent_protocols>")
+        parts.append(_TOOL_NOTES_POLICY)
         # ── 稳定层（分割点 Current time: 之前）：跨请求不变，可命中 prompt cache ──
         # documents_protocol / intent 说明 / memory_recall_hint / user_profile /
         # behavioral_guidelines 都是准静态（仅在用户或模型更新配置时才变），
@@ -586,9 +613,11 @@ def build_system_prompt(
         parts.append(mode_identity)
     if agent_content:
         parts.append(f"<agent_protocols>\n{agent_content}\n</agent_protocols>")
+    parts.append(_TOOL_NOTES_POLICY)
+    tools_content = bounded_tools_reference(system_files.get("tools", ""))
     if tools_content:
         parts.append(f"<tools_reference>\n{tools_content}\n</tools_reference>")
-        parts.append(_INTENT_SYSTEM_INSTRUCTION)
+    parts.append(_INTENT_SYSTEM_INSTRUCTION)
     parts.append(_documents_protocol())
     parts.append(_markdown_format_protocol())
     # 图片处理优先级：只在 OCR 工具真的注册时注入（否则会教模型用不存在的工具）。

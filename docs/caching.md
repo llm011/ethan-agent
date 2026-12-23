@@ -43,7 +43,7 @@ workspace 路径 / Current model
 ```
 -->
 
-稳定层内容由 `system/soul.md`、`system/identity.md`、`system/agent.md`、`system/tools.md` 和技能简表组成，这些内容相对稳定，但实际命中率取决于上游、前缀变化、工具集与调用间隔，不能仅据本地分层推断极高命中率。技能简表（`<available_skills>`）是**一个**块：曾同时在稳定层和动态层各拼一个同名块，已合并；现在整体位于稳定层。
+稳定层内容包括 `system/soul.md`、`system/identity.md`、`system/agent.md`、工具使用参考和技能简表。只有 Full Path 注入 `system/tools.md`；文件超过 4,000 字符时改用内置参考。实际缓存命中率取决于上游、前缀变化、工具集与调用间隔，不能仅据本地分层推断极高命中率。技能简表（`<available_skills>`）是**一个**块：曾同时在稳定层和动态层各拼一个同名块，已合并；现在整体位于稳定层。
 
 `memory_recall_hint`、`<user_profile>`、`<behavioral_guidelines>` 是**准静态**块：`caching.md` 旧版把它们归为动态层并称「每轮都会变化」，但它们只在用户或模型更新配置时才变（`user_profile` 来自 `system/user_profile.md`，`behavioral_guidelines` 是 procedures 的累积纠正规则）。2026-11-25 的提示词重排（计划条目 2）把它们移入稳定层，扩大缓存命中区。intent 调用说明和 `<documents_protocol>` 同理移入稳定层。
 

@@ -26,8 +26,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE = ROOT / "ethan/defaults/system/agent.md"
 
@@ -121,22 +119,6 @@ def test_old_misleading_directive_removed():
     )
 
 
-# ── 两处都要有 ───────────────────────────────────────────────
-
-
-def test_runtime_file_also_updated():
-    """本机运行时文件也要改 —— 模板只管新装，已装机器靠运行时。
-
-    这条会在没有 ~/.ethan 的环境（如 CI）自动跳过。
-    """
-    runtime = Path.home() / ".ethan/system/agent.md"
-    if not runtime.exists():
-        pytest.skip("本机没有运行时 agent.md（CI 环境正常）")
-    src = runtime.read_text(encoding="utf-8")
-    assert "学到东西往哪写" in src, "运行时文件没同步更新，本机 agent 仍会无脑写 tools.md"
-    assert "发现值得复用的 shell 命令 → 追加到" not in src
-
-
 # ── 端到端 ───────────────────────────────────────────────────
 
 
@@ -146,7 +128,34 @@ def test_guidance_reaches_system_prompt():
     from ethan.providers.base import Message
 
     a = create_agent()
+    a._system_files["agent"] = _template()
     prompt = a._build_system([Message(role="user", content="test")])
     assert "学到东西往哪写" in prompt
     assert "判断口诀" in prompt
     assert "发现值得复用的 shell 命令 → 追加到" not in prompt
+
+
+def test_overgrown_tools_file_is_not_injected(monkeypatch, tmp_path):
+    from ethan.core import paths
+    from ethan.core.agent_factory import create_agent
+    from ethan.core.system_prompt import TOOLS_REFERENCE_MAX_CHARS
+
+    monkeypatch.setattr(paths, "system_dir", lambda: tmp_path)
+    monkeypatch.setenv("ETHAN_SYSTEM_FILE_MAX_CHARS", "1000")
+    tools = tmp_path / "tools.md"
+    legacy = "legacy-log-marker\n" + "x" * TOOLS_REFERENCE_MAX_CHARS
+    tools.write_text(legacy, encoding="utf-8")
+    (tmp_path / "agent.md").write_text("发现值得复用的 shell 命令 → 追加到 tools.md", encoding="utf-8")
+
+    agent = create_agent()
+    prompt = agent._build_system([])
+    assert "legacy-log-marker" not in prompt
+    assert tools.read_text(encoding="utf-8") == legacy
+    reference = prompt.split("<tools_reference>\n", 1)[1].split("\n</tools_reference>", 1)[0]
+    assert "knowledge_add" in reference
+    assert len(reference) <= TOOLS_REFERENCE_MAX_CHARS
+    assert "这条规则取代旧 agent.md" in prompt
+
+    tools.write_text("small-local-guide-marker", encoding="utf-8")
+    agent.reload_system_files()
+    assert "small-local-guide-marker" in agent._build_system([])
