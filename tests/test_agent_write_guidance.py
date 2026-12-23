@@ -135,19 +135,27 @@ def test_guidance_reaches_system_prompt():
     assert "发现值得复用的 shell 命令 → 追加到" not in prompt
 
 
-def test_overgrown_tools_file_is_not_injected():
+def test_overgrown_tools_file_is_not_injected(monkeypatch, tmp_path):
+    from ethan.core import paths
     from ethan.core.agent_factory import create_agent
     from ethan.core.system_prompt import TOOLS_REFERENCE_MAX_CHARS
 
+    monkeypatch.setattr(paths, "system_dir", lambda: tmp_path)
+    monkeypatch.setenv("ETHAN_SYSTEM_FILE_MAX_CHARS", "1000")
+    tools = tmp_path / "tools.md"
+    legacy = "legacy-log-marker\n" + "x" * TOOLS_REFERENCE_MAX_CHARS
+    tools.write_text(legacy, encoding="utf-8")
+    (tmp_path / "agent.md").write_text("发现值得复用的 shell 命令 → 追加到 tools.md", encoding="utf-8")
+
     agent = create_agent()
-    agent._system_files["tools"] = "legacy-log-marker\n" + "x" * TOOLS_REFERENCE_MAX_CHARS
-    agent._system_files["agent"] = "发现值得复用的 shell 命令 → 追加到 tools.md"
     prompt = agent._build_system([])
     assert "legacy-log-marker" not in prompt
+    assert tools.read_text(encoding="utf-8") == legacy
     reference = prompt.split("<tools_reference>\n", 1)[1].split("\n</tools_reference>", 1)[0]
     assert "knowledge_add" in reference
     assert len(reference) <= TOOLS_REFERENCE_MAX_CHARS
     assert "这条规则取代旧 agent.md" in prompt
 
-    agent._system_files["tools"] = "small-local-guide-marker"
+    tools.write_text("small-local-guide-marker", encoding="utf-8")
+    agent.reload_system_files()
     assert "small-local-guide-marker" in agent._build_system([])
