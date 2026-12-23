@@ -164,20 +164,26 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
     }
 
     let cancelled = false;
+    const ownerAtLoad = streamAbortRef.current;
     let resumeOwner: AbortController | undefined;
     const isSessionActive = sessionActiveChecker(initialSessionId);
-    const isCurrentLoad = () => !cancelled && isSessionActive() && (!resumeOwner || (
-      streamAbortRef.current === resumeOwner && !resumeOwner.signal.aborted
-    ));
+    const isCurrentRoute = () => !cancelled && isSessionActive();
+    const isCurrentLoad = () => isCurrentRoute()
+      && streamAbortRef.current === (resumeOwner ?? ownerAtLoad) && !resumeOwner?.signal.aborted;
 
     fetchSessionPage(initialSessionId, { limit: MESSAGE_PAGE_SIZE })
       .then(async (detail) => {
-        if (!isCurrentLoad()) return;
+        if (!isCurrentRoute()) return;
         // 竞态保护（对齐 web 端）：如果 handleSend 已经基于 initialSessionId 启动了流式响应，
         // 就不要再用 DB 里的旧消息覆盖正在写入的实时消息；也不要重设 activeSession/title 等。
         if (justFinishedRef.current === initialSessionId) {
           justFinishedRef.current = null;
           // The live send owns the list now; release find's initial-page wait.
+          historyReadyRef.current = true;
+          return;
+        }
+        if (!isCurrentLoad()) {
+          // A send or manual resume may have taken ownership while cached history was visible.
           historyReadyRef.current = true;
           return;
         }
@@ -255,8 +261,9 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
         }
       })
       .catch((err) => {
-        if (!isCurrentLoad()) return;
+        if (!isCurrentRoute()) return;
         historyReadyRef.current = true;
+        if (!isCurrentLoad()) return;
         // streamResume 只有 204 才返回 null；网络/HTTP 错误必须显式提示并退出 streaming，
         // 不能被误当成「run 已结束」后继续拉一份过期的最终结果。
         const message = err instanceof Error ? err.message : "连接中断";
