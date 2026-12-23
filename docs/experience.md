@@ -30,15 +30,14 @@ prompt cache 命中率被持续拉低。
 
 ## 写入指引
 
-`agent.md` 的「学到东西往哪写」表格已把踩坑记录（「XX 会失败/要加 YY 参数」）
-指向 `experience/`，并明确禁止再追加进 `tools.md`。
+工具专属的用法和踩坑记录写到 `experience/`，已有技能优先读 `skill_read`；任务执行结果留在回复或知识库。`tools.md` 只保留全局工具用法，除非用户明确要求，否则不写入，即使旧版 `agent.md` 有追加指令也不例外。Full Path 中该文件超过 4,000 字符就回退到内置参考；不删除、不截断原文件。迁移旧内容时应先完整归档，再将仍有效的经验分工具整理，避免把过期日志自动召回。
 
 ## 测试
 
 - `tests/test_experience_recall.py`：关键词匹配、中英文混合标题、停用词过滤、
   上限截断、mtime 缓存失效。
-- `tests/bench_prompt_size.py`：`tools_reference` 预算从 36K 收紧到 18K，
-  防止踩坑内容回涨。
+- `tests/bench_prompt_size.py`：`tools_reference` 预算 4,000 字符。
+- `tests/test_agent_write_guidance.py`：超限回退且不注入旧记录，小文件照常生效。
 
 ## 相关
 

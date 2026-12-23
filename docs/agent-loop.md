@@ -96,7 +96,8 @@ Full Path 按以下顺序拼接，`Current time:` 是稳定层与动态层的分
 <persona_override>        ← 当前 mode 绑定 persona 时才注入
 <mode_identity>           ← 当前 mode 声明 identity 时才注入
 <agent_protocols>         ← system/agent.md
-<tools_reference>         ← system/tools.md（全文，当前 34.3K 字符，最大单一来源）
+<tool_notes_policy>       ← 禁止自动往 tools.md 追加；用技能或按需回忆工具经验
+<tools_reference>         ← system/tools.md（最多 4,000 字符，超限回退到内置指南，不改原文件）
 <documents_protocol>      ← 产出文档的落盘约定
 <image_protocol>          ← 仅当 OCR 工具已注册时注入
 <available_skills>        ← 技能简表：default 类分级索引 + discoverable 触发词表，
@@ -240,4 +241,3 @@ result_compressor.maybe_compress(tool_name, result)
 以下行数与通过数量是纯重构 PR 当时的历史验收记录，不是当前 HEAD 行数或本轮重跑结果：六个核心/测试文件当时分别为 530/230/112/180/293/319 行，均 ≤700。
 先在旧实现跑 17 项 characterization，再将同一公开行为套件扩到 24 项，旧、新两边均通过；
 纯重构相关 168 项回归通过。此 PR 不包含持久检查点、wire 历史恢复、首轮记忆或分级路由功能。
-

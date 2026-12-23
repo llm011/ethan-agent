@@ -26,8 +26,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE = ROOT / "ethan/defaults/system/agent.md"
 
@@ -121,22 +119,6 @@ def test_old_misleading_directive_removed():
     )
 
 
-# ── 两处都要有 ───────────────────────────────────────────────
-
-
-def test_runtime_file_also_updated():
-    """本机运行时文件也要改 —— 模板只管新装，已装机器靠运行时。
-
-    这条会在没有 ~/.ethan 的环境（如 CI）自动跳过。
-    """
-    runtime = Path.home() / ".ethan/system/agent.md"
-    if not runtime.exists():
-        pytest.skip("本机没有运行时 agent.md（CI 环境正常）")
-    src = runtime.read_text(encoding="utf-8")
-    assert "学到东西往哪写" in src, "运行时文件没同步更新，本机 agent 仍会无脑写 tools.md"
-    assert "发现值得复用的 shell 命令 → 追加到" not in src
-
-
 # ── 端到端 ───────────────────────────────────────────────────
 
 
@@ -146,7 +128,26 @@ def test_guidance_reaches_system_prompt():
     from ethan.providers.base import Message
 
     a = create_agent()
+    a._system_files["agent"] = _template()
     prompt = a._build_system([Message(role="user", content="test")])
     assert "学到东西往哪写" in prompt
     assert "判断口诀" in prompt
     assert "发现值得复用的 shell 命令 → 追加到" not in prompt
+
+
+def test_overgrown_tools_file_is_not_injected():
+    from ethan.core.agent_factory import create_agent
+    from ethan.core.system_prompt import TOOLS_REFERENCE_MAX_CHARS
+
+    agent = create_agent()
+    agent._system_files["tools"] = "legacy-log-marker\n" + "x" * TOOLS_REFERENCE_MAX_CHARS
+    agent._system_files["agent"] = "发现值得复用的 shell 命令 → 追加到 tools.md"
+    prompt = agent._build_system([])
+    assert "legacy-log-marker" not in prompt
+    reference = prompt.split("<tools_reference>\n", 1)[1].split("\n</tools_reference>", 1)[0]
+    assert "knowledge_add" in reference
+    assert len(reference) <= TOOLS_REFERENCE_MAX_CHARS
+    assert "这条规则取代旧 agent.md" in prompt
+
+    agent._system_files["tools"] = "small-local-guide-marker"
+    assert "small-local-guide-marker" in agent._build_system([])
