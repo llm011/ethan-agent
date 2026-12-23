@@ -32,21 +32,29 @@ function harness(deferred = false) {
   const setSessionTitle = vi.fn();
   const setSessionUsage = vi.fn();
   const setBgPolling = vi.fn();
+  const setStopping = vi.fn();
+  const setStreaming = vi.fn();
   const apply = (next: React.SetStateAction<Message[]>) => { messages = typeof next === "function" ? next(messages) : next; };
   const noop = () => {};
   const actions: ConsumeStreamActions = {
     setMessages: next => { if (deferred) queued.push(next); else apply(next); },
     setConsentRequest: noop, setCleanupConfirm: noop, setAskUserRequest: noop, setWaitForUserRequest: noop,
     setBgPolling, setSessionTitle, setKernelSessionId: noop, setKernelKind: noop,
-    setSessionUsage, setStopping: noop, setStreaming: noop, setPendingInjected: noop,
+    setSessionUsage, setStopping, setStreaming, setPendingInjected: noop,
     activeSession: "fixture-session", isSessionActive: () => true,
   };
-  return { actions, messages: () => messages, setSessionTitle, setSessionUsage, setBgPolling,
+  return { actions, messages: () => messages, setSessionTitle, setSessionUsage, setBgPolling, setStopping, setStreaming,
+    showMessages: (next: Message[]) => { messages = next; },
     drainOne: () => { if (queued.length) apply(queued.shift()!); },
     drain: () => { while (queued.length) apply(queued.shift()!); } };
 }
 const user: Message = { id: 1, role: "user", content: "hi" };
 async function* chunks(events: StreamChunk[]) { yield* events; }
+function gate() {
+  let open!: () => void;
+  const wait = new Promise<void>(resolve => { open = resolve; });
+  return { open, wait };
+}
 
 describe("pure stream identity updater", () => {
   it("is repeatable without mutating input and preserves unrelated identities", () => {
@@ -67,6 +75,87 @@ describe("pure stream identity updater", () => {
 
 for (const [name, consume] of [["Desktop", consumeDesktop], ["Web", consumeWeb]] as const) {
   describe(`${name} actual consumeStream replay identity`, () => {
+    it.each([true, false])("isolates a superseded stream after A → B → A (aborted=%s)", async (abortOld) => {
+      const h = harness(true);
+      const oldController = new AbortController();
+      const newController = new AbortController();
+      let activeSession = "A";
+      let owner = oldController;
+      const actionsFor = (controller: AbortController): ConsumeStreamActions => ({
+        ...h.actions,
+        activeSession: "A",
+        isSessionActive: () => activeSession === "A",
+        isStreamOwner: () => owner === controller,
+      });
+      const oldReady = gate();
+      const deliverLate = gate();
+      async function* oldEvents(): AsyncGenerator<StreamChunk> {
+        yield { heartbeat: true, elapsed: 5 }; // Queues a React updater.
+        yield { content: "old partial" }; // Queues an animation frame.
+        oldReady.open();
+        await deliverLate.wait; // Deliberately ignores abort like an already-buffered SSE event.
+        yield { content: "late old text", title: "old title", done: true, message_id: 99,
+          usage: { input: 99, output: 99 } };
+      }
+      const oldRun = consume(oldEvents(), [user], actionsFor(oldController), false, oldController.signal);
+      await oldReady.wait;
+      expect(frameCallbacks).toHaveLength(1);
+      const oldFrame = frameCallbacks[0];
+
+      activeSession = "B";
+      if (abortOld) oldController.abort();
+      h.showMessages([{ id: 2, role: "user", content: "session B" }]);
+      activeSession = "A";
+      owner = newController;
+      const reopened = [{ ...user, content: "reloaded A" }];
+      h.showMessages(reopened);
+      h.drain(); // The session ID matches again when React evaluates the old updates.
+      expect(h.messages()).toBe(reopened);
+
+      const newReady = gate();
+      const finishNew = gate();
+      async function* newEvents(): AsyncGenerator<StreamChunk> {
+        yield { content: "current answer" };
+        yield { heartbeat: true, elapsed: 1 };
+        yield { background_polling: true, polling_message: "current polling" };
+        yield { title: "current title" };
+        newReady.open();
+        await finishNew.wait;
+        yield { done: true, message_id: 42, usage: { input: 1, output: 2 } };
+      }
+      h.actions.setStreaming(true); // The view marks the replacement stream active before consuming it.
+      const newRun = consume(newEvents(), reopened, actionsFor(newController), false, newController.signal);
+      await newReady.wait;
+      h.drain();
+      const currentView = h.messages();
+      expect(currentView.filter(m => m.role === "assistant").map(m => m.content)).toEqual(["current answer"]);
+
+      oldFrame(); // Deliver before old teardown, so a settled flag alone cannot suppress it.
+      h.drain();
+      expect(h.messages()).toBe(currentView);
+
+      deliverLate.open();
+      await oldRun;
+      h.drain();
+      expect(h.messages()).toBe(currentView);
+      expect(h.setSessionTitle.mock.calls).toEqual([["current title"]]);
+      expect(h.setSessionUsage).not.toHaveBeenCalled();
+      expect(h.setBgPolling).toHaveBeenLastCalledWith("current polling");
+      expect(h.setStopping).not.toHaveBeenCalled();
+      expect(h.setStreaming.mock.calls).toEqual([[true]]);
+
+      finishNew.open();
+      await newRun;
+      h.drain();
+      const assistants = h.messages().filter(m => m.role === "assistant");
+      expect(assistants).toHaveLength(1);
+      expect(assistants[0]).toMatchObject({ id: 42, content: "current answer" });
+      expect(h.setSessionUsage).toHaveBeenCalledTimes(1);
+      expect(h.setBgPolling).toHaveBeenLastCalledWith(null);
+      expect(h.setStopping).toHaveBeenCalledWith(false);
+      expect(h.setStreaming.mock.calls).toEqual([[true], [false]]);
+    });
+
     for (const deferred of [false, true]) {
       it(`coalesces main server ID and placeholder; preserves side and same-text older turn (deferred=${deferred})`, async () => {
         const older: Message = { id: 9, role: "assistant", content: "main" };

@@ -102,6 +102,7 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
       setConsentRequest(null);
       setCleanupConfirm(null);
       setAskUserRequest(null);
+      setWaitForUserRequest(null);
       fetchAgentSettings().then((settings) => {
         // 新建会话显式回到默认模型（不归因于「保留上次选择」）。归一化裸 id：
         // 唯一命中补 provider 前缀，重名则保留歧义交给选择器提示。
@@ -129,10 +130,16 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
     setConsentRequest(null);
     setCleanupConfirm(null);
     setAskUserRequest(null);
+    setWaitForUserRequest(null);
 
     // SWR：先读 IndexedDB 缓存立即渲染，网络请求在后台刷新。
     // 命中缓存时不要置 loading——否则侧边栏转圈、消息区白屏，体感反而是「卡」。
     let cancelled = false;
+    let resumeOwner: AbortController | undefined;
+    const isSessionActive = sessionActiveChecker(initialSessionId);
+    const isCurrentLoad = () => !cancelled && isSessionActive() && (!resumeOwner || (
+      streamAbortRef.current === resumeOwner && !resumeOwner.signal.aborted
+    ));
     let cachedHit = false;
 
     readSessionDetail(initialSessionId).then((cached) => {
@@ -162,7 +169,7 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
 
     fetchSessionPage(initialSessionId, { limit: MESSAGE_PAGE_SIZE })
       .then(async (detail) => {
-        if (cancelled) return;
+        if (!isCurrentLoad()) return;
         // 竞态保护：如果 handleSend 已经基于 initialSessionId 启动了流式响应，
         // 就不要再用 DB 里的旧消息覆盖正在写入的实时消息；也不要重设 activeSession/title 等。
         if (justFinishedRef.current === initialSessionId) {
@@ -199,9 +206,10 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
         if (detail.active_run) {
           _setStreaming(true);
           const ac = new AbortController();
+          resumeOwner = ac;
           streamAbortRef.current = ac;
           const stream = await streamResume(initialSessionId, ac.signal);
-          if (cancelled) { ac.abort(); return; }
+          if (!isCurrentLoad()) { ac.abort(); return; }
           if (stream) {
             const base = loaded.length > 0 && loaded[loaded.length - 1].role === "assistant"
               ? loaded.slice(0, -1)
@@ -210,20 +218,21 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
               setMessages, setConsentRequest, setCleanupConfirm, setAskUserRequest, setWaitForUserRequest, setBgPolling,
               setSessionTitle, setKernelSessionId, setKernelKind, setSessionUsage, setStopping, setStreaming: _setStreaming, setPendingInjected,
               activeSession: initialSessionId,
-              isSessionActive: sessionActiveChecker(initialSessionId),
+              isSessionActive,
+              isStreamOwner: () => !cancelled && streamAbortRef.current === ac,
             }, false, ac.signal);
           } else {
             _setStreaming(false);
             // 只取一页：不带 limit 会拉回整个会话历史（含每条 tool_steps 的大字段），
             // 长会话下这是「点进去要等很久」的主要来源之一。
             const fresh = await fetchSessionPage(initialSessionId, { limit: MESSAGE_PAGE_SIZE }).catch(() => null);
-            if (cancelled) return;
+            if (!isCurrentLoad()) return;
             if (fresh) {
               const freshMsgs = mapDetailMessages(fresh);
               // 只替换尾部、保住已翻出来的更早历史：这里拿到的只是一页，
               // 整表替换会把用户上滚加载过的消息全部丢掉（且 hasOlder 变 false 后
               // 再也滚不回来）。与其它刷新路径保持一致。
-              setMessages(prev => replaceTailKeepOlder(prev, freshMsgs));
+              setMessages(prev => isCurrentLoad() ? replaceTailKeepOlder(prev, freshMsgs) : prev);
               // 这一页的 has_more 说的是「它的最旧一条之上还有没有」，与本地已加载
               // 到哪无关：用户可能已上滚翻过好几页（replaceTailKeepOlder 刚把它们保住），
               // 此时用 has_more=false 覆盖会把 hasOlder 压成 false，用户滚到已加载的
@@ -236,7 +245,7 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
         }
       })
       .catch((err) => {
-        if (cancelled) return;
+        if (!isCurrentLoad()) return;
         historyReadyRef.current = true;
         // streamResume 只有 204 才返回 null；网络/HTTP 错误必须显式提示并退出 streaming，
         // 不能被误当成「run 已结束」后继续拉一份过期的最终结果。
