@@ -45,6 +45,7 @@ from ethan.interface.routers import (
     sessions,
     settings,
     skills,
+    task_review,
     tts,
     ui_resources,
     wait_for_user,
@@ -319,6 +320,7 @@ app.include_router(mubu.router, prefix="/api")  # /api/mubu/* — 幕布统一�
 app.include_router(docs.router, prefix="/api")
 app.include_router(documents.router, prefix="/api")  # /api/documents — 文档库（Agent 产出的文档）
 app.include_router(completions.router)  # /v1 OpenAI-compat, no /api prefix
+app.include_router(task_review.router)  # /v1/task-review 专用鉴权，无 /api 前缀
 app.include_router(logs.router, prefix="/api")
 app.include_router(models.router, prefix="/api")
 app.include_router(consent.router, prefix="/api")
