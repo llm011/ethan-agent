@@ -7,7 +7,7 @@
 //   3. **弹窗展示偏好**（移出弹窗 / 展示数量）→ 'hiddenCommandIds' + 'popupCommandLimit'
 //
 // 「移出弹窗」不是删除：指令仍留在 'commands' 里，右键菜单和选中工具条照常能用，
-// 这里随时能加回来。所以列表里被移出的卡片要一直显示、并明确标出状态。
+// 这里可从底部的简洁列表加回，不再占用主列表中的编辑卡片。
 //
 // 纯逻辑（排序/裁剪/移出集合的语义）都在 shared/command-prefs.ts，带单测；
 // 这个文件只负责把它接到 DOM 上。
@@ -15,7 +15,7 @@
 import {
   readCommands, saveCommands, resetCommands, DEFAULT_COMMANDS,
   readCommandPrefs, saveCommandPrefs,
-  selectPopupCommands, togglePopupVisibility, moveItem,
+  selectPopupCommands, hideFromPopup, restorePopupCommand, moveItem,
   pruneHiddenIds, normalizeLimit,
 } from '../shared';
 
@@ -66,10 +66,13 @@ function render() {
   const list = $('list');
   list.innerHTML = '';
 
-  commands.forEach((cmd, i) => {
-    const hidden = prefs.hiddenIds.includes(cmd.id);
+  const eligible = selectPopupCommands(commands, { ...prefs, limit: 0 });
+  const shown = new Set(selectPopupCommands(commands, prefs));
+  const indices = eligible.map(cmd => commands.indexOf(cmd));
+  eligible.forEach((cmd, position) => {
+    const i = indices[position];
     const card = document.createElement('div');
-    card.className = 'card' + (hidden ? ' hidden-cmd' : '');
+    card.className = 'card';
     card.draggable = true;
     card.dataset.index = String(i);
 
@@ -78,11 +81,11 @@ function render() {
     card.innerHTML = `
       <div class="card-head">
         <span class="drag-handle" title="按住拖动调整顺序">⠿</span>
-        <span class="pos">${i + 1}</span>
+        <span class="pos">${position + 1}</span>
         <span style="font-size:18px">${escapeHtml(cmd.icon || '⚙️')}</span>
         <span class="name">${escapeHtml(cmd.label || '(未命名)')}</span>
         ${cmd.builtin ? '<span class="badge">内置</span>' : '<span class="badge">自定义</span>'}
-        ${hidden ? '<span class="badge badge-hidden">已移出弹窗</span>' : ''}
+        ${shown.has(cmd) ? '' : '<span class="badge">超出展示数量</span>'}
       </div>
       <div class="grid">
         <label>图标</label>
@@ -115,7 +118,7 @@ function render() {
       <div class="card-actions">
         <button data-act="up" title="上移">↑ 上移</button>
         <button data-act="down" title="下移">↓ 下移</button>
-        <button data-act="vis">${hidden ? '加入弹窗' : '移出弹窗'}</button>
+        <button data-act="vis">移出弹窗</button>
         <button class="danger" data-act="del">${cmd.builtin ? '重置此项' : '删除'}</button>
       </div>
     `;
@@ -139,32 +142,18 @@ function render() {
     // 上移 / 下移（边界上禁用，避免点了没反应却不知道是到头了）
     const up = card.querySelector('[data-act="up"]');
     const down = card.querySelector('[data-act="down"]');
-    up.disabled = i === 0;
-    down.disabled = i === commands.length - 1;
-    up.addEventListener('click', () => reorder(i, i - 1));
-    down.addEventListener('click', () => reorder(i, i + 1));
+    up.disabled = position === 0;
+    down.disabled = position === eligible.length - 1;
+    up.addEventListener('click', () => reorder(i, indices[position - 1]));
+    down.addEventListener('click', () => reorder(i, indices[position + 1]));
 
-    // 移出/加入弹窗 —— 不是删除
+    // 移出弹窗 —— 不是删除
     card.querySelector('[data-act="vis"]').addEventListener('click', async () => {
-      prefs = togglePopupVisibility(cmd.id, prefs);
-      await saveCommandPrefs(prefs);
-      render();
-      status(hidden ? '已加入弹窗' : '已移出弹窗（指令保留，可在下方加回）');
+      await saveListChange(commands, hideFromPopup(cmd.id, prefs), '已移出弹窗，可在下方加回');
     });
 
     // 删除 / 重置
-    card.querySelector('[data-act="del"]').addEventListener('click', async () => {
-      if (cmd.builtin) {
-        // 内置项不能删，重置为默认集里的同 id 项
-        await resetOne(cmd.id);
-      } else {
-        commands.splice(i, 1);
-        // 删掉的指令要把它的「移出」标记一起清掉，否则 id 集合里会留垃圾
-        prefs = pruneHiddenIds(prefs, commands.map(c => c.id));
-        await persistAll();
-        render();
-      }
-    });
+    card.querySelector('[data-act="del"]').addEventListener('click', () => resetOrDelete(cmd));
 
     // 拖拽排序
     card.addEventListener('dragstart', (e) => {
@@ -194,14 +183,10 @@ function render() {
   });
 
   renderHiddenSection();
+  $('limitSummary').textContent = popupSummary();
 }
 
-/**
- * 「已移出弹窗」区：把这些指令列出来，一键加回。
- *
- * 单独成区的原因：移出之后它们的卡片还在主列表里（带「已移出」标记），但如果
- * 指令很多，用户会想「有哪些被移出了」——这里给一份直接的清单，不用一条条去找。
- */
+/** 已移出的指令只显示简洁条目，仍然可以加回、重置或删除。 */
 function renderHiddenSection() {
   const wrap = $('hiddenSection');
   if (!wrap) return;
@@ -226,14 +211,14 @@ function renderHiddenSection() {
     row.innerHTML = `
       <span style="font-size:15px">${escapeHtml(cmd.icon || '⚙️')}</span>
       <span class="hidden-name">${escapeHtml(cmd.label || '(未命名)')}</span>
-      <button data-id="${escapeAttr(cmd.id)}">加回弹窗</button>
+      <button data-act="restore">加回弹窗</button>
+      <button class="danger" data-act="del">${cmd.builtin ? '重置此项' : '删除'}</button>
     `;
-    row.querySelector('button').addEventListener('click', async () => {
-      prefs = togglePopupVisibility(cmd.id, prefs);
-      await saveCommandPrefs(prefs);
-      render();
-      status('已加入弹窗');
+    row.querySelector('[data-act="restore"]').addEventListener('click', async () => {
+      const next = restorePopupCommand(commands, cmd.id, prefs);
+      await saveListChange(next.commands, next.prefs, '已加入弹窗');
     });
+    row.querySelector('[data-act="del"]').addEventListener('click', () => resetOrDelete(cmd));
     hl.appendChild(row);
   }
 }
@@ -264,31 +249,56 @@ async function applyLimit(raw) {
   render();
 }
 
-async function resetOne(id) {
-  // 从默认集取该 id 的原始定义覆盖当前项
-  const def = DEFAULT_COMMANDS.find(c => c.id === id);
-  if (!def) return;
-  const idx = commands.findIndex(c => c.id === id);
-  if (idx >= 0) commands[idx] = { ...def };
-  await persistAll();
-  render();
-  status('已重置');
+async function resetOrDelete(cmd) {
+  const def = DEFAULT_COMMANDS.find(c => c.id === cmd.id);
+  if (def && cmd.builtin) {
+    const reset = commands.map(c => c.id === cmd.id ? { ...def } : c);
+    const next = restorePopupCommand(reset, cmd.id, prefs);
+    await saveListChange(next.commands, next.prefs, '已重置并显示在弹窗');
+  } else {
+    const next = commands.filter(c => c.id !== cmd.id);
+    await saveListChange(next, pruneHiddenIds(prefs, next.map(c => c.id)), '已删除');
+  }
 }
 
 async function persist() {
   await saveCommands(commands);
 }
 
-/** 指令与偏好一起落库（两者有联动时用，比如删除） */
-async function persistAll() {
-  await Promise.all([saveCommands(commands), saveCommandPrefs(prefs)]);
+/** 指令与偏好一起落库，失败时保留当前界面并显示原因。 */
+async function saveListChange(nextCommands, nextPrefs, message) {
+  try {
+    cancelPendingSave();
+    await saveCommands(nextCommands, nextPrefs);
+    commands = nextCommands;
+    prefs = nextPrefs;
+    render();
+    status(message);
+  } catch (error) {
+    status(`保存失败：${error.message || error}`);
+  }
 }
 
 // 编辑字段时防抖保存，避免每次按键都写 storage
 let saveTimer = null;
+function cancelPendingSave() {
+  if (saveTimer === null) return false;
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  return true;
+}
 function scheduleSave() {
-  if (saveTimer) clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => { void persist(); status('已保存'); }, 600);
+  cancelPendingSave();
+  saveTimer = setTimeout(flushPendingSave, 600);
+}
+async function flushPendingSave() {
+  if (!cancelPendingSave()) return;
+  try {
+    await persist();
+    status('已保存');
+  } catch (error) {
+    status(`保存失败：${error.message || error}`);
+  }
 }
 
 async function addCommand() {
@@ -304,6 +314,7 @@ async function addCommand() {
 
 async function resetAll() {
   if (!confirm('确定恢复默认指令集？所有自定义指令、顺序和弹窗展示设置都会被清除。')) return;
+  cancelPendingSave();
   await resetCommands();
   commands = await readCommands();
   prefs = await readCommandPrefs();
@@ -314,8 +325,8 @@ async function resetAll() {
 
 // 只刷新各卡片的 model 下拉，不整树 render，避免冲掉用户正在编辑的 textarea 焦点/未存输入
 function refreshModelSelects() {
-  document.querySelectorAll('select[data-f="model"]').forEach((sel, i) => {
-    const cmd = commands[i];
+  document.querySelectorAll('select[data-f="model"]').forEach(sel => {
+    const cmd = commands[Number(sel.closest('.card').dataset.index)];
     if (!cmd) return;
     sel.innerHTML = modelOptions(cmd.model || '');
   });
@@ -346,9 +357,9 @@ $('limitInput')?.addEventListener('change', (e) => {
   void applyLimit(e.target.value);
 });
 
-// 离开/切走时保存一次（编辑 input 时已写回，但 promptTemplate 可能没触发 change）
-window.addEventListener('blur', () => { void persist(); });
-document.addEventListener('visibilitychange', () => { if (document.hidden) void persist(); });
+// 只提交未保存的编辑，不用旧快照覆盖已写入的指令。
+window.addEventListener('blur', flushPendingSave);
+document.addEventListener('visibilitychange', () => { if (document.hidden) void flushPendingSave(); });
 
 (async function init() {
   commands = await readCommands();

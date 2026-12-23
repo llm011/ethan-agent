@@ -82,15 +82,12 @@
       font-size: 11px; color: var(--muted); min-width: 18px; text-align: center;
       background: var(--bg); border: 1px solid var(--border); border-radius: 5px; padding: 1px 4px;
     }
-    .badge-hidden { background: rgba(217,119,6,0.14); color: #b45309; border-color: rgba(217,119,6,0.3); }
-    .card.hidden-cmd { opacity: 0.72; }
-    .card.hidden-cmd .name { text-decoration: line-through; text-decoration-color: var(--muted); }
     button:disabled { opacity: 0.4; cursor: not-allowed; }
     .card-actions button { padding: 6px 10px; font-size: 12px; }
     /* ── 已移出区 ── */
     #hiddenSection {
       background: var(--card); border: 1px dashed var(--border); border-radius: 12px;
-      padding: 12px 14px; margin-bottom: 16px;
+      padding: 12px 14px; margin-top: 16px;
     }
     .hidden-head { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
     .hidden-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; }
@@ -112,7 +109,7 @@
           <div style="font-size:13px;font-weight:600">弹窗里展示的数量</div>
           <div class="desc">
             只展示排在最前面的 N 条（0 = 全部展示）。用下方向上/向下移动，或直接拖动卡片，
-            把最常用的指令排到前面。
+             把最常用的指令排到前面。「打开搜索 Tab」固定在首位，不计入此数量。
           </div>
         </div>
         <div style="display:flex;align-items:center">
@@ -122,14 +119,13 @@
       </div>
     </div>
 
-    <div id="hiddenSection" style="display:none"></div>
-
     <div class="toolbar">
       <button id="add" class="primary">+ 新建指令</button>
       <button id="reset">恢复默认</button>
-      <span id="status"></span>
+      <span id="status" role="status"></span>
     </div>
     <div id="list"></div>
+    <div id="hiddenSection" style="display:none"></div>
   </div>
   <script type="module" src="./options.js"></script>
 </body>

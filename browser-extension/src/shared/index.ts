@@ -231,20 +231,19 @@ export function withBuiltinDefaults(saved: EthanCommand[]): EthanCommand[] {
     }
   }
   const ids = new Set(ordered.map(c => c.id));
-  const missing = DEFAULT_COMMANDS.filter(c => !ids.has(c.id));
+  const missing = DEFAULT_COMMANDS.filter(c => !ids.has(c.id)).map(c => ({ ...c }));
   return [...ordered, ...missing];
 }
 
 /** 读用户指令；storage 为空时回落到内置默认集，并补齐缺失的内置项。 */
 export async function readCommands(): Promise<EthanCommand[]> {
   const { commands } = await chrome.storage.local.get(['commands']);
-  if (Array.isArray(commands) && commands.length) return withBuiltinDefaults(commands);
-  return DEFAULT_COMMANDS;
+  return withBuiltinDefaults(Array.isArray(commands) ? commands : []);
 }
 
 /** 写用户指令列表（options 页保存时用）。 */
-export async function saveCommands(commands: EthanCommand[]): Promise<void> {
-  await chrome.storage.local.set({ commands });
+export async function saveCommands(commands: EthanCommand[], prefs?: CommandPrefs): Promise<void> {
+  await chrome.storage.local.set({ commands, ...(prefs ? commandPrefsFields(prefs) : {}) });
 }
 
 /** 恢复内置默认集（清空用户自定义）。展示偏好也一并回到默认，否则会残留指向已消失指令的隐藏标记。 */
@@ -259,8 +258,7 @@ export async function resetCommands(): Promise<void> {
 /**
  * 读「popup 展示偏好」：顺序即 `commands` 次序，这里只读移出集合与展示数量。
  *
- * 全新安装（storage 里还没写过这两个键）回落到 DEFAULT_COMMAND_PREFS——那是
- * 「弹窗里只留问本页」的默认排布。老用户已有其中一个键，就完全按他们自己的来，
+ * 全新安装回落到 DEFAULT_COMMAND_PREFS。老用户已有展示偏好，就完全按他们自己的来，
  * 不能被这次默认值变更悄悄改掉。
  */
 export async function readCommandPrefs(): Promise<CommandPrefs> {
@@ -273,10 +271,14 @@ export async function readCommandPrefs(): Promise<CommandPrefs> {
 
 /** 写「popup 展示偏好」。 */
 export async function saveCommandPrefs(prefs: CommandPrefs): Promise<void> {
-  await chrome.storage.local.set({
+  await chrome.storage.local.set(commandPrefsFields(prefs));
+}
+
+function commandPrefsFields(prefs: CommandPrefs) {
+  return {
     [POPUP_COMMAND_LIMIT_KEY]: normalizeLimit(prefs.limit),
     [HIDDEN_COMMAND_IDS_KEY]: normalizeHiddenIds(prefs.hiddenIds),
-  });
+  };
 }
 
 /**

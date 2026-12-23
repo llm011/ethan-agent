@@ -21,6 +21,7 @@ import {
   togglePopupVisibility,
   hideFromPopup,
   showInPopup,
+  restorePopupCommand,
   isHiddenFromPopup,
   pruneHiddenIds,
   moveItem,
@@ -81,13 +82,12 @@ describe('normalizeHiddenIds', () => {
 });
 
 describe('resolveCommandPrefs', () => {
-  it('storage 为空 → 默认偏好（弹窗只留问本页）', () => {
-    // 全新安装的默认排布：除「问本页」外的内置指令都移出弹窗，
-    // 它们仍能在右键菜单/选中工具条里用（详见 command-prefs 的说明）。
+  it('storage 为空 → 两个内置指令默认都显示', () => {
     const prefs = resolveCommandPrefs(undefined);
     expect(prefs.limit).toBe(0);
     expect(prefs.hiddenIds).toEqual(DEFAULT_HIDDEN_COMMAND_IDS);
     expect(prefs.hiddenIds).not.toContain('ask-page');
+    expect(prefs.hiddenIds).not.toContain('ask-selection');
     expect(DEFAULT_COMMAND_PREFS.hiddenIds).toEqual(DEFAULT_HIDDEN_COMMAND_IDS);
   });
 
@@ -196,6 +196,20 @@ describe('移出 / 加回', () => {
     const p = { hiddenIds: [], limit: 5 };
     expect(hideFromPopup('polish', p).limit).toBe(5);
     expect(showInPopup('polish', p).limit).toBe(5);
+  });
+
+  it('加回原本排在上限外的指令时，让它实际显示且保留数量限制', () => {
+    const all = ['a', 'hidden', 'b', 'c', 'ask-selection'].map(cmd);
+    const next = restorePopupCommand(all, 'ask-selection', { limit: 2, hiddenIds: ['hidden', 'ask-selection'] });
+    expect(next.prefs).toEqual({ limit: 2, hiddenIds: ['hidden'] });
+    expect(next.commands.map(c => c.id)).toEqual(['a', 'hidden', 'ask-selection', 'b', 'c']);
+    expect(selectPopupCommands(next.commands, next.prefs).map(c => c.id)).toEqual(['a', 'ask-selection']);
+    expect(all[all.length - 1]?.id).toBe('ask-selection');
+  });
+
+  it('原位置已经可以显示时，不改动顺序', () => {
+    const all = ['a', 'b'].map(cmd);
+    expect(restorePopupCommand(all, 'b', { limit: 2, hiddenIds: ['b'] }).commands).toBe(all);
   });
 });
 
