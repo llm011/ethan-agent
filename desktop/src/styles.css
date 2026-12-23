@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
+@import "../../packages/shared/src/ui/theme-scrollbars.css";
 @plugin "@tailwindcss/typography";
 
 /* Tailwind v4 的内容自动探测不会扫 node_modules / 工作区外的符号链接包，
@@ -400,31 +401,6 @@
   background: transparent;
 }
 
-/* === 全局主题色细滚动条 ===
- * 系统默认灰滚动条在深色/浅色主题下都很突兀；统一收窄为 6px、圆角、主题色半透明，
- * 轨道透明不占视觉。表格 wrapper 的 8px 规则在前面，更具体，保持覆盖。
- */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in oklch, var(--primary) 45%, var(--border)) transparent;
-}
-*::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-*::-webkit-scrollbar-thumb {
-  background: color-mix(in oklch, var(--primary) 45%, var(--border));
-  border-radius: 999px;
-}
-*::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in oklch, var(--primary) 70%, var(--border));
-}
-*::-webkit-scrollbar-track {
-  background: transparent;
-}
-*::-webkit-scrollbar-corner {
-  background: transparent;
-}
 .prose .table-wrapper table {
   margin: 0;
   font-size: 0.9em;

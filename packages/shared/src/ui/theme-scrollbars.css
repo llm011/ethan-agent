@@ -1,0 +1,30 @@
+/* WebKit/Blink: let pseudo-elements paint the thumb. Non-auto standard
+   scrollbar properties can override them and restore the native scrollbar. */
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: var(--primary);
+  background-color: color-mix(in oklch, var(--primary) 60%, var(--border));
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--primary);
+}
+
+*::-webkit-scrollbar-track,
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Firefox: use the standard properties when the WebKit selector is absent. */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--primary) transparent;
+    scrollbar-color: color-mix(in oklch, var(--primary) 60%, var(--border)) transparent;
+  }
+}
