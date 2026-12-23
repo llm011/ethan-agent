@@ -235,6 +235,33 @@ GET  /api/memory/facts              # 事实记忆列表
 GET  /api/knowledge/search?q=关键词  # 知识库混合搜索
 ```
 
+### Task review（`POST /v1/task-review`）
+
+一个只读、无工具、无状态的任务盘点推理入口：接收一批任务和证据，返回**建议**（不执行任何操作）。
+鉴权用 `network.task_review_keys` 里的专用 key（每把绑定 `scope: work|life`，只存 SHA-256 摘要），
+和 `network.api_keys`（`/v1/chat/completions`）以及 Web Token 完全不通用，两个方向都互拒。
+
+```yaml
+network:
+  task_review_keys:
+    - id: work-review
+      scope: work
+      sha256: "<key 明文的 SHA-256 十六进制>"   # 或 secret_ref: 环境变量名
+```
+
+```bash
+curl -X POST http://localhost:8900/v1/task-review \
+  -H "Authorization: Bearer YOUR_TASK_REVIEW_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"instruction":"本周盘点","tasks":[{"id":"t1","tags":["work"],"title":"写周报","status":"open"}],"evidence":[]}'
+```
+
+响应 `{"scope":"work","decisions":[{"task_id":"t1","op":"keep","reason":"...","evidence_ids":[],"merge_into":null,"note":null}]}`。
+`op ∈ keep|delete|merge|complete|note` 全是建议；缺可核验证据会降为 `keep`。请求超上限（大小/条数/并发/超时）、
+模型输出不合约都明确报错，不截断也不返回部分计划。
+
+> 已知局限：服务端对 `tags/scope` 的校验只能证明载荷结构一致，不能证明真实来源——外部脚本负责按真实清单过滤后再上传。
+
 ---
 
 ## 下一步

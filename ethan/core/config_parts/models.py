@@ -32,12 +32,46 @@ class ModelEntry(BaseModel):
     fallback_providers: list[str] = Field(default_factory=list)  # 主 provider 不可用时依次尝试的备选 provider key 列表
 
 
+class TaskReviewKey(BaseModel):
+    """`POST /v1/task-review` 的专用 key：单一用途 + 固定 scope。
+
+    **只存摘要**：`sha256` 是 key 明文的 SHA-256 十六进制（加前缀 `sha256:` 也可，
+    读取时会规范化）。不存明文、不在任何接口回显。
+    单独吊销 = 从 `network.task_review_keys` 里删掉这一条（或 `enabled: false`）；
+    这些 key **不**进入 `network.api_keys`，互不通用。
+
+    也可以只写 `secret_ref`：一个环境变量名或 `~/.ethan/.secrets` 里的键名，
+    运行时解析出明文后同样只做 constant-time 比较（明文不落 config.yaml）。
+    """
+
+    id: str = ""  # 展示/日志用（可选，不参与鉴权）
+    scope: Literal["work", "life"]
+    sha256: str = ""  # key 明文的 SHA-256 hex
+    secret_ref: str = ""  # 或：环境变量名（解析明文，比较后不落盘）
+    enabled: bool = True
+    description: str = ""
+
+    @field_validator("sha256")
+    @classmethod
+    def _normalize_digest(cls, v: str) -> str:
+        value = (v or "").strip().lower()
+        for prefix in ("sha256:", "sha256-"):
+            if value.startswith(prefix):
+                value = value[len(prefix):]
+        if value and (len(value) != 64 or any(c not in "0123456789abcdef" for c in value)):
+            raise ValueError("task_review_keys[].sha256 必须是 64 位十六进制 SHA-256")
+        return value
+
+
 class NetworkConfig(BaseModel):
     proxy: Optional[str] = None  # http://127.0.0.1:7890
     base_url: str = ""  # 服务端外部可达地址（如 http://localhost:8900），用于拼接 assets URL；空=自动推断
     auth_token: str = ""  # Web UI 浏览器登录 token（default profile 的 web_token）
     api_keys: list[str] = Field(default_factory=list)  # /v1/chat/completions API keys（default profile）
     mcp_api_key: str = ""  # MCP Server 端点鉴权 key（豆包等外部 MCP 客户端连接时使用）
+    # /v1/task-review 专用 key：每把绑定 scope=work|life，和 api_keys 完全隔离。
+    # 见 ethan/interface/routers/task_review.py 与 ethan/core/task_review.py 的说明。
+    task_review_keys: list[TaskReviewKey] = Field(default_factory=list)
 
 
 class ServerConfig(BaseModel):

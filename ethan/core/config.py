@@ -39,6 +39,7 @@ from ethan.core.config_parts.models import (  # noqa: F401
     ProviderConfig,
     RoutingConfig,
     ServerConfig,
+    TaskReviewKey,
     ToolsConfig,
     TtsConfig,
     UserConfig,

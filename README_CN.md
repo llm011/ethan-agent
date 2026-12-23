@@ -194,7 +194,7 @@ Provider 可通过 `ethan setup` 或 provider/model 命令配置。不要把真�
 
 ### API
 
-应用 API 通常带 `/api` 前缀；`/v1/chat/completions`、`/mcp`、`/kernel-tools` 与浏览器 WebSocket 是独立集成入口。
+应用 API 通常带 `/api` 前缀；`/v1/chat/completions`、`/v1/task-review`、`/mcp`、`/kernel-tools` 与浏览器 WebSocket 是独立集成入口。`/v1/task-review` 是只读、无工具、无状态的盘点推理入口，使用自己的 key scope（`network.task_review_keys`），与 completions key 互不通用。见 [task review](docs/quickstart.md#task-reviewpost-v1task-review)。
 
 ```text
 GET  /api/health
