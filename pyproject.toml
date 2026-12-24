@@ -74,6 +74,7 @@ Issues = "https://github.com/llm011/ethan-agent/issues"
 
 [project.scripts]
 ethan = "ethan.interface.cli:app"
+ethan-pi = "ethan.pi_bridge.__main__:run_console"
 
 [dependency-groups]
 dev = [

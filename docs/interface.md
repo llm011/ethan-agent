@@ -14,6 +14,7 @@
 | 飞书 | `channels/lark/`：`lark-cli event consume` 收事件，SDK 发消息 |
 | 微信 | `channels/wechat/`：独立消息消费者 |
 | `ethan acp` | ACP v1 stdio server，见 [ACP Server](acp-server.md) |
+| `ethan-pi` | Pi 协议兼容入口（`ethan/pi_bridge/`），支持 `--mode rpc`、`--session`、位置 prompt 与 Pi `.jsonl` 会话目录，见 [Pi 兼容层](pi-bridge.md) |
 
 REPL 会话持久化到 SessionStore，恢复可用 `ethan -r last`。当前上下文重建使用 `WorkingMemory(hot_size=10)`，不是全历史原样注入；`/new`、`/resume`、`/model`、`/mode` 等由 REPL/共享命令路由处理。完整命令以 `ethan --help` 和各子命令帮助为准，当前没有 `--tui` 选项。
 
