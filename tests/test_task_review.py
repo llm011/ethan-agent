@@ -81,9 +81,9 @@ def _dec(task_id: str, op: str = "keep", **kw) -> dict:
 
 
 class _Harness:
-    """把 task-review router 挂到一个最小 FastAPI 上，配置指向临时目录。"""
+    """把 task-review router 挂到一个最小 FastAPI 上，配置是内存构造的假 Config。"""
 
-    def __init__(self, monkeypatch, tmp_path, *, keys=None):
+    def __init__(self, monkeypatch, *, keys=None):
         import ethan.core.config as cfg_mod
         from ethan.core.config_parts.models import Config, NetworkConfig, TaskReviewKey
 
@@ -100,8 +100,9 @@ class _Harness:
             )
         )
         monkeypatch.setattr(cfg_mod, "_config", cfg)
-        monkeypatch.setattr(cfg_mod, "CONFIG_DIR", tmp_path)
-        monkeypatch.setattr(cfg_mod, "CONFIG_FILE", tmp_path / "config.yaml")
+        # 不 patch CONFIG_DIR: `ethan.core.paths` 在 import 时按值绑定了 CONFIG_DIR，
+        # 这里临时改成 per-test tmp 会让它被永久记住（之后别的测试读不到 skills）。
+        # 配置文件的隔离已由 conftest 的 `_isolate_config_file` 负责。
 
         # 强制只走 mock：任何真实 provider 构造都算测试失败
         def _no_real_provider():
@@ -155,9 +156,9 @@ def _two_tasks(scope: str = "work") -> dict:
 
 
 @pytest.fixture
-def harness(monkeypatch, tmp_path):
+def harness(monkeypatch):
     tr.configure_gate(2)
-    return _Harness(monkeypatch, tmp_path)
+    return _Harness(monkeypatch)
 
 
 # ── 鉴权：专用 key 只认本入口，通用 key 进不来 ──────────────────────
@@ -202,13 +203,12 @@ def test_no_bearer_401(harness):
     assert r.status_code == 401
 
 
-def test_revoked_key_is_rejected(monkeypatch, tmp_path):
+def test_revoked_key_is_rejected(monkeypatch):
     """enabled=false 等同吊销；从列表里删掉也立即失效。"""
     from ethan.core.config_parts.models import TaskReviewKey
 
     h = _Harness(
         monkeypatch,
-        tmp_path,
         keys=[
             TaskReviewKey(id="w", scope="work", sha256=_digest(WORK_KEY), enabled=False),
         ],
@@ -216,9 +216,9 @@ def test_revoked_key_is_rejected(monkeypatch, tmp_path):
     assert h.post(_two_tasks(), key=WORK_KEY).status_code == 401
 
 
-def test_wrong_scope_key_still_auths_but_scope_is_key_bound(monkeypatch, tmp_path):
+def test_wrong_scope_key_still_auths_but_scope_is_key_bound(monkeypatch):
     """life key 发 work 任务：鉴权过，但载荷校验拒绝（scope 以 key 绑定为准）。"""
-    h = _Harness(monkeypatch, tmp_path)
+    h = _Harness(monkeypatch)
     a = _FakeProvider(_plan("life", []))
 
     monkeypatch.setattr(tr, "_create_provider", lambda: a)
@@ -562,11 +562,11 @@ def test_field_length_limits(harness):
     assert harness.post(body).status_code == 422
 
 
-def test_concurrency_limit_blocks_extra_requests(monkeypatch, tmp_path):
+def test_concurrency_limit_blocks_extra_requests(monkeypatch):
     """并发门：limit=1 时，第二个请求要等第一个模型调用释放。"""
     import asyncio
 
-    _Harness(monkeypatch, tmp_path)
+    _Harness(monkeypatch)
     tr.configure_gate(1)
 
     state = {"active": 0, "peak": 0}
@@ -648,25 +648,29 @@ def test_key_digest_validation():
 
 
 def test_completions_behavior_unchanged(harness, monkeypatch):
-    """挂上真实 completions router：通用 key 仍能拿身份，专用 key 不行。
+    """原有 completions 鉴权流程没变：通用 key 拿身份，专用 key 拿不到。
 
-    这里只验鉴权行为（不真跑 agent 推理）。
+    直接调 `_verify_api_key`（不真跑 agent 推理、不触发 create_agent 路径，
+    避免提前 import `ethan.core.paths` 影响其它测试的技能目录解析）。
     """
+    import asyncio
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
     from ethan.interface.routers import completions as completions_mod
 
-    harness.app.include_router(completions_mod.router)
+    def _request(key: str):
+        return SimpleNamespace(
+            headers={"Authorization": f"Bearer {key}"},
+            app=harness.app,
+            state=SimpleNamespace(),
+        )
 
     # 通用 key 能通过 _verify_api_key：UserStore 从 config.network.api_keys 解析到 ""
-    from ethan.core.users import get_user_store
+    assert asyncio.run(completions_mod._verify_api_key(_request("sk-ethan-general-key"))) == ""
 
-    assert get_user_store().resolve_api_key("sk-ethan-general-key") == ""
-    assert get_user_store().resolve_api_key(WORK_KEY) is None
-
-    # 通用 key 打 completions：拿到身份（不走 model 调用——下一层 create_agent 会失败，
-    # 但鉴权层已放行；用 500/非401 与 401 区分）
-    r = harness.client.post(
-        "/v1/chat/completions",
-        json={"messages": [{"role": "user", "content": "hi"}]},
-        headers={"Authorization": "Bearer sk-ethan-general-key"},
-    )
-    assert r.status_code != 401, r.text
+    # 专用 key 不在 UserStore / api_keys：直接 401（不会被当成通用 key）
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(completions_mod._verify_api_key(_request(WORK_KEY)))
+    assert exc.value.status_code == 401
