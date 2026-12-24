@@ -18,15 +18,35 @@ logger = logging.getLogger(__name__)
 _SCHEMA_VERSION = "4"
 DAILY_SUMMARY_DATES_MAX = 3660
 
+# running 行超过这个时长仍没结束，视为持有者已死（进程被杀/机器断电），允许重新
+# claim。夜间整理实测 2~4 分钟，留两个数量级余量；正常运行的 job 远不会触达。
+STALE_RUNNING_SECONDS = 2 * 60 * 60
+
 
 class JobMixin:
-    def claim_job(self, job: ConsolidationJob) -> bool:
+    def claim_job(self, job: ConsolidationJob, *, stale_after: float | None = STALE_RUNNING_SECONDS) -> bool:
+        """抢占一个 job。completed 永不重做；running 只在陈旧时才可回收。
+
+        ``stale_after=None`` 关闭陈旧回收（保持旧行为：running 一律不可 claim）。
+        没有这个回收时，进程在 job 中途被杀会留下一行永久 ``running`` 的僵尸，
+        对应的日期从此再也 claim 不到——补跑也救不回来。
+        """
         with self.transaction() as conn:
             row = conn.execute(
-                "SELECT status, attempt_count FROM consolidation_jobs WHERE job_key=?", (job.job_key,)
+                "SELECT status, attempt_count, started_at FROM consolidation_jobs WHERE job_key=?", (job.job_key,)
             ).fetchone()
-            if row and row["status"] in {JobStatus.COMPLETED.value, JobStatus.RUNNING.value}:
+            if row and row["status"] == JobStatus.COMPLETED.value:
                 return False
+            if row and row["status"] == JobStatus.RUNNING.value:
+                if stale_after is None:
+                    return False
+                started = row["started_at"]
+                if started is not None and time.time() - float(started) < stale_after:
+                    return False
+                logger.warning(
+                    "[Jobs] reclaiming stale running job %s (started %.0fs ago)",
+                    job.job_key, time.time() - float(started or 0),
+                )
             if row:
                 conn.execute("""
                     UPDATE consolidation_jobs SET status=?, attempt_count=?, started_at=?,
@@ -88,4 +108,89 @@ class JobMixin:
             (key, value),
         )
         conn.commit()
+
+    # ------------------------------------------------------------------
+    # 夜间整理：已完成日期查询 + 阶段级幂等
+    # 都复用现有的表（consolidation_jobs / structured_memory_meta），不新增 schema。
+    # ------------------------------------------------------------------
+
+    def completed_daily_dates(self, *, user_id: str, job_type: str = "daily_consolidation") -> set[str]:
+        """已 completed 的 daily job 对应的 local_date 集合。
+
+        job_key 形如 ``daily:<user>:<local_date>:<pipeline>``，这里从 key 反解日期而
+        不是另存一列——job 表本身就是权威记录，补跑只信它。
+        """
+        prefix = f"daily:{user_id or 'default'}:"
+        rows = self._get_conn().execute(
+            "SELECT job_key FROM consolidation_jobs WHERE job_type=? AND status=? AND job_key LIKE ?",
+            (job_type, JobStatus.COMPLETED.value, f"{prefix}%"),
+        ).fetchall()
+        dates: set[str] = set()
+        for row in rows:
+            parts = row["job_key"].split(":")
+            # daily:<user>:<YYYY-MM-DD>:<pipeline> —— user 段本身不含冒号
+            if len(parts) >= 4:
+                dates.add(parts[2])
+        return dates
+
+    def daily_attempts(self, *, user_id: str, job_type: str = "daily_consolidation") -> dict[str, int]:
+        """每个 local_date 的 daily job 尝试次数（``attempt_count``）。
+
+        补跑用它给「反复失败的日子」设重试上限；同一天只有一行 job（job_key 唯一）。
+        """
+        prefix = f"daily:{user_id or 'default'}:"
+        rows = self._get_conn().execute(
+            "SELECT job_key, attempt_count FROM consolidation_jobs WHERE job_type=? AND job_key LIKE ?",
+            (job_type, f"{prefix}%"),
+        ).fetchall()
+        out: dict[str, int] = {}
+        for row in rows:
+            parts = row["job_key"].split(":")
+            if len(parts) >= 4:
+                out[parts[2]] = int(row["attempt_count"] or 0)
+        return out
+
+    def stage_done(self, key: str) -> bool:
+        return self.get_meta(key) is not None
+
+    def mark_stage_done(self, key: str, value: str = "") -> None:
+        self.set_meta(key, value or new_stage_marker())
+
+    def claim_stage(self, key: str) -> bool:
+        """原子地认领一个阶段：没人做过才返回 True 并打上标记。
+
+        与 claim_job 不同，这里**先打标记再干活**（at-most-once）。阶段都是幂等的
+        全量维护（pending 复评 / TTL / 衰减），漏做一次的代价远低于崩溃后无限重做；
+        标记里带时间戳，便于排查「为什么今晚没跑」。
+
+        认领后如果阶段失败，调用方必须用 ``release_stage`` 撤回标记，否则不会重试。
+        """
+        conn = self._get_conn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT value FROM structured_memory_meta WHERE key=?", (key,)
+            ).fetchone()
+            if row is not None:
+                conn.execute("ROLLBACK")
+                return False
+            conn.execute(
+                "INSERT INTO structured_memory_meta(key, value) VALUES (?, ?)",
+                (key, new_stage_marker()),
+            )
+            conn.commit()
+            return True
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+
+    def release_stage(self, key: str) -> None:
+        """撤回阶段标记（阶段失败时调用），让下一次可以重试。"""
+        conn = self._get_conn()
+        conn.execute("DELETE FROM structured_memory_meta WHERE key=?", (key,))
+        conn.commit()
+
+
+def new_stage_marker() -> str:
+    return f"done@{time.time():.0f}"
 

@@ -1,6 +1,6 @@
 # 心跳系统设计文档
 
-系统内部定期执行的维护任务：画像分区压缩、heartbeat.md 指令、技能纠正更新、记忆库清理、会话库轮转和终态运行清理；另有午夜沉淀循环。watchdog 健康检查先串行，其他 tick 任务并行。
+系统内部定期执行的维护任务：画像分区压缩、heartbeat.md 指令、技能纠正更新、记忆库清理、会话库轮转、终态运行清理和夜间记忆整理补跑；另有午夜沉淀循环。watchdog 健康检查先串行，其他 tick 任务并行。
 
 ---
 
@@ -107,13 +107,20 @@ CLI 模式下不启动心跳（心跳更适合长期运行的服务端场景）�
 
 ### 每日 0 点记忆沉淀（`_midnight_loop`）
 
-`start_heartbeat()` 还会启动一条独立的 midnight loop；启动时 `enabled=false` 会同时跳过 tick 和午夜循环（不是仅停 heartbeat.md）。到达服务器本地 0 点后，它遍历所有用户，并在对应 `ETHAN_USER_ID` 上下文中执行统一的夜间沉淀 `run_nightly_consolidation()`（做梦与结构化每日沉淀已合并为单一编排）：
+`start_heartbeat()` 还会启动一条独立的 midnight loop；启动时 `enabled=false` 会同时跳过 tick 和午夜循环（不是仅停 heartbeat.md）。它先算出到下一个本地 0 点的等待时长，并在**这一刻固定目标日**（本地昨天），醒来后原样使用，不再按实际唤醒时刻现算。到达 0 点后，它遍历所有用户，并在对应 `ETHAN_USER_ID` 上下文中执行统一的夜间沉淀 `run_nightly_consolidation(target_date)`（做梦与结构化每日沉淀已合并为单一编排）：
 
 1. **结构化每日沉淀**：按用户本地自然日补提短 session、重跑 pending 候选准入、标记过期记录、生成 general/companion 分域 DailySummary；
 2. **重建 memory 向量索引**（准入语义配对与混合召回的底层，自愈漂移）；
 3. **做梦（insight 挖掘）**：先把最新 memories 同步为向量去重底库，再精炼信号，embedding 去重后写 `vec_items`。insight 仅作为向量条目入库，不反写 memories 表或 playbook。
+4. **存量对账预览（只读）**：扫描已生效的 active 记忆，报告疑似重复、有纠正证据支持的更新和冲突。只出报告，不合并、不删除、不改状态，也不按年龄判断某条是否过时。
 
-顺序有意为之：结构化先跑，当日新准入的记忆进入做梦的去重底库，insight 不会与刚提取的记忆重复反写。两步各自保留独立的 `consolidation_jobs` 记录（`user_id + local_date + pipeline_version` 为 job_key）：已完成或正在运行时跳过；失败状态可重试，失败不推进处理边界。单用户上下文用 `ContextVar.set/reset` 包裹，确保不同 profile 的 `memory.db` 物理隔离。
+顺序有意为之：结构化先跑，当日新准入的记忆进入做梦的去重底库，insight 不会与刚提取的记忆重复反写。结构化步骤保留 `consolidation_jobs` 记录（`user_id + local_date + pipeline_version` 为 job_key）：已完成时跳过；失败状态可重试；正在运行的记录只有超过 2 小时仍未结束才会被回收。单用户上下文用 `ContextVar.set/reset` 包裹，确保不同 profile 的 `memory.db` 物理隔离。
+
+**分阶段幂等**：结构化步骤里的兜底扫描、全量维护（pending 复评、TTL、衰减）和日摘要各自记完成标记，重试时跳过已完成的阶段。全量维护与目标日无关，按运行时的本地日期计幂等键；当天任务没抢到（已完成或别的进程正在跑）时，维护照常执行。向量重建与对账预览同样每个运行日最多一次，所以补跑多个缺失日不会重复全量重建索引。
+
+### 漏跑补跑（`_catchup_nightly_consolidation`）
+
+午夜循环靠进程内 `asyncio.sleep` 触发，没有持久化调度：机器睡眠、进程重启或唤醒时刻漂移都会漏掉目标日。常规 tick 会对照 `consolidation_jobs` 里已完成的日期，把窗口内缺失的目标日逐日交给同一个 `run_nightly_consolidation(date)`。补跑有界：回看最近 7 天、不含今天、单次 tick 最多 3 天、按时间正序先补最旧的；同一日期累计尝试 3 次仍失败就不再重试。补跑与午夜循环可能同时处理同一天，靠 job claim 保证只做一次。固定目标日本身不负责补回已漏掉的日子，那由这一步完成。
 
 ---
 
@@ -132,13 +139,16 @@ CLI 模式下不启动心跳（心跳更适合长期运行的服务端场景）�
    │          → 收集 tool_steps / thought / usage
    │          → 追加当天 Session：[心跳] <日期> · 系统维护
    │
+   ├─ 夜间记忆整理补跑（对照已完成日期，有界）
+   │
    └─ sleep(interval_minutes * 60)
 
 [每日 0 点 midnight_loop]
    │
-   └─ run_nightly_consolidation()
+   └─ run_nightly_consolidation(arm 时固定的目标日)
        ① 结构化每日沉淀（重提取 / 准入 / 复评 / TTL / 日摘要）
        ② 重建 memory 向量索引
        ③ 做梦（信号精炼 → embedding 去重 → insight 入向量库）
+       ④ 存量对账预览（只读：疑似重复 / 有纠正证据的更新 / 冲突）
 ```
 -->

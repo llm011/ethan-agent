@@ -172,6 +172,7 @@ ethan-ai/
 │   │   ├── config.py         # 全局配置（Pydantic）
 │   │   └── services/
 │   │       ├── heartbeat.py  # 系统心跳
+│   │       ├── nightly_schedule.py  # 夜间记忆整理的调度纯逻辑（固定目标日 + 有界补跑）
 │   │       └── onboarding.py # 新用户引导
 │   ├── providers/
 │   │   ├── base.py           # 抽象 Provider 接口
@@ -191,6 +192,8 @@ ethan-ai/
 │   │   ├── nightly_consolidation.py  # 夜间统一沉淀（结构化复评 + 做梦合并为单一编排）
 │   │   ├── structured_consolidation.py  # 结构化每日沉淀（重提取 / pending 复评 / TTL / 日摘要）
 │   │   ├── daily_consolidation.py  # 做梦：信号精炼 → insight → embedding 去重 → 入向量库
+│   │   ├── stock_reconcile.py  # 存量对账预览（只读：疑似重复 / 有纠正证据的更新 / 冲突）
+│   │   ├── canonical.py    # 确定性事实值（任职组织等），目前只供只读预览使用
 │   │   ├── memory_vectors.py # memory 向量索引重建（自愈漂移）+ 准入语义配对
 │   │   ├── legacy_migration.py # 旧 facts.json → memories 一次性幂等迁移
 │   │   ├── procedures.py     # ProcedureStore（行为准则 playbook，success_patterns 已退役）

@@ -34,6 +34,7 @@ Profile 数据根由 `get_user_id()` ContextVar 决定：default 为 `CONFIG_DIR
 夜间：structured consolidation（短会话兜底、pending复评、TTL、衰减/晋升、分域摘要）
   → reindex_all（type=memory 自愈）
   → daily consolidation（当日事实 → lite LLM insight → 向量去重/存储）
+  → stock reconcile 预览（只读：疑似重复 / 有明确新证据的更新 / 冲突，不合并不删除）
 
 原生 owner 新会话：同步规则召回 → 不可变首轮 user 数据快照
 后续 / 快照之外：recall_memory → 异步混合召回 → tool result
@@ -121,9 +122,21 @@ observed 的一致 session 计数读取同身份 pending 候选，并计入既�
 
 ## 夜间编排与存储
 
-heartbeat 午夜遍历 profile 调度 `run_nightly_consolidation`，默认处理昨天；结构化步骤完成后重建 memory 向量，再运行 insight。各步骤异常隔离。结构化步骤有 daily job 幂等记录；**insight 步骤没有独立 consolidation_job/水位线**，靠向量去重，不能说两步都有失败重试 job。
+heartbeat 午夜遍历 profile 调度 `run_nightly_consolidation`；结构化步骤完成后重建 memory 向量，再运行 insight，最后跑一次只读的存量对账预览。各步骤异常隔离。结构化步骤有 daily job 幂等记录；**insight 步骤没有独立 consolidation_job/水位线**，靠向量去重，不能说两步都有失败重试 job。
+
+**调度与补跑**（`ethan/core/services/nightly_schedule.py`）：目标日在 arm 时固定——计算等待时长的同一瞬间记下「本地昨天」，唤醒后原样使用，不再按唤醒时刻现算。睡眠/唤醒会让唤醒时刻漂移，现算可能得到意料之外的日期。调度本身仍是进程内 `asyncio.sleep`，没有持久化：机器睡眠、进程重启或唤醒漂移都会漏掉目标日，所以 heartbeat 的常规 tick 会对照 `consolidation_jobs` 里已 completed 的日期补跑缺口。补跑有界：回看最近 7 天、不含今天、单次 tick 最多 3 天、按时间正序先补最旧的；同一日期累计尝试 3 次仍失败就不再重试，需要人工查看。补跑与午夜任务调用同一个 `run_nightly_consolidation(date)`，靠 claim 幂等保证不重做。
+
+**分阶段与幂等**：结构化步骤分两类阶段。日级阶段（短会话兜底、日摘要）绑定目标日，由 daily job 的 claim 保护；全量维护（pending 复评、TTL、衰减/晋升）与日期无关，按**运行时的本地日期**单独计幂等键，存放在 `structured_memory_meta`。执行顺序是 claim → 兜底 → 维护 → 摘要：claim 不到当天（已完成或别的进程正在跑）只跳过日级阶段，**维护照常执行**。阶段完成后才打标记，所以失败后重试不会重做已完成的阶段；维护失败会撤回标记以便下次重试。兜底扫描失败不打标记，也不阻塞 job 完成。
+
+**job claim**：completed 永不重做；failed 可重新 claim；running 只在超过 2 小时仍未结束时才允许回收（进程中途被杀留下的僵尸行），未超时的 running 不会被另一个进程抢走。
+
+**按运行日只做一次的步骤**：全量重建向量索引（`reindex_all`）与存量对账预览都与目标日无关，同样按运行时的本地日期计幂等键。补跑连续几个缺失日时，重建只在第一次执行——之后几天新准入记录的向量由准入策略精确同步，不需要再对全部 active 记忆各做一次 embedding。重建失败会撤回标记，同一天内可重试。执行顺序固定为：结构化步骤 → 向量重建 → insight → 对账预览。
 
 结构化步骤：短会话兜底 → 全库 pending 复评（最多 2000）→ TTL expired → 衰减/晋升 → general/companion 当日新建 active 记忆分域摘要（lite 模型）。未捕获异常标 daily job failed；某些内部容错步骤失败仍可完成 job，不保证当日必重跑。
+
+**日摘要**：摘要输入是已准入的 `MemoryRecord`，它没有 `source_quote`（quote 只在 evidence 行上），载荷按可选字段处理。`summary_text` 上限 12000 字符，渲染时按整条裁剪并在末尾注明未列入的条数，不输出半句；`structured_data` 保留完整内容不受裁剪影响。送进 lite 模型的候选最多 200 条，其余按确定性规则归类后并入结果。
+
+**存量对账预览**（`ethan/memory/stock_reconcile.py`，只读）：写入时的精确键与语义配对只在候选落地那一刻生效，两条都已 active 的存量没有后续对账。预览以 `mode=ro` 打开库，只复用 `vec_index` 已有向量、不触发 embedding，只在同 `(scope_type, scope_id, memory_domain, dimension)` 内比较，扫描有界：默认最多 5000 条；同一文本/键/事实值的分组超过 40 条、或一个维度超过 400 条时，跳过对应的两两比较并计入 `skipped_large_groups`（键失去区分度时逐对报告没有意义，比较次数也会按平方增长）；报告明细最多保留 2000 对，摘要里的计数按全量算，截掉的条数记在 `pairs_truncated`。每对记录归为三类：`suspected_duplicate`（归一化文本相等、确定性事实值相等或向量距离 ≤ 0.55）、`evidenced_update`（事实值不同且一方带 `corrected` 证据）、`conflict`（事实值不同且无纠正证据）。**不按年龄判断**：不会因为一条更旧就认定它失效。预览只出报告：日志与 `run_nightly_consolidation` 的返回值里只有各分类的计数，逐条明细需直接调用 `preview_stock_reconcile`。它不合并、不删除、不改状态、不迁移证据，报告 `written=false`。确定性事实值由 `ethan/memory/canonical.py` 提供，目前只覆盖 `identity.organization`，且**只用于预览**，未接入写入侧，新候选的 key 行为不变。
 
 做梦读取目标日新建 active 记忆最多 15 条，当前 SQL **未按 domain/sensitivity 过滤**；general active（最多 5000）重建 `type=fact_sync` 去重底库；lite LLM 最多产 10 项，embedding 去重后存 vec_items。insight 不反写 memories 或 playbook；当前 memory 召回仅筛 `type=memory`，**不自动召回 insight**。insight 也不等于 `experience/*.md` 工具经验。
 
@@ -135,6 +148,8 @@ heartbeat 午夜遍历 profile 调度 `run_nightly_consolidation`，默认处理
 
 flat-facts、Episode、daily JSONL、success_patterns/反写链路已退役；仍保留迁移代码、手写 profile、procedures 和 WorkingMemory。融合取舍和旧实验保留在 [历史融合方案](memory/unification.md)，提取调优轨迹见 [extraction-tuning](memory/extraction-tuning.md)。历史的 99.4% 噪声、成本降幅、P/R、延迟等是当时实验记录，不能当当前 HEAD 或生产指标。
 
-本仓离线回归：`tests/test_structured_memory.py`、`test_memory_enhancements.py`、`test_memory_classifier.py`、`test_memory_reranker.py`、`test_memory_decay.py`、`test_memory_timeframe.py`、`test_session_memory.py`、`test_session_memory_followup.py`、`test_experience_recall.py`。检索评测工具在 `tests/memory_eval/`，golden 数据仍由外部仓和 `ETHAN_MEMORY_TRAIN_DATA` 提供；未带数据/模型/代码版本的历史命中率不能替代新评测。
+本仓离线回归：`tests/test_structured_memory.py`、`test_nightly_schedule.py`（调度、补跑、claim、分阶段幂等、日摘要）、`test_stock_reconcile.py`（存量对账预览的分类与只读性）、`test_memory_enhancements.py`、`test_memory_classifier.py`、`test_memory_reranker.py`、`test_memory_decay.py`、`test_memory_timeframe.py`、`test_session_memory.py`、`test_session_memory_followup.py`、`test_experience_recall.py`。检索评测工具在 `tests/memory_eval/`，golden 数据仍由外部仓和 `ETHAN_MEMORY_TRAIN_DATA` 提供；未带数据/模型/代码版本的历史命中率不能替代新评测。
+
+**测试隔离**：`ethan.core.config.CONFIG_DIR` 在 import 时读取 `ETHAN_DATA_DIR`，未设置时指向真实的 `~/.ethan`，此后不带路径的 `MemoryStore()` / `VectorStore()` / `reindex_all()` 都会打开真实库。隔离必须在进程启动前由环境变量完成，`monkeypatch` 来不及。`tests/conftest.py` 会在未隔离且本机存在 `~/.ethan` 时发出警告；设置 `ETHAN_TEST_REQUIRE_ISOLATION=1` 可将其升级为直接终止。涉及记忆库的改动建议用 `ETHAN_DATA_DIR=$(mktemp -d) HOME=$(mktemp -d) ETHAN_TEST_REQUIRE_ISOLATION=1 uv run pytest ...` 验证。
 
 源码入口：[tasks](../ethan/interface/routers/tasks.py)、[extractors](../ethan/memory/extractors.py)、[admission](../ethan/memory/admission.py)、[recall](../ethan/memory/recall.py)、[decay](../ethan/memory/decay.py)、[store](../ethan/memory/store.py)、[paths](../ethan/core/paths.py)、[system_prompt](../ethan/core/system_prompt.py)。
