@@ -46,8 +46,8 @@ vi.mock("@/components/header-fillet", () => ({ HeaderFillet: () => null }));
 vi.mock("@/components/layout-shell", () => ({ useSidebar: () => ({ setSidebarOpen: vi.fn(), sidebarOpen: false }) }));
 vi.mock("@/lib/use-server-health", () => ({ useServerHealth: () => ({ status: "ok" }) }));
 vi.mock("@ethan/shared/components/theme-picker", () => ({ ThemePicker: () => null }));
-vi.mock("@ethan/shared/components/md-editor", () => ({
-  MdEditor: ({ value = "", onChange, placeholder }: { value?: string; onChange: (v: string) => void; placeholder?: string }) => (
+vi.mock("@ethan/shared/components/wysiwyg-markdown-editor", () => ({
+  WysiwygMarkdownEditor: ({ value = "", onChange, placeholder }: { value?: string; onChange: (v: string) => void; placeholder?: string }) => (
     <textarea aria-label="任务内容" placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} />
   ),
 }));
