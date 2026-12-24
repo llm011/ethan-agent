@@ -50,6 +50,16 @@ export interface ToolStep {
   entity_id?: string;
   skill_category?: string;
   injected?: string[];
+  /** 运行中的实时输出（仅前端内存，后端不落库、不回放逐字内容）。
+   *  只在工具 running 期间有意义；结束后由 result_detail 接手。 */
+  liveOutput?: LiveOutputState;
+}
+
+/** 实时输出的前端状态。`text` 是已清洗的纯文本（后端已剥离 ANSI 并脱敏）。 */
+export interface LiveOutputState {
+  text: string;
+  /** 因超出上限被省略的字符数；>0 表示这份输出不完整。 */
+  droppedChars?: number;
 }
 
 interface ToolTimelineProps {
@@ -439,6 +449,71 @@ function ArgsPopover({ text, maxW = "max-w-[800px]", onFetchFull }: { text: stri
   );
 }
 
+/** 运行中工具的实时输出：默认紧凑（最近几行），可展开。
+ *
+ *  只做纯文本渲染（不解析 HTML/Markdown），内容在后端已清洗。
+ *  没有输出时如实显示「等待输出」——不显示假的进度条或百分比。 */
+const LIVE_TAIL_LINES = 6;
+const LIVE_EXPANDED_MAX_LINES = 400;
+
+function LiveOutputPane({ live, state }: { live: LiveOutputState; state: ToolStep["state"] }) {
+  const [expanded, setExpanded] = useState(false);
+  const running = state === "running";
+  const text = live.text;
+  const lines = useMemo(() => (text ? text.replace(/\n$/, "").split("\n") : []), [text]);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  // 运行中且用户没有向上滚动时，自动跟随到最新一行。
+  const stickToBottom = useRef(true);
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (el && stickToBottom.current) el.scrollTop = el.scrollHeight;
+  }, [text, expanded]);
+  const onScroll = () => {
+    const el = bodyRef.current;
+    if (el) stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+  };
+  const toggle = () => { stickToBottom.current = true; setExpanded(v => !v); };
+
+  if (!text) {
+    return (
+      <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground/60" data-live-output="empty">
+        <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground/40 animate-pulse" />
+        {running ? "等待输出…" : "无输出"}
+      </div>
+    );
+  }
+  const shown = expanded ? lines.slice(-LIVE_EXPANDED_MAX_LINES) : lines.slice(-LIVE_TAIL_LINES);
+  const hiddenAbove = lines.length - shown.length;
+  return (
+    <div className="mt-1 rounded-md border border-border/60 bg-muted/20 overflow-hidden" data-live-output={expanded ? "expanded" : "compact"}>
+      <div className="flex items-center gap-2 px-2 py-1 text-[10px] text-muted-foreground/70">
+        <span className="uppercase tracking-wide">实时输出</span>
+        {live.droppedChars ? (
+          <span title="输出超过保留上限，前面的内容已省略">已省略 {live.droppedChars.toLocaleString()} 字符</span>
+        ) : null}
+        <button
+          type="button"
+          aria-label={expanded ? "收起实时输出" : "展开实时输出"}
+          aria-expanded={expanded}
+          onClick={(e) => { e.stopPropagation(); toggle(); }}
+          className="ml-auto flex items-center gap-0.5 rounded px-1 py-0.5 hover:bg-muted/60 hover:text-foreground transition-colors"
+        >
+          {expanded ? <ChevronDown className="h-2.5 w-2.5" /> : <ChevronRight className="h-2.5 w-2.5" />}
+          {expanded ? "收起" : `展开全部（${lines.length} 行）`}
+        </button>
+      </div>
+      <div
+        ref={bodyRef}
+        onScroll={onScroll}
+        className={`px-2 pb-1.5 font-mono text-[11px] leading-relaxed text-foreground/80 whitespace-pre-wrap break-all ${expanded ? "max-h-80 overflow-y-auto" : ""}`}
+      >
+        {hiddenAbove > 0 && !expanded ? <div className="text-muted-foreground/40">… 前 {hiddenAbove} 行已收起 …</div> : null}
+        {shown.map((line, i) => <div key={i}>{line || "\u00a0"}</div>)}
+      </div>
+    </div>
+  );
+}
+
 function StepRow({ step, isLast, highlight, fallbackCards, onCancelTool, sessionId, messageId, stepIndex, fetchToolRaw, now }: { step: ToolStep; isLast: boolean; highlight: boolean; fallbackCards?: SearchResultCard[]; onCancelTool?: (toolCallId: string) => void; sessionId?: string; messageId?: number | string; stepIndex: number; fetchToolRaw?: (sessionId: string, messageId: number, index: number, field: "args" | "result" | "both", toolCallId?: string) => Promise<{ args?: string; result?: string }>; now: number }) {
   const finding = useConversationFindActive();
   const hasSubs = step.sub_steps && step.sub_steps.length > 0;
@@ -611,6 +686,10 @@ function StepRow({ step, isLast, highlight, fallbackCards, onCancelTool, session
             <CancelButton onClick={(e) => { e.stopPropagation(); onCancelTool(step.id!); }} />
           )}
         </div>
+
+        {step.liveOutput && step.state === "running" && (
+          <LiveOutputPane live={step.liveOutput} state={step.state} />
+        )}
 
         {hasSubs && (subOpen || finding) && (
           <div className="mt-1.5 ml-1 pl-3 border-l border-border/40 space-y-0.5">
