@@ -58,6 +58,10 @@ for i in range(max_iters):
 > 真实 badcase（`s_20261112_1603_c3ca`）：review MR 时用 `sed -n 'a,bp'` 逐段读 diff 40 轮、42 次调用全部成功无报错，仍被 varied 频率熔断，且收尾轮空回复，用户侧表现为「对话莫名中断」。修复即上面的豁免 + 收尾兜底。
 >
 > **提前收尾补偿**（`core/premature_finish.py`，源自线上「承诺动作却停在承诺上」badcase）：模型用「我这就读/查/更新」宣布即时动作，却以无 tool_call 的纯文本正常结束，用户看到的和中断一模一样，但没有任何取消。判定刻意保守（短句、第一人称动作句式；疑问句/澄清/拒绝/未来建议/完成陈述均排除），命中后整场 run **最多注入一次**定向提醒；下一轮真发工具就回到标准工具管线，给出结论/澄清则正常定稿；仍只承诺不执行则落 `incomplete` 终态（流式 yield `IncompleteEvent`），不伪装成 completed/stopped/网络断流。
+>
+> **流式 tool_calls 按整条流累积**（`core/agent_generation.py`，源自 codex 通道 badcase）：`StreamTransport.generate` 以前只取最后一个 `is_final` chunk 的 `tool_calls`。某些网关（codex / buddy-proxy 的 gpt-6.3-astra 通道经实测：`stream_chat` 只产出 1 个 chunk，`finish_reason="tool_calls"` 但 `is_final=False`、`usage=None`，随后流结束）没有 `is_final` 帧，`final` 为 `None`，`calls` 恒为 `[]` —— 模型前面发出并累积好的工具调用整段丢失（线上表现为「每轮只回一段文字就结束、tool_steps=0」）。现在 `pump` 里维护整条流的 `tool_calls_acc`，对每个 chunk 的 `tool_calls` 做**幂等快照对齐**（按 id 去重、按 id 合并补全参数、name 只在首段出现时保留），`state.response.tool_calls` 改为来自整条流累积的结果（仍保留「无 tool_calls 时从 content 解析文本工具调用」的兜底）。注意 `StreamChunk.tool_calls` 是**累计快照**而非增量（`openai_compat` 在 provider 层已按 index 拼好整段 arguments 再发），所以必须按快照对齐去重，不能当增量追加，否则一条调用会变成多条。
+>
+> **纯空白内容不算有效最终回复**（`core/agent_loop.py` + `producer_native.py`，源自 flomo 空回复 badcase）：流式分支的 `empty`/`has_content`/`retry_success` 曾经用 `bool(response.content)`（不 strip），`"\n\n"` 被当成有效最终回复直接 return，最后一轮携带的 tool_calls 从未走 `dispatch_tools`；`StreamTransport.ensure_nonempty` 与 `_finalize_generation` 也用未 strip 的 `collector.full` 判定「有内容」，于是把只有换行的回复落成 `status=completed` 的空回复。现在这些判定统一以 `(content or "").strip()`（`_finalize_generation` 为 `bool((collector.full or "").strip())`）为准：纯空白会照常走 nudge / 空回复兜底，而不是提前 return。正常带前后空白的文本回复（如 " 好的 "）不受影响，也不会误触发 nudge。回归测试：`tests/test_stream_toolcalls_accumulation.py`。
 
 ---
 

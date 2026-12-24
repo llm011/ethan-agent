@@ -341,7 +341,10 @@ async def _finalize_generation(
         logger.exception("正文兜底扫描文件卡片失败 session=%s", session_id)
 
     msg_id = progress_msg_id
-    if session_id and (collector.full or collector.thought):
+    # 纯空白（如 "\n\n"）不是有效最终回复：它曾经被当成正文落成 status=completed，
+    # 前端看到的就是「空回复」。只有可见字符（或 thinking 占位）才算有内容落库。
+    visible_content = bool((collector.full or "").strip())
+    if session_id and (visible_content or collector.thought):
         final_status = "incomplete" if incomplete else "completed"
         asst_msg = _collector_message(
             collector, runner, content=collector.full, status=final_status,
