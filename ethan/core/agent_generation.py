@@ -225,10 +225,14 @@ class StreamTransport:
             elif provider is not agent._provider and not content:
                 provider = state.provider = agent._provider
                 agent._lite_provider = agent._provider
+                # 回退到主 provider：本轮实际生效的模型变了，同步给 model 标签。
+                agent._effective_provider = provider
             elif (isinstance(error, TimeoutError) or compat._is_retriable_connect_error(error)) and not content:
                 fallback = agent._get_timeout_fallback(provider)
                 if fallback is not None:
                     provider = fallback  # Only this round uses timeout fallback.
+                    # timeout fallback 实际生效：model 标签跟随这次真正用的 provider。
+                    agent._effective_provider = provider
                 elif not state.same_model_retried:
                     state.same_model_retried = True
                 else:
@@ -240,6 +244,11 @@ class StreamTransport:
             async for event in pump(provider):
                 yield event
         state.gen_ms = int((time.monotonic() - started) * 1000)
+        # 本轮实际用到的 provider（可能因回退/超时 fallback 而不是 state.provider）。
+        # purpose=main 的那几次 generate 才代表主回复，写入「实际生效模型」供
+        # producer 落库 / emit model 事件；nudge/finalize 等次要轮不覆盖标签。
+        if purpose == "main":
+            agent._effective_provider = provider
         calls = list(tool_calls_acc)
         if purpose == "main" and not calls and content:
             calls = agent._parse_stream_text_tool_calls(content)

@@ -81,6 +81,10 @@ async def run_loop(agent, messages, transport):
     from ethan.core.session_memory import prepare_session_memory
     await prepare_session_memory(agent, working, route)
     provider = agent._provider_for_route(route)
+    # 记录本轮实际生效的 provider：fast 档可能切给 lite 模型，落库的 model /
+    # 前端气泡要如实显示实际用的模型（不是主 provider）。generation 里回退或
+    # timeout fallback 切换 provider 时也会同步更新。
+    agent._effective_provider = provider
     agent._trim_input_if_needed(working, system)
     state = LoopState(working, system, tools_list, max_iters, provider, len(working),
                       wire_transcript=agent._wire_transcript)

@@ -641,12 +641,19 @@ async def _run_generation(
     # 提前收尾（承诺动作却不执行、补偿一次仍如此）：流正常结束，但终态落
     # incomplete 并下发专用事件，不能走 completed 的正常定稿。
     incomplete_outcome: dict | None = None
+    emitted_model = runner.model
     try:
         async for item in runner.stream_chat(messages):
             # The stream is serial: once the next item arrives the previous
             # interaction has resolved/timed out, so only the current wait
             # should protect this run from watchdog diagnosis.
             run.interaction_ids.clear()
+            # 路由选定后实际生效的模型可能不是开头的那个（fast 档切 lite、回退、超时
+            # fallback）。首次发现变化时补发一次 model 事件，让气泡尽早显示真模型；
+            # done 事件也会带最新值，前端 done 分支同样会更新。
+            if runner.model != emitted_model:
+                emitted_model = runner.model
+                run.emit({"model": emitted_model})
             if isinstance(item, ConsentEvent):
                 run.interaction_ids.add(item.request_id)
                 evt = {
