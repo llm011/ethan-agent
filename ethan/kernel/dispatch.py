@@ -140,10 +140,26 @@ class KernelRunner:
         后台记忆抽取直接失败）。
 
         需要真实模型 id 的地方请用 `real_model`。
+
+        原生内核下返回值跟随**本轮实际生效**的 provider（`agent._effective_provider`）：
+        路由选到 fast 档会把本轮切给 lite 模型（如 deepseek-v4.1-flash），
+        消息落库的 model / 前端气泡应如实显示那个模型，而不是主 provider 的 gpt-6.3-astra。
+        ``_effective_provider`` 由 agent_loop 在路由选定 provider 后写入、
+        agent_generation 在回退/超时 fallback 切换 provider 时同步更新；未设置时
+        退回启动时的主模型 `_model`。
         """
         if self.runtime.kind == KernelKind.ETHAN:
-            return self._model
+            return self._effective_model() or self._model
         return f"{self.runtime.display_name}"
+
+    def _effective_model(self) -> str:
+        agent = self.__dict__.get("_agent")
+        if agent is None:
+            return ""
+        provider = getattr(agent, "_effective_provider", None)
+        if provider is None:
+            return ""
+        return getattr(provider, "model", "") or ""
 
     @property
     def real_model(self) -> str:

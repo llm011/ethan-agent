@@ -81,6 +81,10 @@ async def run_loop(agent, messages, transport):
     from ethan.core.session_memory import prepare_session_memory
     await prepare_session_memory(agent, working, route)
     provider = agent._provider_for_route(route)
+    # 记录本轮实际生效的 provider：fast 档可能切给 lite 模型，落库的 model /
+    # 前端气泡要如实显示实际用的模型（不是主 provider）。generation 里回退或
+    # timeout fallback 切换 provider 时也会同步更新。
+    agent._effective_provider = provider
     agent._trim_input_if_needed(working, system)
     state = LoopState(working, system, tools_list, max_iters, provider, len(working),
                       wire_transcript=agent._wire_transcript)
@@ -116,7 +120,7 @@ async def run_loop(agent, messages, transport):
             state.ssl_continue_used = True
             working.append(Message("user", "[网络中断，请从断点继续你的回复，不要重复已说内容。]"))
             continue
-        empty = not response.content if transport.streaming else not (response.content or "").strip()
+        empty = not (response.content or "").strip()
         if not finalize and not response.is_tool_call and (empty or compat._is_degenerate_reply(response.content, tools)):
             working.pop()
             working.append(Message("user", "[继续。请根据已有信息回答问题，或继续使用工具完成任务。]"))
@@ -125,7 +129,7 @@ async def run_loop(agent, messages, transport):
             working.pop()
             response = state.response
             await record_generation(agent, state)
-            retry_success = bool(response.content if transport.streaming else (response.content or "").strip())
+            retry_success = bool((response.content or "").strip())
             if retry_success or response.is_tool_call:
                 # premature nudge 后的空响应重试成功：先过承诺复核，不能让
                 # 这条早返回旁路把「仍只承诺」直接定稿成 completed。
@@ -176,7 +180,7 @@ async def run_loop(agent, messages, transport):
             # 后续工具轮后的正常文本收尾不再被当成第二次承诺。
             state.premature_awaiting = False
         if not response.is_tool_call:
-            has_content = bool(response.content if transport.streaming else (response.content or "").strip())
+            has_content = bool((response.content or "").strip())
             if state.monitor.awaiting_decision_response and has_content and not finalize:
                 working.pop()
                 state.monitor.silent_decision_count += 1

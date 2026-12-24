@@ -120,6 +120,10 @@ class Agent:
         self._model = model
         self._provider = create_provider(model)
         self._lite_provider = None  # 懒加载：fast 路由用的 lite 模型 provider
+        # 本轮实际生效的 provider（路由选 fast/lite、回退主 provider、timeout fallback
+        # 都会更新）。用于如实展示/落库「本轮到底用了哪个模型」。未跑过本轮时为 None，
+        # 读取方应回退到 _provider。
+        self._effective_provider = None
         self._registry = tool_registry or ToolRegistry()
         self._broadcast_cache = {}  # 工具 schema 广播缓存：同名工具集+激活集下避免每轮重建 schema
         self._executor = ToolExecutor(self._registry)
@@ -146,6 +150,18 @@ class Agent:
     def model(self) -> str:
         """当前使用的模型 ID（公开访问，避免外部直接读 _provider 私有属性）。"""
         return self._provider.model
+
+    @property
+    def effective_model(self) -> str:
+        """本轮实际生效的模型 ID（路由选 fast/lite、回退主 provider、timeout fallback 之后）。
+
+        未跑过本轮（``_effective_provider`` 未设置）时回退到主模型。
+        历史上 ``model`` / ``_provider.model`` 恒为「主 provider 的模型」，fast 档
+        实际切给 lite 模型（如 deepseek-v4.1-flash）时，落库/前端仍显示主模型
+        （gpt-6.3-astra），具误导性。消息实际用哪个模型就报哪个，用这个属性。
+        """
+        provider = getattr(self, "_effective_provider", None) or self._provider
+        return getattr(provider, "model", "") or self._provider.model
 
     def _load_system_files(self) -> None:
         """启动时一次性读入 system 目录下的 md 文件，避免每次对话都做磁盘 I/O。"""

@@ -341,7 +341,10 @@ async def _finalize_generation(
         logger.exception("正文兜底扫描文件卡片失败 session=%s", session_id)
 
     msg_id = progress_msg_id
-    if session_id and (collector.full or collector.thought):
+    # 纯空白（如 "\n\n"）不是有效最终回复：它曾经被当成正文落成 status=completed，
+    # 前端看到的就是「空回复」。只有可见字符（或 thinking 占位）才算有内容落库。
+    visible_content = bool((collector.full or "").strip())
+    if session_id and (visible_content or collector.thought):
         final_status = "incomplete" if incomplete else "completed"
         asst_msg = _collector_message(
             collector, runner, content=collector.full, status=final_status,
@@ -638,12 +641,19 @@ async def _run_generation(
     # 提前收尾（承诺动作却不执行、补偿一次仍如此）：流正常结束，但终态落
     # incomplete 并下发专用事件，不能走 completed 的正常定稿。
     incomplete_outcome: dict | None = None
+    emitted_model = runner.model
     try:
         async for item in runner.stream_chat(messages):
             # The stream is serial: once the next item arrives the previous
             # interaction has resolved/timed out, so only the current wait
             # should protect this run from watchdog diagnosis.
             run.interaction_ids.clear()
+            # 路由选定后实际生效的模型可能不是开头的那个（fast 档切 lite、回退、超时
+            # fallback）。首次发现变化时补发一次 model 事件，让气泡尽早显示真模型；
+            # done 事件也会带最新值，前端 done 分支同样会更新。
+            if runner.model != emitted_model:
+                emitted_model = runner.model
+                run.emit({"model": emitted_model})
             if isinstance(item, ConsentEvent):
                 run.interaction_ids.add(item.request_id)
                 evt = {

@@ -98,6 +98,8 @@
 **典型场景**：智能家居控制、快速发送飞书消息、读取配置文件、简单状态查询。
 
 > fast 档只广播精简工具集，模型发现不够用时可调 `find_tools` 激活全部进阶工具兜底。注意：非 fast 工具若被写进 Skill 正文，会被自动激活 —— 普通 fast prompt 根据 `content[:3000]` 激活，强技能信号预激活另扫描完整正文，不能将所有链路都归为限长扫描，正文过长时工具名会滑出窗口导致静默失效，所以硬依赖的工具应直接进 `base_tools`。
+>
+> **model 标签跟随「实际生效的模型」**：fast 档切给 lite 模型时，消息落库的 `model` 字段、SSE `model` 事件与 `done.model` 都报那轮真正用的模型（如 `deepseek-v4.1-flash`），而不是主 provider 的模型（如 `gpt-6.3-astra`）。实现：`run_loop` 选定路由 provider 后写 `agent._effective_provider`，generation 在回退主 provider / timeout fallback 切换时同步更新，`Agent.effective_model` 与 `KernelRunner.model`（原生内核）读它；外部内核仍展示内核名、后台任务仍用 `real_model`（主模型 id），语义不变。
 
 ### Skill 确定性管道
 

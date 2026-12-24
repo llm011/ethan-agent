@@ -30,6 +30,73 @@ def _log_image_strip(error, agent, image_count: int, *, streaming: bool) -> None
     )
 
 
+def _signature(call):
+    """识别「同一个工具调用」的身份键：优先 id；无 id 时按 name+arguments。
+
+    只用于去重，不替代 index 合并。两条不同名、不同参数的调用不会被当成同一条。
+    """
+    if getattr(call, "id", None):
+        return ("id", call.id)
+    args = getattr(call, "arguments", None)
+    if isinstance(args, dict):
+        return ("name", getattr(call, "name", ""), tuple(sorted(args.items())))
+    return ("name", getattr(call, "name", ""))
+
+
+def _merge_arguments(base, extra):
+    """把同一调用的两段参数并成一份：并集，后到的非空值覆盖前面的占位。
+
+    openai_compat 在 provider 层就已经把 arguments 分片拼成完整 dict 再发出
+    （`args_raw +=` 之后 json.loads），所以正常帧是完整快照；这里额外兼容
+    「id 相同但每帧只带片段」的极端网关：首帧可能带占位空值（如
+    `{"city": ""}`），后帧才补上真值（`{"city": "北京"}`），后值非空时应当
+    覆盖前者，而不是被先到的空值占住。
+    """
+    if not isinstance(base, dict):
+        return extra
+    if not isinstance(extra, dict):
+        return base
+    merged = dict(base)
+    for key, value in extra.items():
+        if key in merged and (value in (None, "") and merged[key] not in (None, "")):
+            continue
+        merged[key] = value
+    return merged
+
+
+def _reconcile_snapshot(acc: list, snapshot):
+    """把「整条流到此刻为止的累计快照」与已累积列表对齐（幂等）。
+
+    同一 id 的重复出现视为同一条调用：不重复计入，并用后到帧里补全的参数补齐
+    缺失键（name 只在首段出现时保留，不被空 name 覆盖）；无 id 时按
+    name+arguments 区分。返回是否真的新增或补全过。
+    """
+    changed = False
+    by_id = {getattr(c, "id", None): c for c in acc if getattr(c, "id", None)}
+    seen = {_signature(c) for c in acc}
+    for call in snapshot or []:
+        call_id = getattr(call, "id", None)
+        existing = by_id.get(call_id) if call_id else None
+        if existing is not None:
+            merged = _merge_arguments(existing.arguments, call.arguments)
+            if merged != existing.arguments:
+                existing.arguments = merged
+                changed = True
+            if not existing.name and getattr(call, "name", ""):
+                existing.name = call.name
+                changed = True
+            continue
+        sig = _signature(call)
+        if sig in seen:
+            continue
+        seen.add(sig)
+        acc.append(call)
+        if call_id:
+            by_id[call_id] = call
+        changed = True
+    return changed
+
+
 class ChatTransport:
     streaming = False
     stop_finalize_tools = False
@@ -115,6 +182,7 @@ class StreamTransport:
     async def generate(self, agent, state, tools, system, purpose="main"):
         started = time.monotonic()
         content, reasoning, final = "", "", None
+        tool_calls_acc: list = []
         provider = state.provider if purpose == "main" else agent._provider
 
         async def pump(source):
@@ -128,6 +196,13 @@ class StreamTransport:
                 if chunk.content:
                     content += chunk.content
                     yield chunk.content
+                # 工具调用按整条流累积，而不是只认最后那个 is_final chunk：
+                # 部分网关（codex 通道）finish/usage 帧的 delta 为空，不会重发
+                # tool_calls，只取 final 会把前面累积的工具调用整段丢掉。
+                # 这里拿到的 chunk.tool_calls 是**当前整条流的快照**（provider 在
+                # 结束帧/usage 帧重发同一批对象），所以按签名对齐去重，幂等追加。
+                if chunk.tool_calls:
+                    _reconcile_snapshot(tool_calls_acc, chunk.tool_calls)
                 if chunk.is_final:
                     final = chunk
                     agent.usage.add(chunk.usage)
@@ -154,10 +229,14 @@ class StreamTransport:
             elif provider is not agent._provider and not content:
                 provider = state.provider = agent._provider
                 agent._lite_provider = agent._provider
+                # 回退到主 provider：本轮实际生效的模型变了，同步给 model 标签。
+                agent._effective_provider = provider
             elif (isinstance(error, TimeoutError) or compat._is_retriable_connect_error(error)) and not content:
                 fallback = agent._get_timeout_fallback(provider)
                 if fallback is not None:
                     provider = fallback  # Only this round uses timeout fallback.
+                    # timeout fallback 实际生效：model 标签跟随这次真正用的 provider。
+                    agent._effective_provider = provider
                 elif not state.same_model_retried:
                     state.same_model_retried = True
                 else:
@@ -165,10 +244,16 @@ class StreamTransport:
             else:
                 raise
             content, reasoning, final = "", "", None
+            tool_calls_acc = []
             async for event in pump(provider):
                 yield event
         state.gen_ms = int((time.monotonic() - started) * 1000)
-        calls = final.tool_calls if final else []
+        # 本轮实际用到的 provider（可能因回退/超时 fallback 而不是 state.provider）。
+        # purpose=main 的那几次 generate 才代表主回复，写入「实际生效模型」供
+        # producer 落库 / emit model 事件；nudge/finalize 等次要轮不覆盖标签。
+        if purpose == "main":
+            agent._effective_provider = provider
+        calls = list(tool_calls_acc)
         if purpose == "main" and not calls and content:
             calls = agent._parse_stream_text_tool_calls(content)
             if calls:
@@ -184,7 +269,9 @@ class StreamTransport:
         state.finish_reason = getattr(final, "finish_reason", None) if final else None
 
     async def ensure_nonempty(self, agent, state, reason):
-        if state.response.content:
+        # 纯空白不算「有回复」：否则 "\n\n" 会被当成非空内容跳过兜底，
+        # 最终落库成 content 只有换行、status=completed 的空回复（flomo 现场）。
+        if (state.response.content or "").strip():
             return
         text = None
         recorded = len(state.wire_transcript)
