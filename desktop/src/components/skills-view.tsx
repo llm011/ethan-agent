@@ -4,7 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@etha
 import { Button } from "@ethan/shared/ui/button";
 import { Input } from "@ethan/shared/ui/input";
 import { ScrollArea } from "@ethan/shared/ui/scroll-area";
-import { MdEditor } from "@ethan/shared/components/md-editor";
+import { WysiwygMarkdownEditor } from "@ethan/shared/components/wysiwyg-markdown-editor";
 import { ConfirmDialog } from "@ethan/shared/components/confirm-dialog";
 import { Plus, Save, Search, Wrench, Trash2 } from "lucide-react";
 
@@ -215,11 +215,16 @@ export function SkillsView() {
               </div>
 
               <div className="grid gap-2">
-                <label className="text-sm font-medium">内容 (Content)</label>
-                <MdEditor
+                <div className="flex items-center justify-between">
+                  <label className="text-sm font-medium">内容 (Content)</label>
+                  <span className="text-xs text-muted-foreground">{content.length} 字符</span>
+                </div>
+                <WysiwygMarkdownEditor
                   value={content}
                   onChange={setContent}
                   placeholder="Instructions for the agent..."
+                  ariaLabel="编辑 Skill 内容"
+                  minHeight={320}
                 />
               </div>
             </div>

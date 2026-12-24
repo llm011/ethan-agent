@@ -10,7 +10,7 @@ import { formatNextRun, formatTrigger } from "../lib/utils";
 import { joinCronSegments, splitCronInput, validateCronSegments } from "../lib/cron";
 import { CronSegmentsInput } from "./cron-segments-input";
 import { ScheduleCostSummary, type ScheduleCostLike } from "./schedule-cost-summary";
-import { MdEditor } from "./md-editor";
+import { WysiwygMarkdownEditor } from "./wysiwyg-markdown-editor";
 import { ScheduleTagsInput } from "./schedule-tags";
 
 export interface ScheduleJobLike {
@@ -232,6 +232,7 @@ export function ScheduleJobDialog({
               <label className="text-xs text-muted-foreground flex items-center gap-1.5">
                 <TerminalSquare className="h-3.5 w-3.5" /> 任务内容（支持 Markdown）
               </label>
+              <span className="ml-auto mr-2 text-xs text-muted-foreground">{prompt.length} 字符</span>
               <Button
                 type="button"
                 size="sm"
@@ -242,12 +243,13 @@ export function ScheduleJobDialog({
                 {savingPrompt ? "保存中…" : "保存内容"}
               </Button>
             </div>
-            <div className="flex flex-col h-[400px]">
-              <MdEditor
+            <div className="flex flex-col h-[400px] overflow-y-auto">
+              <WysiwygMarkdownEditor
                 value={prompt}
                 onChange={setPrompt}
                 placeholder="输入任务内容"
-                defaultMode="edit"
+                ariaLabel="编辑任务内容"
+                minHeight={320}
               />
             </div>
           </div>

@@ -6,7 +6,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ModelSelect } from "@ethan/shared/ui/model-select";
 import { uploadFile, type ModeEntry } from "@/lib/api";
 import type { Quote, PendingFile } from "@ethan/shared/chat/types";
-import { MdEditor } from "@ethan/shared/components/md-editor";
+import { WysiwygMarkdownEditor } from "@ethan/shared/components/wysiwyg-markdown-editor";
 import { QueuedMessages } from "./queued-messages";
 import type { QueuedMessage } from "./use-input-store";
 import { ConfirmDialog } from "@ethan/shared/components/confirm-dialog";
@@ -358,11 +358,12 @@ export function ChatInput({
                 <Minimize2 className="h-3.5 w-3.5" />
               </button>
               <div className="[&>div]:min-h-[280px] [&>div]:border-0 [&>div]:rounded-none">
-                <MdEditor
+                <WysiwygMarkdownEditor
                   value={input}
                   onChange={setInput}
-                  placeholder="输入 Markdown 内容… (支持预览和分栏模式)"
-                  defaultMode="edit"
+                  placeholder="输入 Markdown 内容…"
+                  ariaLabel="编辑消息"
+                  minHeight={280}
                 />
               </div>
             </div>

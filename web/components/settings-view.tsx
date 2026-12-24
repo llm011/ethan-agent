@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ModelSelect } from "@ethan/shared/ui/model-select";
 import { normalizeModelRef } from "@ethan/shared/lib/model-ref";
 import { Check, ChevronDown, ChevronRight, Plus, Pencil, Trash2, GripVertical } from "lucide-react";
-import { MdEditor } from "@ethan/shared/components/md-editor";
+import { WysiwygMarkdownEditor } from "@ethan/shared/components/wysiwyg-markdown-editor";
 import {
   fetchAgentSettings, updateAgentSettings, AgentSettings,
   fetchSystemSettings, updateSystemSettings, SystemSettings,
@@ -973,11 +973,14 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                 <p className="text-sm text-muted-foreground mb-4">
                   定义 Agent 的核心身份、角色扮演、说话语气等基本特征。
                 </p>
-                <MdEditor
+                <WysiwygMarkdownEditor
                   value={sysForm.identity}
                   onChange={(v) => setSysForm({ ...sysForm, identity: v })}
                   placeholder="You are Ethan..."
+                  ariaLabel="编辑 identity"
+                  minHeight={320}
                 />
+                <div className="text-right text-xs text-muted-foreground">{sysForm.identity.length} 字符</div>
               </div>
             )}
 
@@ -987,11 +990,14 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                 <p className="text-sm text-muted-foreground mb-4">
                   定义 Agent 处理问题的思维方式、工作流原则、安全准则等深层认知逻辑。
                 </p>
-                <MdEditor
+                <WysiwygMarkdownEditor
                   value={sysForm.soul}
                   onChange={(v) => setSysForm({ ...sysForm, soul: v })}
                   placeholder="Thinking process..."
+                  ariaLabel="编辑 soul"
+                  minHeight={320}
                 />
+                <div className="text-right text-xs text-muted-foreground">{sysForm.soul.length} 字符</div>
               </div>
             )}
 
@@ -1002,11 +1008,14 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                 <p className="text-sm text-muted-foreground mb-4">
                   补充描述 Agent 可用的工具及使用原则，注入到系统 prompt 的 &lt;tools_reference&gt; 标签中。
                 </p>
-                <MdEditor
+                <WysiwygMarkdownEditor
                   value={sysForm.tools}
                   onChange={(v) => setSysForm({ ...sysForm, tools: v })}
                   placeholder="- shell: 执行 shell 命令..."
+                  ariaLabel="编辑 tools"
+                  minHeight={320}
                 />
+                <div className="text-right text-xs text-muted-foreground">{sysForm.tools.length} 字符</div>
               </div>
             )}
 
@@ -1016,11 +1025,14 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                 <p className="text-sm text-muted-foreground mb-4">
                   每次心跳时执行的周期性任务，由 Agent 自主维护。文件内容完整传给 Agent 执行，支持 Markdown 格式。示例：检查今日日历并发送桌面通知。
                 </p>
-                <MdEditor
+                <WysiwygMarkdownEditor
                   value={sysForm.heartbeat}
                   onChange={(v) => setSysForm({ ...sysForm, heartbeat: v })}
                   placeholder="# 在这里添加心跳任务..."
+                  ariaLabel="编辑 heartbeat"
+                  minHeight={320}
                 />
+                <div className="text-right text-xs text-muted-foreground">{sysForm.heartbeat.length} 字符</div>
               </div>
             )}
 
@@ -1030,11 +1042,14 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                 <p className="text-sm text-muted-foreground mb-4">
                   定义新对话标题的命名规则，注入标题生成 prompt。例如：review PR 时 → <code>#100 llm011/ethan-agent code review</code>。
                 </p>
-                <MdEditor
+                <WysiwygMarkdownEditor
                   value={sysForm.naming}
                   onChange={(v) => setSysForm({ ...sysForm, naming: v })}
                   placeholder="# 对话命名规则..."
+                  ariaLabel="编辑 naming"
+                  minHeight={320}
                 />
+                <div className="text-right text-xs text-muted-foreground">{sysForm.naming.length} 字符</div>
               </div>
             )}
 

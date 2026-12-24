@@ -10,7 +10,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), useSea
 vi.mock("../../../web/node_modules/next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), useSearchParams: () => new URLSearchParams() }));
 vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn(), useSearchParams: () => [new URLSearchParams(), vi.fn()] }));
 vi.mock("@/components/header-fillet", () => ({ HeaderFillet: () => null }));
-vi.mock("@ethan/shared/components/md-editor", () => ({ MdEditor: () => null }));
+vi.mock("@ethan/shared/components/wysiwyg-markdown-editor", () => ({ WysiwygMarkdownEditor: () => null }));
 import { ScheduleView as Desktop } from "../components/schedule-view";
 import { ScheduleView as Web } from "../../../web/components/schedule-view";
 

@@ -6,7 +6,7 @@ const routing = vi.hoisted(() => ({ params: new URLSearchParams(), replace: vi.f
 vi.mock("@/lib/api", () => api);
 vi.mock("next/navigation", () => ({ useSearchParams: () => routing.params, useRouter: () => ({ replace: routing.replace }) }));
 vi.mock("react-router-dom", () => ({ useSearchParams: () => [routing.params, routing.setParams] }));
-vi.mock("@ethan/shared/components/md-editor", () => ({ MdEditor: ({ value, onChange }: any) => <textarea aria-label="正文" value={value} onChange={e => onChange(e.target.value)} /> }));
+vi.mock("@ethan/shared/components/wysiwyg-markdown-editor", () => ({ WysiwygMarkdownEditor: ({ value, onChange }: any) => <textarea aria-label="正文" value={value} onChange={e => onChange(e.target.value)} /> }));
 vi.mock("@ethan/shared/ui/scroll-area", () => ({ ScrollArea: ({ children }: any) => <div>{children}</div> }));
 vi.mock("@ethan/shared/components/confirm-dialog", () => ({ ConfirmDialog: ({ open, onConfirm }: any) => open ? <button onClick={onConfirm}>确认删除</button> : null }));
 import { KnowledgeView as Desktop } from "../components/knowledge-view";

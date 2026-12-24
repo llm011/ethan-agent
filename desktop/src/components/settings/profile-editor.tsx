@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { Button } from "@ethan/shared/ui/button";
-import { MdEditor } from "@ethan/shared/components/md-editor";
+import { WysiwygMarkdownEditor } from "@ethan/shared/components/wysiwyg-markdown-editor";
 import { UserIdentityEditor } from "@ethan/shared/chat/user-identity-editor";
 import {
   assetUrl,
@@ -85,11 +85,16 @@ export function ProfileEditor() {
       {loading ? (
         <div className="text-sm text-muted-foreground">加载中…</div>
       ) : (
-        <MdEditor
-          value={content}
-          onChange={setContent}
-          placeholder={"# 用户画像\n\n## 基础特征\n- ...\n\n## 心理与情绪\n- ..."}
-        />
+        <div className="flex flex-col gap-1">
+          <div className="text-right text-xs text-muted-foreground">{content.length} 字符</div>
+          <WysiwygMarkdownEditor
+            value={content}
+            onChange={setContent}
+            placeholder={"# 用户画像\n\n## 基础特征\n- ...\n\n## 心理与情绪\n- ..."}
+            ariaLabel="编辑用户画像"
+            minHeight={320}
+          />
+        </div>
       )}
     </div>
   );
