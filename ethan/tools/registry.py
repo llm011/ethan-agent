@@ -1,11 +1,20 @@
 import asyncio
 import hashlib
 import json
+from contextvars import ContextVar
 
 from ethan.providers.base import ToolCall
 from ethan.tools.base import BaseTool, ToolResult
 
 _JSON_TYPES = {"string", "integer", "number", "boolean", "object", "array"}
+
+# 当前这次工具调用的归属：(ChatRun, tool_call_id)。由 ToolExecutor 在每个工具
+# task 里设置——task 各自有独立的 context 副本，所以并发的工具调用互不串。
+# 工具（目前只有 shell）据此把实时输出推给**这一次**调用的观看者；
+# 没有设置时（单轮 CLI、测试直接调 run()）工具照常执行，只是不推实时输出。
+CURRENT_TOOL_CALL: ContextVar[tuple[object, str] | None] = ContextVar(
+    "ethan_current_tool_call", default=None,
+)
 
 
 def _coerce_by_schema(value, prop_schema):
@@ -108,6 +117,8 @@ class ToolExecutor:
         tasks: dict[str, asyncio.Task] = {}
         tasks_list: list[asyncio.Task] = []
         async def _checkpointed(tc):
+            # 在本 task 的 context 里绑定归属：并发工具各自拿到自己的 (run, id)。
+            CURRENT_TOOL_CALL.set((run, tc.id) if run is not None else None)
             hook = self.checkpoint_hook
             if hook is not None:
                 await hook("started", tc, None)

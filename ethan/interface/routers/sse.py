@@ -70,5 +70,13 @@ async def _sse_from_run(run, *, after_event_id: int = 0) -> AsyncGenerator[str, 
 
 
 def _format_sse_event(event: dict) -> str:
-    """事件带稳定 id，重连按 Last-Event-ID 只取增量。"""
-    return f"id: {event['event_id']}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
+    """事件带稳定 id，重连按 Last-Event-ID 只取增量。
+
+    实时输出事件（``tool_output`` / ``tool_output_snapshot``）没有 ``event_id``：
+    它们不进回放缓冲、不占游标，所以不带 ``id:`` 行。客户端解析时不会把它们
+    当成新的游标，重连也就不会要求回放这些事件。
+    """
+    data = json.dumps(event, ensure_ascii=False)
+    if "event_id" not in event:
+        return f"data: {data}\n\n"
+    return f"id: {event['event_id']}\ndata: {data}\n\n"

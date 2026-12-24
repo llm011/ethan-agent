@@ -31,6 +31,11 @@ _GRACE_SECONDS = 90
 # 订阅队列收到此哨兵表示「流结束」，消费者据此关闭 SSE。
 _SENTINEL = object()
 
+# 单个订阅者队列最多积压的事件数。正常情况下 SSE 消费者跟得上；积压说明客户端
+# 读取很慢或连接半死。超过后**只丢实时输出**（tool_output），不丢正文/终态事件——
+# 实时输出丢了只是少看几行日志，正文和 done 丢了会让界面永远转圈。
+_SUBSCRIBER_QUEUE_LIMIT = 2000
+
 # Watchdog 只诊断静默并兜底 producer 已崩溃但未 finish 的异常，不取消运行中的任务。
 _WATCHDOG_INTERVAL = 180  # 每次检查间隔（秒），3 分钟
 _WATCHDOG_STALL_SECS = 180  # 超过此时间无真实进展时发保活并记录诊断（秒）
@@ -89,6 +94,29 @@ class ChatRun:
             self.last_event_time = time.monotonic()
         for q in self.subscribers:
             q.put_nowait(event)
+
+    def emit_transient(self, event: dict) -> bool:
+        """只发给**当前在线**的订阅者，不记录、不回放。返回是否有订阅者收到。
+
+        用于运行中工具的实时输出（见 ``ethan.core.live_output``）。与 ``emit`` 的区别：
+        - 不进 ``events`` 回放缓冲：断线重连不会把几十 KB 的日志重放一遍，
+          也不会让 ``run.events`` 随输出量线性膨胀；
+        - 不占用 ``event_id``：游标只属于可回放事件，混入会让 Last-Event-ID 失配；
+        - 不刷新 ``last_event_time``：有输出不等于有进展，watchdog 的静默诊断
+          不能被日志流「续命」。
+
+        订阅者队列满时丢弃本事件并返回 False，绝不阻塞 producer。
+        """
+        delivered = False
+        for q in self.subscribers:
+            if q.qsize() >= _SUBSCRIBER_QUEUE_LIMIT:
+                continue
+            try:
+                q.put_nowait(event)
+                delivered = True
+            except asyncio.QueueFull:
+                continue
+        return delivered
 
     def request_cancel(self, reason: str, *, stop_requested: bool = False) -> bool:
         """请求取消并记录首个来源；返回是否实际发起了取消。
@@ -163,6 +191,11 @@ class ChatRun:
         cursor = max(0, min(after_event_id, len(self.events)))
         backlog = list(self.events[cursor:])
         self.subscribers.add(q)
+        # 实时输出不在回放缓冲里：给新订阅者补一份「当前已清洗输出」的快照，
+        # 否则刷新页面后要等下一段输出到达才看得到内容。快照只含仍在执行的调用。
+        for item in _live_outputs(self):
+            if item.buffer:
+                backlog.append(item.snapshot())
         return q, backlog
 
     def unsubscribe(self, q: asyncio.Queue) -> None:
@@ -177,6 +210,16 @@ class ChatRun:
             self.title_task.cancel()
         for q in self.subscribers:
             q.put_nowait(_SENTINEL)
+
+
+def _live_outputs(run: "ChatRun") -> list:
+    """本 run 里仍在执行的实时输出（延迟导入：live_output 不依赖本模块的类型）。"""
+    try:
+        from ethan.core.live_output import get_live_output_registry
+
+        return get_live_output_registry().for_run(run)
+    except Exception:
+        return []
 
 
 async def _run_watchdog(run: ChatRun, manager: "RunManager") -> None:
