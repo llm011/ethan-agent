@@ -78,8 +78,9 @@ export function tokenFingerprint(value: unknown): unknown {
     if (key === "text" && ["list", "list_item", "blockquote"].includes(String(token.type))) continue;
     // null 与「没有该字段」等价（如链接 title：原文 undefined、序列化后 null）。
     if (token[key] === null || token[key] === undefined) continue;
+    const isCodeToken = token.type === "code" || token.type === "codespan";
     result[key] = key === "text" && typeof token[key] === "string"
-      ? normalizeFingerprintText(decodeHtmlEntities(token[key] as string))
+      ? (isCodeToken ? decodeHtmlEntities(token[key] as string) : normalizeFingerprintText(decodeHtmlEntities(token[key] as string)))
       : tokenFingerprint(token[key]);
   }
   if (token.type === "escape") return { type: "text", text: String(token.text ?? token.raw ?? "") };

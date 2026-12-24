@@ -99,6 +99,18 @@ describe("wysiwyg markdown source compatibility", () => {
     }
   });
 
+  it("keeps whitespace inside inline code and code blocks significant for the fingerprint", () => {
+    const editor = newEditor();
+    try {
+      const a = tokenFingerprint(editor.storage.markdown.manager.instance.lexer("`a  b`"));
+      const b = tokenFingerprint(editor.storage.markdown.manager.instance.lexer("`a b`"));
+      expect(JSON.stringify(canonicalizeKeys(a))).not.toBe(JSON.stringify(canonicalizeKeys(b)));
+      expect(JSON.stringify(canonicalizeKeys(a))).toContain("a  b");
+    } finally {
+      editor.destroy();
+    }
+  });
+
   it("shows the wysiwyg editor (not source fallback) for a document with snake_case and html comment", async () => {
     const doc = "## 标题\n\n参数 max_lines 和 a_b 的说明。\n\n<!-- note -->\n\n结尾";
     render(<Controlled initial={doc} />);
