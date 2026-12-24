@@ -5,8 +5,69 @@ autouse fixture 禁用 BGE ONNX encoder，强制走 hash embedding：
 - 避免 ONNX Runtime 在 Linux CI 上创建非 daemon 线程池导致 pytest 进程无法退出
   （known issue: InferenceSession 的 intra-op/inter-op 线程池阻止 Python 退出）
 - 与各测试文件内 hash_embed / force_hash_embed fixture 同手法，此处做全局兜底
+
+运行前提：测试进程必须与真实数据目录隔离（见下面的 ``_require_isolated_data_dir``）。
 """
+import os
+import warnings
+from pathlib import Path
+
 import pytest
+
+
+def _check_data_dir_isolation() -> None:
+    """检查测试进程是否与真实数据目录隔离；未隔离时警告，选择加入后直接终止。
+
+    为什么需要：``ethan.core.config.CONFIG_DIR`` 在 **import 时**读取
+    ``ETHAN_DATA_DIR``，没设就落到真实的 ``~/.ethan``。此后任何不带路径的
+    ``MemoryStore()`` / ``VectorStore()`` / ``reindex_all()`` 都会打开真实库——
+    曾经有一次全量测试把真实 memory.db 的两千多条 BGE 向量批量重写成了 hash 口径。
+    事后的 ``monkeypatch`` 救不了：那时模块早已 import 完、路径早已绑定。
+
+    所以隔离必须在 Python 进程**启动前**由环境变量完成，这里只负责确认它生效：
+
+    - ``ETHAN_DATA_DIR`` 已设置，且不位于真实 home 下的 ``.ethan``；或
+    - 这台机器上根本没有真实的 ``~/.ethan``（CI / 全新环境）——没什么可保护的。
+
+    两种模式：
+
+    - **默认（警告）**：未隔离时打印醒目警告，但照常运行。不改变现有的
+      ``uv run pytest`` 工作流——把它变成硬性拒绝是仓库级策略，需要单独决定。
+    - **``ETHAN_TEST_REQUIRE_ISOLATION=1``（强制）**：未隔离就 ``pytest.exit``。
+      涉及记忆库的改动请用这个模式验证，宁可测试不跑，也不要悄悄读写用户数据。
+      （pytest 把这类退出统一映射为进程退出码 4，下面传的 returncode 只是内部标记。）
+    """
+    real_data = Path.home() / ".ethan"
+    if not real_data.exists():
+        return  # 没有真实数据目录（CI），无需隔离
+    data_dir = os.environ.get("ETHAN_DATA_DIR", "").strip()
+    problem: str | None = None
+    if not data_dir:
+        problem = "ETHAN_DATA_DIR 未设置"
+    else:
+        resolved = Path(data_dir).expanduser().resolve()
+        try:
+            resolved.relative_to(real_data.resolve())
+        except ValueError:
+            return  # 在真实数据目录之外，OK
+        problem = f"ETHAN_DATA_DIR={data_dir} 位于真实数据目录 {real_data} 之内"
+
+    advice = (
+        "测试进程未与真实数据目录隔离（" + problem + "）。\n"
+        "ethan 在 import 时绑定 CONFIG_DIR，未隔离时测试可能读写真实的 "
+        "memory.db / sessions.db / config.yaml。\n"
+        "建议用隔离的环境启动：\n"
+        "  ETHAN_DATA_DIR=$(mktemp -d) HOME=$(mktemp -d) uv run pytest ...\n"
+        "设置 ETHAN_TEST_REQUIRE_ISOLATION=1 可把本警告升级为直接终止。"
+    )
+    if os.environ.get("ETHAN_TEST_REQUIRE_ISOLATION", "").strip() == "1":
+        pytest.exit("拒绝运行：" + advice, returncode=97)
+    # 不能用 print：pytest 在收集阶段捕获 stdout，顶层 print 会被吞掉、谁也看不见。
+    # 走 warnings 机制，它会出现在 pytest 的 warnings summary 里。
+    warnings.warn("ethan 测试未隔离数据目录：" + advice, RuntimeWarning, stacklevel=2)
+
+
+_check_data_dir_isolation()
 
 
 @pytest.fixture(autouse=True)

@@ -111,6 +111,8 @@ Native eligible owner sessions prepare a persisted, immutable first-turn memory 
 
 Memory extraction proposes candidates; admission and evidence validation are code-controlled. Configurations, thresholds and exceptional paths are documented in [memory](docs/memory.md), not collapsed into a promise that all facts will always be recalled. Nightly consolidation, stored insights and active-memory recall are separate mechanisms.
 
+Nightly consolidation fixes its target date when the run is scheduled and runs in idempotent stages, so a retry does not repeat completed work. The regular heartbeat also backfills missed days within a bounded window. A final read-only pass reports suspected duplicates, updates backed by correction evidence, and conflicts among active memories; it never merges, deletes or marks a memory stale, and it does not judge by age.
+
 Read [session memory](docs/session-memory.md), [memory](docs/memory.md), [experience](docs/experience.md), [knowledge](docs/knowledge.md), and [knowledge ranking](docs/knowledge-ranking.md). Historical memory redesign notes remain under [`docs/memory/`](docs/memory/).
 
 ## Tools, skills and routing

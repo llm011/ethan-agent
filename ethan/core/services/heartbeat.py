@@ -387,7 +387,7 @@ async def _run_heartbeat_md_for_user() -> None:
 
 
 async def _tick() -> None:
-    """执行一次心跳：watchdog 检查 + 画像压缩 + heartbeat.md 任务 + skill 进化 + memory.db 清理 + sessions.db 轮转与终态运行清理。
+    """执行一次心跳：watchdog 检查 + 画像压缩 + heartbeat.md 任务 + skill 进化 + memory.db 清理 + sessions.db 轮转与终态运行清理 + 夜间记忆整理补跑。
 
     watchdog 先串行（互相拉起逻辑需确保进程存活）；其余任务并行（无依赖、资源不冲突）。
     """
@@ -415,17 +415,81 @@ async def _tick() -> None:
         _cleanup_memory_db(),
         _rotate_session_dbs(),
         _cleanup_session_runs(),
+        _catchup_nightly_consolidation(),
         return_exceptions=True,
     )
     for name, result in zip(
         [
             "profiles", "heartbeat.md", "skills", "memory_db",
-            "session_dbs", "session_runs",
+            "session_dbs", "session_runs", "nightly_catchup",
         ],
         results,
     ):
         if isinstance(result, Exception):
             logger.exception("[Heartbeat] %s failed (uncaught)", name, exc_info=result)
+
+
+async def _catchup_nightly_consolidation() -> None:
+    """补跑漏掉的夜间记忆整理（有界、幂等）。
+
+    午夜任务靠进程内 ``asyncio.sleep`` 触发，没有持久化调度：机器睡眠、进程重启、
+    或唤醒时刻漂到午夜前，都会让某个目标日整段漏掉。这里对照 job 表里已完成的
+    日期，把窗口内缺失的目标日逐日交给**同一个** ``run_nightly_consolidation(date)``。
+
+    - 每个用户独立对账；claim 幂等，已完成的日期不会被重做。
+    - 窗口与单次上限见 ``nightly_schedule``；反复失败的日子有重试上限。
+    - 任何异常只记日志，不影响同一 tick 的其他维护任务。
+
+    查询缺口用的是同步 sqlite 连接，放到线程里跑：``MemoryStore`` 首次连接会初始化
+    schema（写操作），库正被别处写入时要等锁（busy_timeout 30 秒）。直接在事件循环里
+    调用，服务在这期间就无法响应任何请求。
+    """
+    try:
+        from ethan.core.context import ETHAN_USER_ID
+        from ethan.core.timezone import get_local_timezone
+        from ethan.core.users import get_user_store
+        from ethan.memory.nightly_consolidation import run_nightly_consolidation
+
+        today = datetime.now(get_local_timezone()).date()
+        for uid in get_user_store().all_user_ids():
+            token = ETHAN_USER_ID.set(uid)
+            try:
+                missing = await asyncio.to_thread(_missing_dates_for_user, uid, today)
+                if not missing:
+                    continue
+                logger.info("[Heartbeat] nightly catch-up for user=%s dates=%s",
+                            uid or "default", [d.isoformat() for d in missing])
+                for target in missing:
+                    await run_nightly_consolidation(target)
+            finally:
+                ETHAN_USER_ID.reset(token)
+    except Exception:
+        logger.warning("[Heartbeat] nightly catch-up failed", exc_info=True)
+
+
+def _missing_dates_for_user(uid: str, today) -> list:
+    """在指定用户的上下文里查询需要补跑的目标日。同步函数，供线程调用。
+
+    ``ETHAN_USER_ID`` 是 ContextVar，这里显式按 ``uid`` 设置，不依赖调用方的上下文
+    是否被带进线程——``MemoryStore()`` 不带路径，靠它解析到正确的用户库。
+    """
+    from ethan.core.context import ETHAN_USER_ID
+    from ethan.core.services.nightly_schedule import missing_target_dates
+    from ethan.memory.store import MemoryStore
+
+    token = ETHAN_USER_ID.set(uid)
+    try:
+        store = MemoryStore()
+        try:
+            return missing_target_dates(
+                today=today,
+                completed=store.completed_daily_dates(user_id=uid),
+                attempts=store.daily_attempts(user_id=uid),
+            )
+        finally:
+            store.close()
+    finally:
+        ETHAN_USER_ID.reset(token)
 
 
 async def _rotate_session_dbs() -> None:
@@ -560,18 +624,26 @@ async def _loop() -> None:
 
 
 async def _midnight_loop() -> None:
-    """每天 0 点执行夜间统一沉淀（做梦）—— 遍历所有用户，各自沉淀昨日数据。"""
+    """每天 0 点执行夜间统一沉淀（做梦）—— 遍历所有用户，各自沉淀昨日数据。
+
+    目标日在 **arm 时固定**（``arm_midnight``），唤醒后原样使用。以前是唤醒后才用
+    ``date.today() - 1`` 现算，而睡眠/唤醒会让实际唤醒时刻偏离计划（实测漂移近
+    24 小时），于是「处理哪一天」取决于机器何时醒来，无法从日志推断。
+
+    固定目标日带来的是确定性：处理的日期只由 arm 时刻决定。它**不负责**补回已经
+    漏掉的日子——那由 ``_catchup_nightly_consolidation`` 对照 job 表完成。
+    """
     while True:
         try:
-            now = datetime.now()
-            # 计算到下一个 0 点的秒数
-            tomorrow = now.replace(hour=0, minute=0, second=0, microsecond=0)
-            if tomorrow <= now:
-                from datetime import timedelta
-                tomorrow += timedelta(days=1)
-            wait_seconds = (tomorrow - now).total_seconds()
-            logger.info("[Heartbeat] Midnight consolidation scheduled in %.0f seconds", wait_seconds)
-            await asyncio.sleep(wait_seconds)
+            from ethan.core.services.nightly_schedule import arm_midnight
+            from ethan.core.timezone import get_local_timezone
+
+            arm = arm_midnight(datetime.now(get_local_timezone()))
+            logger.info(
+                "[Heartbeat] Midnight consolidation scheduled in %.0f seconds (target %s)",
+                arm.wait_seconds, arm.target_date,
+            )
+            await asyncio.sleep(max(0.0, arm.wait_seconds))
 
             # 遍历所有用户，各自执行夜间统一沉淀（与其它心跳任务一致的 per-user 模式）
             from ethan.core.context import ETHAN_USER_ID
@@ -581,11 +653,12 @@ async def _midnight_loop() -> None:
             for uid in get_user_store().all_user_ids():
                 token = ETHAN_USER_ID.set(uid)
                 try:
-                    result = await run_nightly_consolidation()
+                    result = await run_nightly_consolidation(arm.target_date)
                     total_added += result.get("insights_added", 0)
                 finally:
                     ETHAN_USER_ID.reset(token)
-            logger.info("[Heartbeat] Midnight consolidation done, stored %d new memories across all users", total_added)
+            logger.info("[Heartbeat] Midnight consolidation done for %s, stored %d new memories across all users",
+                        arm.target_date, total_added)
 
             # 每周体检 system/*.md 体积（内部按 7 天节流，每天进来只做事一次）。
             # 只报告不动手 —— 自动归档会误伤「标题像日志、内容是活规则」的章节，
