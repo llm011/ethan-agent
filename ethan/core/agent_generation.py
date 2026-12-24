@@ -180,6 +180,8 @@ class StreamTransport:
         state.generated_wire = Message("assistant", content, tool_calls=calls, reasoning=reasoning or None,
                                        usage=final.usage if final else None)
         state.final_chunk = final
+        # 去内容化 finish_reason 供提前收尾判定/可观测性；上游没给就是 None。
+        state.finish_reason = getattr(final, "finish_reason", None) if final else None
 
     async def ensure_nonempty(self, agent, state, reason):
         if state.response.content:

@@ -155,6 +155,10 @@ export async function consumeStream(
   let messageId: number | undefined;
   let finalUsage: Usage | undefined;
   let finalModel: string | undefined;
+  // 提前收尾（模型承诺动作却不执行、补偿一次仍如此）：终态落 incomplete，
+  // 与 error/stopped 区分，UI 显示「未完成 + 继续执行」。
+  let finalStatus: string | undefined;
+  let incompleteMessage: string | undefined;
   // 占位 assistant 气泡：先生成一个临时 id，让气泡从第一帧起就有稳定 React key
   // （分页后列表会整体前插，用下标当 key 会错位）。后端落库后提升成真实 id。
   const placeholderId = makeTempId();
@@ -382,6 +386,12 @@ export async function consumeStream(
       flushAssistant({ content: assistantContent || statusNote });
       return false;
     }
+    if (chunk.incomplete) {
+      // 未完成是正常流结束后的语义终态（不是传输错误）：记录状态与中性说明，
+      // 不置 failed、不走 error 文案；done 定稿时写入 status="incomplete"。
+      finalStatus = "incomplete";
+      incompleteMessage = chunk.message || incompleteMessage;
+    }
     if (chunk.error) {
       failed = true;
       // error 是终态，后续 done 不会再读：先收下服务器身份与用量，确保占位气泡能提升。
@@ -473,6 +483,10 @@ export async function consumeStream(
       flushAssistant({ cards: [...cardsCollected] as unknown as Message["cards"] });
     }
     if (chunk.done && chunk.message_id != null) messageId = chunk.message_id;
+    if (chunk.done && chunk.incomplete) {
+      finalStatus = "incomplete";
+      incompleteMessage = chunk.message || incompleteMessage;
+    }
     if (chunk.done && chunk.usage) {
       finalUsage = { input: chunk.usage.input || 0, output: chunk.usage.output || 0, cache: chunk.usage.cache || 0 };
       if (chunk.ttfb_ms != null) ttfbMs = chunk.ttfb_ms;
@@ -636,7 +650,9 @@ export async function consumeStream(
     mcpApps: mcpAppsCollected.length > 0 ? [...mcpAppsCollected] : previous?.mcpApps,
     cards: cardsCollected.length > 0 ? ([...cardsCollected] as unknown as Message["cards"]) : previous?.cards,
     matchedSkills: currentMatchedSkills ?? previous?.matchedSkills,
-    error: lastError || undefined,
+    // incomplete 是独立终态：不带「中断/错误」语义，但让气泡显示未完成条。
+    status: lastError ? "interrupted" : finalStatus ?? previous?.status,
+    error: lastError || incompleteMessage || undefined,
   })));
   setBgPolling(null);
   setConsentRequest(null);

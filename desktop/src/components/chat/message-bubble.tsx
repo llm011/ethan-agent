@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback, memo } from "react";
-import { Quote as QuoteIcon, BookOpen as BookOpenIcon, Share2 as ShareIcon, Plus as PlusIcon, Send as SendIcon, Trash2 as TrashIcon, RotateCcw as RotateCcwIcon, X as XIcon, RefreshCw as RefreshCwIcon } from "lucide-react";
+import { Quote as QuoteIcon, BookOpen as BookOpenIcon, Share2 as ShareIcon, Plus as PlusIcon, Send as SendIcon, Trash2 as TrashIcon, X as XIcon, RefreshCw as RefreshCwIcon } from "lucide-react";
 import { ToolTimeline } from "@ethan/shared/components/tool-timeline";
 import { ThinkingIndicator, hasVisibleText } from "@ethan/shared/components/thinking-indicator";
 import { SwimlaneDiagram } from "@ethan/shared/components/swimlane-diagram";
@@ -21,6 +21,7 @@ import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@ethan
 import { ActionConfirmBar } from "@ethan/shared/chat/action-confirm-bar";
 import { UserAvatar } from "@ethan/shared/chat/user-avatar";
 import { useUserIdentity } from "@ethan/shared/chat/use-user-identity";
+import { ChatStatusBanner } from "@ethan/shared/chat/status-banner";
 import type { CardData, Message } from "@ethan/shared/chat/types";
 import { assetUrl, fetchUserIdentity } from "@/lib/api";
 import type { Annotation } from "@/lib/api";
@@ -619,26 +620,13 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
                 )}
               </div>
             )}
-            {msg.role === "assistant" && msg.status === "interrupted" && !isStreaming && (
-              <div className="flex items-center gap-2 mt-2 mb-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2">
-                <span className="text-xs text-amber-700 dark:text-amber-400 inline-flex items-center gap-1.5">
-                  <span className="shrink-0">⚠️</span>
-                  {msg.error
-                    ? `任务已中断：${msg.error}`
-                    : msg.content
-                      ? "这条回复已中断，以下内容可能不完整"
-                      : "任务已中断，未生成最终结果"}
-                </span>
-                {onResume && (
-                  <button
-                    onClick={() => onResume(msg)}
-                    className="ml-auto text-xs px-2.5 py-1 rounded-full bg-blue-500/10 text-blue-600 dark:text-blue-400 hover:bg-blue-500/20 transition-colors inline-flex items-center gap-1 shrink-0"
-                  >
-                    <RotateCcwIcon className="h-3 w-3" />
-                    继续执行
-                  </button>
-                )}
-              </div>
+            {msg.role === "assistant" && !isStreaming && (
+              <ChatStatusBanner
+                status={msg.status || "completed"}
+                error={msg.error}
+                hasContent={Boolean(msg.content)}
+                onResume={onResume ? () => onResume(msg) : undefined}
+              />
             )}
             {msg.role === "assistant" && isStreaming && isLast && hasVisibleText(msg.content) && (
               // 已有正文仍在生成：统一用三点指示，放在时间/元信息行上方。
