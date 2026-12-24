@@ -142,6 +142,8 @@ export async function consumeStream(
   let lastError: string | undefined;
   const intermediateOutput = "";
   const assistantThought = "";
+  // 前端为单个工具调用保留的实时输出上限（后端每批 ≤2000 字符、累计 ≤64K）。
+  const LIVE_OUTPUT_CLIENT_LIMIT = 80_000;
   const currentToolSteps: ToolStep[] = [];
   let currentMatchedSkills: { name: string; is_default?: boolean }[] | undefined;
   const a2uiSurfaces: unknown[] = [];
@@ -170,7 +172,11 @@ export async function consumeStream(
     role: "assistant" as const,
     content: assistantContent,
     thought: assistantThought,
-    toolSteps: currentToolSteps.length > 0 ? [...currentToolSteps] : undefined,
+    // liveOutput 每次都换新对象（见 tool_output 处理），这里再拷一层是为了
+    // 不依赖那个约定：排队的 React 更新必须拿到事件时刻的快照。
+    toolSteps: currentToolSteps.length > 0
+      ? currentToolSteps.map(s => (s.liveOutput ? { ...s, liveOutput: { ...s.liveOutput } } : s))
+      : undefined,
     toolsExpanded: currentToolSteps.length > 0 ? true : undefined,
     created_at: Date.now() / 1000,
     model: finalModel,
@@ -392,6 +398,37 @@ export async function consumeStream(
       lastError = chunk.error;
       return true;
     }
+    // 运行中工具的实时输出（后端已清洗/脱敏，纯文本）。只存在于前端内存：
+    // 不进消息列表的持久字段，工具结束后由 result_detail 接手。
+    // - tool_output：增量，追加到对应 step
+    // - tool_output_snapshot：重连时的完整快照，整体替换
+    // - tool_output_end：本次调用的输出已结束
+    if (chunk.tool_output !== undefined || "tool_output_snapshot" in chunk) {
+      const idx = currentToolSteps.findIndex(s => s.id === chunk.id && s.state === "running");
+      if (idx >= 0) {
+        // 快照是「当前全部」→ 整体替换；tool_output 是增量 → 追加。
+        // 用 `in` 判断快照：空串也是合法快照（还没有输出）。
+        const isSnapshot = "tool_output_snapshot" in chunk;
+        const prev = currentToolSteps[idx].liveOutput?.text ?? "";
+        const next = isSnapshot ? (chunk.tool_output_snapshot ?? "") : prev + (chunk.tool_output ?? "");
+        // 必须替换整个 step 对象，不能原地改 liveOutput：buildMsg 对 currentToolSteps
+        // 只做浅拷贝，已排队的 React 更新与这里共享同一个 step，原地改会让旧快照跟着变。
+        currentToolSteps[idx] = {
+          ...currentToolSteps[idx],
+          liveOutput: {
+            text: next.length > LIVE_OUTPUT_CLIENT_LIMIT ? next.slice(-LIVE_OUTPUT_CLIENT_LIMIT) : next,
+            droppedChars: chunk.dropped_chars ?? currentToolSteps[idx].liveOutput?.droppedChars,
+          },
+        };
+        cancelScheduledFlush();
+        scheduleFlush();
+      }
+      return false;
+    }
+    if (chunk.tool_output_end) {
+      // 输出已结束：done 事件通常紧随其后并接管展示，这里无需额外处理。
+      return false;
+    }
     if (chunk.tool && chunk.state === "start") {
       const preToolThought = assistantContent.trim();
       // 不再往 intermediateOutput 累积工具调用前的文本：
@@ -410,7 +447,9 @@ export async function consumeStream(
       cancelScheduledFlush();
       flushAssistant();
     }
-    if (chunk.tool && (chunk.state === "done" || chunk.state === "error")) {
+    // cancelled 也要走终态：用户单独取消工具时后端下发 state="cancelled"，
+    // 漏掉它会让这一步永远停在 running（转圈不停、实时输出卡住不消失）。
+    if (chunk.tool && (chunk.state === "done" || chunk.state === "error" || chunk.state === "cancelled")) {
       // 动作完成时清除之前的思考文本
       assistantContent = "";
       let matchedIdx = -1;
@@ -429,9 +468,12 @@ export async function consumeStream(
         }
       }
       if (matchedIdx >= 0) {
+        // 工具结束：实时输出让位给 result_detail（落库的完整结果），不再保留。
+        const finishedStep = { ...currentToolSteps[matchedIdx] };
+        delete finishedStep.liveOutput;
         currentToolSteps[matchedIdx] = {
-          ...currentToolSteps[matchedIdx],
-          state: chunk.state as "done" | "error",
+          ...finishedStep,
+          state: chunk.state as "done" | "error" | "cancelled",
           duration_ms: chunk.duration_ms,
           gen_ms: chunk.gen_ms ?? undefined,
           ended_at: chunk.ended_at ?? undefined,

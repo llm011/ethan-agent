@@ -510,6 +510,80 @@ def _kill_process_group(proc: asyncio.subprocess.Process) -> None:
         pass
 
 
+async def _pump_and_wait(proc: asyncio.subprocess.Process, item) -> bytes:
+    """读完 stdout 并等进程退出，二者合为一个可整体超时的协程。"""
+    from ethan.core.live_output import pump
+
+    raw = await pump(proc, item)
+    await proc.wait()
+    return raw
+
+
+async def _reap(proc: asyncio.subprocess.Process) -> None:
+    """杀掉进程组后真正等子进程退出（回收僵尸）。``_kill_process_group`` 是同步函数，
+    里面的 ``proc.wait()`` 只是创建了一个不会执行的协程；这里补上真正的等待。"""
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=5)
+    except Exception:
+        pass
+
+
+async def _read_output(proc: asyncio.subprocess.Process, command: str, timeout: int) -> str:
+    """读完子进程输出并等待退出，返回给模型用的完整文本。
+
+    与改造前的 ``communicate()`` 等价：stdout 与 stderr 合流、``errors="replace"`` 解码、
+    超时与取消时杀掉整个进程组。唯一的区别是**边读边把输出推给正在观看的客户端**
+    （见 ``ethan.core.live_output``），让安装/构建这类长命令不再只有一个转圈。
+
+    推送只影响客户端看到什么，不影响这里的返回值：模型拿到的仍是未经清洗的完整输出。
+    没有归属信息（单轮 CLI、测试直接调用）时退化为纯读取。
+    """
+    from ethan.core.live_output import get_live_output_registry
+    from ethan.tools.registry import CURRENT_TOOL_CALL
+
+    owner = CURRENT_TOOL_CALL.get()
+    item = None
+    if owner is not None:
+        run, tool_call_id = owner
+        item = get_live_output_registry().open(run, tool_call_id, "shell")
+    try:
+        if item is None:
+            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+            return stdout.decode(errors="replace").strip()
+        # 读取与等待退出必须共用同一个 timeout（与 communicate() 的语义一致）：
+        # 命令可能提前关闭 stdout 却继续运行（`exec 1>/dev/null; long_job &`），
+        # 此时 pump 会在 EOF 立刻返回，若 wait 另起计时，配置的超时就形同虚设。
+        raw = await asyncio.wait_for(_pump_and_wait(proc, item), timeout=timeout)
+        # 收尾：把节流窗口里还没发出去的尾巴推完。
+        tail = item.flush(force=True)
+        if tail is not None:
+            _push(item, tail)
+        return raw.decode(errors="replace").strip()
+    except asyncio.TimeoutError:
+        # 超时后必须 kill 整个进程组，避免僵尸进程（如 osascript 弹权限框一直挂起）
+        _kill_process_group(proc)
+        await _reap(proc)
+        return f"Command timed out after {timeout}s"
+    except asyncio.CancelledError:
+        # 用户取消工具调用时，kill 整个进程组，避免孙进程残留
+        _kill_process_group(proc)
+        await asyncio.shield(_reap(proc))
+        raise
+    finally:
+        if item is not None:
+            _push(item, {"tool_output_end": True, "id": item.tool_call_id, "tool": item.tool})
+            get_live_output_registry().close(item)
+
+
+def _push(item, event: dict) -> None:
+    emit = getattr(item.run, "emit_transient", None)
+    if emit is not None:
+        try:
+            emit(event)
+        except Exception:
+            pass
+
+
 class ShellTool(BaseTool):
     cacheable = False  # shell 命令有副作用，结果不可缓存
     side_effect = True
@@ -656,15 +730,10 @@ class ShellTool(BaseTool):
                 cwd=cwd,
                 start_new_session=True,
             )
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-            output = stdout.decode(errors="replace").strip()
+            output = await _read_output(proc, command, timeout)
             # 不截断，让模型自己判断哪些有用（shell 有 no_compress=True，不会被压缩）
             return output or "(no output)"
-        except asyncio.TimeoutError:
-            # 超时后必须 kill 整个进程组，避免僵尸进程（如 osascript 弹权限框一直挂起）
-            _kill_process_group(proc)
-            return f"Command timed out after {timeout}s"
         except asyncio.CancelledError:
-            # 用户取消工具调用时，kill 整个进程组，避免孙进程残留
-            _kill_process_group(proc)
+            # create_subprocess_shell 之后、_read_output 接管之前被取消：
+            # 此时还没有 proc，无需清理，直接上抛。
             raise
