@@ -34,11 +34,18 @@
 
 档案结构：画像头（关系、方向、特点）+ 时间线（按月按日事件）。详见 `references/profile-format.md`。
 
+## 工作事件写入规则（所有来源共用）
+
+从聊天、文档、会话导入或监控任务沉淀**工作事实**时，统一走 `people_event_write`
+工具与 `references/event-record-rules.md`：默认预览不写盘，写入需命中
+`~/.ethan/work/team.yaml` 名单或当次点名授权；按事件发生时间归季度，身份+事件
+去重、多来源保留、更正单独留存、锚点幂等；不依赖飞书任务或任何具体采集器。
+
 ## 关联技能
 
 | 技能 | 关系 |
 |---|---|
-| `team-manager` | 绩效/CR/群扫描识别的工作事件写进人物档案时间线 |
+| `team-manager` | 绩效/CR/群扫描识别的工作事件经 `people_event_write` 写进人物档案时间线 |
 | `task-and-schedule-manager` | 含人物的时间信号（生日、约饭）转交它建提醒 |
 
 ## 设计原则

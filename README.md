@@ -1,5 +1,7 @@
 # Ethan Agent
 
+People KB gains a source-agnostic work-event write entry (`people_event_write`): it defaults to a small read-only preview, gates writes behind the explicit `team.yaml` roster or same-turn named consent, files events by event-time quarter, merges multi-source duplicates while keeping corrections separate, and is idempotent via stable event keys / content fingerprints. It does not depend on Feishu tasks or any monitor. See [people event rules](docs/knowledge.md#人物工作事件通用写入people_event_write).
+
 Saving a config field back to its default value now persists. Previously the change was dropped, so removing a config-based plugin (or reverting any setting) appeared to succeed while the old value stayed on disk. See [config save semantics](docs/config-save.md).
 
 Plugin management can remove preset skills (including companion-listen) using the existing skill-deletion state, preventing built-in skills from being restored on restart. Web/Desktop operation feedback uses toast notifications. See [plugin removal](docs/plugin-removal.md).

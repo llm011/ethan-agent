@@ -55,6 +55,7 @@ from ethan.tools.builtin.lunar import LunarCalendarTool
 from ethan.tools.builtin.memory_write import MemoryWriteTool
 from ethan.tools.builtin.note_gap import NoteGapTool
 from ethan.tools.builtin.ocr import OcrTool
+from ethan.tools.builtin.people_event_write import PeopleEventWriteTool
 from ethan.tools.builtin.plan import PlanReadTool, PlanUpdateTool, PlanWriteTool
 from ethan.tools.builtin.procedure_write import ProcedureWriteTool
 from ethan.tools.builtin.profile_update import ProfileUpdateTool
@@ -355,6 +356,8 @@ def build_tool_registry(user_id: str = "", toolset: str = "full", channel: str =
     registry.register(KnowledgeAddTool(user_id=user_id))
     registry.register(KnowledgeEditTool(user_id=user_id))
     registry.register(KnowledgeImportHistoryTool(user_id=user_id))
+    # 通用人物工作事件写入（默认预览 + 授权名单闸门 + 幂等锚点），不依赖飞书任务
+    registry.register(PeopleEventWriteTool(user_id=user_id))
     registry.register(MemoryWriteTool(user_id=user_id))
     registry.register(RecallMemoryTool(mode=mode))
     registry.register(ProcedureWriteTool(user_id=user_id))
