@@ -77,6 +77,23 @@ for (const [name, consume] of [["Desktop", consumeDesktop], ["Web", consumeWeb]]
       expect(step?.liveOutput).toBeUndefined();
     });
 
+    it("marks the step cancelled and clears live output when the user cancels the tool", async () => {
+      // 后端对「单独取消工具」下发 state="cancelled"；漏处理会让这一步永远 running。
+      const h = harness();
+      async function* events(): AsyncGenerator<StreamChunk> {
+        yield start;
+        yield { tool_output: "half done\n", id: "call-1" };
+        yield { tool_output_end: true, id: "call-1" };
+        yield { tool: "shell", state: "cancelled", id: "call-1", result_preview: "用户已取消此工具调用。" };
+        yield doneEvent;
+      }
+      await consume(events(), [user], h.actions, false);
+      flushFrames();
+      const step = h.messages().find(m => m.role === "assistant")?.toolSteps?.[0];
+      expect(step?.state).toBe("cancelled");
+      expect(step?.liveOutput).toBeUndefined();
+    });
+
     it("replaces the full text on a reconnect snapshot instead of appending", async () => {
       const h = harness();
       async function* events(): AsyncGenerator<StreamChunk> {

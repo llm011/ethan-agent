@@ -460,7 +460,9 @@ export async function consumeStream(
       cancelScheduledFlush();
       flushAssistant();
     }
-    if (chunk.tool && (chunk.state === "done" || chunk.state === "error")) {
+    // cancelled 也要走终态：用户单独取消工具时后端下发 state="cancelled"，
+    // 漏掉它会让这一步永远停在 running（转圈不停、实时输出卡住不消失）。
+    if (chunk.tool && (chunk.state === "done" || chunk.state === "error" || chunk.state === "cancelled")) {
       // 动作完成时清除之前的思考文本
       assistantContent = "";
       let matchedIdx = -1;
@@ -484,7 +486,7 @@ export async function consumeStream(
         delete finishedStep.liveOutput;
         currentToolSteps[matchedIdx] = {
           ...finishedStep,
-          state: chunk.state as "done" | "error",
+          state: chunk.state as "done" | "error" | "cancelled",
           duration_ms: chunk.duration_ms,
           gen_ms: chunk.gen_ms ?? undefined,
           ended_at: chunk.ended_at ?? undefined,
