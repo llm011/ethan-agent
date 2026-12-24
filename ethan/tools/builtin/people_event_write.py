@@ -78,14 +78,31 @@ class PeopleEventWriteTool(BaseTool):
     def __init__(self, user_id: str = ""):
         self._user_id = user_id
 
+    @staticmethod
+    def _is_commit(preview) -> bool:
+        """与 registry 的 schema 布尔强转保持一致，堵住字符串 "false" 绕过授权。"""
+        if isinstance(preview, bool):
+            return preview is False
+        if isinstance(preview, str):
+            return preview.strip().lower() in ("false", "0")
+        return preview is False
+
     def consent_check(self, **kwargs) -> str | None:
         # 预览只读，不需要授权；真正写入（preview=false）需要用户确认。
-        if kwargs.get("preview", True):
+        # 注意：consent 在 schema 强转之前用原始参数调用，必须自行识别字符串。
+        if not self._is_commit(kwargs.get("preview", True)):
             return None
         events = kwargs.get("events") or []
         n = len(events) if hasattr(events, "__len__") else 0
+        persons = []
+        for ev in events if isinstance(events, list) else []:
+            if isinstance(ev, dict) and ev.get("person"):
+                persons.append(str(ev["person"]))
+        person_s = "、".join(dict.fromkeys(persons)) or "未指定"
         return (
-            f"确认把 {n} 条人物工作事件写入本地知识库人物档案？（将按身份+事件去重、保留来源与更正；这是实际写盘操作）"
+            f"确认把 {n} 条人物工作事件写入本地知识库人物档案（涉及：{person_s}）？"
+            "将按身份+事件去重、保留来源与更正；这是实际写盘操作，"
+            "请确认这些人在本次授权/关注名单范围内。"
         )
 
     def consent_scope(self, **kwargs) -> str:
@@ -108,6 +125,8 @@ class PeopleEventWriteTool(BaseTool):
 
         if not events:
             return "错误：events 不能为空。请提供至少一条 {person,text,event_date} 事件。"
+        if isinstance(preview, str):
+            preview = preview.strip().lower() not in ("false", "0")
         if scene not in ("work", "life"):
             return f"错误：scene 只支持 work/life，收到 {scene!r}。"
 

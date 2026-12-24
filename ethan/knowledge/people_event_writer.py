@@ -38,6 +38,15 @@ from ethan.knowledge.people_event_ledger import (
     load_ledger,
     record_anchors,
 )
+from ethan.knowledge.people_profile_render import (
+    merge_entries_into_profile as _merge_entries_into_profile,
+)
+from ethan.knowledge.people_profile_render import (
+    render_new_profile as _render_new_profile,
+)
+from ethan.knowledge.people_profile_render import (
+    strip_line_meta as _strip_line_meta,
+)
 
 #: 事件条目写入档案时挂的稳定锚点字段（frontmatter）。
 ANCHOR_FIELD = "people-events"
@@ -71,7 +80,7 @@ SENSITIVE_MARKERS: tuple[str, ...] = (
 #: 可写敏感资料的后端：纯本地、访问隔离由本机文件系统保证。
 LOCAL_ISOLATED_BACKENDS = {"filesystem", "obsidian"}
 
-_NAME_RE = re.compile(r"^[\w一-鿿][\w一-鿿\s·.\-]{0,30}[\w一-鿿]$")
+_NAME_ALLOWED_RE = re.compile(r"^[\w一-鿿\s·.\-]+$", re.UNICODE)
 
 
 class PeopleEventError(ValueError):
@@ -193,10 +202,14 @@ def normalize_person_name(name: str) -> str:
     name = (name or "").strip().strip("　").strip()
     if not name:
         raise PeopleEventError("缺少人物名字（person 不能为空）")
-    if len(name) > 40 or not _NAME_RE.match(name):
-        raise PeopleEventError(f"人物名字不合法：{name!r}（1-40 字，不含路径/符号）")
-    if "/" in name or "\\" in name or ".." in name:
+    # 1-40 字；允许单字中文名（如「李」）。只挡路径分隔/穿越与控制字符，
+    # 其余字母数字/CJK/空格/间隔号/点/连字符放行。
+    if len(name) > 40:
+        raise PeopleEventError(f"人物名字过长（>40 字）：{name!r}")
+    if any(ord(ch) < 32 for ch in name) or "/" in name or "\\" in name or ".." in name:
         raise PeopleEventError(f"人物名字含非法字符：{name!r}")
+    if not _NAME_ALLOWED_RE.match(name):
+        raise PeopleEventError(f"人物名字不合法：{name!r}（1-40 字，不含路径/特殊符号）")
     return name
 
 
@@ -480,8 +493,9 @@ def build_people_event_plan(
             if anchor in seen_anchors:
                 continue
 
-            # 敏感边界（按实际要写的主文本判定）。
-            hits = looks_sensitive(primary.text)
+            # 敏感边界（正文 + 会落进档案的来源/范围元数据都要查）。
+            sensitive_blob = " ".join([primary.text, primary.source or "", primary.scope or ""])
+            hits = looks_sensitive(sensitive_blob)
             if hits and (not allow_sensitive or not plan.isolation_ok):
                 if not allow_sensitive:
                     reason = (
@@ -529,7 +543,8 @@ def build_people_event_plan(
             c_anchor = event_anchor(corr)
             if c_anchor in seen_anchors:
                 continue
-            hits = looks_sensitive(corr.text)
+            corr_blob = " ".join([corr.text, corr.source or "", corr.scope or ""])
+            hits = looks_sensitive(corr_blob)
             if hits and (not allow_sensitive or not plan.isolation_ok):
                 if not allow_sensitive:
                     reason = (
@@ -582,14 +597,6 @@ def _date_str(value: date | datetime | str) -> str:
     if isinstance(value, date):
         return value.isoformat()
     return str(value).strip()[:10]
-
-
-def _strip_line_meta(raw_line: str) -> str:
-    """去掉 bullet 符号、[标签] 与「｜来源…」元数据尾巴，只留事件正文。"""
-    line = raw_line.split("｜", 1)[0]
-    line = re.sub(r"^\s*[-*]\s*", "", line)
-    line = re.sub(r"^\s*\[[^\]]{1,6}\]\s*", "", line)
-    return line.lstrip("># ").strip()
 
 
 def _same_event_text(a: str, b: str) -> bool:
@@ -761,272 +768,3 @@ def _stamp_anchors(kb: Any, source: str, title: str, tags: list[str], anchors: l
     if item is None:
         return
     kb.update(source, title, item.content, tags=tags, frontmatter={ANCHOR_FIELD: sorted(set(anchors))})
-
-
-def _render_entry_line(e: PlannedEntry) -> str:
-    """渲染 profile-format 时间线条目：标签 + 一事一句 + 时间 + 来源/范围。"""
-    prefix = ""
-    if e.tag and re.fullmatch(r"[一-鿿A-Za-z0-9]{1,6}", e.tag):
-        prefix = f"[{e.tag}] "
-    if e.correction:
-        prefix = "[更正] " + prefix
-    when = f"（{e.event_time}）" if e.event_time else ""
-    meta: list[str] = []
-    # sources 已包含主条目来源（_make_entry 合并了 record.source 与簇来源）
-    sources = list(dict.fromkeys(e.sources or ([e.source] if e.source else [])))
-    if sources:
-        meta.append("来源：" + " / ".join(sources))
-    if e.scope:
-        meta.append(f"范围：{e.scope}")
-    if e.linked_anchor:
-        meta.append(f"更正指向：{e.linked_anchor}")
-    suffix = f"｜{'；'.join(meta)}" if meta else ""
-    return f"- {prefix}{e.text}{when}{suffix}"
-
-
-def _render_new_profile(person: str, entries: list[PlannedEntry]) -> str:
-    """按 profile-format 模板渲染新档案（画像头留空待补，时间线倒序）。"""
-    lines = [
-        "> 关系：（待补充）",
-        "",
-        "## 画像",
-        "- （待补充）",
-        "",
-        "---",
-        "",
-    ]
-    lines.extend(_render_timeline_sections(entries))
-    return "\n".join(lines).rstrip() + "\n"
-
-
-def _render_timeline_sections(entries: list[PlannedEntry]) -> list[str]:
-    """按 月→日 组织条目，月份/日期倒序（新在上）。"""
-    grouped: dict[tuple[str, str], list[PlannedEntry]] = {}
-    for e in entries:
-        d = e.event_date
-        month = d[:7]  # YYYY-MM
-        day = d[5:10]  # MM-DD
-        grouped.setdefault((month, day), []).append(e)
-    out: list[str] = []
-    for month in sorted({m for m, _ in grouped}, reverse=True):
-        out.append(f"# {month}")
-        out.append("")
-        for day in sorted({d for m, d in grouped if m == month}, reverse=True):
-            out.append(f"## {day}")
-            out.append("")
-            for e in grouped[(month, day)]:
-                out.append(_render_entry_line(e))
-            out.append("")
-        out.append("---")
-        out.append("")
-    # 去掉末尾多余分隔线/空行，保留单个换行
-    while out and out[-1] == "":
-        out.pop()
-    if out and out[-1] == "---":
-        out.pop()
-        if out and out[-1] == "":
-            out.pop()
-    return out
-
-
-def _merge_entries_into_profile(content: str, entries: list[PlannedEntry]) -> str:
-    """把新条目按日期插入既有档案的对应月/日小节；不存在则新建顶部小节。
-
-    采用文本级最小插入，保留档案其余内容与既有顺序。
-    """
-    # 按日期分组
-    additions: dict[tuple[str, str], list[PlannedEntry]] = {}
-    for e in entries:
-        additions.setdefault((e.event_date[:7], e.event_date[5:10]), []).append(e)
-
-    lines = content.splitlines()
-    for (month, day), day_entries in sorted(additions.items(), reverse=True):
-        # 仅补来源的条目：直接把新来源追加到档案中已有的同事件行，不新增 bullet。
-        for e in day_entries:
-            if e.augment_only:
-                _augment_existing_source(lines, e)
-        insert_entries = [e for e in day_entries if not e.augment_only]
-        bullet_lines = [_render_entry_line(e) for e in insert_entries]
-        if not bullet_lines:
-            continue
-        month_header = f"# {month}"
-        day_header = f"## {day}"
-
-        # 找月份标题
-        month_idx = _find_header(lines, month_header, level=1)
-        if month_idx is None:
-            # 新月块按月份倒序插入：比它新的月份在前、更旧的在后。
-            insert_at = _month_insert_index(lines, month)
-            block = [month_header, "", day_header, ""] + bullet_lines + ["", "---", ""]
-            # 与前一个（更新的）月份块之间补分隔线，除非前面已有 ---。
-            prev = insert_at - 1
-            while prev >= 0 and lines[prev].strip() == "":
-                prev -= 1
-            if prev >= 0 and lines[prev].strip() != "---":
-                block = ["", "---", ""] + block
-            lines[insert_at:insert_at] = block
-            continue
-
-        # 月份区块边界：下一个 # 月份标题，或月份间的 --- 分隔线（取更早者）。
-        next_month = _find_next_level1(lines, month_idx + 1)
-        sep = _find_separator(lines, month_idx + 1, next_month or len(lines))
-        boundaries = [b for b in (next_month, sep) if b is not None]
-        end = min(boundaries) if boundaries else len(lines)
-        day_idx = None
-        for i in range(month_idx + 1, end):
-            if lines[i].strip() == day_header:
-                day_idx = i
-                break
-        if day_idx is None:
-            # 月份存在但日期不存在：按月内日期倒序（新在上）找到插入位置——
-            # 插到第一个比新日期更早的既有日期小节之前；若新日期最早则追加到月块尾。
-            block = [day_header, ""] + bullet_lines + [""]
-            insert_at = _day_insert_index(lines, month_idx + 1, end, day)
-            lines[insert_at:insert_at] = block
-            continue
-
-        # 日期存在：在该日小节末尾（下一个 ## / # 标题 / --- 分隔线前）追加。
-        section_end = end
-        for i in range(day_idx + 1, end):
-            s = lines[i].strip()
-            if s.startswith("## ") or s.startswith("# ") or s == "---":
-                section_end = i
-                break
-        insert_at = section_end
-        # 跳过尾部空行，插在最后一条 bullet 后
-        while insert_at > day_idx + 1 and lines[insert_at - 1].strip() == "":
-            insert_at -= 1
-        lines[insert_at:insert_at] = bullet_lines
-    # 去掉文件末尾多余的分隔线/空行（月份间分隔线保留在月份块之间）。
-    while lines and lines[-1].strip() in {"", "---"}:
-        lines.pop()
-    return "\n".join(lines).rstrip() + "\n"
-
-
-def _augment_existing_source(lines: list[str], entry: PlannedEntry) -> None:
-    """把新来源追加到档案中匹配的既有事件行（原地改一行，不新增条目）。
-
-    调用方已通过幂等锚点确认是同一事件，故行匹配用较低相似度取最佳行，
-    容忍「完成支付联调」vs「支付联调已完成」这类语序/详略差异。
-    """
-    from ethan.knowledge.event_records import event_match_score
-
-    best_i, best_score = -1, 0.0
-    for i, raw in enumerate(lines):
-        if not raw.strip().startswith("-"):
-            continue
-        body = _strip_line_meta(raw)
-        nb = normalize_event_text(body)
-        if len(nb) < 6:
-            if normalize_event_text(entry.text) == nb:
-                best_i, best_score = i, 1.0
-                break
-            continue
-        score = event_match_score(entry.text, body)
-        if score > best_score:
-            best_i, best_score = i, score
-    if best_i < 0 or best_score < 0.8:
-        return
-    i = best_i
-    raw = lines[i]
-    existing_sources: list[str] = []
-    if "｜" in raw:
-        meta_part = raw.split("｜", 1)[1]
-        m = re.search(r"来源：(.+?)(?:；|$)", meta_part)
-        if m:
-            existing_sources = [s.strip() for s in re.split(r"\s*/\s*", m.group(1)) if s.strip()]
-    merged = list(dict.fromkeys([*existing_sources, *entry.sources]))
-    if merged == existing_sources:
-        return
-    prefix = raw.split("｜", 1)[0].rstrip()
-    # 保留原行除来源外的其它元信息（范围/更正指向），重建来源段。
-    extra_meta = []
-    if "｜" in raw:
-        for chunk in raw.split("｜", 1)[1].split("；"):
-            if chunk.strip().startswith("来源："):
-                continue
-            if chunk.strip():
-                extra_meta.append(chunk.strip())
-    meta = [f"来源：{' / '.join(merged)}", *extra_meta]
-    lines[i] = f"{prefix}｜{'；'.join(meta)}"
-
-
-def _month_insert_index(lines: list[str], month: str) -> int:
-    """新月块在时间线中的插入位置：按月份倒序（新在上）。
-
-    插到第一个更旧的月份标题前；若所有既有月份都更新，则插到时间线末尾
-    （最后一个月份块的分隔线之前）。没有任何时间线时落到画像分隔线之后。
-    """
-    first_month: int | None = None
-    last_boundary = len(lines)
-    for i, line in enumerate(lines):
-        m = re.match(r"^# (\d{4}-\d{2})\s*$", line)
-        if m:
-            if first_month is None:
-                first_month = i
-            if m.group(1) < month:
-                return i
-            last_boundary = i  # 持续推进到最后一个月份标题
-    if first_month is None:
-        return _timeline_insert_point(lines)
-    # 全部既有月份都比新月份新：插到最后一个月份块结束处（其 --- 前）。
-    sep = _find_separator(lines, last_boundary, len(lines))
-    insert_at = sep if sep is not None else len(lines)
-    while insert_at > last_boundary and lines[insert_at - 1].strip() == "":
-        insert_at -= 1
-    return insert_at
-
-
-def _day_insert_index(lines: list[str], start: int, end: int, day: str) -> int:
-    """月内新日期小节的插入位置：日（MM-DD）倒序，插到第一个更旧日标题前。"""
-    for i in range(start, end):
-        m = re.match(r"^## (\d{2}-\d{2})\s*$", lines[i])
-        if m and m.group(1) < day:
-            return i
-    # 新日期最早：放到月块末尾（分隔线/下月标题前），跳过空行。
-    insert_at = end
-    while insert_at > start and lines[insert_at - 1].strip() == "":
-        insert_at -= 1
-    return insert_at
-
-
-def _find_header(lines: list[str], header: str, *, level: int) -> int | None:
-    prefix = "#" * level + " "
-    for i, line in enumerate(lines):
-        if line.startswith(prefix) and line.strip() == header:
-            return i
-    return None
-
-
-def _find_next_level1(lines: list[str], start: int) -> int | None:
-    for i in range(start, len(lines)):
-        if lines[i].startswith("# ") and not lines[i].startswith("## "):
-            return i
-    return None
-
-
-def _find_separator(lines: list[str], start: int, end: int) -> int | None:
-    """月份块之间的独立 ``---`` 分隔线位置（用于把插入挡在分隔线之前）。"""
-    for i in range(start, min(end, len(lines))):
-        if lines[i].strip() == "---":
-            return i
-    return None
-
-
-def _find_first_level2(lines: list[str], start: int, end: int) -> int | None:
-    for i in range(start, end):
-        if lines[i].startswith("## "):
-            return i
-    return None
-
-
-def _timeline_insert_point(lines: list[str]) -> int:
-    """新月块应插入的位置：第一条 ``# YYYY-MM`` 时间线标题之前。"""
-    for i, line in enumerate(lines):
-        if re.match(r"^# \d{4}-\d{2}\s*$", line):
-            return i
-    # 没有时间线：插到第一个独立 --- 分隔线之后（画像段结束）
-    for i, line in enumerate(lines):
-        if line.strip() == "---":
-            return i + 1
-    return len(lines)

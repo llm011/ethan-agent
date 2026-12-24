@@ -395,6 +395,33 @@ def test_consent_gate_only_for_commit():
     assert tool.consent_scope(events=[], preview=False) == "people_event_write"
 
 
+def test_single_char_cjk_name_accepted():
+    plan = build_people_event_plan(
+        [{"person": "李", "text": "完成评审", "event_date": "2026-12-10"}],
+        kb=None, authorized_persons=["李"],
+    )
+    assert plan.authorized is True
+    assert plan.persons == ["李"]
+
+
+def test_sensitive_signal_in_source_metadata_still_blocked(isolated_env):
+    events = [{"person": "张三", "text": "完成季度沟通", "event_date": "2026-12-10",
+               "source": "绩效评级排名表"}]
+    plan = build_people_event_plan(events, kb=isolated_env["kb"], authorized_persons=["张三"])
+    assert plan.entries == []
+    assert any("敏感" in s.reason for s in plan.skipped)
+
+
+def test_consent_gate_recognizes_string_false_before_schema_coercion():
+    # consent_check 在 registry schema 强转之前用原始参数调用，
+    # 文本型通道可能传 "false" 字符串，不能被当成真值跳过授权。
+    tool = PeopleEventWriteTool()
+    assert tool.consent_check(events=[{"person": "张三"}], preview="false") is not None
+    assert tool.consent_check(events=[{"person": "张三"}], preview="0") is not None
+    assert tool.consent_check(events=[{"person": "张三"}], preview="true") is None
+    assert tool.consent_check(events=[{"person": "张三"}], preview=None) is None
+
+
 # ── 跨季度冲突标记但不丢事件 ────────────────────────────────────────────
 
 

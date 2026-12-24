@@ -44,4 +44,7 @@ jobs:
           tests/test_session_unread.py
           tests/test_session_unread_api.py
           tests/test_acp_server.py
+          tests/test_event_records.py
+          tests/test_people_event_rules_wiring.py
+          tests/test_people_event_write_entry.py
           -q
