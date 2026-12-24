@@ -160,7 +160,7 @@ class Agent:
         实际切给 lite 模型（如 deepseek-v4.1-flash）时，落库/前端仍显示主模型
         （gpt-6.3-astra），具误导性。消息实际用哪个模型就报哪个，用这个属性。
         """
-        provider = self._effective_provider or self._provider
+        provider = getattr(self, "_effective_provider", None) or self._provider
         return getattr(provider, "model", "") or self._provider.model
 
     def _load_system_files(self) -> None:
