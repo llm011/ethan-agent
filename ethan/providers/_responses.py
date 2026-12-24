@@ -88,7 +88,9 @@ def _merge_tool_arguments(existing: str, incoming: str) -> str:
     3. incoming 是一份完整的 JSON 对象/数组（`_is_complete_json_container`），
        且 `existing + incoming` 拼起来不合法 JSON（说明这两段不可能是一条流里
        的连续分片，而是「旧内容 + 新整份快照」）→ 用 incoming 替换 existing，
-       即最新快照为准。
+       即最新快照为准。前提：正常分片流里 existing 不可能是「互不相干的完整
+       JSON」——一个工具参数的顶层只有一个对象，不会出现 `{"a":1}` + `{"b":2}`
+       这种连续两份完整参数；真出现了那也是网关把两份快照都发过来了，以新的为准。
     4. 其余一律按原样增量拼接 —— 拿不准时保持旧行为，绝不误伤合法分片：
        - existing 为空时 incoming 即使不完整也直接保留（同 1）；
        - 两段都是半截片段时 incoming 不满足完整容器，照常拼接；
