@@ -387,3 +387,52 @@ async def test_catchup_gap_query_runs_off_the_event_loop(monkeypatch):
 
     # 查询睡了 0.5 秒；事件循环若被阻塞，这期间一次 tick 都不会有
     assert len(ticks) >= 10, f"事件循环在查询期间被阻塞，只有 {len(ticks)} 次 tick"
+
+
+# ── 从 job_key 反解日期：user_id 含特殊字符时也要正确 ─────────────────────
+
+
+@pytest.mark.parametrize("uid", ["alice", "a:b", "team:x:y", "pct%", "under_", ""])
+def test_completed_dates_and_attempts_survive_awkward_user_ids(tmp_path, uid):
+    """job_key 是 daily:<user>:<date>:<pipeline>。user_id 里有冒号时不能被当成日期，
+    有 LIKE 通配符时也不能匹配到别的用户。"""
+    from ethan.memory.admission import daily_job_key
+
+    def job_for(day: date) -> ConsolidationJob:
+        return ConsolidationJob(
+            user_id=uid, job_type="daily_consolidation",
+            job_key=daily_job_key(uid, day.isoformat()), pipeline_version="v1",
+        )
+
+    store = MemoryStore(tmp_path / "memory.db")
+    done = job_for(date(2026, 12, 22))
+    assert store.claim_job(done) is True
+    store.complete_job(done.job_key, {"ok": True})
+    retried = job_for(date(2026, 12, 20))
+    assert store.claim_job(retried) is True
+    store.fail_job(retried.job_key, "boom")
+    assert store.claim_job(retried) is True
+    store.fail_job(retried.job_key, "boom again")
+
+    assert store.completed_daily_dates(user_id=uid) == {"2026-12-22"}
+    assert store.daily_attempts(user_id=uid) == {"2026-12-22": 1, "2026-12-20": 2}
+    store.close()
+
+
+def test_daily_job_queries_do_not_leak_across_users_with_shared_prefixes(tmp_path):
+    """前缀相近的 user_id（a 与 a:b）不能互相看到对方的 job。"""
+    from ethan.memory.admission import daily_job_key
+
+    store = MemoryStore(tmp_path / "memory.db")
+    for uid, day in (("a", "2026-12-22"), ("a:b", "2026-12-23"), ("ab", "2026-12-21")):
+        job = ConsolidationJob(
+            user_id=uid, job_type="daily_consolidation",
+            job_key=daily_job_key(uid, day), pipeline_version="v1",
+        )
+        assert store.claim_job(job) is True
+        store.complete_job(job.job_key, {"ok": True})
+
+    assert store.completed_daily_dates(user_id="a") == {"2026-12-22"}
+    assert store.completed_daily_dates(user_id="a:b") == {"2026-12-23"}
+    assert store.completed_daily_dates(user_id="ab") == {"2026-12-21"}
+    store.close()

@@ -357,23 +357,38 @@ def _run_local_date(now: datetime | None = None) -> str:
 async def _run_maintenance(memory_store: MemoryStore, result: dict[str, Any]) -> None:
     """与日期无关的全量维护：pending 跨 session 复评 → TTL 过期 → 衰减/晋升。
 
-    三段各自幂等，任何一段抛错都不影响其余段（失败段由调用方决定是否重试）。
+    三段互相独立：一段抛错不会打断后面的段。前两段是核心维护，任何一段失败都在
+    最后统一抛出，让调用方撤回这一轮的维护标记、下次重试；重跑已经成功的段是
+    安全的——已处理的候选不再是 pending，已过期的记录不再是 active。
+
+    衰减/晋升保持原有的容错语义：失败只记日志，不算维护失败。它持续失败时如果
+    也触发重试，维护会在每个心跳 tick 被重跑一遍，而其中的复评要对每条候选做
+    embedding，代价不小。
     """
+    failed: list[str] = []
+
     # Re-evaluate observations from multiple sessions. 3 轮抽取产生的
     # pending candidates 在这里做跨 session 复评，observed → inferred.
-    pending = memory_store.list_pending_candidates(limit=2000)
-    if pending:
-        admitted = run_daily_admission(memory_store, pending)
-        result["admitted"] += len(admitted.admitted)
-        result["merged"] += len(admitted.merged)
-        result["rejected"] += len(admitted.rejected)
-        result["disputed"] += len(admitted.disputed)
+    try:
+        pending = memory_store.list_pending_candidates(limit=2000)
+        if pending:
+            admitted = run_daily_admission(memory_store, pending)
+            result["admitted"] += len(admitted.admitted)
+            result["merged"] += len(admitted.merged)
+            result["rejected"] += len(admitted.rejected)
+            result["disputed"] += len(admitted.disputed)
+    except Exception:
+        logger.warning("[StructuredConsolidation] pending re-admission failed", exc_info=True)
+        failed.append("admission")
 
-    result["expired"] = _expire_memories(memory_store, time.time())
+    try:
+        result["expired"] = _expire_memories(memory_store, time.time())
+    except Exception:
+        logger.warning("[StructuredConsolidation] TTL expiry failed", exc_info=True)
+        failed.append("expiry")
 
     # 记忆衰减/归档 + 强化晋升（ETHAN_MEMORY_DECAY=0 默认关；晋升走
-    # ETHAN_MEMORY_PROMOTE=1 独立开关）。失败不炸 daily job——与 backfill
-    # 同样的容错模式，衰减明晚重试（幂等）。
+    # ETHAN_MEMORY_PROMOTE=1 独立开关）。尽力而为：失败只记日志，明晚再试。
     try:
         from ethan.memory.decay import apply_memory_decay
 
@@ -382,6 +397,9 @@ async def _run_maintenance(memory_store: MemoryStore, result: dict[str, Any]) ->
         logger.warning(
             "[StructuredConsolidation] memory decay pass failed", exc_info=True
         )
+
+    if failed:
+        raise RuntimeError("maintenance segments failed: " + ", ".join(failed))
 
 
 async def _write_daily_summaries(

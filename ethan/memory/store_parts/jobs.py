@@ -114,23 +114,53 @@ class JobMixin:
     # 都复用现有的表（consolidation_jobs / structured_memory_meta），不新增 schema。
     # ------------------------------------------------------------------
 
+    def _daily_job_rows(self, *, user_id: str, job_type: str, status: str | None = None) -> list:
+        """某个用户的 daily job 行。
+
+        用字符串范围而不是 ``LIKE`` 做前缀匹配：``LIKE`` 会把 user_id 里的 ``%`` 和 ``_``
+        当成通配符，范围比较不会。下界是 ``daily:<user>:``；上界把末尾的 ``:`` 换成
+        字典序上的下一个字符 ``;``，正好夹住所有以该前缀开头的 key。
+        """
+        prefix = f"daily:{user_id or 'default'}:"
+        sql = (
+            "SELECT job_key, attempt_count FROM consolidation_jobs "
+            "WHERE job_type=? AND job_key>=? AND job_key<?"
+        )
+        params: list[Any] = [job_type, prefix, prefix[:-1] + ";"]
+        if status is not None:
+            sql += " AND status=?"
+            params.append(status)
+        return self._get_conn().execute(sql, params).fetchall()
+
+    @staticmethod
+    def _date_from_daily_key(job_key: str, prefix: str) -> str | None:
+        """从 ``daily:<user>:<YYYY-MM-DD>:<pipeline>`` 里取出日期。
+
+        从右往左解析：日期和 pipeline 版本固定在末尾两段，这样 user_id 里即使含有
+        冒号也不会被误当成日期。
+        """
+        if not job_key.startswith(prefix):
+            return None
+        tail = job_key[len(prefix):]
+        parts = tail.rsplit(":", 1)
+        if len(parts) != 2:
+            return None
+        local_date = parts[0]
+        if len(local_date) != 10 or local_date[4] != "-" or local_date[7] != "-":
+            return None
+        return local_date
+
     def completed_daily_dates(self, *, user_id: str, job_type: str = "daily_consolidation") -> set[str]:
         """已 completed 的 daily job 对应的 local_date 集合。
 
-        job_key 形如 ``daily:<user>:<local_date>:<pipeline>``，这里从 key 反解日期而
-        不是另存一列——job 表本身就是权威记录，补跑只信它。
+        job 表本身就是权威记录，补跑只信它，所以这里从 job_key 反解日期，不另存一列。
         """
         prefix = f"daily:{user_id or 'default'}:"
-        rows = self._get_conn().execute(
-            "SELECT job_key FROM consolidation_jobs WHERE job_type=? AND status=? AND job_key LIKE ?",
-            (job_type, JobStatus.COMPLETED.value, f"{prefix}%"),
-        ).fetchall()
         dates: set[str] = set()
-        for row in rows:
-            parts = row["job_key"].split(":")
-            # daily:<user>:<YYYY-MM-DD>:<pipeline> —— user 段本身不含冒号
-            if len(parts) >= 4:
-                dates.add(parts[2])
+        for row in self._daily_job_rows(user_id=user_id, job_type=job_type, status=JobStatus.COMPLETED.value):
+            local_date = self._date_from_daily_key(row["job_key"], prefix)
+            if local_date is not None:
+                dates.add(local_date)
         return dates
 
     def daily_attempts(self, *, user_id: str, job_type: str = "daily_consolidation") -> dict[str, int]:
@@ -139,15 +169,11 @@ class JobMixin:
         补跑用它给「反复失败的日子」设重试上限；同一天只有一行 job（job_key 唯一）。
         """
         prefix = f"daily:{user_id or 'default'}:"
-        rows = self._get_conn().execute(
-            "SELECT job_key, attempt_count FROM consolidation_jobs WHERE job_type=? AND job_key LIKE ?",
-            (job_type, f"{prefix}%"),
-        ).fetchall()
         out: dict[str, int] = {}
-        for row in rows:
-            parts = row["job_key"].split(":")
-            if len(parts) >= 4:
-                out[parts[2]] = int(row["attempt_count"] or 0)
+        for row in self._daily_job_rows(user_id=user_id, job_type=job_type):
+            local_date = self._date_from_daily_key(row["job_key"], prefix)
+            if local_date is not None:
+                out[local_date] = int(row["attempt_count"] or 0)
         return out
 
     def stage_done(self, key: str) -> bool:

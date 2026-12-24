@@ -9,11 +9,12 @@
 """
 from __future__ import annotations
 
+import asyncio
 from datetime import date
 
 import pytest
 
-from ethan.memory.records import MemoryStatus
+from ethan.memory.records import MemoryCandidate, MemoryStatus
 from ethan.memory.store import MemoryStore
 
 # ── 阶段级幂等原语 ────────────────────────────────────────────────────────
@@ -388,3 +389,109 @@ async def test_reindex_runs_after_structured_step(isolated_run_day, monkeypatch)
 
     await nc.run_nightly_consolidation(date(2026, 12, 23))
     assert order == ["structured", "reindex", "daily", "reconcile"]
+
+
+# ── 维护各段互相独立 ──────────────────────────────────────────────────────
+
+
+@pytest.mark.anyio
+async def test_maintenance_segments_are_isolated(isolated_store, monkeypatch):
+    """pending 复评失败不应打断后面的 TTL 过期；但这一轮维护要算失败，以便重试。"""
+    _no_llm(monkeypatch)
+    import ethan.memory.structured_consolidation as sc
+
+    expired_calls: list[int] = []
+    real_expire = sc._expire_memories
+
+    def counting_expire(store, now):
+        expired_calls.append(1)
+        return real_expire(store, now)
+
+    def boom(*_a, **_k):
+        raise RuntimeError("admission backend down")
+
+    # 库里要先有一条 pending 候选，复评才会真正被调用
+    seed = MemoryStore(isolated_store)
+    seed.create_candidate_batch([
+        MemoryCandidate(
+            memory_type="personal_information", dimension="identity.preferred_name",
+            memory_key="k", content="用户叫李明", scope_type="user", scope_id="self",
+            memory_domain="general", evidence_level="observed", source_session_id="s1",
+            source_message_id="1", source_role="user", source_quote="用户叫李明",
+        )
+    ])
+    seed.close()
+
+    monkeypatch.setattr(sc, "run_daily_admission", boom)
+    monkeypatch.setattr(sc, "_expire_memories", counting_expire)
+    monkeypatch.setattr(sc, "_run_local_date", lambda now=None: "2026-12-24")
+
+    result = await sc.run_structured_consolidation(date(2026, 12, 23))
+    assert expired_calls == [1], "复评失败后，TTL 过期仍应执行"
+    assert result["stages"]["maintenance"] == "failed"
+
+    store = MemoryStore(isolated_store)
+    assert store.stage_done("nightly_maintenance:default:2026-12-24") is False, "失败后标记应被撤回"
+    store.close()
+
+
+@pytest.mark.anyio
+async def test_decay_failure_is_best_effort_and_not_retried(isolated_store, monkeypatch):
+    """衰减/晋升失败只记日志：维护仍算完成，不会因此每个 tick 都重跑。"""
+    _no_llm(monkeypatch)
+    import ethan.memory.decay as decay
+    import ethan.memory.structured_consolidation as sc
+
+    def boom(*_a, **_k):
+        raise RuntimeError("decay backend down")
+
+    monkeypatch.setattr(decay, "apply_memory_decay", boom)
+    monkeypatch.setattr(sc, "_run_local_date", lambda now=None: "2026-12-24")
+
+    result = await sc.run_structured_consolidation(date(2026, 12, 23))
+    assert result["stages"]["maintenance"] == "ran"
+    assert result["skipped"] is False
+
+    store = MemoryStore(isolated_store)
+    assert store.stage_done("nightly_maintenance:default:2026-12-24") is True
+    store.close()
+
+
+@pytest.mark.anyio
+async def test_concurrent_runs_for_the_same_date_claim_once(isolated_store, monkeypatch):
+    """午夜循环与补跑可能同时处理同一天：只能有一个拿到日级 claim，维护只做一次。"""
+    _no_llm(monkeypatch)
+    import ethan.memory.structured_consolidation as sc
+
+    async def yielding_backfill(*_a, **_k):
+        await asyncio.sleep(0.02)  # 让出控制权，使并发调用交错执行
+        return 0
+
+    real_maintenance = sc._run_maintenance
+    maintenance_runs: list[int] = []
+
+    async def counting_maintenance(store, result):
+        maintenance_runs.append(1)
+        await asyncio.sleep(0.01)
+        return await real_maintenance(store, result)
+
+    monkeypatch.setattr(sc, "_backfill_short_sessions", yielding_backfill)
+    monkeypatch.setattr(sc, "_run_maintenance", counting_maintenance)
+    monkeypatch.setattr(sc, "_run_local_date", lambda now=None: "2026-12-24")
+
+    results = await asyncio.gather(
+        *[sc.run_structured_consolidation(date(2026, 12, 23)) for _ in range(5)]
+    )
+
+    claimed = [r for r in results if not r["skipped"]]
+    assert len(claimed) == 1, "同一天只能有一个调用拿到日级 claim"
+    assert len(maintenance_runs) == 1, "同一运行日的全量维护只应执行一次"
+
+    store = MemoryStore(isolated_store)
+    row = store._get_conn().execute(
+        "SELECT status, attempt_count FROM consolidation_jobs WHERE job_key=?",
+        ("daily:default:2026-12-23:v1",),
+    ).fetchone()
+    store.close()
+    assert row["status"] == "completed"
+    assert row["attempt_count"] == 1
