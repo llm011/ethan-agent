@@ -17,6 +17,7 @@ import {
   Square,
 } from "lucide-react";
 import type { CardData, Message } from "@ethan/shared/chat/types";
+import { formatEpochDateTime } from "@/lib/utils";
 import type { Annotation, AnnotationColor, AnnotationType } from "@/lib/api";
 import { createAnnotation, deleteAnnotation, updateAnnotationOffset, updateMessage, fetchTtsStatus } from "@/lib/api";
 import { isPersistedId } from "@ethan/shared/chat/history";
@@ -65,11 +66,8 @@ function typeLabel(t: AnnotationType): string {
   )[t] ?? t;
 }
 
-function formatTime(ts?: number): string {
-  if (!ts) return "";
-  const d = new Date(ts * 1000);
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+function formatTime(ts?: number | string | null): string {
+  return formatEpochDateTime(ts);
 }
 
 // 阅读模式的卡片区：A2UI 卡片（表格/时间轴等）、图片/文件卡片、MCP 应用。
@@ -471,7 +469,7 @@ export function ReadingMode({ open, message, annotations, sessionId, onClose, on
           <TooltipContent side="bottom">退出阅读模式 (Esc)</TooltipContent>
         </Tooltip>
         <div className="text-sm font-medium">阅读模式</div>
-        {message.created_at && !editing && (
+        {formatTime(message.created_at) && !editing && (
           <div className="text-xs text-muted-foreground">{formatTime(message.created_at)}</div>
         )}
         {editing ? (

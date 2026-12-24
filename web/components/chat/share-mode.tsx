@@ -8,14 +8,11 @@ import { copyPngToBrowserClipboard } from "@ethan/shared/lib/image-clipboard";
 import { Share2, Check, Copy, Loader2, X, AlertCircle, Pencil, Eye } from "lucide-react";
 import { MarkdownContent } from "./markdown";
 import { A2uiCard } from "./a2ui-card";
-import { fmtTokens } from "@/lib/utils";
+import { fmtTokens, formatEpochDateTime } from "@/lib/utils";
 import type { Message } from "@ethan/shared/chat/types";
 
-function formatTime(ts?: number): string {
-  if (!ts) return "";
-  const d = new Date(ts * 1000);
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+function formatTime(ts?: number | string | null): string {
+  return formatEpochDateTime(ts);
 }
 
 // 毫秒 → 紧凑时长，与气泡底部统计行一致
@@ -360,7 +357,7 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
                               {m.role === "user" ? "我" : "Ethan"}
                             </span>
                           )}
-                          {includeMeta && m.created_at && (
+                          {includeMeta && formatTime(m.created_at) && (
                             <span className="share-time">{formatTime(m.created_at)}</span>
                           )}
                           <button

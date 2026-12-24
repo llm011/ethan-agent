@@ -7,7 +7,7 @@ import { ToolTimeline } from "@ethan/shared/components/tool-timeline";
 import { ThinkingIndicator, hasVisibleText } from "@ethan/shared/components/thinking-indicator";
 import { SwimlaneDiagram } from "@ethan/shared/components/swimlane-diagram";
 import { isPersistedId } from "@ethan/shared/chat/history";
-import { fmtTokens } from "@/lib/utils";
+import { fmtTokens, formatEpochDateTime } from "@/lib/utils";
 import { A2uiCard } from "./a2ui-card";
 import { McpAppView } from "./mcp-app-view";
 import { MarkdownContent } from "./markdown";
@@ -202,15 +202,9 @@ function InjectBox({ onInject, onOpenChange }: { onInject: (content: string) => 
   );
 }
 
-function formatTime(ts?: number) {
-  if (!ts) return "";
-  const d = new Date(ts * 1000);
-  const yyyy = d.getFullYear();
-  const MM = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  const HH = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
-  return `${yyyy}-${MM}-${dd} ${HH}:${mm}`;
+// 统一走共享防御格式化：后端契约是 epoch 秒；缺失/非法值返回空串，不渲染 NaN。
+function formatTime(ts?: number | string | null) {
+  return formatEpochDateTime(ts);
 }
 
 // 毫秒 → 紧凑时长：999ms 以下显示 ms，1 分钟内显示 1 位小数秒，超过则 XmYs
@@ -265,6 +259,9 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
   const [intermediateContent, setIntermediateContent] = useState<string | null>(msg.intermediateContent || null);
   const [intermediateError, setIntermediateError] = useState<string | null>(msg.intermediateError || null);
   const contentRef = useRef<HTMLDivElement>(null);
+  // 统一的时间显示文本：空串表示无有效时间。用它做渲染守卫，
+  // 避免 `{msg.created_at && ...}` 在 created_at === 0 时把 "0" 直接渲染成文本。
+  const timeLabel = formatTime(msg.created_at);
   // 后台会话（定时任务等）执行中无 SSE 可连：「任务执行中」占位条支持手动刷新 + 5s 自动拉取
   const showRunningPlaceholder =
     msg.role === "assistant" && msg.status === "running" && !msg.content && !isStreaming && isLast;
@@ -480,9 +477,9 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
                 </div>
               )}
               <p className="whitespace-pre-wrap"><LinkifiedText text={msg.content.replace(/^(\[Uploaded file: [^\]]+\]\n)+\n?/, '')} /></p>
-              {msg.created_at && (
+              {timeLabel && (
                 <div className="text-[10px] opacity-40 mt-1 text-right">
-                  {formatTime(msg.created_at)}
+                  {timeLabel}
                 </div>
               )}
             </>
@@ -661,8 +658,8 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
                   {msg.model.split('/').pop() || msg.model}
                 </span>
               )}
-              {msg.created_at && <span>{formatTime(msg.created_at)}</span>}
-              {msg.created_at && (msg.usage || msg.ttfb_ms != null || msg.total_ms != null) && <span className="inline-block w-px h-2.5 bg-muted-foreground/15" />}
+              {timeLabel && <span>{timeLabel}</span>}
+              {timeLabel && (msg.usage || msg.ttfb_ms != null || msg.total_ms != null) && <span className="inline-block w-px h-2.5 bg-muted-foreground/15" />}
               {msg.usage && (
                 <span title={`${msg.usage.input.toLocaleString()} in / ${msg.usage.output.toLocaleString()} out${msg.usage.cache > 0 ? ` / ${msg.usage.cache.toLocaleString()} cache` : ""}`} className="inline-flex items-center gap-0.5 rounded-full bg-blue-500/8 text-blue-600/50 dark:text-blue-400/50 px-1.5 py-px">
                   <span>↑{fmtTokens(msg.usage.input)}</span>

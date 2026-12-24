@@ -5,6 +5,39 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+// 消息/会话时间统一格式化：后端契约是 epoch 秒（见 ethan/memory/session_models.py
+// 的 created_at: float），前端按 *1000 交给 Date。
+// 防御缺失 / null / 0 / 无法解析的脏值：一律返回空串，绝不渲染 "NaN-NaN-NaN"，
+// 也不伪造当前时间或 1970。字符串若是纯数字按秒处理，否则尝试按 ISO 等日期串解析。
+export function formatEpochDateTime(ts: unknown): string {
+  if (ts === null || ts === undefined || ts === "") return "";
+  let ms: number;
+  if (typeof ts === "number") {
+    if (!Number.isFinite(ts) || ts <= 0) return "";
+    ms = ts * 1000;
+  } else if (typeof ts === "string") {
+    const trimmed = ts.trim();
+    if (!trimmed) return "";
+    // 纯数字字符串一律按 epoch 秒处理（"0" 也要判为无时间，
+    // 不能落到 Date.parse —— 它会把 "0" 解析成 2000-01-01）。
+    if (/^-?\d+(\.\d+)?$/.test(trimmed)) {
+      const asNumber = Number(trimmed);
+      if (!Number.isFinite(asNumber) || asNumber <= 0) return "";
+      ms = asNumber * 1000;
+    } else {
+      const parsed = Date.parse(trimmed);
+      if (Number.isNaN(parsed)) return "";
+      ms = parsed;
+    }
+  } else {
+    return "";
+  }
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return "";
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 // token 数紧凑显示：890379 → "890k"，1500000 → "1.5M"。按十进制 /1000（token 是计数，非字节）。
 export function fmtTokens(n: number | undefined | null): string {
   const v = Number(n || 0)
