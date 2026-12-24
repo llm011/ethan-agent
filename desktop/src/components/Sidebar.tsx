@@ -442,7 +442,13 @@ export function Sidebar() {
   const renderSession = (s: SessionInfo) => (
     <div
       key={s.id}
-      className={`group flex flex-col px-3 py-2 rounded-lg cursor-pointer text-sm transition-colors ${
+      // 行本身可聚焦：行内操作区默认 display:none（只在 hover 出现），
+      // 不给行一个 Tab 停靠点，键盘用户永远到不了行内的完成/更多/置顶按钮。
+      // role=group 而非 button：行内嵌套着真正的 button，避免交互角色嵌套。
+      tabIndex={0}
+      role="group"
+      aria-label={`会话：${s.title}（按 Enter 打开）`}
+      className={`group flex flex-col px-3 py-2 rounded-lg cursor-pointer text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/60 ${
         activeSessionId === s.id
           ? "bg-sidebar-accent text-sidebar-accent-foreground"
           : loadingSessionId === s.id
@@ -450,6 +456,15 @@ export function Sidebar() {
             : "hover:bg-muted"
       }`}
       onClick={() => handleSelectSession(s.id)}
+      onKeyDown={(e) => {
+        // 焦点在嵌套按钮上时按键由按钮自己处理，避免一次 Enter 同时
+        // 触发按钮动作（如标记完成）和行打开会话。
+        if (e.target !== e.currentTarget) return;
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          handleSelectSession(s.id);
+        }
+      }}
     >
       <div className="flex items-center gap-2">
         {/* Loading indicator for active sessions */}
@@ -467,11 +482,12 @@ export function Sidebar() {
           );
           return (
             <span className="shrink-0 relative">
-              <span className="group-hover:hidden">{isPinned ? <Pin className="h-3.5 w-3.5 text-primary fill-primary" /> : modeIcon}</span>
+              <span className="group-hover:hidden group-focus-within:hidden">{isPinned ? <Pin className="h-3.5 w-3.5 text-primary fill-primary" /> : modeIcon}</span>
               <button
-                className="hidden group-hover:block"
+                className="hidden group-hover:block group-focus-within:block"
                 onClick={(e) => handleTogglePin(s.id, isPinned, e)}
                 title={isPinned ? "取消置顶" : "置顶"}
+                aria-label={isPinned ? "取消置顶" : "置顶"}
               >
                 {isPinned ? <PinOff className="h-3.5 w-3.5 text-muted-foreground hover:text-primary" /> : <Pin className="h-3.5 w-3.5 text-muted-foreground hover:text-primary" />}
               </button>
@@ -531,7 +547,7 @@ export function Sidebar() {
         ) : (
           <div
             className={`shrink-0 items-center gap-0.5 ${
-              openMenuId === s.id ? "flex" : "hidden group-hover:flex"
+              openMenuId === s.id ? "flex" : "hidden group-hover:flex group-focus-within:flex"
             }`}
           >
             <Tooltip>
