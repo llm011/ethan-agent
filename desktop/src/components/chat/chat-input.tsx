@@ -4,7 +4,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ModelSelect } from "@ethan/shared/ui/model-select";
 import { uploadFile, type ModeEntry } from "@/lib/api";
 import type { Quote, PendingFile } from "@ethan/shared/chat/types";
-import { MdEditor } from "@ethan/shared/components/md-editor";
+import { WysiwygMarkdownEditor } from "@ethan/shared/components/wysiwyg-markdown-editor";
 import { QueuedMessages } from "./queued-messages";
 import type { QueuedMessage } from "./use-input-store";
 import { ConfirmDialog } from "@ethan/shared/components/confirm-dialog";
@@ -358,9 +358,12 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
             </div>
           )}
           {!dragging && expanded && (
-            <div className="relative" onKeyDown={(e) => {
+            <div className="relative" onKeyDownCapture={(e) => {
+              // capture 阶段先拦：TipTap 的 Mod-Enter 会把光标处 heading 等块“退出”成新段落，
+              // 冒泡阶段再发送时 content 已多出尾随空行；先拦下既避免改文档，也保证发送的是按下前的输入。
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && (e.metaKey || e.ctrlKey)) {
                 e.preventDefault();
+                e.stopPropagation();
                 handleSend();
               }
             }}>
@@ -372,11 +375,12 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
                 <Minimize2 className="h-3.5 w-3.5" />
               </button>
               <div className="[&>div]:min-h-[280px] [&>div]:border-0 [&>div]:rounded-none">
-                <MdEditor
+                <WysiwygMarkdownEditor
                   value={input}
                   onChange={setInput}
                   placeholder="输入 Markdown 内容… (Cmd/Ctrl+Enter 发送)"
-                  defaultMode="edit"
+                  ariaLabel="编辑消息"
+                  minHeight={280}
                 />
               </div>
             </div>

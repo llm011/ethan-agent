@@ -240,6 +240,7 @@ export function WysiwygMarkdownEditor({
         .wysiwyg-md-content a { color: var(--primary); text-decoration: underline; }
         .wysiwyg-md-content hr { border: 0; border-top: 1px solid var(--border); margin: 0.8em 0; }
         .wysiwyg-md-content .ProseMirror-selectednode { outline: 2px solid var(--ring); }
+        .wysiwyg-md-content [data-raw-html] { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8em; color: var(--muted-foreground); background: var(--muted); border-radius: 4px; padding: 4px 8px; margin: 0.5em 0; white-space: pre-wrap; overflow-wrap: anywhere; }
       `}</style>
     </div>
   );

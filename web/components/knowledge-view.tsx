@@ -6,7 +6,7 @@ import { Loader2, Plus, History, Trash2, Search, Book, Save, Pencil, X, ChevronR
 import { Button } from "@ethan/shared/ui/button";
 import { Input } from "@ethan/shared/ui/input";
 import { ScrollArea } from "@ethan/shared/ui/scroll-area";
-import { MdEditor } from "@ethan/shared/components/md-editor";
+import { WysiwygMarkdownEditor } from "@ethan/shared/components/wysiwyg-markdown-editor";
 import { KnowledgeFolderGrid } from "@ethan/shared/components/knowledge-folder-grid";
 import {
   KnowledgeItem,
@@ -488,11 +488,16 @@ export function KnowledgeView() {
                 />
               </div>
               <div className="grid gap-2">
-                <label className="text-sm font-medium">内容</label>
-                <MdEditor
+                <div className="flex items-center justify-between">
+                  <label className="text-sm font-medium">内容</label>
+                  <span className="text-xs text-muted-foreground">{editContent.length} 字符</span>
+                </div>
+                <WysiwygMarkdownEditor
                   value={editContent}
                   onChange={setEditContent}
                   placeholder="支持 Markdown 格式..."
+                  ariaLabel="编辑知识内容"
+                  minHeight={320}
                 />
               </div>
             </div>
@@ -534,9 +539,12 @@ export function KnowledgeView() {
                 </div>
               )}
               {!detailLoading && !detailError && selected.content && (
-                <MdEditor
+                <WysiwygMarkdownEditor
                   value={selected.content}
                   onChange={() => {}}
+                  ariaLabel="知识正文"
+                  disabled
+                  minHeight={240}
                 />
               )}
             </div>
