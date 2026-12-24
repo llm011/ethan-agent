@@ -273,3 +273,75 @@ describe("圆点跳转后跟随锁定仍可解除", () => {
     );
   });
 });
+
+// ── Tooltip 宽度与键盘可达性（2026-12-24 修复：旧版固定 w-[576px] 撑到视口右侧） ──
+
+describe("QueryDots tooltip 宽度约束与键盘焦点", () => {
+  function renderDots() {
+    const scrollRef = createRef<HTMLDivElement>();
+    const messages = conversation(2); // 2 条 user 消息，满足 >=2 的渲染门槛
+    render(
+      <>
+        <div ref={scrollRef}>
+          {messages.map((m) => (
+            <div key={String(m.id)} data-msg-idx={m.id}>{m.content}</div>
+          ))}
+        </div>
+        <QueryDots messages={messages} startIdx={0} scrollRef={scrollRef} />
+      </>
+    );
+    return { scrollRef, dot: screen.getAllByRole("button")[0] };
+  }
+
+  it("hover 短文本：tooltip 按内容收缩，max-width 上限 304px", () => {
+    const { dot } = renderDots();
+    vi.spyOn(dot, "getBoundingClientRect").mockReturnValue({
+      top: 400, bottom: 416, left: 300, right: 316, width: 16, height: 16,
+      x: 300, y: 400, toJSON: () => ({}),
+    } as DOMRect);
+    Object.defineProperty(window, "innerWidth", { value: 1440, configurable: true });
+
+    act(() => {
+      fireEvent.mouseEnter(dot);
+    });
+
+    const tip = document.body.querySelector('[role="tooltip"]') as HTMLElement;
+    expect(tip).toBeTruthy();
+    expect(tip.className).toContain("w-max");
+    expect(tip.style.maxWidth).toBe("304px");
+    expect(tip.className).not.toContain("w-[576px]");
+  });
+
+  it("窄屏：max-width 受视口右缘约束而不是固定 304px", () => {
+    const { dot } = renderDots();
+    vi.spyOn(dot, "getBoundingClientRect").mockReturnValue({
+      top: 400, bottom: 416, left: 20, right: 36, width: 16, height: 16,
+      x: 20, y: 400, toJSON: () => ({}),
+    } as DOMRect);
+    Object.defineProperty(window, "innerWidth", { value: 320, configurable: true });
+
+    act(() => {
+      fireEvent.focus(dot);
+    });
+
+    const tip = document.body.querySelector('[role="tooltip"]') as HTMLElement;
+    // left = 36 + 8 = 44；可用 = 320 - 44 - 12 = 264
+    expect(tip.style.maxWidth).toBe("264px");
+  });
+
+  it("键盘聚焦圆点同样显示 tooltip，失焦后关闭", async () => {
+    const { dot } = renderDots();
+    expect(dot).toHaveAttribute("aria-label");
+
+    act(() => {
+      fireEvent.focus(dot);
+    });
+    expect(document.body.querySelector('[role="tooltip"]')).toBeTruthy();
+
+    act(() => {
+      fireEvent.blur(dot);
+    });
+    await new Promise((r) => setTimeout(r, 220));
+    expect(document.body.querySelector('[role="tooltip"]')).toBeNull();
+  });
+});

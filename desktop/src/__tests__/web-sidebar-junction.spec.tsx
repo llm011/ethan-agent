@@ -2,8 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ComponentType } from "react";
 import { act, render } from "@testing-library/react";
 
-// 回归：Web 端侧边栏与主区之间不再有贯穿整列的 border-r 竖线。
-// 与 layout-junction.spec.tsx 的桌面端断言配对，防止单端改回。
+// 契约：Web 端侧边栏与主区之间保留 1px border-r 主题竖线。
+// 历史上曾按 #619 去掉贯穿竖线、只留 HeaderFillet 圆弧，但用户反馈圆弧过来后
+// 直线断掉很丑（2026-12-24），故加回 border-r：它与圆弧盘 border-l 同 x 对接，
+// header 区段由 HeaderFillet 融合块盖住。与 layout-junction.spec.tsx 配对。
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
@@ -26,7 +28,7 @@ describe("Web 侧边栏 / 对话区转角", () => {
     vi.unstubAllGlobals();
   });
 
-  it("Web 端侧边栏不再带 border-r，中间没有贯穿竖线", async () => {
+  it("Web 端侧边栏带 border-r，竖线在圆弧以下接续", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: any) => {
@@ -49,6 +51,7 @@ describe("Web 侧边栏 / 对话区转角", () => {
     });
     const aside = container.querySelector("aside");
     expect(aside).toBeTruthy();
-    expect(aside!.className).not.toContain("border-r");
+    expect(aside!.className).toContain("border-r");
+    expect(aside!.className).toContain("border-border");
   });
 });

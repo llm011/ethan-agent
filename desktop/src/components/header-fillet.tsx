@@ -24,8 +24,8 @@ import { useSidebar } from "@/components/layout-shell";
  *   - 对齐细节：top-full（top:100%）相对 header 的 padding box，即方块顶边恰好与
  *     border-b 完全重叠；-left-px 让圆弧盘的左缘与 sidebar 右边缘对齐。
  *
- * 与 Web 端一致：两端 `<aside>` 都已去掉 `border-r border-border`，侧边栏与主区之间
- * 不再有贯穿整列的竖线；圆弧盘只做 header 底线到 sidebar 右边缘的圆弧收尾。
+ * 与 Web 端一致：两端 `<aside>` 均保留 `border-r border-border`，圆弧盘的 border-l
+ * 与该竖线在同一 x 对接，圆弧以下由 border-r 接续；header 区段的竖线由融合块盖住。
  * 两端主题 token（--sidebar / --background）定义一致，故可直接复用同一套几何。
  *
  * 前置条件：
