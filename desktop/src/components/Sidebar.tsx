@@ -643,10 +643,15 @@ export function Sidebar() {
             </span>
           )}
         </h1>
+        {/* 「新建」：按整行 64px 居中（与右侧对话标题同一视觉中线），而不是跟着
+            pt-[28px] 之后的 28~64 内容区居中——那样会比右侧标题低 14.5px，且底边
+            正好压在下方搜索框上沿（间距 0）。用 -mt-[28px] 抵消顶部 padding 把它
+            提回整行中线；仍留在文档流内（不用绝对定位），窄侧栏下才会继续给
+            左侧标题占位、不会盖到它上面。 */}
         <Button
           variant="default"
           size="sm"
-          className="h-9 gap-1 px-3 text-xs font-medium shadow-sm shrink-0"
+          className="-mt-[28px] h-9 gap-1 px-3 text-xs font-medium shadow-sm shrink-0"
           onClick={() => { handleNewSession(); if (window.innerWidth < 768) setSidebarOpen(false); }}
           title="新建"
           aria-label="新建"
