@@ -594,7 +594,12 @@ export function Sidebar() {
       onConfirm={doDeleteSession}
       onCancel={() => setConfirmState({ open: false, id: "" })}
     />
-    <aside className="w-full h-full flex flex-col bg-sidebar">
+    {/* border-r：侧栏与对话区之间的 1px 主题竖线。HeaderFillet 的圆弧盘在转角处
+        以同色 border-l 与这条边在同一 x 对接，圆弧以下由它接续，避免弧线后断线。
+        1px border 在 border-box 内，不改变 256px 轨道宽度，也不会产生布局位移。
+        header 区段（y 0..64）的这条边由 HeaderFillet 融合块用 bg-sidebar 盖住，
+        因此顶部 header 内不会多出一条竖线。 */}
+    <aside className="w-full h-full border-r border-border flex flex-col bg-sidebar">
       <div className="@container pl-4 pr-3 h-16 flex items-center justify-between gap-2">
         <h1
           className="text-lg font-semibold flex items-center gap-2 cursor-pointer hover:opacity-80 transition-opacity min-w-0 flex-1"
@@ -634,41 +639,46 @@ export function Sidebar() {
         </Button>
       </div>
 
+      {/* Search + All Sessions：固定在列表滚动区之外。
+          顶部与右侧对话区顶轨（header 底边 y=64）对齐：标题行 h-16 已占满 64px，
+          这里不再加 pt，搜索框外框 top 恰为 64。水平 padding 合并自原滚动容器的
+          p-2 与本行的 pl-2/pr-1，保持 Home x=16、搜索框 x=60、右缘 244 不变。
+          放在 overflow-y-auto 容器之外还能避免 3px 焦点环被滚动容器上缘裁切
+          （历史回归 #619）。 */}
+      <div className="pl-4 pr-3 pt-0 pb-2 flex items-center gap-2 shrink-0">
+        <Button
+          variant="ghost"
+          size="icon"
+          className={`h-9 w-9 shrink-0 ${
+            pathname === "/sessions"
+              ? "bg-accent text-accent-foreground"
+              : "text-muted-foreground hover:text-foreground"
+          }`}
+          onClick={() => navigate("/sessions")}
+          title="全部对话 (All Sessions)"
+          aria-label="全部对话"
+        >
+          <Home className="h-4 w-4" />
+        </Button>
+        <div className="relative flex-1 min-w-0">
+          <Search
+            className={`absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 ${
+              searchLoading
+                ? "text-primary animate-pulse"
+                : "text-muted-foreground"
+            }`}
+          />
+          <Input
+            placeholder="搜索历史..."
+            value={sessionSearch}
+            onChange={(e) => setSessionSearch(e.target.value)}
+            className="h-9 pl-9 text-sm bg-background"
+          />
+        </div>
+      </div>
+
       <div className="flex-1 p-2 pt-0 flex flex-col gap-2 overflow-y-auto">
         <div className="flex flex-col">
-          {/* Search + All Sessions：同一行，Home 图标在搜索框前，避免像提交按钮 */}
-          <div className="pl-2 pr-1 py-2 flex items-center gap-2">
-            <Button
-              variant="ghost"
-              size="icon"
-              className={`h-9 w-9 shrink-0 ${
-                pathname === "/sessions"
-                  ? "bg-accent text-accent-foreground"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-              onClick={() => navigate("/sessions")}
-              title="全部对话 (All Sessions)"
-              aria-label="全部对话"
-            >
-              <Home className="h-4 w-4" />
-            </Button>
-            <div className="relative flex-1 min-w-0">
-              <Search
-                className={`absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 ${
-                  searchLoading
-                    ? "text-primary animate-pulse"
-                    : "text-muted-foreground"
-                }`}
-              />
-              <Input
-                placeholder="搜索历史..."
-                value={sessionSearch}
-                onChange={(e) => setSessionSearch(e.target.value)}
-                className="h-9 pl-9 text-sm bg-background"
-              />
-            </div>
-          </div>
-
           {/* Session list */}
           <div className="pr-1 flex flex-col gap-1">
             {!sessionSearch && (

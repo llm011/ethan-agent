@@ -10,9 +10,10 @@ import { SidebarContext } from "@/components/layout-shell";
 // 历史问题：
 //   1) 融合块比圆弧盘高 1px（h-[calc(100%+13px)] vs 圆弧 h-3=12px），多出的 1px
 //      横着盖在白色对话区顶上，看起来像转角没画完；
-//   2) sidebar 的 border-r 让侧边栏与主区之间有一条贯穿整列的竖线，已按设计去掉。
+//   2) 2026-12-24 用户反馈：去掉 border-r 后圆弧描边在转角处断掉、下方没有竖线接续，
+//      故加回 aside border-r（header 区段仍由融合块盖住，不出现顶部竖线）。
 //
-// 这里守住两条几何契约：融合块必须正好止于圆弧底部；侧边栏不再带 border-r。
+// 这里守住两条几何契约：融合块必须正好止于圆弧底部；侧边栏带 border-r 负责圆弧以下接续。
 
 function renderFillet() {
   const { container } = render(
@@ -59,7 +60,7 @@ describe("侧边栏 / 对话区转角", () => {
     expect(fusion.className).toContain("bg-sidebar");
   });
 
-  it("桌面端侧边栏不再带 border-r，中间没有贯穿竖线", async () => {
+  it("桌面端侧边栏带 border-r，圆弧以下竖线接续", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: any) => {
@@ -89,6 +90,7 @@ describe("侧边栏 / 对话区转角", () => {
     });
     const aside = container.querySelector("aside");
     expect(aside).toBeTruthy();
-    expect(aside!.className).not.toContain("border-r");
+    expect(aside!.className).toContain("border-r");
+    expect(aside!.className).toContain("border-border");
   });
 });

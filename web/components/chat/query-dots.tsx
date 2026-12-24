@@ -28,10 +28,16 @@ interface QueryDotsProps {
 }
 
 interface TooltipPos {
-  top: number;   // viewport 坐标，垂直中心
-  left: number;  // viewport 坐标，按钮右边缘
+  top: number;      // viewport 坐标，垂直中心
+  left: number;     // viewport 坐标，按钮右边缘 + 间隙
+  maxWidth: number; // 受视口右缘约束后的最大宽度
   text: string;
 }
+
+// 圆点导航 tooltip 的宽度上限（CSS px）。短文本按内容收缩，只有长文才放到这么宽。
+const TOOLTIP_MAX_WIDTH = 304;
+// tooltip 与视口右缘保留的安全间隙。
+const TOOLTIP_VIEWPORT_GAP = 12;
 
 export function QueryDots({ messages, startIdx, scrollRef, onNeedOlder, onBeforeScroll }: QueryDotsProps) {
   const [tooltip, setTooltip] = useState<TooltipPos | null>(null);
@@ -137,14 +143,33 @@ export function QueryDots({ messages, startIdx, scrollRef, onNeedOlder, onBefore
     );
   };
 
+  // 定位 + 宽度约束。left 取按钮右缘 + 8px 间隙；最大宽度同时受
+  // 「内容上限 304px」和「视口右缘减去 left 与安全间隙」约束，
+  // 这样窄屏 / 圆点靠近右侧时 tooltip 不会溢出视口。
+  const computeTooltipPos = (rect: DOMRect, text: string): TooltipPos => {
+    const left = rect.right + 8;
+    const available = window.innerWidth - left - TOOLTIP_VIEWPORT_GAP;
+    const maxWidth = Math.max(
+      0,
+      Math.min(TOOLTIP_MAX_WIDTH, available)
+    );
+    return {
+      top: rect.top + rect.height / 2,
+      left,
+      maxWidth,
+      text: text || "(空)",
+    };
+  };
+
   const showTooltip = (e: React.MouseEvent<HTMLButtonElement>, text: string) => {
     clearHideTimer();
-    const rect = e.currentTarget.getBoundingClientRect();
-    setTooltip({
-      top: rect.top + rect.height / 2,
-      left: rect.right + 8,
-      text: text || "(空)",
-    });
+    setTooltip(computeTooltipPos(e.currentTarget.getBoundingClientRect(), text));
+  };
+
+  // 键盘焦点与 hover 走同一套定位；focus 不经过 mouse enter，需要单独接入。
+  const showTooltipOnFocus = (e: React.FocusEvent<HTMLButtonElement>, text: string) => {
+    clearHideTimer();
+    setTooltip(computeTooltipPos(e.currentTarget.getBoundingClientRect(), text));
   };
 
   return (
@@ -161,7 +186,10 @@ export function QueryDots({ messages, startIdx, scrollRef, onNeedOlder, onBefore
             onClick={() => handleClick(idx)}
             onMouseEnter={(e) => showTooltip(e, msg.content)}
             onMouseLeave={scheduleHide}
-            className="pointer-events-auto h-4 w-4 flex items-center justify-center cursor-pointer group/btn shrink-0"
+            onFocus={(e) => showTooltipOnFocus(e, msg.content)}
+            onBlur={scheduleHide}
+            aria-label={msg.content.slice(0, 80) || "(空消息)"}
+            className="pointer-events-auto h-4 w-4 flex items-center justify-center cursor-pointer group/btn shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
           >
             <span className="block h-[7px] w-[7px] rounded-full bg-muted-foreground/50 group-hover/btn:bg-primary group-hover/btn:scale-[1.8] transition-all duration-150" />
           </button>
@@ -170,10 +198,12 @@ export function QueryDots({ messages, startIdx, scrollRef, onNeedOlder, onBefore
 
       {tooltip && createPortal(
         <div
-          className="fixed z-[9999] w-[576px] max-h-64 px-2.5 py-1.5 rounded-lg bg-foreground text-background text-xs leading-snug shadow-lg overflow-y-auto break-words whitespace-normal"
+          role="tooltip"
+          className="fixed z-[9999] w-max max-h-64 px-2.5 py-1.5 rounded-lg bg-foreground text-background text-xs leading-snug shadow-lg overflow-y-auto break-words [overflow-wrap:anywhere] whitespace-normal"
           style={{
             top: tooltip.top,
             left: tooltip.left,
+            maxWidth: tooltip.maxWidth,
             transform: "translateY(-50%)",
           }}
           onMouseEnter={clearHideTimer}
