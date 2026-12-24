@@ -44,11 +44,13 @@ def _signature(call):
 
 
 def _merge_arguments(base, extra):
-    """把同一调用的两段参数并成一份（后者补充前者，不覆盖已有键）。
+    """把同一调用的两段参数并成一份：并集，后到的非空值覆盖前面的占位。
 
     openai_compat 在 provider 层就已经把 arguments 分片拼成完整 dict 再发出
     （`args_raw +=` 之后 json.loads），所以正常帧是完整快照；这里额外兼容
-    「id 相同但每帧只带片段」的极端网关，拼起来而不是把前一段丢掉。
+    「id 相同但每帧只带片段」的极端网关：首帧可能带占位空值（如
+    `{"city": ""}`），后帧才补上真值（`{"city": "北京"}`），后值非空时应当
+    覆盖前者，而不是被先到的空值占住。
     """
     if not isinstance(base, dict):
         return extra
@@ -56,7 +58,9 @@ def _merge_arguments(base, extra):
         return base
     merged = dict(base)
     for key, value in extra.items():
-        merged.setdefault(key, value)
+        if key in merged and (value in (None, "") and merged[key] not in (None, "")):
+            continue
+        merged[key] = value
     return merged
 
 

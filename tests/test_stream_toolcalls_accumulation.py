@@ -238,6 +238,26 @@ class TestCodexFrameSequence:
         assert calls[0].name == "get_weather", "name 只在首段出现，不能被后续空 name 覆盖"
         assert calls[0].arguments == {"city": "北京", "unit": "celsius"}
 
+    def test_later_non_empty_argument_overrides_placeholder(self):
+        """首帧给占位空值、后帧补真值：后到的非空值要覆盖，不能被先到空值占住。"""
+        provider = _ScriptProvider([
+            [
+                StreamChunk(content="", tool_calls=[
+                    ToolCall(id="tc1", name="get_weather", arguments={"city": ""}),
+                ]),
+                StreamChunk(content="", tool_calls=[
+                    ToolCall(id="tc1", name="", arguments={"city": "北京"}),
+                ]),
+                StreamChunk(content="", is_final=True, finish_reason="tool_calls"),
+            ]
+        ])
+        agent = _wire_agent_for_transport(provider)
+        state = _wire_state(provider)
+        transport = agent_generation.StreamTransport()
+        asyncio.run(_drain(transport.generate(agent, state, None, "SYSTEM")))
+
+        assert state.response.tool_calls[0].arguments == {"city": "北京"}
+
     def test_multiple_tools_interleaved_do_not_mix(self):
         """多工具并发调用（index 0/1 交错到达）不能串。"""
         provider = _ScriptProvider([
