@@ -220,7 +220,7 @@ class RoutingConfig(BaseModel):
         "skill_read", "skill_list", "find_tools",
         "rg_search", "fd_find",
         "knowledge_search", "knowledge_read", "knowledge_add", "knowledge_edit",
-        "knowledge_import_history",
+        "knowledge_import_history", "people_event_write",
         "memory_write", "procedure_write", "profile_update",
         "schedule_create", "schedule_list", "schedule_remove", "schedule_pause",
         "agenda_add", "agenda_update", "agenda_remove", "agenda_list",
