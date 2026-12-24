@@ -78,6 +78,9 @@ class StreamChunk:
     usage: Optional[dict] = None
     reasoning: str = ""  # 模型思考内容（reasoning_content / thinking）；与 content 分流，不当正文展示
     truncated: bool = False  # 中途断连导致输出被截断，上层可据此决定是否续接
+    # 去内容化的上游结束原因（如 "stop" / "tool_calls" / "length"）。
+    # 仅在上游确实返回时携带；无法取得时保持 None，绝不编造。
+    finish_reason: Optional[str] = None
 
 
 @dataclass
@@ -126,6 +129,20 @@ class SkillsMatchedEvent:
     让消费者（StreamCollector / SSE / 落库）记录命中的 Skill 上下文。
     """
     skills: list = field(default_factory=list)  # [{"name": str, "is_default": bool}]
+
+
+@dataclass
+class IncompleteEvent:
+    """stream_chat 产出：模型两次「承诺即时动作却未发出工具调用」，本轮未完成。
+
+    与 error / stopped / truncated 严格区分：不是传输中断、不是用户停止、
+    也不是系统取消。``reason_code`` 是去内容化机器码，``message`` 是可展示的
+    中性说明，不含模型正文或私密内容。前端据此渲染「未完成 + 继续执行」，
+    刷新/重连后以 DB 中 status="incomplete" 的消息为准。
+    """
+    reason_code: str = "premature_action_promise_without_tool_call"
+    message: str = ""
+    finish_reason: Optional[str] = None
 
 
 class BaseProvider(ABC):

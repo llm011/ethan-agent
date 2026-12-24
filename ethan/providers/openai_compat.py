@@ -487,6 +487,7 @@ class OpenAICompatProvider(BaseProvider):
         tool_calls_acc: dict[int, dict] = {}
         final_tool_calls: list[ToolCall] = []
         stream_usage = None
+        last_finish_reason: str | None = None  # 去内容化的上游结束原因（可观测性）
         content_buf = ""  # 缓冲区：检测 DSML 标记
 
         resp_iter = await self._create_stream_with_retry(kwargs)
@@ -560,6 +561,8 @@ class OpenAICompatProvider(BaseProvider):
                 continue
             delta = chunk.choices[0].delta if chunk.choices else None
             finish_reason = chunk.choices[0].finish_reason if chunk.choices else None
+            if finish_reason:
+                last_finish_reason = finish_reason
 
             # Usage comes in the final chunk (with empty choices or after finish)
             if chunk.usage:
@@ -570,7 +573,8 @@ class OpenAICompatProvider(BaseProvider):
                 # finish_reason chunk（非 final）里给出 tool_call，usage 在独立的 final chunk 里。
                 # 若此处不带 tool_calls，消费方只看 final chunk 就会丢掉工具调用 → 表现为"秒退"。
                 if not chunk.choices:
-                    yield StreamChunk(content="", tool_calls=final_tool_calls, is_final=True, usage=stream_usage)
+                    yield StreamChunk(content="", tool_calls=final_tool_calls, is_final=True,
+                                      usage=stream_usage, finish_reason=last_finish_reason)
                     continue
 
             if delta is None:
@@ -697,7 +701,9 @@ class OpenAICompatProvider(BaseProvider):
                 # If not, and stream_options is enabled, we expect a subsequent standalone usage chunk.
                 is_final_now = bool(stream_usage) or not kwargs.get("stream_options")
                 final_tool_calls = tool_calls  # 保存：若后续有独立 usage chunk，其 final yield 需要带上
-                yield StreamChunk(content="", tool_calls=tool_calls, is_final=is_final_now, usage=stream_usage if is_final_now else None)
+                yield StreamChunk(content="", tool_calls=tool_calls, is_final=is_final_now,
+                                  usage=stream_usage if is_final_now else None,
+                                  finish_reason=finish_reason or last_finish_reason)
 
         # 中途断连 salvage：flush 剩余缓冲并标记 truncated，上层 agent 据此自动续接
         if _salvaged:

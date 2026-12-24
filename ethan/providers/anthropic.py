@@ -282,6 +282,7 @@ class AnthropicProvider(BaseProvider):
         usage_output = 0
         usage_cache_read = 0
         usage_cache_creation = 0
+        stop_reason: str | None = None  # 去内容化的上游结束原因
 
         async with self._client.messages.stream(**kwargs) as stream:
             async for event in stream:
@@ -319,6 +320,10 @@ class AnthropicProvider(BaseProvider):
                     u = getattr(event.usage, "output_tokens", None)
                     if u:
                         usage_output = u
+                    _delta = getattr(event, "delta", None)
+                    _sr = getattr(_delta, "stop_reason", None) if _delta is not None else None
+                    if _sr:
+                        stop_reason = _sr
                 elif event.type == "message_stop":
                     tool_calls = []
                     for tc in tool_calls_acc.values():
@@ -333,4 +338,5 @@ class AnthropicProvider(BaseProvider):
                         "cache_read": usage_cache_read,
                         "cache_creation": usage_cache_creation,
                     }
-                    yield StreamChunk(content="", tool_calls=tool_calls, is_final=True, usage=usage_dict)
+                    yield StreamChunk(content="", tool_calls=tool_calls, is_final=True,
+                                      usage=usage_dict, finish_reason=stop_reason)

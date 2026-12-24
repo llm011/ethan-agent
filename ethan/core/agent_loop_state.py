@@ -28,6 +28,12 @@ class LoopState:
     ssl_continue_used: bool = False
     same_model_retried: bool = False
     empty_retried: bool = False
+    # 「承诺即时动作却无工具调用」的定向补偿：整场 run 最多一次。
+    premature_nudge_used: bool = False
+    # 已发出补偿提醒，正在校验模型下一轮是否真的执行/给出结论。
+    premature_awaiting: bool = False
+    # 最近一次生成的去内容化 finish_reason（上游未提供时为 None）。
+    finish_reason: str | None = None
     response: Message | None = None
     final_chunk: object = None
     gen_ms: int = 0

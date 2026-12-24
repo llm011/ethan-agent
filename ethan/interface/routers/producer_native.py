@@ -25,6 +25,11 @@ _WATCHDOG_CANCEL_ERROR = (
     "未完成工具可能已产生副作用，请先核实。"
 )
 
+_INCOMPLETE_DEFAULT_MESSAGE = (
+    "模型两次只说明将要执行的动作，却没有实际发出工具调用，本轮未完成。"
+    "可点「继续执行」重试，或补充更明确的指令。"
+)
+
 
 def _finish_run(run) -> None:
     """Close SSE and schedule eviction exactly once for every terminal path."""
@@ -301,12 +306,18 @@ async def _handle_generation_error(
 
 async def _finalize_generation(
     run, agent, collector, runner, store, session_id, progress_msg_id, checkpoint,
-    user_id, mode, state,
+    user_id, mode, state, incomplete: dict | None = None,
 ) -> None:
-    """Persist the final reply, then run fallible cleanup without downgrading it."""
+    """Persist the final reply, then run fallible cleanup without downgrading it.
+
+    ``incomplete`` 非空表示「承诺动作却未执行、补偿一次仍如此」：正文照常保存，
+    消息状态落 ``incomplete``（区别于 completed/stopped/interrupted），done 事件
+    带 ``incomplete=True``，前端显示「未完成 + 继续执行」。
+    """
     usage_dict = collector.usage_dict
     warnings: list[str] = []
     await _clear_pending_injected(store, session_id)
+    incomplete_error = (incomplete or {}).get("message") or ""
 
     def warn(stage: str, exc: Exception) -> None:
         logger.warning("最终回复已保存，%s失败 session=%s", stage, session_id, exc_info=True)
@@ -331,8 +342,10 @@ async def _finalize_generation(
 
     msg_id = progress_msg_id
     if session_id and (collector.full or collector.thought):
+        final_status = "incomplete" if incomplete else "completed"
         asst_msg = _collector_message(
-            collector, runner, content=collector.full, status="completed", cards=final_cards or None,
+            collector, runner, content=collector.full, status=final_status,
+            error=incomplete_error or None, cards=final_cards or None,
         )
         save = asyncio.ensure_future(_persist_collector_message(
             store, session_id, progress_msg_id, asst_msg,
@@ -386,13 +399,15 @@ async def _finalize_generation(
 
     if checkpoint is not None:
         try:
+            terminal_status = "incomplete" if incomplete else "completed"
             if not state["row_terminal"]:
                 await asyncio.shield(
-                    store.update_message_status(progress_msg_id, "completed", expected="running")
+                    store.update_message_status(progress_msg_id, terminal_status, expected="running")
                 )
                 state["row_terminal"] = True
             await asyncio.shield(checkpoint({
-                "kind": "completed", "phase": "completed", "messages": collector.wire_transcript,
+                "kind": terminal_status, "phase": terminal_status,
+                "messages": collector.wire_transcript,
             }))
         except Exception as exc:
             warn("检查点写入", exc)
@@ -458,6 +473,11 @@ async def _finalize_generation(
         "message_id": msg_id,
         "model": runner.model,
     }
+    if incomplete:
+        # 终态语义随 done 一起到达：前端定稿气泡时据此渲染「未完成」。
+        done_evt["incomplete"] = True
+        done_evt["reason_code"] = incomplete.get("reason_code") or "premature_action_promise_without_tool_call"
+        done_evt["message"] = incomplete_error or _INCOMPLETE_DEFAULT_MESSAGE
     if new_title:
         done_evt["title"] = new_title
     if warnings:
@@ -495,7 +515,13 @@ async def _run_generation(
     from ethan.core.consent import ConsentEvent, set_consent_provider
     from ethan.core.stream_collector import StreamCollector
     from ethan.core.wait_for_user import WaitForUserEvent
-    from ethan.providers.base import InjectEvent, SkillsMatchedEvent, ThinkingEvent, ToolEvent
+    from ethan.providers.base import (
+        IncompleteEvent,
+        InjectEvent,
+        SkillsMatchedEvent,
+        ThinkingEvent,
+        ToolEvent,
+    )
 
     if session_id:
         agent.session_id = session_id
@@ -609,6 +635,9 @@ async def _run_generation(
     # 把本 run 的「立即重试」事件交给 provider 倒计时；端点 retry-now set 同一个对象。
     _retry_skip_token = set_retry_skip_event(getattr(run, "retry_skip_event", None))
     finalizing_state = {"saved": False, "row_terminal": False, "msg_id": progress_msg_id}
+    # 提前收尾（承诺动作却不执行、补偿一次仍如此）：流正常结束，但终态落
+    # incomplete 并下发专用事件，不能走 completed 的正常定稿。
+    incomplete_outcome: dict | None = None
     try:
         async for item in runner.stream_chat(messages):
             # The stream is serial: once the next item arrives the previous
@@ -673,6 +702,19 @@ async def _run_generation(
                         "timeout": item.timeout,
                     }
                 )
+            elif isinstance(item, IncompleteEvent):
+                # 去内容化的未完成标记：不进 collector 正文，只记录终态意图。
+                incomplete_outcome = {
+                    "reason_code": item.reason_code,
+                    "message": item.message,
+                    "finish_reason": item.finish_reason,
+                }
+                run.emit({
+                    "incomplete": True,
+                    "reason_code": item.reason_code,
+                    "message": item.message,
+                    "finish_reason": item.finish_reason,
+                })
             elif isinstance(item, SkillsMatchedEvent):
                 collector.feed(item)
                 run.emit({"skills_matched": item.skills})
@@ -812,7 +854,7 @@ async def _run_generation(
     try:
         await _finalize_generation(
             run, agent, collector, runner, store, session_id, progress_msg_id,
-            checkpoint, user_id, mode, finalizing_state,
+            checkpoint, user_id, mode, finalizing_state, incomplete=incomplete_outcome,
         )
     except asyncio.CancelledError:
         if finalizing_state["saved"]:

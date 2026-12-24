@@ -22,7 +22,7 @@ from ethan.core.tool_format import (  # noqa: F401 -- compatibility re-exports
     resolve_skill_category,
 )
 from ethan.memory.procedures import ProcedureStore
-from ethan.providers.base import Message, ToolCall
+from ethan.providers.base import IncompleteEvent, Message, ToolCall
 from ethan.providers.manager import create_provider
 from ethan.skills.registry import SkillRegistry
 from ethan.tools.base import ToolResult  # noqa: F401 -- compatibility re-export
@@ -600,7 +600,8 @@ class Agent:
                     result = event
             result = result or Message(role="assistant", content="[max tool iterations reached]")
             result._wire_transcript = list(self._wire_transcript)
-            status = "completed"
+            # 提前收尾终态（incomplete）必须透传给检查点，不能覆盖成 completed。
+            status = "incomplete" if getattr(result, "status", "completed") == "incomplete" else "completed"
             return result
         finally:
             await end_checkpoint(self, recorder, status)
@@ -613,9 +614,12 @@ class Agent:
 
         recorder = await begin_checkpoint(self, messages)
         status = "interrupted"
+        incomplete = False
         try:
             async for event in run_loop(self, messages, StreamTransport()):
+                if isinstance(event, IncompleteEvent):
+                    incomplete = True
                 yield event
-            status = "completed"
+            status = "incomplete" if incomplete else "completed"
         finally:
             await end_checkpoint(self, recorder, status)

@@ -111,8 +111,12 @@ class RunRecoveryQueue:
             return "completed", "目标已经完成"
         if self._is_scheduled(db, target):
             return "cancelled", "定时任务不参与自动恢复；请等待下次调度或手动触发任务"
-        if target["role"] != "assistant" or target["status"] != "interrupted":
-            return "needs_confirmation", "目标不是可恢复的中断 assistant"
+        if target["role"] != "assistant" or target["status"] not in ("interrupted", "incomplete"):
+            return "needs_confirmation", "目标不是可恢复的中断/未完成 assistant"
+        # incomplete（提前收尾）与 interrupted 走同一套检查点/在途工具安全判定：
+        # 最后一轮无 tool_call 时 inflight 已清空，得到 waiting，用户点气泡
+        # 「继续执行」走正常交互授权续跑；若检查点仍有在途工具则照旧要求确认。
+        # incomplete 不会被启动恢复扫描（只扫 running），无人值守不会自动重放。
         # Check EVERY later message, not merely the last assistant: user input supersedes a goal.
         later = db.execute("SELECT id,status FROM messages WHERE session_id=? AND id>? LIMIT 1",
                            (target["session_id"], target["id"])).fetchone()
@@ -305,7 +309,12 @@ class RunRecoveryQueue:
                 row = self._get(db, message_id)
                 if row and row["status"] not in TERMINAL:
                     db.execute("UPDATE run_recovery SET status='cancelled',lease_token='',lease_until=0,last_error='用户取消恢复',updated_at=? WHERE message_id=? AND user_id=?", (time.time(), message_id, self.user_id))
-                    db.execute("UPDATE messages SET status='stopped' WHERE id=? AND status='interrupted'", (message_id,))
+                    # incomplete（提前收尾）与 interrupted 同属可续跑源状态：取消
+                    # 恢复时都应落 stopped，避免 incomplete 行残留「可继续执行」语义。
+                    db.execute(
+                        "UPDATE messages SET status='stopped' WHERE id=? AND status IN ('interrupted','incomplete')",
+                        (message_id,),
+                    )
                 return self._get(db, message_id)
         return await asyncio.to_thread(run)
 

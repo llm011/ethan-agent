@@ -241,10 +241,14 @@ async def run_bridge(payload: dict[str, Any], *, owner_user_id: str) -> dict[str
             set_consent_provider(previous_consent)
         reply = _sanitize_output(getattr(result, "content", "") if result is not None else "")
         if reply:
+            # 透传提前收尾终态：incomplete 不能在桥接落库时被默认 completed 掩盖。
+            result_status = getattr(result, "status", "completed") or "completed"
             assistant_msg = Message(
                 role="assistant",
                 content=reply,
                 model=getattr(agent, "model", model) or model,
+                status=result_status,
+                error=getattr(result, "error", None),
             )
             await store.save_message(session.id, assistant_msg)
         return {"ok": True, "text": reply}

@@ -75,7 +75,7 @@ async def _produce(agent, run, store, message, settings, source, delivery):
     from ethan.core.run_manager import RunManager
     from ethan.core.stream_collector import StreamCollector
     from ethan.interface.routers.producers import _save_progress
-    from ethan.providers.base import Message
+    from ethan.providers.base import IncompleteEvent, Message
 
     class DenyAll(ConsentProvider):
         def policy_check(self, tool, side_effect):
@@ -102,10 +102,21 @@ async def _produce(agent, run, store, message, settings, source, delivery):
             agent._checkpoint_callback = recorder
             await recorder({"kind": "created"})
         run.emit({"model": agent.model})
+        incomplete_outcome = None
         async with asyncio.timeout(120):
             async for item in agent.stream_chat([message]):
                 if agent._event_summary_unavailable:
                     # Discard the generic success-like fallback synthesized by Agent.
+                    continue
+                if isinstance(item, IncompleteEvent):
+                    # 与原生 producer 同一语义：承诺动作却未执行、补偿一次仍如此，
+                    # 落 incomplete 而非伪装 completed（事件摘要路径也不能谎报完成）。
+                    incomplete_outcome = {"reason_code": item.reason_code, "message": item.message}
+                    run.emit({
+                        "incomplete": True,
+                        "reason_code": item.reason_code,
+                        "message": item.message,
+                    })
                     continue
                 text = collector.feed(item)
                 if text:
@@ -120,15 +131,22 @@ async def _produce(agent, run, store, message, settings, source, delivery):
             if recorder is not None:
                 await recorder({"kind": "generation", "messages": agent._wire_transcript})
             run.emit({"content": content})
+        final_status = "incomplete" if incomplete_outcome else "completed"
         result = Message(role="assistant", content=content, reasoning=collector.reasoning or None,
-                         usage=collector.usage_dict, status="completed")
+                         usage=collector.usage_dict, status=final_status,
+                         error=(incomplete_outcome or {}).get("message") or None)
         result._wire_transcript = list(getattr(agent, "_wire_transcript", []) or [])
         await store.update_message(progress_id, run.session_id, result)
         if recorder is not None:
-            await recorder.finish("completed")
+            await recorder.finish(final_status)
         await store.touch(run.session_id)
         state = "done"
-        run.emit({"done": True, "usage": collector.usage_dict})
+        done_evt = {"done": True, "usage": collector.usage_dict}
+        if incomplete_outcome:
+            done_evt["incomplete"] = True
+            done_evt["reason_code"] = incomplete_outcome["reason_code"]
+            done_evt["message"] = incomplete_outcome["message"]
+        run.emit(done_evt)
     except asyncio.CancelledError:
         state = "interrupted"
         raise

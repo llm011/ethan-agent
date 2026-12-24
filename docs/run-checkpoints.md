@@ -16,9 +16,22 @@ commit 后才消费。若进程恰在 checkpoint terminal 与渠道 final 保存
 
 `note_gap` 工具记下的信息缺口存在检查点 `open_questions`（最多 5 条，阻塞优先、同优先级留最新；`resolved` 消掉）。`resume_context` 带出未解决缺口，续跑先补齐；定时任务下一轮把它拼进 runtime_context。`ask_user` 超时也记一条阻塞缺口——没人回应不等于问题消失。缺口只描述「还缺什么」，不构成自动重放或自动授权。
 
-Web `POST /api/chat/{session_id}/resume/{message_id}` 经认证、SessionStore 当前 profile 查找与 `interrupted → completed` CAS 认领，准备失败/取消时回退 interrupted（`interface/routers/resume.py`），读取结构化
+Web `POST /api/chat/{session_id}/resume/{message_id}` 经认证、SessionStore 当前 profile 查找与 `interrupted/incomplete → completed` CAS 认领，准备失败/取消时回退 interrupted（`interface/routers/resume.py`），读取结构化
 检查点后走常规 chat。完成部分可供下一请求参考，外部 CLI 内部工具和已有进程不会重连；
 没有已知结果时先核验，无法核验应报告未知。进程内任务中心注册表不等于持久执行队列。
+
+`incomplete` 是独立终态，不等于中断/停止/网络断流：模型正常返回 finish=stop 的纯文本，
+却用「我这就读/查/更新」承诺了即时动作且未发出 tool_call。`core/premature_finish.py`
+做保守识别（疑问/澄清/拒绝/建议/完成陈述不误伤），`agent_loop` 给整场 run **最多一次**
+定向 nudge；补偿后仍只承诺不执行时 yield `IncompleteEvent`，producer 把消息落
+`status="incomplete" + 中性 error`，done 事件带 `incomplete=true`。双端气泡经共享
+`ChatStatusBanner` 显示「未完成 + 继续执行」；刷新/重连以 DB 状态为准。该状态不被启动
+恢复扫描（只扫 running），不会被无人值守恢复器自动重放，手动续跑仍走正常 consent/预算。
+续跑成功走 `incomplete/interrupted → completed` CAS；续跑中用户停止或在恢复面板取消，
+`incomplete/interrupted → stopped` 同样按源状态 CAS 收口，不残留「可继续」旧语义。
+非流式 `/chat` 与 LarkAgentX 桥接透传 `Message.status="incomplete"`，事件 webhook 旁路
+（`event_producer`）也识别 `IncompleteEvent`，不会把未完成摘要谎报成 completed。
+上游确实返回时记录去内容化 `finish_reason`（StreamChunk/IncompleteEvent），取不到为 None。
 
 看门狗不因 SSE 静默取消运行中的 producer；工具、模型、外部内核和交互等待各自承担
 timeout。用户主动停止写 `stopped`，系统取消写 `interrupted + error`，可显式续跑；

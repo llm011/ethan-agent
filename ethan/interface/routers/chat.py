@@ -534,7 +534,9 @@ async def chat(req: ChatRequest, request: Request, user_id: str = Depends(verify
         response.model = agent._provider.model
         if checkpoint_row is not None:
             await store.update_message(checkpoint_row, req.session_id, response)
-            await checkpoint.finish("completed")
+            # 提前收尾（承诺动作却未执行、补偿一次仍如此）：response.status 已由
+            # agent.chat 置为 incomplete，检查点 phase 必须一致，不能硬写 completed。
+            await checkpoint.finish(getattr(response, "status", "completed") or "completed")
         else:
             await store.save_message(req.session_id, response)
         await store.touch(req.session_id)

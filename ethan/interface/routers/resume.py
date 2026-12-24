@@ -215,6 +215,7 @@ async def _track_resume(iterator, queue, claim, store, consent=None):
     error = ""
     done = False
     stopped = False
+    incomplete = False
     try:
         async for chunk in iterator:
             text = chunk.decode() if isinstance(chunk, bytes) else chunk
@@ -230,18 +231,33 @@ async def _track_resume(iterator, queue, claim, store, consent=None):
                         error = str(event["error"])
                     if event.get("done"):
                         done = True
+                        if event.get("incomplete"):
+                            incomplete = True
                     if event.get("stopped") or event.get("cancelled"):
                         stopped = True
             yield chunk
         if stopped:
             await queue.finish(message_id, token, "cancelled", "用户已停止续跑")
-            await store.update_message_status(message_id, "stopped", expected="interrupted")
+            # 原行可能是 interrupted（崩溃）或 incomplete（提前收尾）：续跑中用户
+            # 主动停止时两者都应转 stopped，避免 incomplete 行残留可继续的旧语义。
+            for previous in ("interrupted", "incomplete"):
+                if await store.update_message_status(message_id, "stopped", expected=previous):
+                    break
         elif consent is not None and consent.blocked:
             await queue.finish(message_id, token, "needs_confirmation", "恢复过程中请求非只读操作或授权，已拒绝自动执行，请人工核查")
-        elif done and not error:
+        elif done and not error and not incomplete:
             # Token-fenced update: a cancel/late consumer cannot complete a different claim.
+            # 原行可能是 interrupted（崩溃）或 incomplete（提前收尾），两者都允许转完成。
             if await queue.finish(message_id, token):
-                await store.update_message_status(message_id, "completed", expected="interrupted")
+                for previous in ("interrupted", "incomplete"):
+                    if await store.update_message_status(message_id, "completed", expected=previous):
+                        break
+        elif done and incomplete:
+            # 续跑后模型仍只承诺不执行：保持 incomplete 语义，不记恢复成功。
+            await queue.finish(
+                message_id, token, "needs_confirmation",
+                "续跑后模型仍未执行承诺动作，保持未完成状态，请人工核查",
+            )
         elif error:
             await queue.retry(message_id, token, error)
         else:

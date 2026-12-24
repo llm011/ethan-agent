@@ -14,7 +14,20 @@ from ethan.core.agent_loop_state import (
 )
 from ethan.core.agent_tool_phase import StreamToolPhase
 from ethan.core.context import get_injected_messages, reset_active_tools
-from ethan.providers.base import InjectEvent, Message, SkillsMatchedEvent, ToolEvent
+from ethan.core.premature_finish import (
+    INCOMPLETE_REASON_CODE,
+    INCOMPLETE_USER_MESSAGE,
+    PREMATURE_NUDGE_MESSAGE,
+    looks_like_action_promise,
+    should_nudge_premature_finish,
+)
+from ethan.providers.base import (
+    IncompleteEvent,
+    InjectEvent,
+    Message,
+    SkillsMatchedEvent,
+    ToolEvent,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +123,10 @@ async def run_loop(agent, messages, transport):
                 return
 
         response = state.response
+        if response.is_tool_call:
+            # 补偿提醒已生效：模型真的发出了动作调用，清除等待复核标记，
+            # 后续工具轮后的正常文本收尾不再被当成第二次承诺。
+            state.premature_awaiting = False
         if not response.is_tool_call:
             has_content = bool(response.content if transport.streaming else (response.content or "").strip())
             if state.monitor.awaiting_decision_response and has_content and not finalize:
@@ -117,6 +134,49 @@ async def run_loop(agent, messages, transport):
                 state.monitor.silent_decision_count += 1
                 state.monitor.awaiting_decision_response = False
                 working.append(Message("user", "[继续执行任务。请直接调用工具完成下一步，不要用文字描述你的决策。]"))
+                continue
+            # 提前收尾复核：上一轮已注入唯一一次定向提醒，这一轮仍是纯文本。
+            if state.premature_awaiting:
+                state.premature_awaiting = False
+                if looks_like_action_promise(response.content or ""):
+                    # 第二次仍只承诺、不执行：明确落 incomplete，不再给第三次机会，
+                    # 也绝不伪装成 stopped / 网络断流 / 正常 completed。
+                    logger.info(
+                        "premature finish persists after one nudge session=%s finish_reason=%s",
+                        getattr(agent, "session_id", "") or "", state.finish_reason,
+                    )
+                    if transport.streaming:
+                        yield IncompleteEvent(
+                            reason_code=INCOMPLETE_REASON_CODE,
+                            message=INCOMPLETE_USER_MESSAGE,
+                            finish_reason=state.finish_reason,
+                        )
+                        return
+                    yield Message(
+                        role="assistant",
+                        content=response.content or "",
+                        status="incomplete",
+                        error=INCOMPLETE_USER_MESSAGE,
+                    )
+                    return
+                # 补偿后给的是结论/澄清/拒绝：按正常文本答案定稿。
+                if not transport.streaming:
+                    yield response
+                return
+            # 首次识别「即时动作承诺但无工具调用」：给整场 run 唯一一次定向机会。
+            # 与 decision nudge 同构：撤下本轮 assistant 响应（wire 已留存），
+            # 注入提醒后 continue，下一轮仍走完整权限/预算/consent 管线。
+            if (not finalize and not state.premature_nudge_used
+                    and should_nudge_premature_finish(
+                        content=response.content,
+                        tool_calls=response.tool_calls,
+                        already_nudged=state.premature_nudge_used,
+                        finalize=finalize,
+                    )):
+                state.premature_nudge_used = True
+                state.premature_awaiting = True
+                working.pop()
+                working.append(Message("user", PREMATURE_NUDGE_MESSAGE))
                 continue
             if transport.streaming and finalize and not response.content:
                 async for event in transport.ensure_nonempty(agent, state, "finalize"):
