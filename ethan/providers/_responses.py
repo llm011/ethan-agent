@@ -58,6 +58,62 @@ def parse_usage(usage) -> dict:
     return usage_dict
 
 
+def _is_complete_json_container(text: str) -> bool:
+    """text 是否为一份完整、非空的 JSON 对象或数组（且不含尾随垃圾）。
+
+    只认 {...} / [...] 两种容器：标量、半截片段、"null" 之类都不是上游会重发的
+    「完整参数快照」形态，一律不参与合并判定。
+    """
+    s = text.strip()
+    if len(s) < 2 or s[0] not in "{[" or s[-1] != ("}" if s[0] == "{" else "]"):
+        return False
+    try:
+        parsed = json.loads(s)
+    except (json.JSONDecodeError, ValueError):
+        return False
+    return isinstance(parsed, (dict, list))
+
+
+def _merge_tool_arguments(existing: str, incoming: str) -> str:
+    """合并流式 tool_calls 的一段 function.arguments（增量分片 vs 整份快照重发）。
+
+    标准 OpenAI 流里 arguments 是分片增量（'{"city": ' / '北京' / '}'），原样拼接。
+    但部分网关（Codex 转换层、自研中转、Responses→chat 层、重试/缓存代理）会在
+    后续 chunk（常见于 finish 或 usage 帧）重发**完整**参数 JSON，或把已累积的
+    整份快照再发一遍；无脑 `+=` 会拼出 '{"city":"北京"}{"city":"北京"}'，后续
+    json.loads 失败被静默吞成 {}，表现为「工具执行了但参数全空」。判定规则：
+
+    1. existing 为空 → 直接取 incoming（原样）。
+    2. existing == incoming 且 incoming 本身是合法 JSON → 重复快照，保持原样。
+    3. incoming 是一份完整的 JSON 对象/数组（`_is_complete_json_container`），
+       且 `existing + incoming` 拼起来不合法 JSON（说明这两段不可能是一条流里
+       的连续分片，而是「旧内容 + 新整份快照」）→ 用 incoming 替换 existing，
+       即最新快照为准。前提：正常分片流里 existing 不可能是「互不相干的完整
+       JSON」——一个工具参数的顶层只有一个对象，不会出现 `{"a":1}` + `{"b":2}`
+       这种连续两份完整参数；真出现了那也是网关把两份快照都发过来了，以新的为准。
+    4. 其余一律按原样增量拼接 —— 拿不准时保持旧行为，绝不误伤合法分片：
+       - existing 为空时 incoming 即使不完整也直接保留（同 1）；
+       - 两段都是半截片段时 incoming 不满足完整容器，照常拼接；
+       - 正常分片拼到一半绝不是完整合法 JSON（前提：existing 本身在分片过程中
+         不是互不相干的完整 JSON，见 3 的联合解析——已经能拼成合法 JSON 时
+         incoming 再是完整容器也不会被替换，例如分片 `{"a":1` + `}` 中 `}` 不是容器）。
+    """
+    if not existing:
+        return incoming
+    if not incoming:
+        return existing
+    incoming_stripped = incoming.strip()
+    if existing.strip() == incoming_stripped and _is_complete_json_container(incoming_stripped):
+        return existing
+    if _is_complete_json_container(incoming_stripped):
+        try:
+            json.loads(existing + incoming)
+        except (json.JSONDecodeError, ValueError):
+            # 拼不合法 + incoming 自身完整 → 上游重发了整份新快照，以最新为准
+            return incoming
+    return existing + incoming
+
+
 def parse_choice(choice, usage=None) -> Message:
     msg = choice.message
     tool_calls = []

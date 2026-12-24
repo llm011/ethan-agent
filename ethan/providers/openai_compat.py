@@ -486,6 +486,7 @@ class OpenAICompatProvider(BaseProvider):
 
         tool_calls_acc: dict[int, dict] = {}
         final_tool_calls: list[ToolCall] = []
+        _bad_args_warned: set[str] = set()  # 参数 JSON 解析失败只 warn 一次（按 工具名+原始串 去重）
         stream_usage = None
         last_finish_reason: str | None = None  # 去内容化的上游结束原因（可观测性）
         content_buf = ""  # 缓冲区：检测 DSML 标记
@@ -642,7 +643,11 @@ class OpenAICompatProvider(BaseProvider):
                         if tc_delta.function.name:
                             tool_calls_acc[idx]["name"] = tc_delta.function.name
                         if tc_delta.function.arguments:
-                            tool_calls_acc[idx]["args_raw"] += tc_delta.function.arguments
+                            # 标准流是分片增量直接拼接；但部分网关会在后续 chunk 重发
+                            # 完整参数快照（见 _merge_tool_arguments），由它区分两种情况
+                            tool_calls_acc[idx]["args_raw"] = _responses._merge_tool_arguments(
+                                tool_calls_acc[idx]["args_raw"], tc_delta.function.arguments
+                            )
 
             if finish_reason in ("tool_calls", "stop"):
                 # 处理缓冲区中可能的文本 tool calls。三种格式**顺序、非互斥**地处理：
@@ -695,7 +700,17 @@ class OpenAICompatProvider(BaseProvider):
                     try:
                         args = json.loads(tc["args_raw"]) if tc["args_raw"] else {}
                     except json.JSONDecodeError:
+                        # 拼坏的参数此前被静默吞成 {}（工具照常执行但参数全空），很难排查。
+                        # 记一条 warning 留痕（截断前 200 字符，同一工具同一串只 warn 一次）。
                         args = {}
+                        _warn_key = f"{tc['name']}\x00{tc['args_raw']}"
+                        if _warn_key not in _bad_args_warned:
+                            _bad_args_warned.add(_warn_key)
+                            import logging as _log
+                            _log.getLogger("ethan.providers.openai_compat").warning(
+                                "[stream_chat] tool arguments JSON parse failed, using {}: model=%s tool=%s args_raw[:200]=%r",
+                                self._model, tc["name"], tc["args_raw"][:200],
+                            )
                     tool_calls.append(ToolCall(id=tc["id"], name=tc["name"], arguments=args))
                 # If usage is already present in this chunk, it's the true final chunk.
                 # If not, and stream_options is enabled, we expect a subsequent standalone usage chunk.
