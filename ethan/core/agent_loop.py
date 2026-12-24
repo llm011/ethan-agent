@@ -32,6 +32,37 @@ from ethan.providers.base import (
 logger = logging.getLogger(__name__)
 
 
+def _premature_terminal_event(agent, content, state, *, streaming):
+    """nudge 后的响应仍只承诺时，构造 incomplete 终态事件。
+
+    消费 ``premature_awaiting`` 标记。返回 None 表示不拦截：要么本轮不在
+    补偿复核窗口，要么模型已经给出结论/澄清（交由调用方正常定稿）。
+    空响应走 empty-retry 旁路时也必须经过这里，否则会绕过唯一一次补偿的
+    终态保证，把「重试后仍承诺」误落成 completed。
+    """
+    if not state.premature_awaiting:
+        return None
+    state.premature_awaiting = False
+    if not looks_like_action_promise(content or ""):
+        return None
+    logger.info(
+        "premature finish persists after one nudge session=%s finish_reason=%s",
+        getattr(agent, "session_id", "") or "", state.finish_reason,
+    )
+    if streaming:
+        return IncompleteEvent(
+            reason_code=INCOMPLETE_REASON_CODE,
+            message=INCOMPLETE_USER_MESSAGE,
+            finish_reason=state.finish_reason,
+        )
+    return Message(
+        role="assistant",
+        content=content or "",
+        status="incomplete",
+        error=INCOMPLETE_USER_MESSAGE,
+    )
+
+
 async def run_loop(agent, messages, transport):
     """The single orchestration shared by chat and streaming, not public delegation."""
     agent._executor.reset_cache()
@@ -96,6 +127,14 @@ async def run_loop(agent, messages, transport):
             await record_generation(agent, state)
             retry_success = bool(response.content if transport.streaming else (response.content or "").strip())
             if retry_success or response.is_tool_call:
+                # premature nudge 后的空响应重试成功：先过承诺复核，不能让
+                # 这条早返回旁路把「仍只承诺」直接定稿成 completed。
+                if not response.is_tool_call:
+                    terminal = _premature_terminal_event(
+                        agent, response.content or "", state, streaming=transport.streaming)
+                    if terminal is not None:
+                        yield terminal
+                        return
                 working.append(response)
                 if not response.is_tool_call:
                     injected = state.late_injection()
@@ -113,6 +152,15 @@ async def run_loop(agent, messages, transport):
                 await record_generation(agent, state)
                 async for event in transport.ensure_nonempty(agent, state, "nudge_exhausted" if transport.streaming else "finalize"):
                     yield event
+                # 耗尽兜底文本同样要过 premature 复核（nudge 窗口内）。
+                terminal = _premature_terminal_event(
+                    agent, state.response.content or "", state, streaming=transport.streaming)
+                if terminal is not None:
+                    if transport.streaming:
+                        yield terminal
+                    else:
+                        yield terminal
+                    return
                 injected = state.late_injection(state.response, append_response=True)
                 if injected:
                     if transport.streaming:
@@ -137,27 +185,12 @@ async def run_loop(agent, messages, transport):
                 continue
             # 提前收尾复核：上一轮已注入唯一一次定向提醒，这一轮仍是纯文本。
             if state.premature_awaiting:
-                state.premature_awaiting = False
-                if looks_like_action_promise(response.content or ""):
-                    # 第二次仍只承诺、不执行：明确落 incomplete，不再给第三次机会，
-                    # 也绝不伪装成 stopped / 网络断流 / 正常 completed。
-                    logger.info(
-                        "premature finish persists after one nudge session=%s finish_reason=%s",
-                        getattr(agent, "session_id", "") or "", state.finish_reason,
-                    )
-                    if transport.streaming:
-                        yield IncompleteEvent(
-                            reason_code=INCOMPLETE_REASON_CODE,
-                            message=INCOMPLETE_USER_MESSAGE,
-                            finish_reason=state.finish_reason,
-                        )
-                        return
-                    yield Message(
-                        role="assistant",
-                        content=response.content or "",
-                        status="incomplete",
-                        error=INCOMPLETE_USER_MESSAGE,
-                    )
+                # 第二次仍只承诺、不执行：明确落 incomplete，不再给第三次机会，
+                # 也绝不伪装成 stopped / 网络断流 / 正常 completed。
+                terminal = _premature_terminal_event(
+                    agent, response.content or "", state, streaming=transport.streaming)
+                if terminal is not None:
+                    yield terminal
                     return
                 # 补偿后给的是结论/澄清/拒绝：按正常文本答案定稿。
                 if not transport.streaming:

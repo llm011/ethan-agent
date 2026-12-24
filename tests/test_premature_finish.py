@@ -249,6 +249,55 @@ def test_nonstreaming_promise_twice_returns_incomplete_message(monkeypatch, isol
     assert "档案" in result.content
 
 
+def test_empty_retry_after_nudge_still_promise_yields_incomplete(monkeypatch, isolated_data_dir):
+    """nudge 后第二轮空响应触发既有 empty-retry：重试后仍承诺也必须落 incomplete。
+
+    回归评审发现的旁路：empty-retry 的早返回路径绕过 premature_awaiting 复核，
+    会把「承诺 → 空 → 重试仍承诺」误定稿成 completed。
+    """
+    provider = _FakeProvider([
+        Message(role="assistant", content="我这就去读档案。"),
+        Message(role="assistant", content=""),
+        Message(role="assistant", content="马上就读，别急。"),
+    ])
+    agent = _agent_with_provider(provider, monkeypatch)
+
+    async def run():
+        events = []
+        async for ev in agent.stream_chat([Message(role="user", content="更新进展")]):
+            events.append(ev)
+        return events
+
+    events = asyncio.run(run())
+    assert provider.calls == 3
+    assert len([e for e in events if isinstance(e, IncompleteEvent)]) == 1
+
+    # 非流式同形态
+    provider2 = _FakeProvider([
+        Message(role="assistant", content="我这就去读档案。"),
+        Message(role="assistant", content=""),
+        Message(role="assistant", content="马上就读，别急。"),
+    ])
+    agent2 = _agent_with_provider(provider2, monkeypatch)
+    result = asyncio.run(agent2.chat([Message(role="user", content="更新进展")]))
+    assert provider2.calls == 3
+    assert result.status == "incomplete"
+
+
+def test_empty_retry_after_nudge_then_conclusion_completes(monkeypatch, isolated_data_dir):
+    """对照：空响应重试后给的是正常结论，不能被 premature 复核误伤。"""
+    provider = _FakeProvider([
+        Message(role="assistant", content="我这就去读档案。"),
+        Message(role="assistant", content=""),
+        Message(role="assistant", content="结论：档案口径已核对完毕。"),
+    ])
+    agent = _agent_with_provider(provider, monkeypatch)
+    result = asyncio.run(agent.chat([Message(role="user", content="更新进展")]))
+    assert provider.calls == 3
+    assert result.status != "incomplete"
+    assert "结论" in result.content
+
+
 def test_question_clarification_not_nudged(monkeypatch, isolated_data_dir):
     """向用户澄清的问句是合法收尾，不补偿。"""
     provider = _FakeProvider(
