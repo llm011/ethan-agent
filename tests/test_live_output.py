@@ -369,6 +369,28 @@ def test_timeout_kills_process_and_reports_end():
     asyncio.run(scenario())
 
 
+def test_timeout_still_applies_when_stdout_closes_before_the_process_exits():
+    """命令提前关闭 stdout 却继续运行时，配置的超时必须仍然生效。
+
+    回归防护：读取与等待退出若各自计时，`exec 1>/dev/null; long_job &` 这类命令
+    会在 EOF 后无限等待进程退出，配置的 timeout 形同虚设（改造前 communicate()
+    是整体超时的）。
+    """
+    async def scenario():
+        run = ChatRun("s")
+        CURRENT_TOOL_CALL.set((run, "call-1"))
+        t0 = asyncio.get_running_loop().time()
+        result = await ShellTool().run(
+            command="exec 1>/dev/null 2>&1; sleep 20 & wait", timeout=1,
+        )
+        took = asyncio.get_running_loop().time() - t0
+        assert result == "Command timed out after 1s"
+        assert took < 6, f"超时未生效：耗时 {took:.1f}s（配置 1s）"
+        assert get_live_output_registry().for_run(run) == []
+
+    asyncio.run(scenario())
+
+
 def test_cancelling_the_tool_kills_process_and_reports_end():
     async def scenario():
         run = ChatRun("s")

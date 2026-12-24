@@ -510,6 +510,15 @@ def _kill_process_group(proc: asyncio.subprocess.Process) -> None:
         pass
 
 
+async def _pump_and_wait(proc: asyncio.subprocess.Process, item) -> bytes:
+    """读完 stdout 并等进程退出，二者合为一个可整体超时的协程。"""
+    from ethan.core.live_output import pump
+
+    raw = await pump(proc, item)
+    await proc.wait()
+    return raw
+
+
 async def _reap(proc: asyncio.subprocess.Process) -> None:
     """杀掉进程组后真正等子进程退出（回收僵尸）。``_kill_process_group`` 是同步函数，
     里面的 ``proc.wait()`` 只是创建了一个不会执行的协程；这里补上真正的等待。"""
@@ -529,7 +538,7 @@ async def _read_output(proc: asyncio.subprocess.Process, command: str, timeout: 
     推送只影响客户端看到什么，不影响这里的返回值：模型拿到的仍是未经清洗的完整输出。
     没有归属信息（单轮 CLI、测试直接调用）时退化为纯读取。
     """
-    from ethan.core.live_output import get_live_output_registry, pump
+    from ethan.core.live_output import get_live_output_registry
     from ethan.tools.registry import CURRENT_TOOL_CALL
 
     owner = CURRENT_TOOL_CALL.get()
@@ -541,9 +550,10 @@ async def _read_output(proc: asyncio.subprocess.Process, command: str, timeout: 
         if item is None:
             stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
             return stdout.decode(errors="replace").strip()
-        # pump 只读 stdout（stderr 已并入 stdout），进程退出由下面的 wait 负责。
-        raw = await asyncio.wait_for(pump(proc, item), timeout=timeout)
-        await asyncio.wait_for(proc.wait(), timeout=30)
+        # 读取与等待退出必须共用同一个 timeout（与 communicate() 的语义一致）：
+        # 命令可能提前关闭 stdout 却继续运行（`exec 1>/dev/null; long_job &`），
+        # 此时 pump 会在 EOF 立刻返回，若 wait 另起计时，配置的超时就形同虚设。
+        raw = await asyncio.wait_for(_pump_and_wait(proc, item), timeout=timeout)
         # 收尾：把节流窗口里还没发出去的尾巴推完。
         tail = item.flush(force=True)
         if tail is not None:
