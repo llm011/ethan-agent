@@ -69,9 +69,11 @@ knowledge_read(source="...md")
 knowledge_add(content="...", title="笔记", tags=["python"])
 knowledge_edit(source="...md", content="...", mode="append")
 knowledge_import_history(preview=True, start="2026-01-01", end="2026-01-31")
+people_event_write(events=[...], preview=True)
 ```
 - 语义搜索 + 全文管理
 - 支持追加或替换模式
+- `people_event_write` 是通用人物工作事件入口（不依赖飞书任务/采集器）：默认 `preview=true` 只出小范围预览；`preview=false` 才写 `人物 - {name}` 档案。带显式名单（`~/.ethan/work/team.yaml`）或当次 `authorized_persons` 授权闸门，按事件时间归季度，身份+事件聚类、多来源保留、更正单独留存、锚点幂等；薪资/评级等敏感信号默认拦截。详见 [知识库文档](knowledge.md#人物工作事件通用写入people_event_write)
 
 ---
 

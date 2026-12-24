@@ -79,6 +79,19 @@ knowledge_read(source="搜索返回的ref", full=True, max_chars=6000, offset=0,
 
 名片知识库（people-kb）插件启用时，Web/Desktop 知识库目录树把 source 路径含 `people` 目录或 tags 命中 `people`/`work/people`/`life/people` 的条目统一归入顶层「名片知识库」分类，其下按 work/life 再分一层；不迁移文件，也不改变后端检索。插件未启用时这批条目仍按原 tags 分组展示。分类规则在 `packages/shared/src/lib/knowledge-tree.ts`，两端共用。
 
+### 人物工作事件通用写入（people_event_write）
+
+`people_event_write` 是与具体采集来源、飞书任务或监控定时任务无关的人物事件写入入口：手工记录、会话导入、群聊/文档沉淀都走它。规范见内置技能 `people-kb/references/event-record-rules.md`，可执行规则在 `ethan/knowledge/event_records.py` 与 `ethan/knowledge/people_event_writer.py`。
+
+- **默认预览**：`preview=true`（默认）只做授权判定、聚类、幂等比对并返回小范围预览（拟写/跳过/季度/来源/更正），不写盘；用户确认后 `preview=false` 才提交，写入属于 `side_effect`，走工具授权流程，无人值守渠道不会自动批准。
+- **授权范围**：只允许 `~/.ethan/work/team.yaml` 的 `members` 显式名单与当次 `authorized_persons` 点名授权的人；无名单且未点名时整批拒绝，不推断汇报关系、不扩大采集。
+- **事件时间归季度**：`event_date` 必填且为事件实际发生日期（不允许用写入时间顶替），季度键 `YYYY-Qn` 由 `event_quarter()` 计算；档案内仍按 `# YYYY-MM` / `## MM-DD` 组织。
+- **身份 + 事件去重**：不同人永不合并；同人同事件按稳定 `event_key`（message_id/文档 token）或归一化文本指纹聚类，多来源全部保留在同一条；动词替换型弱相似不自动合并，只进预览提示。同一事件出现不同事件日期时按日期分别保留，不吞掉不同事实，跨季度给出冲突提示。
+- **更正留存**：`kind="correction"` 或含「更正/修正/实际是」信号的条目单独成行（`[更正]` 前缀），不覆盖原文、不当重复跳过，并尽量关联被更正条目。
+- **幂等账本**：锚点（`key:<稳定键>` 或 `fp:<身份+文本指纹>`，多日期追加 `@日期`）记入当前 profile 的 `people_events/anchors.json`（原子写），Obsidian 后端同时写 `people-events` frontmatter；重放不产生重复条目。
+- **敏感边界**：命中薪资/评级/排名/健康等信号默认拦截；`allow_sensitive=true` 也只允许写入本地隔离后端（filesystem/obsidian），external/notion 等可能共享的后端一律拒绝。不做自动评分/排序。
+- **后端**：复用 `knowledge_*` 同一后端（含 Obsidian vault / scene 隔离），写入 `人物 - {name}` 档案的 `people/` 子目录（tags 首个为 `people`），不新增存储类型。
+
 ## 历史对话导入
 
 `sessions.db` 中的历史会话可以导出为 Markdown 笔记写入当前知识库后端（filesystem / obsidian / external / notion 都走 `add`/`update` 契约），默认落到 `conversations/<来源>/`（标签 `conversations/<source>`）。实现见 [history_import.py](../ethan/knowledge/history_import.py)。
