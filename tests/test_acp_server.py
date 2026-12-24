@@ -562,3 +562,41 @@ def test_consent_event_is_streamed_shape():
         provider.cancel_all()  # 清理未决 task
 
     asyncio.run(run())
+
+
+def test_orca_system_prompt_meta_injected():
+    """Orca _meta.orca.systemPrompt.append 解析、capability 声明与注入 runtime_context。"""
+    from ethan.acp_server.server import _extract_orca_system_prompt
+    from ethan.acp_server.session import ACPSession
+
+    assert _extract_orca_system_prompt({"orca": {"systemPrompt": {"append": "Bot preamble"}}}) == "Bot preamble"
+    assert _extract_orca_system_prompt(None) == ""
+    assert _extract_orca_system_prompt({"orca": {"systemPrompt": {"append": "  "}}}) == ""
+    assert _extract_orca_system_prompt({"orca": {}}) == ""
+
+    agent = EthanACPAgent()
+    resp = asyncio.run(agent.initialize(protocol_version=1))
+    meta = resp.agent_capabilities.field_meta
+    assert meta == {"orca": {"systemPrompt": {"append": True}}}
+
+    sess = ACPSession(session_id="s_test", cwd="/tmp", conn=None)
+    sess.set_standing_instructions("Orca bot rules: answer briefly")
+
+    # 验证 _make_agent 把常驻指令拼进 runtime_context（patch create_agent / consent）
+    import ethan.core.agent_factory as af
+
+    class _FakeAgent:
+        runtime_context = ""
+        is_owner = True
+        session_id = ""
+
+    fake = _FakeAgent()
+    orig_factory = af.create_agent
+    try:
+        af.create_agent = lambda **kw: fake
+        asyncio.run(sess._make_agent())
+        assert "<host_instructions>" in fake.runtime_context
+        assert "Orca bot rules: answer briefly" in fake.runtime_context
+        assert fake.is_owner is False
+    finally:
+        af.create_agent = orig_factory

@@ -49,6 +49,20 @@ def _configure_stderr_logging() -> None:
     root.setLevel(logging.INFO)
 
 
+def _extract_orca_system_prompt(field_meta) -> str:
+    """读取 ACP session `_meta.orca.systemPrompt.append`（Orca Bot / chat 注入的常驻系统指令）。"""
+    if not isinstance(field_meta, dict):
+        return ""
+    orca = field_meta.get("orca")
+    if not isinstance(orca, dict):
+        return ""
+    sp = orca.get("systemPrompt")
+    if not isinstance(sp, dict):
+        return ""
+    text = sp.get("append")
+    return text if isinstance(text, str) and text.strip() else ""
+
+
 class EthanACPAgent(Agent):
     """ACP agent：管理 ACPSession 生命周期，prompt 时驱动 stream_chat。"""
 
@@ -68,24 +82,31 @@ class EthanACPAgent(Agent):
             agent_capabilities=AgentCapabilities(
                 load_session=True,
                 prompt_capabilities=PromptCapabilities(image=True, embedded_context=True),
+                field_meta={"orca": {"systemPrompt": {"append": True}}},
             ),
         )
 
     # ── session/new ──────────────────────────────────────────────────
 
-    async def new_session(self, cwd: str, mcp_servers=None, **kw) -> NewSessionResponse:
+    async def new_session(self, cwd: str, mcp_servers=None, field_meta=None, **kw) -> NewSessionResponse:
         from ethan.memory.session import _generate_id
 
         session_id = _generate_id()
         session = ACPSession(session_id=session_id, cwd=cwd, conn=self._conn)
+        instructions = _extract_orca_system_prompt(field_meta)
+        if instructions:
+            session.set_standing_instructions(instructions)
         await session.create_in_store()
         self._sessions[session_id] = session
         return NewSessionResponse(session_id=session_id)
 
     # ── session/load（历史会话恢复）───────────────────────────────────
 
-    async def load_session(self, session_id: str, cwd: str = "", mcp_servers=None, **kw) -> LoadSessionResponse:
+    async def load_session(self, session_id: str, cwd: str = "", mcp_servers=None, field_meta=None, **kw) -> LoadSessionResponse:
         session = ACPSession(session_id=session_id, cwd=cwd, conn=self._conn)
+        instructions = _extract_orca_system_prompt(field_meta)
+        if instructions:
+            session.set_standing_instructions(instructions)
         if not await session.exists_in_store():
             from acp.exceptions import RequestError
 

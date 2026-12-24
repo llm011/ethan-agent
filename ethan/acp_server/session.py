@@ -37,6 +37,11 @@ class ACPSession:
         self.cwd = str(resolved_cwd) if resolved_cwd.is_dir() else str(Path.home())
         self._conn = conn  # AgentSideConnection，发 session_update / request_permission 用
         self._run_task: asyncio.Task | None = None  # 当前 prompt 的消费 task（cancel 用）
+        self._standing_instructions: str = ""  # ACP _meta.orca.systemPrompt.append 注入的常驻指令
+
+    def set_standing_instructions(self, text: str) -> None:
+        """保存宿主（如 Orca Bot）下发的常驻系统指令，追加进每轮 runtime_context。"""
+        self._standing_instructions = text.strip()
 
     # ── 会话创建/历史重建 ─────────────────────────────────────────────
 
@@ -137,10 +142,15 @@ class ACPSession:
         set_session_id(self.session_id)
         agent = create_agent(channel="acp")
         agent.session_id = self.session_id
-        agent.runtime_context = (
+        runtime_context = (
             f"ACP session working directory: {self.cwd}\n"
             "Resolve relative file paths and run shell/search commands in this directory."
         )
+        if self._standing_instructions:
+            runtime_context += (
+                "\n\n<host_instructions>\n" + self._standing_instructions + "\n</host_instructions>"
+            )
+        agent.runtime_context = runtime_context
         agent.is_owner = False  # daemon 无头场景，无「主人本人」语义
         set_consent_provider(ACPConsentProviderForSession(self._conn, self.session_id, agent))
         return agent
