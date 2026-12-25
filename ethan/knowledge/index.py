@@ -2,18 +2,30 @@
 
 API: KnowledgeIndex(root, db_path, parse_file), sync(), search(), read(),
 build_vectors(). Cold sync builds keywords only; embeddings are explicit work.
-All operations share a process-local DB-path RLock plus SQLite transactions.
-The DB is bound to one canonical root, never the shared memory database.
+All operations share a process-local DB-path RLock plus SQLite transactions;
+sync additionally takes a cross-process flock so concurrent full scans cannot
+race identity assignment. The DB is bound to one canonical root, never the
+shared memory database.
+
+Sync is deliberately resumable and bounded: the vault is scanned completely
+first (no write transaction held), then documents are replaced one-by-one in
+small committed batches. A scan that fails never reaches the deletion phase,
+so an interrupted/incomplete scan cannot purge the index. Interrupting a batch
+commits only the batches already durable; re-running sync converges.
 """
+from __future__ import annotations
+
 import hashlib
 import json
 import logging
+import os
 import re
 import sqlite3
 import threading
 import time
 import uuid
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
 from typing import Callable
@@ -25,6 +37,85 @@ from .index_vectors import EmbeddingUnavailable, VectorEncoder, build_vectors, v
 
 _LOCKS: dict[str, threading.RLock] = {}
 _LOCKS_GUARD = threading.Lock()
+
+#: Per-document work stays atomic; these bounds only cap how many documents /
+#: postings share one SQLite transaction and how large the WAL can grow
+#: between commits. A single oversized document is never split.
+_SYNC_DOC_BATCH = 128
+_SYNC_POSTING_BATCH = 50_000
+_DELETE_DOC_BATCH = 64
+_STAT_BATCH = 500
+#: How long a sync waits for another process's full scan to finish. Bounded
+#: batches keep a normal cold sync well under this; a crashed holder releases
+#: the kernel flock immediately. Callers already serve stale snapshots while
+#: waiting, so a timeout only matters under genuinely stuck writers.
+_SYNC_LOCK_TIMEOUT = 300.0
+
+
+class _SyncLockBusy(RuntimeError):
+    """Another process is synchronizing this same index."""
+
+
+@contextmanager
+def _cross_process_sync_lock(db_path: Path, timeout: float | None = None):
+    """Serialize whole sync scans across processes with a flock sidecar.
+
+    The process-local RLock only covers threads in one process; two ethan
+    processes (the launchd service + maintenance script, or two worktrees)
+    could otherwise both scan and assign identities. Wait for the holder:
+    skipping the scan entirely would let a second process delete/move rows
+    based on a snapshot taken before the first process committed. The kernel
+    releases the lock on crash/exit, so an interrupted run never leaves a
+    stale lock.
+
+    On platforms without fcntl we degrade to the previous behavior (SQLite
+    ``BEGIN IMMEDIATE`` still serializes writers, though identity resolution
+    may race).
+    """
+    if timeout is None:
+        timeout = _SYNC_LOCK_TIMEOUT
+    try:
+        import fcntl
+    except ImportError:  # pragma: no cover - Windows
+        yield
+        return
+    lock_path = db_path.with_name(db_path.name + ".sync-lock")
+    try:
+        fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o644)
+    except OSError:
+        logging.getLogger(__name__).warning(
+            "cannot create knowledge sync lock %s; falling back to SQLite locking", lock_path,
+            exc_info=True)
+        yield
+        return
+    deadline = time.monotonic() + max(0.0, timeout)
+    acquired = False
+    try:
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                acquired = True
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise _SyncLockBusy(
+                        f"another sync is still running for {db_path} after {timeout:.0f}s"
+                    ) from None
+                time.sleep(0.2)
+        try:
+            os.ftruncate(fd, 0)
+            os.lseek(fd, 0, os.SEEK_SET)
+            os.write(fd, f"{os.getpid()}\n".encode("ascii"))
+        except OSError:
+            pass
+        yield
+    finally:
+        if acquired:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+        os.close(fd)
 
 
 class StaleChunkError(ValueError):
@@ -173,6 +264,17 @@ class KnowledgeIndex:
 
         ctime catches same-size rewrites with restored mtime. force additionally
         detects edits on filesystems with insufficient timestamp granularity.
+
+        Durability model (bounded batches):
+        * The whole vault is scanned *before* any deletion. A scan error or a
+          file changing during parsing raises and never reaches the removal
+          phase, so an incomplete/unreadable scan cannot purge the index.
+        * Writes commit in small batches; each document's docs/chunks/postings
+          rows commit atomically. Killing the process mid-sync leaves only
+          committed batches, and the next run resumes idempotently because
+          unchanged signatures are skipped.
+        * A cross-process flock serializes scans of the same DB; SQLite
+          ``BEGIN IMMEDIATE`` remains the in-DB guard.
         Missing/unreadable root fails rather than purging the whole index.
         """
         started = time.perf_counter()
@@ -181,25 +283,29 @@ class KnowledgeIndex:
                 return 0
             if not self.root.is_dir():
                 raise FileNotFoundError(f"knowledge root unavailable: {self.root}")
-            with self._db:
-                # Serialize the snapshot and its writes across processes, not
-                # only within the process-local RLock.
-                self._db.execute("BEGIN IMMEDIATE")
-                old = {row["path"]: row for row in self._db.execute(
-                    "SELECT path,doc_id,copy_id,hash,mtime,size,ctime,identity FROM docs")}
+            # Block (not fail) when another process is syncing this same index:
+            # waiting outside the SQLite transaction keeps WAL small.
+            with _cross_process_sync_lock(
+                    self.db_path, _SYNC_LOCK_TIMEOUT):
+                old = self._load_docs_snapshot()
                 scanned_started = time.perf_counter()
                 paths: set[str] = set()
-                changed = []
+                stat_updates: list[tuple[tuple[int, int, int], str]] = []
+                changed: list[tuple] = []
                 for candidate in sorted(self.root.rglob("*")):
                     if candidate.suffix.lower() != ".md":
                         continue
                     try:
                         path = self._safe(candidate)
                     except ValueError:
+                        # Symlinks/outside-root are intentionally not indexed;
+                        # they count as absent so stale rows are retired.
                         continue
                     if not path.is_file():
                         continue
                     key = str(path)
+                    # Present on disk for this complete scan; parser failure
+                    # must NOT make the path look deleted (see below).
                     paths.add(key)
                     signature = self._signature(path)
                     previous = old.get(key)
@@ -209,14 +315,15 @@ class KnowledgeIndex:
                     raw = path.read_bytes()
                     digest = hashlib.sha256(raw).hexdigest()
                     if previous and digest == previous["hash"]:
-                        self._db.execute("UPDATE docs SET mtime=?,size=?,ctime=? WHERE path=?",
-                                         (*signature, key))
+                        stat_updates.append((signature, key))
                         continue
                     item = self.parse_file(path)
                     if self._signature(path) != signature:
                         raise RuntimeError(f"knowledge file changed during parsing: {path}")
                     if item is None:
-                        paths.discard(key)
+                        # The parser could not read/interpret an existing file.
+                        # Keep its previous document rather than treating a
+                        # transient read/parse failure as a deletion.
                         continue
                     fm = _frontmatter(raw.decode("utf-8"))
                     explicit = fm.get("ethan_doc_id")
@@ -225,53 +332,170 @@ class KnowledgeIndex:
                         "url:" + url if url else "")
                     changed.append((key, signature, digest, item, fm, identity, url))
                 parsed_done = time.perf_counter()
+
+                # Only now, after a complete scan, may absent paths be removed.
                 removed = {key: row for key, row in old.items() if key not in paths}
                 new_hashes = Counter(entry[2] for entry in changed if entry[0] not in old)
-                for key in removed:
+                prepared = [self._prepare_document(
+                    entry, old, removed, new_hashes) for entry in changed]
+
+                self._commit_stat_updates(stat_updates)
+                changed_count, moved_keys = self._commit_changed_documents(prepared)
+                removed_count = self._commit_removals(removed, moved_keys)
+                if changed_count or removed_count:
+                    self._bump_vector_version()
+                # Let SQLite checkpoint committed frames so a long cold sync
+                # does not leave a multi-GB WAL behind. PASSIVE never blocks on
+                # readers and only reclaims what is safe.
+                try:
+                    self._db.execute("PRAGMA wal_checkpoint(PASSIVE)")
+                except sqlite3.DatabaseError:
+                    logging.getLogger(__name__).debug("wal checkpoint skipped", exc_info=True)
+                finished = time.perf_counter()
+                self._last_sync = time.monotonic()
+                logging.getLogger(__name__).info(
+                    "Knowledge sync files=%d changed=%d removed=%d setup=%.3fs scan_parse=%.3fs index_write=%.3fs total=%.3fs batches=%d",
+                    len(paths), len(changed), len(removed), scanned_started - started,
+                    parsed_done - scanned_started, finished - parsed_done, finished - started,
+                    max(1, (len(prepared) + len(removed)) // max(1, _SYNC_DOC_BATCH)),
+                )
+                return len(changed) + len(removed)
+
+    def _load_docs_snapshot(self) -> dict[str, sqlite3.Row]:
+        """Read the committed document snapshot in a short transaction."""
+        self._db.execute("BEGIN")
+        try:
+            rows = self._db.execute(
+                "SELECT path,doc_id,copy_id,hash,mtime,size,ctime,identity FROM docs"
+            ).fetchall()
+        finally:
+            self._db.commit()
+        return {row["path"]: row for row in rows}
+
+    def _prepare_document(self, entry, old, removed, new_hashes) -> dict:
+        key, signature, digest, item, fm, identity, url = entry
+        previous = old.get(key)
+        move_matches = [row for row in removed.values() if row["hash"] == digest]
+        # Never claim move+edit support without explicit identity.
+        moved = (move_matches[0] if len(move_matches) == 1
+                 and new_hashes[digest] == 1 else None)
+        if identity:
+            doc_id = str(uuid.uuid5(uuid.NAMESPACE_URL, identity))
+        elif previous and not previous["identity"]:
+            doc_id = previous["doc_id"]
+        elif moved and not moved["identity"]:
+            doc_id = moved["doc_id"]
+        else:
+            doc_id = str(uuid.uuid4())
+        copy_id = (previous or moved)["copy_id"] if previous or moved else str(uuid.uuid4())
+        date = str(fm.get("created") or fm.get("date") or "")
+        source_type = str(fm.get("source_type") or fm.get("type") or "")
+        payload = {k: asdict(item)[k] for k in ("title", "content", "source", "tags")}
+        chunks = chunk_markdown(item.content, count_tokens=self._count_tokens)
+        return {
+            "key": key, "signature": signature, "digest": digest, "doc_id": doc_id,
+            "copy_id": copy_id, "identity": identity, "url": url, "date": date,
+            "source_type": source_type,
+            "payload": json.dumps(payload, ensure_ascii=False),
+            "chunks": chunks, "item_title": item.title, "item_tags": list(item.tags),
+            "moved_key": moved["path"] if moved else None,
+        }
+
+    def _commit_stat_updates(self, updates) -> int:
+        """Persist timestamp-only changes in bounded batches."""
+        if not updates:
+            return 0
+        done = 0
+        for start in range(0, len(updates), _STAT_BATCH):
+            batch = updates[start:start + _STAT_BATCH]
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                self._db.executemany(
+                    "UPDATE docs SET mtime=?,size=?,ctime=? WHERE path=?",
+                    [(*signature, key) for signature, key in batch])
+                self._db.commit()
+            except Exception:
+                self._db.rollback()
+                raise
+            done += len(batch)
+        return done
+
+    def _commit_changed_documents(self, prepared) -> tuple[int, set[str]]:
+        """Commit documents in batches; each document's child rows are atomic."""
+        moved_keys: set[str] = set()
+        count = 0
+        for start in range(0, len(prepared), _SYNC_DOC_BATCH):
+            batch = prepared[start:start + _SYNC_DOC_BATCH]
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                for doc in batch:
+                    # A moved path is a removed row in the same scan. Delete it
+                    # inside this batch so the move + replacement commits as
+                    # one unit together with the new document.
+                    if doc["moved_key"]:
+                        self._db.execute("DELETE FROM docs WHERE path=?", (doc["moved_key"],))
+                        moved_keys.add(doc["moved_key"])
+                    self._db.execute("DELETE FROM docs WHERE path=?", (doc["key"],))
+                    self._db.execute(
+                        "INSERT INTO docs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (doc["key"], doc["doc_id"], doc["copy_id"], doc["digest"],
+                         *doc["signature"], doc["identity"], doc["url"], doc["date"],
+                         doc["source_type"], doc["payload"]))
+                    posting_rows: list[tuple[str, str, int]] = []
+                    chunk_rows = []
+                    for chunk in doc["chunks"]:
+                        ref = (f"kbc:{self.scope}:{doc['doc_id']}:{doc['copy_id']}:"
+                               f"{doc['digest']}:{chunk.ordinal}")
+                        terms = keywords(
+                            doc["item_title"] + " " + " ".join(doc["item_tags"])
+                            + " " + chunk.embedding_text)
+                        chunk_rows.append(
+                            (ref, doc["key"], chunk.ordinal, chunk.paragraph,
+                             json.dumps(chunk.section), chunk.text,
+                             chunk.embedding_text, sum(terms.values())))
+                        posting_rows.extend(
+                            (term, ref, tf) for term, tf in terms.items())
+                    # One executemany per table per document keeps the document
+                    # atomic while avoiding a SQLite statement call per chunk.
+                    self._db.executemany(
+                        "INSERT INTO chunks VALUES (?,?,?,?,?,?,?,?)", chunk_rows)
+                    for offset in range(0, len(posting_rows), _SYNC_POSTING_BATCH):
+                        self._db.executemany(
+                            "INSERT INTO postings VALUES (?,?,?)",
+                            posting_rows[offset:offset + _SYNC_POSTING_BATCH])
+                    count += 1
+                self._db.commit()
+            except Exception:
+                self._db.rollback()
+                raise
+        return count, moved_keys
+
+    def _commit_removals(self, removed, skip_keys: set[str]) -> int:
+        """Delete absent documents in small batches; FK cascades children."""
+        keys = [key for key in removed if key not in skip_keys]
+        count = 0
+        for start in range(0, len(keys), _DELETE_DOC_BATCH):
+            batch = keys[start:start + _DELETE_DOC_BATCH]
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                for key in batch:
                     self._db.execute("DELETE FROM docs WHERE path=?", (key,))
-                for key, signature, digest, item, fm, identity, url in changed:
-                    previous = old.get(key)
-                    move_matches = [row for row in removed.values() if row["hash"] == digest]
-                    # Never claim move+edit support without explicit identity.
-                    moved = (move_matches[0] if len(move_matches) == 1
-                             and new_hashes[digest] == 1 else None)
-                    if identity:
-                        doc_id = str(uuid.uuid5(uuid.NAMESPACE_URL, identity))
-                    elif previous and not previous["identity"]:
-                        doc_id = previous["doc_id"]
-                    elif moved and not moved["identity"]:
-                        doc_id = moved["doc_id"]
-                    else:
-                        doc_id = str(uuid.uuid4())
-                    copy_id = (previous or moved)["copy_id"] if previous or moved else str(uuid.uuid4())
-                    self._db.execute("DELETE FROM docs WHERE path=?", (key,))
-                    date = str(fm.get("created") or fm.get("date") or "")
-                    source_type = str(fm.get("source_type") or fm.get("type") or "")
-                    payload = {k: asdict(item)[k] for k in ("title", "content", "source", "tags")}
-                    self._db.execute("INSERT INTO docs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                                     (key, doc_id, copy_id, digest, *signature, identity, url,
-                                      date, source_type, json.dumps(payload, ensure_ascii=False)))
-                    chunks = chunk_markdown(item.content, count_tokens=self._count_tokens)
-                    for chunk in chunks:
-                        ref = f"kbc:{self.scope}:{doc_id}:{copy_id}:{digest}:{chunk.ordinal}"
-                        terms = keywords(item.title + " " + " ".join(item.tags) + " " + chunk.embedding_text)
-                        self._db.execute("INSERT INTO chunks VALUES (?,?,?,?,?,?,?,?)",
-                                         (ref, key, chunk.ordinal, chunk.paragraph,
-                                          json.dumps(chunk.section), chunk.text,
-                                          chunk.embedding_text, sum(terms.values())))
-                        self._db.executemany("INSERT INTO postings VALUES (?,?,?)",
-                                             [(term, ref, tf) for term, tf in terms.items()])
-                if changed or removed:
-                    self._set_meta("vector_version", str(int(self._meta("vector_version") or "0") + 1))
-            # Log only after transaction exit: COMMIT/WAL sync is part of writing.
-            finished = time.perf_counter()
-            self._last_sync = time.monotonic()
-            logging.getLogger(__name__).info(
-                "Knowledge sync files=%d changed=%d removed=%d setup=%.3fs scan_parse=%.3fs index_write=%.3fs total=%.3fs",
-                len(paths), len(changed), len(removed), scanned_started - started,
-                parsed_done - scanned_started, finished - parsed_done, finished - started,
-            )
-            return len(changed) + len(removed)
+                self._db.commit()
+            except Exception:
+                self._db.rollback()
+                raise
+            count += len(batch)
+        return count
+
+    def _bump_vector_version(self) -> None:
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            self._set_meta("vector_version",
+                           str(int(self._meta("vector_version") or "0") + 1))
+            self._db.commit()
+        except Exception:
+            self._db.rollback()
+            raise
 
     def build_vectors(self, limit: int = 256) -> int:
         return build_vectors(self, limit)

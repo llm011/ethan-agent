@@ -60,9 +60,19 @@ def _refresh(index, state, revision):
             # Invalidation during a refresh remains pending for the next query.
             state["revision"] = revision
     except Exception as exc:
+        from .index import _SyncLockBusy
+
         with _GUARD:
-            state["error"] = f"{type(exc).__name__}: {exc}"
-            state["last"] = time.monotonic()
+            if isinstance(exc, _SyncLockBusy):
+                # Another process owns the sync. Not a real failure: keep the
+                # revision dirty and last=0 so the next request schedules a
+                # worker that waits on the flock again.
+                state["error"] = ""
+                state["revision"] = -1
+                state["last"] = 0.0
+            else:
+                state["error"] = f"{type(exc).__name__}: {exc}"
+                state["last"] = time.monotonic()
     finally:
         if worker:
             worker.close()
@@ -81,10 +91,31 @@ def search_snapshot(index, query, limit=5, mode="keyword", **filters):
     finally:
         probe.close()
     if empty:
-        index.sync()
-        with _GUARD:
-            _STATES[str(index.db_path)] = {"running": False, "last": time.monotonic(),
-                                          "error": "", "revision": _GENERATIONS.get(str(index.db_path), 0)}
+        try:
+            index.sync()
+        except Exception as exc:
+            # Another process (maintenance script) is already synchronizing
+            # this same index. Do not turn bootstrap into a 500: schedule the
+            # background worker (which waits on the same flock) and report
+            # "building" with the empty committed snapshot.
+            from .index import _SyncLockBusy
+
+            if not isinstance(exc, _SyncLockBusy):
+                raise
+            # Mark the revision as unseen so request_refresh() below submits
+            # our own background worker, which blocks on the same flock and
+            # converges once the external holder finishes.
+            with _GUARD:
+                state = _STATES.setdefault(
+                    str(index.db_path),
+                    {"running": False, "last": 0.0, "error": "", "revision": -1})
+                state["error"] = ""
+                state["revision"] = -1
+        else:
+            with _GUARD:
+                _STATES[str(index.db_path)] = {
+                    "running": False, "last": time.monotonic(), "error": "",
+                    "revision": _GENERATIONS.get(str(index.db_path), 0)}
     state = request_refresh(index)
     reader = snapshot_reader(index)
     try:
