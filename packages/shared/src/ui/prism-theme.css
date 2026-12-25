@@ -137,6 +137,18 @@
   .prism-dialog__header[data-hide-header] {
     display: none;
   }
+
+  /* Input / Textarea：保留 Ethan 的高度、自适应文本域、焦点环与错误态；
+     Prism 的基础边框/内边距只作为默认值，Tailwind utilities 位于更后层。 */
+  .prism-field__input[data-slot="input"],
+  .prism-textarea[data-slot="textarea"] {
+    color: inherit;
+  }
+
+  .prism-field__input[data-slot="input"]::placeholder,
+  .prism-textarea[data-slot="textarea"]::placeholder {
+    color: var(--muted-foreground);
+  }
 }
 
 @media (max-width: 640px) {

@@ -1,11 +1,11 @@
 import * as React from "react"
-import { Input as InputPrimitive } from "@base-ui/react/input"
+import { Input as PrismInput } from "@llm011/prism-ui/react/input"
 
 import { cn } from "../lib/utils"
 
 function Input({ className, type, ...props }: React.ComponentProps<"input">) {
   return (
-    <InputPrimitive
+    <PrismInput
       type={type}
       data-slot="input"
       className={cn(

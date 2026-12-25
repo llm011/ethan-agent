@@ -145,7 +145,7 @@ ETHAN_NO_WATCHDOG=1 .venv/bin/ethan serve --host 127.0.0.1 --port "$PORT"
 
 两端使用对应页面、hook 和 API 模块，共享 `packages/shared/` 的聊天历史、卡片、时间轴等业务组件。Web 文件需要 `"use client"`、`API_URL` 和 Next router；Desktop 用 `getApiUrl()` 与 React Router。**不是全部页面直接来自同一个源码文件**。
 
-共享 UI 原语通过 `@ethan/shared/ui/*` 保持原有调用签名；Button 与 Dialog 已分别在第一、二批切到 `@llm011/prism-ui@0.0.1`，主题 token 由 `packages/shared/src/ui/prism-theme.css` 桥接到 Ethan 的多主题变量。AlertDialog、Sheet、Command、ScrollArea、Toast 等仍保留 Ethan 实现，不能按“全量组件已替换”描述。
+共享 UI 原语通过 `@ethan/shared/ui/*` 保持原有调用签名；Button、Dialog、Input、Textarea 已分批切到 `@llm011/prism-ui@0.0.1`，主题 token 由 `packages/shared/src/ui/prism-theme.css` 桥接到 Ethan 的多主题变量。Select/Checkbox/Switch 因正式包 API 与 Ethan 的表单提交、reset、布局和复合插槽契约不兼容而暂保留；AlertDialog、Sheet、Command、ScrollArea、Toast 等也仍保留 Ethan 实现，不能按“全量组件已替换”描述。
 
 Desktop 用 `HashRouter`（`desktop/src/App.tsx`），包括 `/chat`、`/chat/new`、`/chat/:sessionId`、`/documents`、`/memory`、`/knowledge`、`/schedule`、`/agenda`、`/background-tasks`、`/skills`、`/sessions`、`/settings/:tab`、`/channels`、`/logs`、`/docs/:slug`、`/ppt-preview` 等。Web 聊天使用可选 catch-all 路由。
 
