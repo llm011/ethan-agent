@@ -12,7 +12,7 @@ Web/Desktop 记忆页的陪伴标签页跟随陪伴倾听插件启用状态显�
 
 用于在自有硬件上持久运行的个人 AI Agent：原生或外部执行内核、可插拔工具与技能、本地记忆和知识库、定时任务，以及 Web、桌面、移动端和聊天渠道。
 
-本地 knowledge_search 默认走关键词；标题字段和邻接证据重排改进词法检索。评测结果和边界见 [召回优化](docs/knowledge-recall.md)。冷查询优化新增轻量覆盖索引与路径/段落序号索引，减少元数据扫描、邻接证据读取时访问大正文行；旧库有一次性建索引成本，见 [冷查询实验](docs/knowledge-cold-search.md)。已有本地索引检索读取已提交只读快照，关键词同步在后台执行；工具/API明确同步或失败状态。首次空库建立索引和严格 knowledge_read 仍同步，见 [索引解耦](docs/knowledge-async-sync.md)。
+本地 knowledge_search 默认走关键词；标题字段和邻接证据重排改进词法检索。评测结果和边界见 [召回优化](docs/knowledge-recall.md)。冷查询优化新增轻量覆盖索引与路径/段落序号索引，减少元数据扫描、邻接证据读取时访问大正文行；旧库有一次性建索引成本，见 [冷查询实验](docs/knowledge-cold-search.md)。已有本地索引检索读取已提交只读快照，关键词同步在后台执行；工具/API明确同步或失败状态。首次空库建立索引和严格 knowledge_read 仍同步；关键词同步改为有界批次提交、跨进程互斥、中断可幂等续跑且不完整扫描不误删，见 [索引解耦](docs/knowledge-async-sync.md)。
 
 [![PyPI](https://img.shields.io/pypi/v/ethan-agent)](https://pypi.org/project/ethan-agent/)
 [![Python](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/)
