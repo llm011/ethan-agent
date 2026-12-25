@@ -39,6 +39,10 @@ class ACPSession:
         self._run_task: asyncio.Task | None = None  # 当前 prompt 的消费 task（cancel 用）
         self._standing_instructions: str = ""  # ACP _meta.orca.systemPrompt.append 注入的常驻指令
 
+    @property
+    def standing_instructions(self) -> str:
+        return self._standing_instructions
+
     def set_standing_instructions(self, text: str) -> None:
         """保存宿主（如 Orca Bot）下发的常驻系统指令，追加进每轮 runtime_context。"""
         self._standing_instructions = text.strip()

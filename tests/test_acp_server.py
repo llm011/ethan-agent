@@ -600,3 +600,31 @@ def test_orca_system_prompt_meta_injected():
         assert fake.is_owner is False
     finally:
         af.create_agent = orig_factory
+
+
+
+def test_load_session_inherits_standing_instructions_when_meta_absent():
+    """同一 agent 进程内 load_session 未带 _meta 时，继承已有会话的常驻指令。"""
+    from unittest.mock import AsyncMock
+
+    agent = EthanACPAgent()
+    existing = __import__("ethan.acp_server.session", fromlist=["ACPSession"]).ACPSession(
+        session_id="s_keep", cwd="/tmp", conn=None
+    )
+    existing.set_standing_instructions("keep me across reload")
+    agent._sessions["s_keep"] = existing
+
+    # patch exists_in_store / replay_history
+    from ethan.acp_server.session import ACPSession
+    orig_exists = ACPSession.exists_in_store
+    orig_replay = ACPSession.replay_history
+    ACPSession.exists_in_store = AsyncMock(return_value=True)
+    ACPSession.replay_history = AsyncMock()
+    try:
+        asyncio.run(agent.load_session(session_id="s_keep", cwd="/tmp"))
+        assert agent._sessions["s_keep"].standing_instructions == "keep me across reload"
+        asyncio.run(agent.load_session(session_id="s_keep", cwd="/tmp", field_meta={"orca": {"systemPrompt": {"append": "new rules"}}}))
+        assert agent._sessions["s_keep"].standing_instructions == "new rules"
+    finally:
+        ACPSession.exists_in_store = orig_exists
+        ACPSession.replay_history = orig_replay

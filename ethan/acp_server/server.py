@@ -103,10 +103,13 @@ class EthanACPAgent(Agent):
     # ── session/load（历史会话恢复）───────────────────────────────────
 
     async def load_session(self, session_id: str, cwd: str = "", mcp_servers=None, field_meta=None, **kw) -> LoadSessionResponse:
+        prior = self._sessions.get(session_id)
         session = ACPSession(session_id=session_id, cwd=cwd, conn=self._conn)
         instructions = _extract_orca_system_prompt(field_meta)
         if instructions:
             session.set_standing_instructions(instructions)
+        elif prior is not None:
+            session.set_standing_instructions(prior.standing_instructions)
         if not await session.exists_in_store():
             from acp.exceptions import RequestError
 
