@@ -19,7 +19,7 @@ import {
   TooltipProvider,
 } from "@ethan/shared/ui/tooltip";
 import { useSidebar } from "@/components/layout-shell";
-import { useScrollbarAutoHide } from "@/lib/scrollbar-autohide";
+import { useScrollbarAutoHide } from "@ethan/shared/lib/scrollbar-autohide";
 import { open as openExternal } from "@tauri-apps/plugin-shell";
 import { getVersion as getTauriAppVersion } from "@tauri-apps/api/app";
 import { Button } from "@ethan/shared/ui/button";
@@ -273,7 +273,7 @@ export function Sidebar() {
 
   // 本地服务存活状态：单例轮询 /api/health（同时拿 version），与 ChatHeader 共享
   const health = useServerHealth();
-  // 会话 / 导航列表的滚动条：未滚动时隐藏，滚动时显示（见 lib/scrollbar-autohide.ts）
+  // 会话 / 导航列表的滚动条：未滚动时隐藏，滚动时显示（见 @ethan/shared/lib/scrollbar-autohide.ts）
   const listScrollRef = useScrollbarAutoHide<HTMLDivElement>();
   // 轮询 effect 依赖数组刻意不含 health（否则每次状态变化都重建定时器），
   // 用 ref 读取最新状态即可。

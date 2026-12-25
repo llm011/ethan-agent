@@ -19,9 +19,17 @@
  * 那会把原生滚动容器整体替换成自定义滚动条，拖动 / 触控板惯性 / 键盘滚动的
  * 手感都要重新验证，改动面远大于本需求。这里只在原生滚动条上加一层显隐开关。
  *
+ * Web 与 Desktop 共用这一份实现（两端都从 `@ethan/shared/lib/scrollbar-autohide`
+ * 引入），样式在共享的 `ui/theme-scrollbars.css` 里，两端都已引入该文件。
+ *
+ * 不覆盖 iframe 内部的滚动：容器的规则只作用于它自己的滚动条，进不了 iframe 文档。
+ * 预览面板的 HTML 预览是 `sandbox="allow-scripts"` 的 iframe，内容在 iframe 内滚动、
+ * 外层容器并不滚动，所以它的滚动条由 iframe 内的文档决定，不受本功能影响。
+ * 不为此向 iframe 注入样式或放宽 sandbox —— 那会削弱预览的隔离。
+ *
  * 用法：`const scrollRef = useScrollbarAutoHide<HTMLDivElement>()`，把 `scrollRef`
- * 挂到真实滚动容器上，并给它加 `data-scrollbar-autohide`。样式见 styles.css 的
- * `[data-scrollbar-autohide]` 段。
+ * 挂到真实滚动容器上，并给它加 `data-scrollbar-autohide`。样式见
+ * `ui/theme-scrollbars.css` 的 `[data-scrollbar-autohide]` 段。
  */
 import { useCallback, useRef } from "react";
 

@@ -8,7 +8,7 @@ import {
   SCROLLBAR_HIDE_DELAY_MS,
   SCROLLBAR_VISIBLE_ATTR,
   useScrollbarAutoHide,
-} from "@/lib/scrollbar-autohide";
+} from "@ethan/shared/lib/scrollbar-autohide";
 
 // 左右侧面板滚动条自动隐藏的契约：
 //   1) 未滚动 → 滑块隐藏；滚动 → 立即显示；停止后延迟 HIDE_DELAY 再隐藏；

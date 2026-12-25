@@ -4,7 +4,7 @@ import { usePreview } from "./preview-context";
 import { fetchWithTimeout, getApiUrl, getAuthToken } from "@/lib/api-base";
 import { signFileUrl } from "@ethan/shared/ppt/preview";
 import { MarkdownContent } from "@/components/chat/markdown";
-import { useScrollbarAutoHide } from "@/lib/scrollbar-autohide";
+import { useScrollbarAutoHide } from "@ethan/shared/lib/scrollbar-autohide";
 
 const STORAGE_KEY = "ethan:preview-panel-size";
 
@@ -78,7 +78,8 @@ export function PreviewPanel() {
   const [content, setContent] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>("");
-  // 预览正文的滚动条：未滚动时隐藏，滚动时显示（见 lib/scrollbar-autohide.ts）
+  // 预览正文的滚动条：未滚动时隐藏，滚动时显示（见 @ethan/shared/lib/scrollbar-autohide.ts）。
+  // HTML 预览在 sandbox iframe 内滚动，外层规则覆盖不到，其滚动条不受影响。
   const contentScrollRef = useScrollbarAutoHide<HTMLDivElement>();
 
   useEffect(() => {
