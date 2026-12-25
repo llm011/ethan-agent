@@ -115,6 +115,7 @@
     left: 50%;
     right: auto;
     bottom: auto;
+    z-index: 101;
     transform: translate(-50%, -50%);
   }
 
@@ -131,6 +132,11 @@
   .eth-prism-dialog .prism-dialog__body {
     display: contents;
     color: inherit;
+  }
+
+  /* Footer 作为弹窗 flex 子项时，抵消 Popup 的 gap-4，让顶部分隔线贴近内容。 */
+  .eth-prism-dialog [data-slot="dialog-content"] > [data-slot="dialog-footer"] {
+    margin-top: -1rem !important;
   }
 
   .prism-dialog-popup[data-hide-close] .prism-dialog__close,
