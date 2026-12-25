@@ -5,6 +5,7 @@ import { X, Download } from "lucide-react";
 import { usePreview } from "./preview-context";
 import { API_URL, fetchWithTimeout, getAuthToken } from "@/lib/api-base";
 import { signFileUrl } from "@ethan/shared/ppt/preview";
+import { useScrollbarAutoHide } from "@ethan/shared/lib/scrollbar-autohide";
 import { MarkdownContent } from "@/components/chat/markdown";
 
 const STORAGE_KEY = "ethan:preview-panel-size";
@@ -80,6 +81,9 @@ export function PreviewPanel() {
   const [content, setContent] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>("");
+  // 预览正文的滚动条：未滚动时隐藏，滚动时显示（见 @ethan/shared/lib/scrollbar-autohide.ts）。
+  // HTML 预览在 sandbox iframe 内滚动，外层规则覆盖不到，其滚动条不受影响。
+  const contentScrollRef = useScrollbarAutoHide<HTMLDivElement>();
 
   useEffect(() => {
     if (!file) return;
@@ -132,7 +136,7 @@ export function PreviewPanel() {
       </div>
 
       {/* Content */}
-      <div className="flex-1 overflow-y-auto min-h-0">
+      <div ref={contentScrollRef} data-scrollbar-autohide className="flex-1 overflow-y-auto min-h-0">
         {loading && (
           <div className="flex items-center justify-center h-32 text-muted-foreground text-sm">
             加载中...

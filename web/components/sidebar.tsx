@@ -21,6 +21,7 @@ import {
   TooltipProvider,
 } from "@ethan/shared/ui/tooltip";
 import { useSidebar } from "@/app/layout-shell";
+import { useScrollbarAutoHide } from "@ethan/shared/lib/scrollbar-autohide";
 import { Button } from "@ethan/shared/ui/button";
 import { Input } from "@ethan/shared/ui/input";
 import { Separator } from "@ethan/shared/ui/separator";
@@ -276,6 +277,8 @@ export function Sidebar() {
   // 版本号 / agent_name / 存活状态都由 useServerHealth 单例轮询统一提供，
   // 不再单独 fetchHealth（重复请求同一个 /health）。
   const health = useServerHealth();
+  // 会话 / 导航列表的滚动条：未滚动时隐藏，滚动时显示（见 @ethan/shared/lib/scrollbar-autohide.ts）
+  const listScrollRef = useScrollbarAutoHide<HTMLDivElement>();
   // 下面的轮询 effect 依赖数组刻意不含 health（否则每次状态变化都重建定时器），
   // 用 ref 读取最新状态即可。
   const healthRef = useRef(health);
@@ -693,7 +696,11 @@ export function Sidebar() {
         </div>
       </div>
 
-      <div className="flex-1 p-2 pt-0 flex flex-col gap-2 overflow-y-auto">
+      <div
+        ref={listScrollRef}
+        data-scrollbar-autohide
+        className="flex-1 p-2 pt-0 flex flex-col gap-2 overflow-y-auto"
+      >
         <div className="flex flex-col">
           {/* Session list */}
           <div className="pr-1 flex flex-col gap-1">
