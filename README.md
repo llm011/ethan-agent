@@ -1,5 +1,7 @@
 # Ethan Agent
 
+The Desktop sidebar list and the file preview panel hide their scrollbars while idle: the thumb appears while scrolling, stays for a short delay after scrolling stops, and then hides again. The scrollbar gutter is kept, so content does not shift, and scrolling still uses the native scrollbar (wheel, trackpad and keyboard are unaffected). Other scroll areas, including the conversation, keep their always-visible scrollbars. In the preview panel the thumb also appears when the pointer rests on the scrollbar; in the sidebar it does not, because the resize handle covers that edge. This is Desktop-only; Web is unchanged.
+
 People KB gains a source-agnostic work-event write entry (`people_event_write`): it defaults to a small read-only preview, gates writes behind the explicit `team.yaml` roster or same-turn named consent, files events by event-time quarter, merges multi-source duplicates while keeping corrections separate, and is idempotent via stable event keys / content fingerprints. It does not depend on Feishu tasks or any monitor. See [people event rules](docs/knowledge.md#人物工作事件通用写入people_event_write).
 
 Saving a config field back to its default value now persists. Previously the change was dropped, so removing a config-based plugin (or reverting any setting) appeared to succeed while the old value stayed on disk. See [config save semantics](docs/config-save.md).
