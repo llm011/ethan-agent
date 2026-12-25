@@ -4,7 +4,7 @@
 
 ## 基线与范围
 
-- 代码基线：`origin/main` 的 `ff890f68`（v1.0.38，包含第一批 Button，PR #656）。
+- 代码基线：`origin/main` 的 `6ab46410`（v1.0.39，包含 Button PR #656 与 Dialog PR #658）。
 - Web：Next.js App Router，约 87 个 `.tsx` 文件；路由包括 `/chat` catch-all、`/sessions`、`/memory`、`/knowledge`、`/documents`、`/skills`、`/schedule`、`/agenda`、`/background-tasks`、`/settings/[tab]`、`/tool-tiers`、`/docs`、`/download`、`/privacy-policy`、`/a2ui-test`。
 - Desktop：Vite + React + Tauri，约 117 个 `.tsx` 文件；`HashRouter` 覆盖聊天、全部对话、记忆、知识库、文档、技能、日程、后台任务、设置、渠道、日志、文档、PPT 预览与 Countdown 等入口。
 - Shared：`packages/shared/src` 约 64 个 `.tsx` 文件，承载双端共用聊天、卡片、日程、计划、服务器切换、主题与 `ui/*` 原语。
@@ -61,9 +61,23 @@
 
 **未迁移 AlertDialog**：Prism 0.0.1 未导出 AlertDialog；Ethan 的确认/授权类对话框继续使用现有 Dialog 语义，不降级为普通页面或 toast。
 
+## 第三批：Input / Textarea
+
+已落地：
+
+- `@ethan/shared/ui/input` 与 `@ethan/shared/ui/textarea` 的底层切换到 Prism 原生输入组件；两者本质仍是原生 `<input>` / `<textarea>`，因此 `value/defaultValue`、`onChange`、`onCompositionStart/End`、`ref`、`name/form/required/disabled/aria-invalid`、`form.reset()` 与表单提交语义保持不变。
+- 保留 Ethan 现有 Tailwind 尺寸、边框、focus ring、错误态、占位符、禁用态和文本域自适应高度；Prism 的基础 `.prism-field__input` 只作为默认样式，桥接 CSS 不提升其优先级。
+- 增加 `desktop/src/__tests__/prism-form-controls.spec.tsx`，覆盖受控/非受控、表单 reset、`form` 属性、ref、IME composition 事件和 Textarea 多行值。
+
+未迁移：
+
+- **Select**：Prism 0.0.1 的 `Select.Content` 不接受 Ethan 现用的 `className`，也未导出 `Group/Label/Separator/ScrollUp/DownButton`；Ethan 还依赖 `alignItemWithTrigger=false`、自定义滚动箭头、占位符和大量业务 item。直接替换会丢失布局与滚动契约，因此继续保留现有 Base UI Select 组合，列入下一批专门适配。
+- **Checkbox**：Ethan 目前没有共享 Checkbox 原语，业务中仍是原生 `<input type="checkbox">`；Prism Checkbox 是 Base UI 按钮式 Root/Indicator，不能直接保留原生 `name/form/defaultChecked` 提交契约，需要逐表单适配。
+- **Switch**：Prism Switch 只接受 `checked/onCheckedChange/label/disabled`，不支持 `name/form/reset/defaultChecked` 等原生表单属性；现有设置页的 `role="switch"` 自定义控件也不能无差别替换。
+
 ## 后续批次建议
 
-1. **AlertDialog 与剩余浮层**：Dialog 已在第二批完成；AlertDialog 仍缺正式对应实现，需要保留现有确认语义或等待上游导出。下一优先批可做 Input/Textarea/Select/Checkbox/Switch 等表单控件。
+1. **表单控件剩余项**：Input/Textarea 已在第三批完成；Select 需要兼容层保留 className、Group/Label/Separator、滚动按钮与定位，Checkbox/Switch 需要先补齐 Ethan 原生表单/reset 契约适配。AlertDialog 仍缺正式导出。
 2. **表单控件**：Input、Textarea、Select、Checkbox、Switch。Ethan 的 Select 组合包含 Group、Label、Separator、自定义滚动按钮、`alignItemWithTrigger=false` 与大量业务选项；Prism Select API 更薄，需要逐调用点回归。
 3. **浮层与导航**：Tooltip、DropdownMenu、Tabs、Accordion、Avatar、Progress。Prism Tooltip / DropdownMenu 缺少 Ethan 现用的 Arrow、Submenu、Checkbox/Radio item 等能力。
 4. **展示与布局**：Badge、Card、Separator、ScrollArea、Table、InputGroup、Command、Sheet、Popover、Toast、Skeleton 等。
@@ -85,6 +99,6 @@
 - `pnpm install --frozen-lockfile`（根 workspace，pnpm 11.24.0 / 12.29.0 均验证；CI Desktop 使用目录内 pnpm 9 仍从根 workspace 解析）。
 - `pnpm --filter web build`：通过。
 - `pnpm --filter ethan-desktop build`：通过。
-- `pnpm --filter ethan-desktop test`：第一批 Button 与第二批 Dialog 测试通过；全量存在基线已有的 48 个失败（知识库 mock、全部对话归档/批量、find-history 等），失败集合与迁移前基线一致。
+- `pnpm --filter ethan-desktop test`：Button、Dialog、Input/Textarea 相关测试通过；全量串行存在基线已有的 48 个失败（知识库 mock、全部对话归档/批量、find-history 等），失败集合与迁移前基线一致。
 - Web 全量 ESLint 当前在 main 上已有 83 个 error / 332 个 warning，本次未新增到 Button 文件；CI 不把 web lint 作为构建阻断。
 - 真实浏览器验收见上方“第一批”；Desktop 的 WKWebView/Tauri 原生窗口仍需在打包产物中针对性验证，Vite 构建和 Vitest 不能替代该验收。
