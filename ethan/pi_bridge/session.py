@@ -276,9 +276,30 @@ class PiBridgeSession:
 
         Concurrent/steer prompts are serialized through `self._lock`.
         """
-        from ethan.core.consent import AutoConsentProvider
-        from ethan.memory.session import strip_title_decoration
+        async with self._lock:
+            self.is_streaming = True
+            self._run_task = asyncio.current_task()
+            try:
+                return await self._run_turn_locked(
+                    text,
+                    images=images,
+                    consent_provider=consent_provider,
+                    emit=emit,
+                    cwd=cwd,
+                )
+            finally:
+                self.is_streaming = False
+                self._run_task = None
 
+    async def _run_turn_locked(
+        self,
+        text: str,
+        *,
+        images: list[dict] | None = None,
+        consent_provider=None,
+        emit: EventCallback | None = None,
+        cwd: str | None = None,
+    ) -> str:
         if cwd:
             cwd_p = Path(cwd).expanduser().resolve()
             if cwd_p.is_dir():
@@ -287,6 +308,9 @@ class PiBridgeSession:
         user_images = list(images or [])
         if not self.no_session_persist:
             self.pi_file.append_user_message(text, user_images)
+
+        from ethan.core.consent import AutoConsentProvider
+        from ethan.memory.session import strip_title_decoration
 
         consent = consent_provider or AutoConsentProvider(session_id=self.ethan_session_id)
         from ethan.core.consent import set_consent_provider
@@ -327,8 +351,6 @@ class PiBridgeSession:
 
             agent = self._make_agent(consent)
             collector = StreamCollector().bind(agent)
-            self._run_task = asyncio.current_task()
-            self.is_streaming = True
 
             # Emit user message_start/message_end + agent_start (Pi emits user messages too).
             if emit is not None:
@@ -470,9 +492,6 @@ class PiBridgeSession:
         except Exception as e:
             logger.exception("pi-bridge turn failed")
             error_message = str(e) or e.__class__.__name__
-        finally:
-            self.is_streaming = False
-            self._run_task = None
 
         if aborted:
             stop_reason = "aborted"

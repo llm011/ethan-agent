@@ -225,11 +225,9 @@ class PiRpcServer:
                     sess.follow_up_messages.append(message)
 
                     async def _after_current():
-                        while sess.is_streaming:
-                            await asyncio.sleep(0.05)
-                        sess.follow_up_messages.clear()
                         if self._consent is not None:
                             await sess.run_turn(message, images=ethan_images, consent_provider=self._consent, emit=self._send)
+                        sess.follow_up_messages.clear()
 
                     self._prompt_task = asyncio.create_task(_after_current())
                     return

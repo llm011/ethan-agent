@@ -153,3 +153,48 @@ def test_jsonl_external_pi_file_ingest(tmp_path: Path):
     p.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
     msgs = jsonl_entries_to_ethan_messages(load_jsonl(p))
     assert [(m.role, m.content) for m in msgs] == [("user", "1+1 等于几"), ("assistant", "1+1 等于 2。")]
+
+
+def test_run_turn_lock_and_streaming_flag_until_settled():
+    """并发 run_turn 必须串行，且 is_streaming 在收尾落库与 agent_settled 发完前保持 True。"""
+    import asyncio
+
+    from ethan.pi_bridge.jsonl import PiSessionFile
+    from ethan.pi_bridge.session import PiBridgeSession
+
+    class FakeSession(PiBridgeSession):
+        def __init__(self, tmp_path):
+            pf = PiSessionFile(tmp_path / "s.jsonl", str(tmp_path), "sess-id-1", "eth-1", "prov", "mod", "off", create_new=True)
+            super().__init__(pf, model_arg="prov/mod", pi_model_ref=("prov", "mod"), thinking_level="off", no_session_persist=False)
+            self.order = []
+            self.settled_states = []
+
+        async def _run_turn_locked(self, text, **kw):
+            emit = kw.get("emit")
+            self.is_streaming = True
+            self.order.append(f"start:{text}")
+            await asyncio.sleep(0.05)
+            self.order.append(f"end:{text}")
+            if emit is not None:
+                await emit({"type": "agent_settled"})
+            return text
+
+    async def go():
+        s = FakeSession(Path.cwd() / ".tmp-test-pi-lock")
+        s.pi_file.path = s.pi_file.path  # noqa
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            s = FakeSession(Path(td))
+
+            async def emit(ev):
+                if ev["type"] == "agent_settled":
+                    s.settled_states.append(s.is_streaming)
+
+            r1 = asyncio.create_task(s.run_turn("a", emit=emit))
+            r2 = asyncio.create_task(s.run_turn("b", emit=emit))
+            await asyncio.gather(r1, r2)
+        assert s.order == ["start:a", "end:a", "start:b", "end:b"], s.order
+        assert s.settled_states == [True, True], "agent_settled 发出时 is_streaming 必须仍为 True（Orca 随后轮询 get_state）"
+        assert s.is_streaming is False
+
+    asyncio.run(go())
