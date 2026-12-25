@@ -145,11 +145,6 @@
     color: inherit;
   }
 
-  .prism-textarea[data-slot="textarea"] {
-    min-height: 4rem;
-    resize: none;
-  }
-
   .prism-field__input[data-slot="input"]::placeholder,
   .prism-textarea[data-slot="textarea"]::placeholder {
     color: var(--muted-foreground);
