@@ -30,6 +30,7 @@ import json
 import logging
 import sys
 import threading
+from dataclasses import replace
 from typing import Any
 
 from ethan.pi_bridge.cli_args import PiCliOptions
@@ -56,6 +57,7 @@ class StdoutGuard:
 
     def __exit__(self, *exc):
         sys.stdout = self._real_stdout
+
 
 
 class PiRpcServer:
@@ -105,26 +107,28 @@ class PiRpcServer:
             out_stream = stdout if stdout is not None else raw_out
             self._write_buf = asyncio.Queue()
             self._writer_task = asyncio.create_task(self._writer_loop(out_stream))
+            loop = asyncio.get_running_loop()
+            reader_queue: asyncio.Queue[str | None] = asyncio.Queue()
+
+            def _reader_thread() -> None:
+                try:
+                    while True:
+                        line = stdin.readline()
+                        if not line:
+                            loop.call_soon_threadsafe(reader_queue.put_nowait, None)
+                            break
+                        loop.call_soon_threadsafe(reader_queue.put_nowait, line)
+                except Exception:
+                    loop.call_soon_threadsafe(reader_queue.put_nowait, None)
+
+            # Start reading stdin immediately so early client commands buffer in reader_queue
+            # even while first-time session/config initialization takes several seconds.
+            threading.Thread(target=_reader_thread, daemon=True).start()
             try:
-                # Session creation may read config / store; keep stdout clean via StdoutGuard.
+                # Session creation reads config / store (may copy default skills on first run):
+                # run in a worker thread so the asyncio loop stays responsive and stdin keeps buffering.
                 self._session = await create_or_resume_session(self.opts)
                 self._consent = RpcConsentProvider(self._session.ethan_session_id, send_fn=self._send)
-
-                loop = asyncio.get_running_loop()
-                reader_queue: asyncio.Queue[str | None] = asyncio.Queue()
-
-                def _reader_thread() -> None:
-                    try:
-                        while True:
-                            line = stdin.readline()
-                            if not line:
-                                loop.call_soon_threadsafe(reader_queue.put_nowait, None)
-                                break
-                            loop.call_soon_threadsafe(reader_queue.put_nowait, line)
-                    except Exception:
-                        loop.call_soon_threadsafe(reader_queue.put_nowait, None)
-
-                threading.Thread(target=_reader_thread, daemon=True).start()
 
                 while not self._closed:
                     line = await reader_queue.get()
@@ -224,10 +228,13 @@ class PiRpcServer:
                     await self._ok(cid, ctype)
                     sess.follow_up_messages.append(message)
 
-                    async def _after_current():
-                        if self._consent is not None:
-                            await sess.run_turn(message, images=ethan_images, consent_provider=self._consent, emit=self._send)
-                        sess.follow_up_messages.clear()
+                    async def _after_current(queued: str = message):
+                        try:
+                            if self._consent is not None:
+                                await sess.run_turn(queued, images=ethan_images, consent_provider=self._consent, emit=self._send)
+                        finally:
+                            if queued in sess.follow_up_messages:
+                                sess.follow_up_messages.remove(queued)
 
                     self._prompt_task = asyncio.create_task(_after_current())
                     return
@@ -369,12 +376,17 @@ class PiRpcServer:
             path = str(cmd.get("sessionPath", ""))
             if sess.is_streaming:
                 sess.cancel()
-            new_opts = PiCliOptions(session=path)
+            new_opts = replace(
+                self.opts,
+                session=path,
+                fork="",
+                no_session=False,
+            )
             self._session = await create_or_resume_session(new_opts, cwd=sess.pi_file.cwd)
             self._consent = RpcConsentProvider(self._session.ethan_session_id, send_fn=self._send)
             await self._ok(cid, ctype, {"cancelled": False})
         elif ctype == "new_session":
-            new_opts = PiCliOptions()
+            new_opts = replace(self.opts, session="", fork="", continue_last=False, no_session=False)
             self._session = await create_or_resume_session(new_opts, cwd=sess.pi_file.cwd)
             self._consent = RpcConsentProvider(self._session.ethan_session_id, send_fn=self._send)
             await self._ok(cid, ctype, {"cancelled": False})

@@ -231,7 +231,8 @@ def test_rpc_frames_and_event_sequence(isolated_env, monkeypatch):
         try:
             w_file.write(json.dumps({"id": "req-1", "type": "get_state"}) + "\n")
             w_file.flush()
-            await _wait_for_lines(out, lambda lines: any(ln.get("id") == "req-1" for ln in lines))
+            # first-time ETHAN_DATA_DIR seeds default skills (~10s on slow disks); allow startup budget
+            await _wait_for_lines(out, lambda lines: any(ln.get("id") == "req-1" for ln in lines), timeout=30)
             lines = [json.loads(x) for x in out.data.strip().splitlines()]
             st_resp = next(ln for ln in lines if ln.get("id") == "req-1")
             assert st_resp["type"] == "response" and st_resp["command"] == "get_state" and st_resp["success"] is True
