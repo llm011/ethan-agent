@@ -145,6 +145,8 @@ ETHAN_NO_WATCHDOG=1 .venv/bin/ethan serve --host 127.0.0.1 --port "$PORT"
 
 两端使用对应页面、hook 和 API 模块，共享 `packages/shared/` 的聊天历史、卡片、时间轴等业务组件。Web 文件需要 `"use client"`、`API_URL` 和 Next router；Desktop 用 `getApiUrl()` 与 React Router。**不是全部页面直接来自同一个源码文件**。
 
+共享 UI 原语通过 `@ethan/shared/ui/*` 保持原有调用签名；第一批已将 Button 底层切到 `@llm011/prism-ui@0.0.1`，主题 token 由 `packages/shared/src/ui/prism-theme.css` 桥接到 Ethan 的多主题变量。Dialog 及 Prism 正式包未提供的 Sheet、Command、ScrollArea、Toast 等仍保留 Ethan 实现，不能按“全量组件已替换”描述。
+
 Desktop 用 `HashRouter`（`desktop/src/App.tsx`），包括 `/chat`、`/chat/new`、`/chat/:sessionId`、`/documents`、`/memory`、`/knowledge`、`/schedule`、`/agenda`、`/background-tasks`、`/skills`、`/sessions`、`/settings/:tab`、`/channels`、`/logs`、`/docs/:slug`、`/ppt-preview` 等。Web 聊天使用可选 catch-all 路由。
 
 Desktop 替换地址用 `navigate(path, { replace: true })`，不要直接 `window.history.replaceState` 破坏 HashRouter 状态；显式新建走 `/chat/new`。

@@ -67,6 +67,7 @@
 | 文档 | 内容 |
 |---|---|
 | [接口层](interface.md) | CLI/API/Web/Desktop 与入口 |
+| [Prism UI 迁移盘点](prism-ui-migration.md) | 正式包版本、覆盖清单、批次与缺口 |
 | [ACP 委派](acp.md) / [ACP Server](acp-server.md) | Ethan 调外部 Agent 与作为 runtime 的区别 |
 | [飞书执行卡片](lark-progress-cards.md) | 折叠过程、完成态、旧渲染复用与 CardKit |
 | [LarkAgentX 插件](larkagentx.md) | 受限飞书桥接、安装生命周期、Skill 投放与安全边界 |

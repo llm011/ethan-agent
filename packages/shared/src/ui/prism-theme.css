@@ -1,0 +1,111 @@
+/* Ethan ↔ Prism 主题桥接。
+   所有覆盖放在 prism-base 层内、官方样式之后；Tailwind utilities 位于更后的层，
+   因此调用方传入的 h-8 / max-w-lg / p-0 等类仍可覆盖 Prism 默认值。 */
+@layer prism-base {
+  :root:root,
+  :root:root .prism-root,
+  :root:root [data-prism-theme] {
+    --prism-surface-app: var(--background);
+    --prism-surface-1: var(--card);
+    --prism-surface-2: var(--muted);
+    --prism-surface-3: var(--accent);
+    --prism-surface-inverse: var(--foreground);
+
+    --prism-text-1: var(--foreground);
+    --prism-text-2: var(--muted-foreground);
+    --prism-text-3: var(--muted-foreground);
+    --prism-text-inverse: var(--background);
+    --prism-text-link: var(--primary);
+
+    --prism-border-1: var(--border);
+    --prism-border-2: var(--input);
+
+    --prism-accent: var(--primary);
+    --prism-accent-hover: color-mix(in oklch, var(--primary) 88%, var(--foreground));
+    --prism-accent-active: color-mix(in oklch, var(--primary) 78%, var(--foreground));
+    --prism-accent-contrast: var(--primary-foreground);
+    --prism-accent-soft: color-mix(in oklch, var(--primary) 14%, var(--background));
+    --prism-accent-ring: color-mix(in oklch, var(--ring) 55%, transparent);
+
+    --prism-success: var(--chart-1);
+    --prism-success-soft: color-mix(in oklch, var(--chart-1) 16%, var(--background));
+    --prism-warning: var(--chart-2);
+    --prism-warning-soft: color-mix(in oklch, var(--chart-2) 16%, var(--background));
+    --prism-danger: var(--destructive);
+    --prism-danger-soft: color-mix(in oklch, var(--destructive) 12%, var(--background));
+    --prism-info: var(--primary);
+    --prism-info-soft: color-mix(in oklch, var(--primary) 12%, var(--background));
+
+    --prism-focus-ring: var(--ring);
+  }
+
+  :root:root {
+    --prism-edge-cool: color-mix(in oklch, var(--primary) 55%, oklch(0.75 0.08 230));
+    --prism-edge-warm: color-mix(in oklch, var(--primary) 45%, oklch(0.82 0.09 70));
+  }
+
+  .prism-root {
+    color: inherit;
+    font: inherit;
+    line-height: inherit;
+    -webkit-font-smoothing: inherit;
+  }
+
+  .prism-root {
+    color-scheme: light;
+  }
+
+  .dark .prism-root,
+  .dark.prism-root {
+    color-scheme: dark;
+  }
+
+  /* Button：Ethan 已有完整 variant/size 语义，Tailwind 工具类负责尺寸和填充。 */
+  .prism-button[data-ethan-variant="ghost"],
+  .prism-button[data-ethan-variant="link"] {
+    --_bg: transparent;
+    --_bd: transparent;
+    --_fg: inherit;
+  }
+
+  .prism-button[data-ethan-variant="ghost"]:hover:not(:disabled),
+  .prism-button[data-ethan-variant="ghost"]:active:not(:disabled),
+  .prism-button[data-ethan-variant="link"]:hover:not(:disabled),
+  .prism-button[data-ethan-variant="link"]:active:not(:disabled) {
+    --_bg: transparent;
+    --_bd: transparent;
+  }
+
+  .prism-button[data-ethan-variant="outline"] {
+    --_bg: transparent;
+  }
+
+  .prism-button[data-ethan-variant="outline"]:hover:not(:disabled),
+  .prism-button[data-ethan-variant="outline"]:active:not(:disabled) {
+    --_bg: transparent;
+  }
+
+  .prism-button[data-ethan-variant="destructive"] {
+    --_bg: transparent;
+    --_bd: transparent;
+  }
+
+  .prism-button[data-ethan-variant="destructive"]:hover:not(:disabled),
+  .prism-button[data-ethan-variant="destructive"]:active:not(:disabled) {
+    --_bg: transparent;
+    --_bd: transparent;
+  }
+
+  .prism-button[data-ethan-variant="default"],
+  .prism-button[data-ethan-variant="secondary"] {
+    --_bd: transparent;
+  }
+
+  .prism-button[data-ethan-variant="default"]:hover:not(:disabled),
+  .prism-button[data-ethan-variant="default"]:active:not(:disabled),
+  .prism-button[data-ethan-variant="secondary"]:hover:not(:disabled),
+  .prism-button[data-ethan-variant="secondary"]:active:not(:disabled) {
+    --_bd: transparent;
+  }
+
+}

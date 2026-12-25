@@ -6,6 +6,39 @@ required by those licenses.
 
 ---
 
+## Prism UI (`@llm011/prism-ui@0.0.1`)
+
+The shared Web/Desktop UI adapters use the published `@llm011/prism-ui` package
+(including its MIT-licensed `@base-ui/react` dependency). The package and its
+runtime third-party notices are distributed through npm; the bundled notice
+file is also available in `node_modules/@llm011/prism-ui/dist/THIRD-PARTY-NOTICES.txt`.
+
+```
+MIT License
+
+Copyright (c) 2026 Prism UI contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+---
+
 ## Chart.js (`ethan/defaults/ui-templates/vendor/chart.umd.js`)
 
 The interactive chart UI template (`ethan/defaults/ui-templates/chart.html`)
