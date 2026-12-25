@@ -108,4 +108,43 @@
     --_bd: transparent;
   }
 
+  /* Dialog：保留 Ethan 旧版 Popup p-4/gap-4 布局。定位和动画由桥接层统一接管，
+     避免 Prism 与 Tailwind 两套 transform/inset 在缩放或移动视口下叠加。 */
+  .eth-prism-dialog.ethan-dialog-popup {
+    top: 50%;
+    left: 50%;
+    right: auto;
+    bottom: auto;
+    transform: translate(-50%, -50%);
+  }
+
+  .eth-prism-dialog[data-starting-style],
+  .eth-prism-dialog[data-ending-style] {
+    transform: translate(-50%, -50%) scale(0.98);
+  }
+
+  .eth-prism-dialog .prism-dialog__header {
+    margin: 0;
+    padding: 0;
+  }
+
+  .eth-prism-dialog .prism-dialog__body {
+    display: contents;
+    color: inherit;
+  }
+
+  .prism-dialog-popup[data-hide-close] .prism-dialog__close,
+  .prism-dialog__header[data-hide-header] {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .eth-prism-dialog.ethan-dialog-popup:not(.w-screen) {
+    left: 1rem;
+    right: 1rem;
+    width: auto;
+    max-width: none;
+    transform: translateY(-50%);
+  }
 }

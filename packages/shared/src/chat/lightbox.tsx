@@ -129,6 +129,7 @@ export function Lightbox({ images, index, open, onOpenChange, onIndexChange }: L
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         showCloseButton={false}
+        aria-label="图片预览"
         className="max-w-none sm:max-w-none w-screen h-screen p-0 gap-0 bg-black/95 rounded-none border-none ring-0"
         onClick={(e) => {
           if (e.target === e.currentTarget) onOpenChange(false);

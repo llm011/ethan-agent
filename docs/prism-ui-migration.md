@@ -4,7 +4,7 @@
 
 ## 基线与范围
 
-- 代码基线：`origin/main` 的 `6ff5c44f`（v1.0.37）。
+- 代码基线：`origin/main` 的 `ff890f68`（v1.0.38，包含第一批 Button，PR #656）。
 - Web：Next.js App Router，约 87 个 `.tsx` 文件；路由包括 `/chat` catch-all、`/sessions`、`/memory`、`/knowledge`、`/documents`、`/skills`、`/schedule`、`/agenda`、`/background-tasks`、`/settings/[tab]`、`/tool-tiers`、`/docs`、`/download`、`/privacy-policy`、`/a2ui-test`。
 - Desktop：Vite + React + Tauri，约 117 个 `.tsx` 文件；`HashRouter` 覆盖聊天、全部对话、记忆、知识库、文档、技能、日程、后台任务、设置、渠道、日志、文档、PPT 预览与 Countdown 等入口。
 - Shared：`packages/shared/src` 约 64 个 `.tsx` 文件，承载双端共用聊天、卡片、日程、计划、服务器切换、主题与 `ui/*` 原语。
@@ -41,9 +41,29 @@
 - 390×844 移动视口：无横向溢出，汉堡菜单可打开 288px 侧栏，设置页与输入区可操作。
 - 生产构建中 Prism CSS 位于 `prism-base` 层，Ethan Tailwind utilities 位于其后，按钮尺寸/变体类生效。
 
+
+## 第二批：Dialog 兼容层
+
+已落地：
+
+- `@ethan/shared/ui/dialog` 的底层切换到 Prism Dialog（Base UI Dialog），保留 Ethan 现有 `Dialog/DialogTrigger/DialogContent/DialogHeader/DialogTitle/DialogDescription/DialogFooter/DialogClose/DialogOverlay/DialogPortal` 导出和 23 个调用点签名。
+- `DialogContent` 深度收集 `DialogTitle/Description/Header` 插槽内容，通过 Prism 必须使用的 `title/description` 属性建立真实的 `aria-labelledby/aria-describedby`；无标题的 Lightbox 显式提供 `aria-label="图片预览"`，并补齐 `role="dialog"`、`aria-modal="true"`。
+- 每个 Dialog 使用独立 Portal 容器，避免多弹窗的 className、关闭标记、标题和 footer 串扰；`showCloseButton={false}` 继续保留在 busy/表单提交态。
+- 桥接层保留 Ethan 旧版 Popup 的 `p-4/gap-4`、`max-w-*`、`max-h-[90vh]`、`overflow-y-auto`、表单内负边距 Footer、`max-w-5xl` 复杂日程编辑弹窗和全屏 Lightbox 布局。
+- 增加 `desktop/src/__tests__/prism-dialog.spec.tsx`，覆盖复合插槽、`data-slot`、可访问名称、关闭标记、无标题 label、受控卸载和关闭回调。
+
+浏览器验收（隔离数据目录与端口 8948）：
+
+- Server 连接编辑、日程添加/批量添加、定时任务创建三类 Dialog：标题/描述关联正确，自动聚焦、Tab 焦点不逃逸，Esc 可关闭并卸载 Portal。
+- 桌面 1667×1044 与移动 390×844：无横向溢出；移动端弹窗左右保留 16px 安全边距，Footer 贴合 Popup 底边。
+- 批量日程弹窗的 `overflow-y-auto` 与复杂定时任务弹窗的内部滚动结构均可正常渲染；Lightbox 无标题场景使用显式 `aria-label`。
+- Web/Desktop 生产构建通过；Desktop 相关测试 21/21 通过，全量串行测试失败集合与 `origin/main` 基线一致（既有 48 个失败）。
+
+**未迁移 AlertDialog**：Prism 0.0.1 未导出 AlertDialog；Ethan 的确认/授权类对话框继续使用现有 Dialog 语义，不降级为普通页面或 toast。
+
 ## 后续批次建议
 
-1. **Dialog / AlertDialog**：需要保留现有复合 `DialogHeader/Title/Description/Footer`、`data-slot`、多弹窗隔离、`showCloseButton`、表单内 Footer、Lightbox 全屏与 `onClick` 行为。Prism 0.0.1 的 `Dialog.Content` 只接收 `title/description/footer/container`，需要专门兼容层；第一批不混入未稳定的弹层改造。
+1. **AlertDialog 与剩余浮层**：Dialog 已在第二批完成；AlertDialog 仍缺正式对应实现，需要保留现有确认语义或等待上游导出。下一优先批可做 Input/Textarea/Select/Checkbox/Switch 等表单控件。
 2. **表单控件**：Input、Textarea、Select、Checkbox、Switch。Ethan 的 Select 组合包含 Group、Label、Separator、自定义滚动按钮、`alignItemWithTrigger=false` 与大量业务选项；Prism Select API 更薄，需要逐调用点回归。
 3. **浮层与导航**：Tooltip、DropdownMenu、Tabs、Accordion、Avatar、Progress。Prism Tooltip / DropdownMenu 缺少 Ethan 现用的 Arrow、Submenu、Checkbox/Radio item 等能力。
 4. **展示与布局**：Badge、Card、Separator、ScrollArea、Table、InputGroup、Command、Sheet、Popover、Toast、Skeleton 等。
@@ -65,6 +85,6 @@
 - `pnpm install --frozen-lockfile`（根 workspace，pnpm 11.24.0 / 12.29.0 均验证；CI Desktop 使用目录内 pnpm 9 仍从根 workspace 解析）。
 - `pnpm --filter web build`：通过。
 - `pnpm --filter ethan-desktop build`：通过。
-- `pnpm --filter ethan-desktop test`：新增 Prism Button 测试通过；全量存在基线已有的 48 个失败（知识库 mock、全部对话归档/批量、find-history 等），失败集合与迁移前基线一致。
+- `pnpm --filter ethan-desktop test`：第一批 Button 与第二批 Dialog 测试通过；全量存在基线已有的 48 个失败（知识库 mock、全部对话归档/批量、find-history 等），失败集合与迁移前基线一致。
 - Web 全量 ESLint 当前在 main 上已有 83 个 error / 332 个 warning，本次未新增到 Button 文件；CI 不把 web lint 作为构建阻断。
 - 真实浏览器验收见上方“第一批”；Desktop 的 WKWebView/Tauri 原生窗口仍需在打包产物中针对性验证，Vite 构建和 Vitest 不能替代该验收。
