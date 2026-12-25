@@ -1,8 +1,12 @@
+@layer prism-base, theme, base, components, utilities;
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
+@import "../../packages/shared/src/ui/prism-base.css";
+@import "../../packages/shared/src/ui/prism-theme.css";
 @import "../../packages/shared/src/ui/theme-scrollbars.css";
 @plugin "@tailwindcss/typography";
+
 
 /* Tailwind v4 的内容自动探测不会扫 node_modules / 工作区外的符号链接包，
    而 @ethan/shared 的组件（如 ScrollArea）就在 packages/shared 下。
