@@ -141,7 +141,7 @@ def test_resume_restores_context_and_appends_jsonl(isolated_env):
     tmp_path, provider, _ = isolated_env
 
     async def run():
-        opts1 = parse_pi_argv(["--model", "buddy-proxy/deepseek-v4.1-flash"])
+        opts1 = parse_pi_argv(["--model", "example-provider/example-model"])
         s1 = await create_or_resume_session(opts1, cwd=str(tmp_path))
         events1 = []
         out1 = await s1.run_turn("请记住数字 42", emit=lambda ev: events1.append(ev) or asyncio.sleep(0))
@@ -186,7 +186,7 @@ def test_resume_from_foreign_pi_jsonl_without_ethan_mapping(isolated_env):
         from ethan.pi_bridge.jsonl import PiSessionFile
 
         f = tmp_path / "foreign.jsonl"
-        pf = PiSessionFile(f, str(tmp_path), "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "unused", "buddy-proxy", "deepseek-v4.1-flash", create_new=True)
+        pf = PiSessionFile(f, str(tmp_path), "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "unused", "example-provider", "deepseek-v4.1-flash", create_new=True)
         # Remove custom mapping entries so it looks purely Pi-native
         pf.entries = [pf.entries[0]] + [e for e in pf.entries[1:] if e.get("type") != "custom"]
         pf._reindex()

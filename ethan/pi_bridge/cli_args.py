@@ -299,7 +299,7 @@ def _split_default_identity(cfg, default_model: str) -> tuple[str, str]:
     """Return a ``(provider, id)`` pair for Pi's `nx(provider, id)` rule.
 
     Pi's `nx` throws when `provider` contains `/` or is empty. Ethan's default model
-    is often `buddy-proxy/deepseek-v4.1-flash` (provider=buddy-proxy, model id=deepseek-v4.1-flash).
+    is often `example-provider/example-model` (provider=example-provider, model id=deepseek-v4.1-flash).
     """
     entry = cfg.get_model(default_model)
     if entry is not None and "/" not in entry.provider:
