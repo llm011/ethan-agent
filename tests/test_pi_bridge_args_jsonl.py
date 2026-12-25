@@ -24,8 +24,8 @@ from ethan.pi_bridge.jsonl import (
 
 
 def test_parse_positional_prompt_and_model_thinking():
-    opts = parse_pi_argv(["--model", "buddy-proxy/deepseek-v4.1-flash", "--thinking", "high", "--", "你好", "世界"])
-    assert opts.model == "buddy-proxy/deepseek-v4.1-flash"
+    opts = parse_pi_argv(["--model", "example-provider/example-model", "--thinking", "high", "--", "你好", "世界"])
+    assert opts.model == "example-provider/example-model"
     assert opts.thinking == "high"
     assert opts.prompt_text == "你好\n\n世界"
 
@@ -87,7 +87,7 @@ def test_resolve_model_spec_known_config_model():
 
 
 def test_cwd_encoding_matches_pi_rule():
-    assert encode_cwd("/Users/jsongo/.ethan") == "--Users-jsongo-.ethan--"
+    assert encode_cwd("/Users/example/.ethan") == "--Users-example-.ethan--"
     assert encode_cwd("/private/tmp") == "--private-tmp--"
 
 
@@ -101,7 +101,7 @@ def test_session_file_format_and_resume_lookup(tmp_path: Path, monkeypatch):
     assert fpath.parent == root / "--tmp-project--"
     assert fpath.name.endswith(".jsonl") and fpath.parent.name == "--tmp-project--"
 
-    pf = PiSessionFile(fpath, "/tmp/project", "11111111-2222-4333-8444-555555555555", "s_ethan_1", "buddy-proxy", "deepseek-v4.1-flash", "high", create_new=True)
+    pf = PiSessionFile(fpath, "/tmp/project", "11111111-2222-4333-8444-555555555555", "s_ethan_1", "example-provider", "deepseek-v4.1-flash", "high", create_new=True)
     u_id, _ = pf.append_user_message("记住数字 42")
     pf.append_assistant_message("好的，我记住了 42。", usage={"input": 10, "output": 5})
 
@@ -144,7 +144,7 @@ def test_jsonl_external_pi_file_ingest(tmp_path: Path):
     """Simulate a real Pi-generated .jsonl (uuid filename, header, message entries)."""
     p = tmp_path / "2026-11-14T10-21-39-361Z_01a1d993-b8a0-717c-bb5a-ccafc5e7c328.jsonl"
     rows = [
-        {"type": "session", "version": 3, "id": "01a1d993-b8a0-717c-bb5a-ccafc5e7c328", "timestamp": "2026-11-14T10:21:39.361Z", "cwd": "/Users/jsongo/.ethan"},
+        {"type": "session", "version": 3, "id": "01a1d993-b8a0-717c-bb5a-ccafc5e7c328", "timestamp": "2026-11-14T10:21:39.361Z", "cwd": "/Users/example/.ethan"},
         {"type": "message", "id": "b6c00f75", "parentId": None, "timestamp": "2026-11-14T10:21:39.399Z",
          "message": {"role": "user", "content": [{"type": "text", "text": "1+1 等于几"}], "timestamp": 1794651699398}},
         {"type": "message", "id": "28d7b587", "parentId": "b6c00f75", "timestamp": "2026-11-14T10:21:40.756Z",
