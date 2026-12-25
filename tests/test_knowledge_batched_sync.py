@@ -5,6 +5,7 @@ All fixtures live under tmp_path; no real vault or data dir is touched.
 import os
 import sqlite3
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -229,6 +230,49 @@ def test_sync_lock_busy_when_holder_unavailable(vault, monkeypatch):
     finally:
         fcntl.flock(fd, fcntl.LOCK_UN)
         os.close(fd)
+
+
+def test_bootstrap_lock_busy_degrades_to_building_snapshot(vault, monkeypatch):
+    from ethan.knowledge import background_sync
+
+    root, db = vault
+    _write(root, "a.md", "# A\n\n浏览器 alpha")
+    # ttl>0: otherwise the shared state machine reschedules a refresh on
+    # every call and reports "refreshing" even after the worker has finished.
+    idx = KnowledgeIndex(root, db, ttl=60, count_tokens=len)
+    # The DB is empty: bootstrap calls sync(), which must not surface 500 when
+    # another process holds the cross-process lock.
+    import fcntl
+    lock_path = db.with_name(db.name + ".sync-lock")
+    fd = os.open(lock_path, os.O_RDWR | os.O_CREAT)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    monkeypatch.setattr(index_module, "_SYNC_LOCK_TIMEOUT", 0.0)
+    try:
+        hits, status = background_sync.search_snapshot(idx, "浏览器", mode="keyword")
+        assert hits == []
+        assert status["state"] in {"building", "refreshing"}
+        assert status["may_be_stale"] is True
+        # The bootstrap attempt must not have recorded a real failure.
+        assert status["error"] == ""
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+        # Worker passes use the normal timeout again once the holder is gone.
+        monkeypatch.undo()
+
+    # Poll through search_snapshot: the scheduled worker acquires the
+    # released flock and builds the committed snapshot.
+    deadline = time.monotonic() + 15
+    status = {}
+    hits = []
+    while time.monotonic() < deadline:
+        hits, status = background_sync.search_snapshot(idx, "浏览器", mode="keyword")
+        if hits and status["state"] == "ready":
+            break
+        time.sleep(0.1)
+    assert hits
+    assert status["state"] == "ready"
+    idx.close()
 
 
 def test_wal_checkpoint_keeps_wal_bounded_after_sync(vault):
