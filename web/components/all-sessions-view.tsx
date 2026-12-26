@@ -702,8 +702,8 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
                           }}
                           className="flex-1 min-w-0 bg-transparent outline-none border-b border-primary text-sm font-medium"
                         />
-                        <button onClick={e => { e.stopPropagation(); commitRename(session.id); }} className="text-primary shrink-0"><Check className="h-3.5 w-3.5" /></button>
-                        <button onClick={e => { e.stopPropagation(); setEditingId(null); }} className="text-muted-foreground shrink-0"><X className="h-3.5 w-3.5" /></button>
+                        <Button variant="ghost" size="icon-xs" onClick={e => { e.stopPropagation(); commitRename(session.id); }} className="size-6 shrink-0 rounded px-0 text-primary hover:bg-transparent hover:text-primary"><Check className="h-3.5 w-3.5" /></Button>
+                        <Button variant="ghost" size="icon-xs" onClick={e => { e.stopPropagation(); setEditingId(null); }} className="size-6 shrink-0 rounded px-0 text-muted-foreground hover:bg-transparent hover:text-muted-foreground"><X className="h-3.5 w-3.5" /></Button>
                       </div>
                     ) : (
                       <h3
@@ -715,34 +715,42 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
                     )}
                     {!session.is_archived && (
                     <div className={`flex items-center gap-0.5 transition-opacity shrink-0 ${selectMode ? "hidden" : "opacity-0 group-hover:opacity-100"}`}>
-                      <button
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
                         onClick={e => handleTogglePin(session.id, e)}
-                        className="p-1.5 hover:text-primary hover:bg-primary/10 text-muted-foreground rounded-lg"
+                        className="size-7 rounded-lg p-1.5 text-muted-foreground hover:bg-primary/10 hover:text-primary"
                         title={session.pinned_at && session.pinned_at > 0 ? "取消置顶" : "置顶"}
                       >
                         {session.pinned_at && session.pinned_at > 0
                           ? <PinOff className="h-3.5 w-3.5" />
                           : <Pin className="h-3.5 w-3.5" />}
-                      </button>
-                      <button
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
                         onClick={e => handleToggleDone(session.id, session.title, e)}
-                        className="p-1.5 hover:text-primary hover:bg-primary/10 text-muted-foreground rounded-lg"
+                        className="size-7 rounded-lg p-1.5 text-muted-foreground hover:bg-primary/10 hover:text-primary"
                         title={session.title.startsWith("✅") ? "取消完成标记（仅标识标题，会话仍可继续聊）" : "标记完成（仅标识标题，会话仍可继续聊）"}
                       >
                         <CircleCheck className={`h-3.5 w-3.5 ${session.title.startsWith("✅") ? "text-primary" : ""}`} />
-                      </button>
-                      <button
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
                         onClick={e => { e.stopPropagation(); setEditingTitle(session.title); setEditingId(session.id); }}
-                        className="p-1.5 hover:text-foreground hover:bg-muted text-muted-foreground rounded-lg"
+                        className="size-7 rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
                       >
                         <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                      <button
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
                         onClick={e => { e.stopPropagation(); handleDelete(session.id); }}
-                        className="p-1.5 hover:text-destructive hover:bg-destructive/10 text-muted-foreground rounded-lg"
+                        className="size-7 rounded-lg p-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      </Button>
                     </div>
                     )}
                   </div>

@@ -4,6 +4,7 @@ import { ShareMarkdownEditor } from "@ethan/shared/components/share-markdown-edi
 import "@ethan/shared/components/share-markdown-editor.css";
 import { copyPngToBrowserClipboard } from "@ethan/shared/lib/image-clipboard";
 import { Checkbox } from "@ethan/shared/ui/checkbox";
+import { Button } from "@ethan/shared/ui/button";
 import { isTauri, invoke } from "@tauri-apps/api/core";
 import { Share2, Check, Copy, Loader2, X, FolderOpen, AlertCircle, Pencil, Eye } from "lucide-react";
 import { MarkdownContent } from "./markdown";
@@ -214,13 +215,15 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
               勾选要分享的消息，生成一张图片（可下载 / 复制到剪贴板）
             </p>
           </div>
-          <button
+          <Button
+            variant="ghost"
+            size="icon-sm"
             onClick={onClose}
-            className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="size-8 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
             title="关闭"
           >
             <X className="h-4 w-4" />
-          </button>
+          </Button>
         </div>
 
         {/* 主体：左选右预览 */}
@@ -304,21 +307,22 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
                 <span className="text-xs text-muted-foreground">已选 {selectedMessages.length} 条</span>
                 <div className="inline-flex overflow-hidden rounded-md border border-border">
                   {SHARE_WIDTHS.map((w, i) => (
-                    <button
+                    <Button
                       key={w.value}
-                      type="button"
+                      variant={cardWidth === w.value ? "default" : "ghost"}
+                      size="sm"
                       onClick={() => setCardWidth(w.value)}
                       title={w.desc}
-                      className={`px-2 py-0.5 text-[11px] leading-5 transition-colors ${
+                      className={`h-auto rounded-none px-2 py-0.5 text-[11px] font-normal leading-5 transition-colors ${
                         i > 0 ? "border-l border-border" : ""
                       } ${
                         cardWidth === w.value
-                          ? "bg-primary text-primary-foreground"
-                          : "text-muted-foreground hover:bg-accent"
+                          ? "hover:bg-primary/90"
+                          : "text-muted-foreground hover:bg-accent hover:text-foreground"
                       }`}
                     >
                       {w.label}
-                    </button>
+                    </Button>
                   ))}
                 </div>
               </div>
@@ -461,14 +465,16 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
                     : `已下载到浏览器默认下载目录（${saveInfo.filename}）`}
                 </span>
                 {saveInfo.path && (
-                  <button
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-auto shrink-0 gap-1 px-2 py-1 text-xs font-normal"
                     onClick={openFolder}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border px-2 py-1 text-xs hover:bg-accent"
                     title="在文件夹中显示"
                   >
                     <FolderOpen className="h-3 w-3" />
                     在文件夹中显示
-                  </button>
+                  </Button>
                 )}
               </div>
             ) : copyFailed ? (
@@ -488,34 +494,35 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {resultImage && (
-              <button
-                onClick={copyImage}
-                className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm ${
+              <Button
+                variant="outline"
+                className={`gap-1.5 px-3 text-sm ${
                   copyFailed
                     ? "border-red-400 text-red-600"
                     : "border-border hover:bg-accent"
                 }`}
+                onClick={copyImage}
               >
                 {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                 {copied ? "已复制" : copyFailed ? "复制失败" : "复制图片"}
-              </button>
+              </Button>
             )}
             {resultImage ? (
-              <button
+              <Button
+                className="gap-1.5 px-4 text-sm hover:opacity-90"
                 onClick={downloadImage}
-                className="inline-flex items-center gap-1.5 rounded-md bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-90"
               >
                 保存图片
-              </button>
+              </Button>
             ) : (
-              <button
+              <Button
+                className="gap-1.5 px-4 text-sm hover:opacity-90"
                 onClick={generate}
                 disabled={generating || editingKey !== null || selectedMessages.length === 0}
-                className="inline-flex items-center gap-1.5 rounded-md bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
               >
                 {generating && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 {generating ? "生成中…" : "生成图片"}
-              </button>
+              </Button>
             )}
           </div>
         </div>

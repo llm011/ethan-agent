@@ -320,21 +320,22 @@ export function KnowledgeView() {
               className="pl-8 h-8 text-xs"
             />
           </div>
-          <button
-            type="button"
+          <Button
+            variant={searchMode === "hybrid" ? "default" : "outline"}
+            size="sm"
             onClick={() => {
               ++listRequest.current;
               setSearchMode(m => m === "keyword" ? "hybrid" : "keyword");
             }}
             className={
-              "w-full rounded border px-2 py-1 text-[11px] font-medium transition-colors " +
+              "w-full h-auto rounded px-2 py-1 text-[11px] font-medium transition-colors " +
               (searchMode === "hybrid"
-                ? "border-primary bg-primary text-primary-foreground"
-                : "border-input bg-background text-muted-foreground hover:text-foreground hover:border-foreground/40")
+                ? "border-primary bg-primary text-primary-foreground hover:bg-primary/90"
+                : "border-input bg-background text-muted-foreground hover:border-foreground/40 hover:bg-background hover:text-foreground")
             }
           >
             {searchMode === "hybrid" ? "混合检索" : "关键词检索"}
-          </button>
+          </Button>
           {isSearching && (
             <Button variant="outline" size="sm" className="w-full h-7 text-xs" disabled={loading}
               onClick={() => void loadData(search.trim(), searchMode)}>
@@ -372,14 +373,14 @@ export function KnowledgeView() {
               items.map(item => {
                 const segs = groupSegments(item, peopleKbEnabled);
                 return (
-                  <button
+                  <Button
                     key={item.source}
-                    type="button"
+                    variant="ghost"
                     onClick={() => handleSelect(item)}
-                    className={`w-full text-left px-2 py-1.5 rounded-md cursor-pointer transition-colors flex items-start gap-2 ${
+                    className={`w-full h-auto items-start justify-start gap-2 whitespace-normal rounded-md px-2 py-1.5 text-left text-sm font-normal transition-colors ${
                       selected?.source === item.source && panelMode !== "add"
-                        ? "bg-primary/10 text-primary"
-                        : "hover:bg-muted"
+                        ? "bg-primary/10 text-primary hover:bg-primary/10 hover:text-primary"
+                        : "text-foreground hover:bg-muted hover:text-foreground"
                     }`}
                   >
                     <FileText className="w-3.5 h-3.5 mt-0.5 shrink-0 text-muted-foreground" />
@@ -392,7 +393,7 @@ export function KnowledgeView() {
                         <span className="block text-[10px] text-muted-foreground truncate">{segs.join(" / ")}</span>
                       )}
                     </span>
-                  </button>
+                  </Button>
                 );
               })
             ) : (
@@ -599,26 +600,27 @@ function TreeView({
               className={`flex items-center rounded-md transition-colors ${selectedFolder === child.path ? "bg-primary/10 text-primary" : "hover:bg-muted"}`}
               style={{ paddingLeft: `${depth * 12 + 2}px` }}
             >
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="icon-xs"
                 onClick={() => onToggle(child.path)}
-                className="flex h-6 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+                className="size-auto h-6 w-5 shrink-0 rounded p-0 text-muted-foreground hover:bg-transparent hover:text-foreground"
                 aria-label={isOpen ? `折叠 ${child.name}` : `展开 ${child.name}`}
                 aria-expanded={isOpen}
               >
                 {isOpen ? <ChevronDown className="w-3.5 h-3.5" />
                         : <ChevronRight className="w-3.5 h-3.5" />}
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                variant="ghost"
                 onClick={() => onSelectFolder(child.path)}
-                className="flex min-w-0 flex-1 items-center gap-1 rounded-md px-1 py-1 text-left text-sm"
+                className="h-auto min-w-0 flex-1 items-center justify-start gap-1 rounded-md px-1 py-1 text-left text-sm font-normal text-foreground hover:bg-transparent"
               >
                 {isOpen ? <FolderOpen className="w-3.5 h-3.5 shrink-0 text-primary/70" />
                         : <Folder className="w-3.5 h-3.5 shrink-0 text-primary/70" />}
                 <span className="truncate font-medium">{child.name}</span>
                 <span className="ml-auto pl-1 text-[10px] text-muted-foreground shrink-0">{count}</span>
-              </button>
+              </Button>
             </div>
             {isOpen && (
               <TreeView
@@ -637,18 +639,18 @@ function TreeView({
         );
       })}
       {items.map(item => (
-        <button
+        <Button
           key={item.source}
-          type="button"
+          variant="ghost"
           onClick={() => onSelect(item)}
-          className={`w-full text-left px-1.5 py-1 rounded-md cursor-pointer transition-colors flex items-center gap-1.5 ${
-            selectedSource === item.source ? "bg-primary/10 text-primary" : "hover:bg-muted"
+          className={`w-full h-auto justify-start gap-1.5 rounded-md px-1.5 py-1 text-left text-sm font-normal transition-colors ${
+            selectedSource === item.source ? "bg-primary/10 text-primary hover:bg-primary/10 hover:text-primary" : "text-foreground hover:bg-muted hover:text-foreground"
           }`}
           style={{ paddingLeft: `${depth * 12 + 8}px` }}
         >
           <FileText className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />
           <span className="truncate text-sm">{item.title}</span>
-        </button>
+        </Button>
       ))}
     </>
   );

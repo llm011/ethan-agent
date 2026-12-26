@@ -474,14 +474,16 @@ export function Sidebar() {
           return (
             <span className="shrink-0 relative">
               <span className="group-hover:hidden group-focus-within:hidden">{isPinned ? <Pin className="h-3.5 w-3.5 text-primary fill-primary" /> : modeIcon}</span>
-              <button
-                className="hidden group-hover:block group-focus-within:block"
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                className="hidden size-auto h-4 w-4 rounded p-0 text-muted-foreground hover:bg-transparent hover:text-primary group-hover:block group-focus-within:block"
                 onClick={(e) => handleTogglePin(s.id, isPinned, e)}
                 title={isPinned ? "取消置顶" : "置顶"}
                 aria-label={isPinned ? "取消置顶" : "置顶"}
               >
-                {isPinned ? <PinOff className="h-3.5 w-3.5 text-muted-foreground hover:text-primary" /> : <Pin className="h-3.5 w-3.5 text-muted-foreground hover:text-primary" />}
-              </button>
+                {isPinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
+              </Button>
             </span>
           );
         })()}
@@ -516,24 +518,28 @@ export function Sidebar() {
         )}
         {editingSessionId === s.id ? (
           <div className="flex gap-1 shrink-0">
-            <button
+            <Button
+              variant="ghost"
+              size="icon-xs"
               onClick={(e) => {
                 e.stopPropagation();
                 commitRename(s.id);
               }}
-              className="text-primary hover:opacity-70"
+              className="size-4 rounded p-0 text-primary hover:bg-transparent hover:text-primary hover:opacity-70"
             >
               <Check className="h-3 w-3" />
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-xs"
               onClick={(e) => {
                 e.stopPropagation();
                 cancelEdit();
               }}
-              className="text-muted-foreground hover:opacity-70"
+              className="size-4 rounded p-0 text-muted-foreground hover:bg-transparent hover:text-muted-foreground hover:opacity-70"
             >
               <X className="h-3 w-3" />
-            </button>
+            </Button>
           </div>
         ) : (
           <div
@@ -730,12 +736,13 @@ export function Sidebar() {
                 >
                   <span>最新对话</span>
                   <span className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      className="text-[10px] font-normal text-muted-foreground/60 hover:text-primary px-1 rounded"
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      className="h-auto rounded px-1 py-0 text-[10px] font-normal text-muted-foreground/60 hover:bg-transparent hover:text-primary"
                       onClick={(e) => { e.stopPropagation(); openAllSessions(); }}
                       title="查看全部对话"
-                    >全部</button>
+                    >全部</Button>
                     <span className="text-[9px] opacity-70">{normalExpanded ? "▼" : "▶"}</span>
                   </span>
                 </div>
@@ -753,12 +760,13 @@ export function Sidebar() {
                     >
                       <span>浏览器插件</span>
                       <span className="flex items-center gap-1 shrink-0">
-                        <button
-                      type="button"
-                      className="text-[10px] font-normal text-muted-foreground/60 hover:text-primary px-1 rounded"
+                        <Button
+                      variant="ghost"
+                      size="xs"
+                      className="h-auto rounded px-1 py-0 text-[10px] font-normal text-muted-foreground/60 hover:bg-transparent hover:text-primary"
                       onClick={(e) => { e.stopPropagation(); openAllSessions({ source: "browser-extension" }); }}
                       title="查看浏览器插件全部对话"
-                    >全部</button>
+                    >全部</Button>
                         <span className="text-[9px] opacity-70">{extensionExpanded ? "▼" : "▶"}</span>
                       </span>
                     </div>
@@ -797,12 +805,13 @@ export function Sidebar() {
                     )}
                   </span>
                   <span className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      className="text-[10px] font-normal text-muted-foreground/60 hover:text-primary px-1 rounded"
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      className="h-auto rounded px-1 py-0 text-[10px] font-normal text-muted-foreground/60 hover:bg-transparent hover:text-primary"
                       onClick={(e) => { e.stopPropagation(); openAllSessions({ category: "scheduled" }); }}
                       title="查看定时任务全部对话"
-                    >全部</button>
+                    >全部</Button>
                     <span className="text-[9px] opacity-70">{scheduleExpanded ? "▼" : "▶"}</span>
                   </span>
                 </div>
@@ -819,12 +828,13 @@ export function Sidebar() {
                 >
                   <span>心跳(对话)</span>
                   <span className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      className="text-[10px] font-normal text-muted-foreground/60 hover:text-primary px-1 rounded"
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      className="h-auto rounded px-1 py-0 text-[10px] font-normal text-muted-foreground/60 hover:bg-transparent hover:text-primary"
                       onClick={(e) => { e.stopPropagation(); openAllSessions({ category: "heartbeat" }); }}
                       title="查看心跳任务全部对话"
-                    >全部</button>
+                    >全部</Button>
                     <span className="text-[9px] opacity-70">{heartbeatExpanded ? "▼" : "▶"}</span>
                   </span>
                 </div>
