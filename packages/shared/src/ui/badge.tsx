@@ -1,6 +1,7 @@
-import { mergeProps } from "@base-ui/react/merge-props"
+import * as React from "react"
 import { useRender } from "@base-ui/react/use-render"
 import { cva, type VariantProps } from "class-variance-authority"
+import { Badge as PrismBadge } from "@llm011/prism-ui/react/badge"
 
 import { cn } from "../lib/utils"
 
@@ -27,26 +28,60 @@ const badgeVariants = cva(
   }
 )
 
+/** Ethan 语义变体 → Prism 的 `data-variant`（只作基础外观兜底，填充仍由 Tailwind 类接管）。 */
+const PRISM_VARIANT: Record<
+  NonNullable<VariantProps<typeof badgeVariants>["variant"]>,
+  "primary" | "secondary" | "danger" | "outline"
+> = {
+  default: "primary",
+  secondary: "secondary",
+  destructive: "danger",
+  outline: "outline",
+  ghost: "secondary",
+  link: "secondary",
+}
+
+type BadgeProps = useRender.ComponentProps<"span"> &
+  VariantProps<typeof badgeVariants>
+
 function Badge({
   className,
   variant = "default",
   render,
   ...props
-}: useRender.ComponentProps<"span"> & VariantProps<typeof badgeVariants>) {
-  return useRender({
-    defaultTagName: "span",
-    props: mergeProps<"span">(
-      {
-        className: cn(badgeVariants({ variant }), className),
+}: BadgeProps) {
+  const resolvedVariant = variant ?? "default"
+  const prismVariant = PRISM_VARIANT[resolvedVariant]
+
+  // `render` 分支保留 Base UI 的 useRender 能力（如 `<Badge render={<a />}>`），
+  // 否则走 Prism Badge 的 span，共享 `.prism-badge` 视觉基线。
+  if (render !== undefined) {
+    return useRender({
+      defaultTagName: "span",
+      props: {
+        ...props,
+        "data-slot": "badge",
+        "data-ethan-variant": resolvedVariant,
+        "data-variant": prismVariant,
+        className: cn(
+          "prism-badge prism-root",
+          badgeVariants({ variant: resolvedVariant }),
+          className
+        ),
       },
-      props
-    ),
-    render,
-    state: {
-      slot: "badge",
-      variant,
-    },
-  })
+      render,
+    })
+  }
+
+  return (
+    <PrismBadge
+      variant={prismVariant}
+      data-slot="badge"
+      data-ethan-variant={resolvedVariant}
+      className={cn(badgeVariants({ variant: resolvedVariant }), className)}
+      {...(props as React.ComponentProps<typeof PrismBadge>)}
+    />
+  )
 }
 
 export { Badge, badgeVariants }

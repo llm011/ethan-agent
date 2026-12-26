@@ -1,4 +1,3 @@
-
 import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip"
 
 import { cn } from "../lib/utils"
@@ -24,6 +23,10 @@ function TooltipTrigger({ ...props }: TooltipPrimitive.Trigger.Props) {
   return <TooltipPrimitive.Trigger data-slot="tooltip-trigger" {...props} />
 }
 
+// Prism 0.2.0 的 Tooltip.Content 只接受 children/id/container/side，
+// 不开放 align/alignOffset/sideOffset/className，也没有 Arrow；
+// 因此浮层行为继续由 Base UI 承担，仅复用 Prism 的 `.prism-tooltip`
+// 视觉 token（见 prism-theme.css 的桥接），不改调用方契约。
 function TooltipContent({
   className,
   side = "top",

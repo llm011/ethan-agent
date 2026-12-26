@@ -272,6 +272,106 @@
     pointer-events: none;
   }
 
+  /* Badge：Prism 的 .prism-badge 只提供基础外观（inline-flex / gap / nowrap），
+     填充、边框与圆角全部交给 Ethan 的 cva 变体类（位于更后的 utilities 层），
+     这里不写 background/border，避免 @layer prism-base 被 Tailwind preflight 反超。 */
+  .prism-badge[data-slot="badge"] {
+    font-weight: 500;
+  }
+
+  /* variant="ghost" / "link" 在 Prism 里没有对应档位，退回 secondary 的 data-variant；
+     ghost 需要透明底，显式交还给调用方（cva 已处理），只补默认不透明兜底。 */
+  .prism-badge[data-ethan-variant="ghost"] {
+    --_badge-bg: transparent;
+    --_badge-fg: var(--foreground);
+    background: var(--_badge-bg);
+    border-color: transparent;
+    color: var(--_badge-fg);
+  }
+
+  .prism-badge[data-ethan-variant="link"] {
+    background: transparent;
+    border-color: transparent;
+    color: var(--primary);
+  }
+
+  /* Card：Prism 的 .prism-card 提供 flex/gap/padding 基础值，
+     Ethan 的 [--card-spacing] 与 p-0 / py-(--card-spacing) 覆盖由 Tailwind 层完成。
+     这里把背景/边框交还给 Ethan token，避免 Prism 的玻璃层在浅色主题下发灰。 */
+  .prism-card[data-slot="card"] {
+    background: var(--card);
+    border-color: var(--border);
+    color: var(--card-foreground);
+    gap: var(--card-spacing, 1rem);
+    padding-block: var(--card-spacing, 1rem);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+  }
+
+  /* 只有没有业务 padding 类（p-* / px-*）的 Card 才吃这条横向内边距兜底；
+     带 p-4 / p-0 的交给 Tailwind utilities（更后层）说了算。 */
+  .prism-card[data-slot="card"]:not([class*="p-"]) {
+    padding-inline: 0;
+  }
+
+  .prism-card[data-slot="card"] > .prism-card__title,
+  .prism-card[data-slot="card"] > .prism-card__description {
+    margin: 0;
+  }
+
+  /* Separator：Prism 用 inline-size/block-size 给 1px，Ethan 用 Tailwind 的
+     data-horizontal:h-px / data-vertical:w-px；此处只统一背景 token。 */
+  .prism-separator[data-slot="separator"] {
+    background: var(--border);
+  }
+
+  /* Alert：Prism 的左侧状态条 + 柔和底色。宽度不设上限（min(32rem,100%)），
+     让业务容器决定宽度；标题/描述保留 Ethan 的 text-sm/text-xs 覆盖能力。 */
+  .prism-alert[data-slot="alert"] {
+    width: auto;
+    border-color: var(--border);
+    border-inline-start-width: 3px;
+    border-radius: var(--radius-lg, 8px);
+    background: var(--muted);
+    color: var(--foreground);
+  }
+
+  .prism-alert[data-variant="info"] {
+    --_alert-ink: var(--primary);
+    --_alert-soft: color-mix(in oklch, var(--primary) 10%, var(--background));
+  }
+
+  .prism-alert[data-variant="success"] {
+    --_alert-ink: var(--chart-1);
+    --_alert-soft: color-mix(in oklch, var(--chart-1) 12%, var(--background));
+  }
+
+  .prism-alert[data-variant="warning"] {
+    --_alert-ink: var(--chart-2);
+    --_alert-soft: color-mix(in oklch, var(--chart-2) 12%, var(--background));
+  }
+
+  .prism-alert[data-variant="danger"] {
+    --_alert-ink: var(--destructive);
+    --_alert-soft: color-mix(in oklch, var(--destructive) 10%, var(--background));
+  }
+
+  .prism-alert[data-slot="alert"] {
+    background: var(--_alert-soft);
+    border-inline-start-color: var(--_alert-ink);
+  }
+
+  .prism-alert__title[data-slot="alert-title"] {
+    font-size: 0.875rem;
+    color: var(--foreground);
+  }
+
+  .prism-alert__description[data-slot="alert-description"] {
+    font-size: 0.8125rem;
+    color: var(--muted-foreground);
+  }
+
   /* Popup 位于独立 container 下的 Portal（不在 .prism-root 下），直接桥接
      Ethan 的 popover 背景与前景 token，避免浅色/深色主题下弹层底色错配。 */
   .eth-prism-select-popup {
