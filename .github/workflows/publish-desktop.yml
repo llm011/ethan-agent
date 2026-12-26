@@ -25,6 +25,7 @@ jobs:
   check-changes:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     outputs:
@@ -108,6 +109,14 @@ jobs:
             args: '--bundles nsis'
 
     runs-on: ${{ matrix.platform }}
+    # macOS 构建正常 8~10 分钟（Rust 编译 + Tauri 打包）；给 45 分钟上限，
+    # 既能容纳 runner 排队等待，又不会让一个卡死的 job 挂满默认 6 小时。
+    #
+    # 注：2026-12-26 连续四版（v1.0.50~53）失败的根因不是构建超时，而是
+    # mac runner 排队等不到、~15 分钟后被 GitHub cancel（runner_id=0，
+    # steps=[]）。这类取消无法靠 timeout 避免，由 heal-desktop-release.yml
+    # 自动重跑补齐——别动这里的 timeout，它只负责兜住真卡死的构建。
+    timeout-minutes: 45
     permissions:
       contents: write
 
@@ -292,6 +301,7 @@ jobs:
     needs: check-changes
     if: github.event_name == 'push' && needs.check-changes.outputs.desktop-changed == 'false'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: write
     steps:
@@ -345,6 +355,7 @@ jobs:
     # workflow_dispatch 时 build/carry 都跳过，需要显式放行（手动修历史 release 用）
     if: always() && (github.event_name == 'workflow_dispatch' || needs.build.result == 'success' || needs.carry-updater-json.result == 'success')
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: write
     steps:
@@ -618,6 +629,7 @@ jobs:
     # workflow_dispatch 时 build/carry 都跳过（result 为 'skipped'），需要显式放行
     if: always() && (github.event_name == 'workflow_dispatch' || needs.build.result == 'success' || needs.carry-updater-json.result == 'success')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       actions: write
     steps:

@@ -61,7 +61,7 @@ ETHAN_NO_WATCHDOG=1 .venv/bin/ethan serve --host 127.0.0.1 --port "$PORT"
 
 | 方法 | 路径 | 契约 |
 |---|---|---|
-| GET | `/api/health` | 健康、版本信息 |
+| GET | `/api/health` | 健康、版本信息（version 来自 `ethan.__version__`：源码树/editable 时读 `pyproject.toml`，wheel 安装读 dist-info 元数据） |
 | POST | `/api/auth` | token 验证 |
 | GET | `/api/models` | 已配置模型 |
 | GET | `/api/modes` | 对话模式 |
