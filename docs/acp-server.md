@@ -48,7 +48,7 @@ ethan/acp_server/
 └── consent.py    # ACPConsentProvider：consent 桥接到 ACP request_permission
 ```
 
-会话生命周期与 ethan 其他渠道一致：`session/new` 在 sessions.db 建行（`source="acp"`）→ 每轮 prompt 走 `create_agent(channel="acp")` + `WorkingMemory(hot_size=10)` 重建历史 → `stream_chat` 消费 → 落库。ACP 会话出现在 Web 端会话列表里，可跨端查看。
+会话生命周期与 ethan 其他渠道一致：`session/new` 在 sessions.db 建行（`source="acp"`；若 `initialize` 的 `clientInfo.name` 为 `orca` 则记 `source="orca"`）→ 每轮 prompt 走 `create_agent(channel="acp")` + `WorkingMemory(hot_size=10)` 重建历史 → `stream_chat` 消费 → 落库。ACP 会话出现在 Web 端会话列表里，可跨端查看（渠道筛选的「ACP / Orca」可一键筛出 `acp`/`orca`/`pi_bridge`/`orca-pi`，历史老数据同样被聚合命中）；`session/load` 恢复已有会话时不改写原 source。
 
 ## 协议映射
 

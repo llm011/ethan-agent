@@ -5,6 +5,17 @@ from .session_classification import scheduled_clause
 from .session_models import PaginatedList, Session
 
 
+def parse_source_filter(source: str) -> list[str]:
+    """把 `source` 查询参数拆成来源列表。
+
+    单个值保持等值语义；逗号分隔（如 `acp,orca,pi_bridge,orca-pi`）表示多来源
+    IN 过滤，供「ACP / Orca」聚合筛选使用。空白项忽略，空串等价于不过滤。
+    """
+    if not source:
+        return []
+    return [part.strip() for part in str(source).split(",") if part.strip()]
+
+
 class SessionQueriesMixin:
     async def list_recent(
         self,
@@ -197,9 +208,14 @@ class SessionQueriesMixin:
             clause = scheduled_clause(alias)
             parts.append(clause if scheduled else f"NOT {clause}")
         params: list = []
-        if source:
+        sources = parse_source_filter(source)
+        if len(sources) == 1:
             parts.append(f"COALESCE({alias}.source, 'web') = ?")
-            params.append(source)
+            params.append(sources[0])
+        elif sources:
+            placeholders = ",".join("?" * len(sources))
+            parts.append(f"COALESCE({alias}.source, 'web') IN ({placeholders})")
+            params.extend(sources)
         if mode is not None:
             parts.append(f"COALESCE({alias}.mode, '') = ?")
             params.append(mode)

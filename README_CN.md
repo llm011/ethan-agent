@@ -139,7 +139,7 @@ shell 命令执行期间，Web 和桌面端可以展开工具卡片查看到目�
 - **Android/iOS**：原生客户端；源码变化不等于已安装新包或已完成真机验收。
 - **飞书**：`lark-cli` 消费事件、SDK 发消息。执行卡片把每次工具调用作为一条步骤逐条追加展示，并把计划、折叠明细与终态分开；最终答案在流结束后以普通 Markdown/post 消息发送，失败时降级普通 post；明细直接复用旧解析器。
 - **微信**：iLink 适配器；Web/Desktop 设置页展示登录状态并启停渠道，扫码登录在终端执行（`ethan channel add wechat` / `ethan wechat login`）。
-- **CLI/ACP**：REPL 和 stdio 集成。
+- **CLI/ACP**：REPL 和 stdio 集成；Orca 经 ACP 接入的会话记 `source=orca`，Web/Desktop 会话列表的渠道筛选支持「ACP / Orca」聚合查看（`acp`/`orca`/`pi_bridge`/`orca-pi`，含历史老数据）。
 - **Pi 兼容层（`ethan-pi`）**：独立命令行入口（`ethan/pi_bridge/`），对外实现 Pi 的 CLI 参数、v3 `.jsonl` 会话格式和 `--mode rpc` JSON-lines 协议，供 Orca 等 Pi 兼容客户端通过覆盖 `pi` 命令直接接入 Ethan，无需修改客户端代码。支持位置 prompt、交互终端、`--session` 会话恢复，并把会话写入 `~/.pi/agent/sessions/`（或 `PI_CODING_AGENT_DIR` 指向目录）供历史扫描。安装包（如 `pip install -e .`）后生成 `ethan-pi` 脚本；`ethan-pi --version` 输出 Pi 兼容版本号 `1.5.2` 以通过客户端版本探测，原有 `ethan` 命令行为完全不变。详见 [Pi 兼容层](docs/pi-bridge.md) 与 `docs/interface.md`。
 
 Web/Desktop 日程支持有序多标签、项目背景色、标签筛选，以及带描述的批量添加。每条提醒可选择桌面通知、飞书消息或两者；通知发出与事情完成相互独立。内置 `agenda` 技能指导 Agent 从截图/清单提取节点，用一次 `agenda_add(events=[...])` 批量添加，时间不明确时先确认。使用方法和运行条件见 [日程管理](docs/agenda.md)。

@@ -41,6 +41,32 @@ logger = logging.getLogger(__name__)
 
 EventCallback = Callable[[dict[str, Any]], Awaitable[None]]
 
+# Orca 启动 pi 子进程时注入的环境变量（见 Orca 的 buildPtyEnv / structured session）。
+# 本体 CLI 直接跑（用户手动 `ethan-pi`）没有这些变量。
+_ORCA_ENV_KEYS = (
+    "ORCA_AGENT_SESSION_ID",
+    "ORCA_STRUCTURED_SESSION",
+    "ORCA_TERMINAL_HANDLE",
+    "ORCA_PI_CODING_AGENT_DIR",
+    "ORCA_PI_SOURCE_AGENT_DIR",
+    "ORCA_PI_PREFILL",
+    "ORCA_PI_BOT_TOOLS",
+    "ORCA_PI_STATUS_OWNED",
+    "ORCA_WORKSPACE_ID",
+)
+
+
+def detect_bridge_source(opts: PiCliOptions | None = None) -> str:
+    """判定 ethan-pi 会话来源：Orca 拉起记 `orca-pi`，其余为 `pi_bridge`。"""
+    import os
+
+    if any(os.environ.get(key) for key in _ORCA_ENV_KEYS):
+        return "orca-pi"
+    for ext in getattr(opts, "extensions", None) or ():
+        if "orca" in str(ext).lower():
+            return "orca-pi"
+    return "pi_bridge"
+
 
 class NullConsentProviderForBridge:
     """Non-interactive consent for TUI bridge: auto-approve non-dangerous tools."""
@@ -76,8 +102,11 @@ class PiBridgeSession:
         no_mcp: bool = False,
         no_session_persist: bool = False,
         ephemeral_history: list | None = None,
+        source: str | None = None,
     ) -> None:
         self.pi_file = pi_file
+        # sessions.db 里新建行时写的 source；None 时在落库时按 Orca 环境探测
+        self.source = source
         self.ethan_session_id = pi_file.ethan_session_id
         self.model_arg = model_arg
         self.pi_model_ref = pi_model_ref  # (provider, id) reported to Orca
@@ -168,7 +197,10 @@ class PiBridgeSession:
         model_label = self.model_arg or self.pi_model_ref[1]
         existing = await store.load(self.ethan_session_id)
         if existing is None:
-            await store.create_with_id(self.ethan_session_id, model_label, source="pi_bridge")
+            # 只给新会话打来源标记；resume 已有会话不覆盖库里原来的 source
+            await store.create_with_id(
+                self.ethan_session_id, model_label, source=self.source or detect_bridge_source()
+            )
         if self._ephemeral_history:
             # Persist imported JSONL messages into ethan's store once so follow-up
             # turns and Ethan's own history views have full context.
@@ -638,6 +670,7 @@ async def create_or_resume_session(
     from ethan.memory.session import _generate_id
 
     new_ethan_id = _generate_id()
+    bridge_source = detect_bridge_source(opts)
 
     if fork_arg:
         src_path = _resolve_session_target(fork_arg, cwd_abs, root)
@@ -668,6 +701,7 @@ async def create_or_resume_session(
             no_mcp=no_mcp,
             no_session_persist=opts.no_session,
             ephemeral_history=hist,
+            source=bridge_source,
         )
 
     if session_target:
@@ -710,6 +744,7 @@ async def create_or_resume_session(
                 no_mcp=no_mcp,
                 no_session_persist=opts.no_session,
                 ephemeral_history=ephemeral_hist,
+                source=bridge_source,
             )
         p_target = Path(session_target).expanduser()
         if session_target.endswith(".jsonl") or "/" in session_target or "\\" in session_target:
@@ -737,6 +772,7 @@ async def create_or_resume_session(
         no_mcp=no_mcp,
         no_session_persist=opts.no_session,
         ephemeral_history=[],
+        source=bridge_source,
     )
 
 

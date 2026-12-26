@@ -19,6 +19,8 @@
 ## 会话上下文恢复机制
 
 - 每个 `.jsonl` 会话对应一个 Ethan `sessions.db` 会话 id（写入 `customType: ethan_session_id` 元数据项）。
+- 新建会话行时写 `source`：由 Orca 拉起（环境变量 `ORCA_*` 或 `--extension` 扩展路径含 `orca`）记为 `orca-pi`，否则记 `pi_bridge`；恢复已有会话时不覆盖库里原有的 source。
+- Web/Desktop「全部对话」的渠道筛选提供「ACP / Orca」聚合项，`acp`/`orca`/`pi_bridge`/`orca-pi` 四种来源一次筛出。
 - `--session` 恢复时：若该 Ethan session id 在 store 中存在，直接复用；否则从 `.jsonl` 解析 `user`/`assistant` 历史消息导入新建的 Ethan 会话，**跨进程/跨来源均不会静默丢上下文**。
 
 ## 限制

@@ -628,3 +628,109 @@ def test_load_session_inherits_standing_instructions_when_meta_absent():
     finally:
         ACPSession.exists_in_store = orig_exists
         ACPSession.replay_history = orig_replay
+
+
+# ── 会话来源标记：initialize(clientInfo) → source ────────────────────
+
+
+class _RecordingStore:
+    """记录 create_with_id 的 source 的 sessions.db 桩。"""
+
+    def __init__(self):
+        self.created: dict[str, dict] = {}
+        self.rows: dict[str, dict] = {}
+
+    async def create_with_id(self, sid, model, source="web", mode="", title=None):
+        self.created[sid] = {"model": model, "source": source, "mode": mode}
+        self.rows[sid] = {"id": sid, "title": title or "新对话", "model": model, "source": source, "mode": mode}
+        return self.rows[sid]
+
+    async def load(self, sid):
+        row = self.rows.get(sid)
+        if row is None:
+            return None
+        return type("S", (), {"id": sid, "title": row["title"], "model": row["model"], "source": row["source"], "mode": row["mode"], "messages": []})()
+
+    async def save_message(self, sid, msg):
+        return 1
+
+    async def touch(self, sid):
+        return None
+
+    async def update_title(self, sid, title):
+        self.rows.setdefault(sid, {})["title"] = title
+
+
+def _patch_acp_store(monkeypatch) -> _RecordingStore:
+    store = _RecordingStore()
+
+    async def fake_get_store():
+        return store
+
+    monkeypatch.setattr("ethan.memory.session.get_session_store", fake_get_store)
+
+    async def fake_replay(self):
+        return None
+
+    monkeypatch.setattr("ethan.acp_server.session.ACPSession.replay_history", fake_replay)
+    return store
+
+
+def test_initialize_orca_client_marks_new_session_source(monkeypatch, tmp_path):
+    """client_info.name == "orca" 时新会话 source 记 "orca"。"""
+
+    async def run():
+        store = _patch_acp_store(monkeypatch)
+        agent, conn, _ = _new_server_connection()
+        await _route(
+            conn, "initialize",
+            {"protocolVersion": 1, "clientInfo": {"name": "orca", "version": "1"}},
+        )
+        new = await _route(conn, "session/new", {"cwd": str(tmp_path), "mcpServers": []})
+        assert store.created[new.session_id]["source"] == "orca"
+
+    asyncio.run(run())
+
+
+def test_initialize_other_or_missing_client_marks_acp(monkeypatch, tmp_path):
+    """非 Orca / 未传 clientInfo 的 ACP 客户端仍记 "acp"（历史老数据来源不变）。"""
+
+    async def run():
+        for client_info in (None, {"name": "multica", "version": "1"}, {"name": "  ", "version": "1"}):
+            store = _patch_acp_store(monkeypatch)
+            agent, conn, _ = _new_server_connection()
+            params: dict = {"protocolVersion": 1}
+            if client_info is not None:
+                params["clientInfo"] = client_info
+            await _route(conn, "initialize", params)
+            new = await _route(conn, "session/new", {"cwd": str(tmp_path), "mcpServers": []})
+            assert store.created[new.session_id]["source"] == "acp", f"client_info={client_info!r}"
+
+    asyncio.run(run())
+
+
+def test_initialize_missing_keeps_default_acp(monkeypatch, tmp_path):
+    """没走 initialize（直接 session/new）时默认仍是 acp。"""
+
+    async def run():
+        store = _patch_acp_store(monkeypatch)
+        agent, conn, _ = _new_server_connection()
+        new = await _route(conn, "session/new", {"cwd": str(tmp_path), "mcpServers": []})
+        assert store.created[new.session_id]["source"] == "acp"
+
+    asyncio.run(run())
+
+
+def test_load_session_does_not_overwrite_existing_source(monkeypatch, tmp_path):
+    """load_session 不动库里已有会话的 source（老 acp 会话不会被改成 orca）。"""
+
+    async def run():
+        store = _patch_acp_store(monkeypatch)
+        store.rows["s_old"] = {"id": "s_old", "title": "老会话", "model": "m", "source": "acp", "mode": ""}
+        agent, conn, _ = _new_server_connection()
+        await _route(conn, "initialize", {"protocolVersion": 1, "clientInfo": {"name": "orca", "version": "1"}})
+        await _route(conn, "session/load", {"sessionId": "s_old", "cwd": str(tmp_path), "mcpServers": []})
+        assert store.created == {}, "load_session 不应重新 create_with_id"
+        assert store.rows["s_old"]["source"] == "acp"
+
+    asyncio.run(run())

@@ -29,8 +29,10 @@ logger = logging.getLogger(__name__)
 class ACPSession:
     """一个 ACP session_id 对应的 ethan 会话。生命周期 = new_session → N 次 prompt。"""
 
-    def __init__(self, session_id: str, cwd: str, conn):
+    def __init__(self, session_id: str, cwd: str, conn, source: str = "acp"):
         self.session_id = session_id  # ethan sessions.db 的会话 id（= ACP session id）
+        # 会话来源：默认 "acp"；Orca 客户端在 initialize 的 client_info.name 里自报 "orca"
+        self.source = source or "acp"
         # ACP cwd 可能来自 client 输入。只接受已存在目录，避免 create_subprocess_* 在
         # 首次工具调用时抛 FileNotFoundError；resolve 后供 ContextVar / system prompt 共用。
         resolved_cwd = Path(cwd or ".").expanduser().resolve()
@@ -50,13 +52,13 @@ class ACPSession:
     # ── 会话创建/历史重建 ─────────────────────────────────────────────
 
     async def create_in_store(self) -> None:
-        """在 sessions.db 建会话行（source="acp"）。"""
+        """在 sessions.db 建会话行（source="acp" 或 "orca"）。"""
         from ethan.core.config import get_config
         from ethan.memory.session import get_session_store
 
         store = await get_session_store()
         model_id = get_config().defaults.model
-        await store.create_with_id(self.session_id, model_id, source="acp")
+        await store.create_with_id(self.session_id, model_id, source=self.source)
 
     async def exists_in_store(self) -> bool:
         from ethan.memory.session import get_session_store
