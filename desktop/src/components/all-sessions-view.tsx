@@ -66,7 +66,7 @@ const toSourceParam = (value: string | undefined): string | undefined =>
 const normalizeSourceKey = (raw: string): string => {
   if (!raw) return "";
   if (raw === ACP_GROUP_KEY || raw === ACP_GROUP_SOURCES) return ACP_GROUP_KEY;
-  return raw in SOURCE_FILTER_VALUES ? raw : raw;
+  return raw;
 };
 
 interface AllSessionsViewProps {
