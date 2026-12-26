@@ -132,6 +132,15 @@ def test_heal_workflow_uses_workflow_run_head_branch_as_tag():
     assert "EVENT_TAG" in src
 
 
+def test_heal_workflow_skips_successful_runs():
+    """成功的 run 不需要 heal，别每次发版都多跑一个 job。"""
+    import yaml
+
+    data = yaml.safe_load(_src(HEAL))
+    cond = data["jobs"]["heal"].get("if") or ""
+    assert "workflow_run.conclusion != 'success'" in cond
+
+
 def test_heal_workflow_never_merges_old_manifest():
     """绝不能把旧清单拼进来凑平台——version 说新、包是旧。"""
     src = _src(HEAL)

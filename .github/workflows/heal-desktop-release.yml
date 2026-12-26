@@ -68,6 +68,9 @@ concurrency:
 
 jobs:
   heal:
+    # workflow_run 触发时只对失败/被取消的 run 干活；成功 run 的清单正常，
+    # 不必每次发版都多跑一个 heal job（schedule/dispatch 不设限）。
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
