@@ -75,8 +75,8 @@ for (const [name, Component] of [["Desktop", DesktopChannelsTab], ["Web", WebCha
     expect(screen.getByText("启用微信渠道")).toBeTruthy();
 
     // 未登录时直接禁用启用复选框，并提示需先扫码登录
-    const checkbox = screen.getByRole("checkbox") as HTMLInputElement;
-    expect(checkbox.disabled).toBe(true);
+    const checkbox = screen.getByRole("checkbox"); // 共享 Checkbox：span[role=checkbox]，禁用态在 data-disabled / aria-disabled
+    expect(checkbox).toHaveAttribute("data-disabled", "");
     expect(screen.getByText(/需先扫码登录/)).toBeTruthy();
     expect(screen.queryByText("已保存")).toBeNull();
   });
@@ -107,8 +107,8 @@ for (const [name, Component] of [["Desktop", DesktopChannelsTab], ["Web", WebCha
 
     render(<Component />);
     fireEvent.click(await screen.findByText("微信 (WeChat iLink)"));
-    const checkbox = screen.getByRole("checkbox") as HTMLInputElement;
-    expect(checkbox.disabled).toBe(true);
+    const checkbox = screen.getByRole("checkbox");
+    expect(checkbox).toHaveAttribute("data-disabled", "");
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
 
     await waitFor(() => expect(mocks.patchChannel).toHaveBeenCalledWith("wechat", { enabled: false }));

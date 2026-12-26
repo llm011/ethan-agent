@@ -40,7 +40,7 @@ describe("Agenda fields", () => {
     const change = vi.fn();
     render(<AgendaChannels value={["lark"]} onChange={change} availability={{ lark: { available: false, reason: "尚未配置飞书接收人" } }} onSettings={props.onSettings} />);
     expect(screen.getByText("尚未配置飞书接收人")).toBeTruthy();
-    expect((screen.getByRole("checkbox", { name: /飞书/ }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByRole("checkbox", { name: /飞书/ })).toHaveAttribute("aria-checked", "true");
     fireEvent.click(screen.getByRole("checkbox", { name: /Desktop/ }));
     expect(change).toHaveBeenCalledWith(["lark", "desktop"]);
     fireEvent.click(screen.getByRole("button", { name: "打开通知渠道设置" }));

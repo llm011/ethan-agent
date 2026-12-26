@@ -21,11 +21,17 @@ import { cn } from "../lib/utils"
  * - `<label htmlFor="id">` 关联的是隐藏 input 的 id，Root 通过 `aria-labelledby` 关联
  *   label；通过 `id` + `<label htmlFor>` 点击仍能切换状态。
  * - 自带 Prism 的方块视觉（`prism-checkbox-root` / `prism-checkbox-indicator`）。
+ * - **半选态（indeterminate）**：Base UI 的 Root 接受 `indeterminate` prop（Root 上写
+ *   `data-indeterminate`、隐藏 input 上写 `indeterminate`）。本兼容层把它补齐为组件级
+ *   prop，视觉与 aria 跟随它；点击后 `onCheckedChange(next)` 回传的是「切换后的目标值」
+ *   （如全选组：半选点击 → 全选 `next = true`），受控方要把 next 写回 checked 才算闭环。
  */
 type PrismCheckboxProps = React.ComponentProps<typeof PrismCheckbox.Root>
 
 type CheckboxProps = Omit<PrismCheckboxProps, "className" | "onCheckedChange"> & {
   className?: PrismCheckboxProps["className"]
+  /** 半选态（如「全选当前筛选」）：视觉与 aria-checked=mixed，点击后回传的下一个值由调用方按组语义决定。 */
+  indeterminate?: boolean
   onCheckedChange?: (checked: boolean) => void
 }
 
@@ -41,6 +47,7 @@ const Checkbox = React.forwardRef<HTMLSpanElement, CheckboxProps>(function Check
     className,
     checked: controlledChecked,
     defaultChecked = false,
+    indeterminate: indeterminateProp = false,
     onCheckedChange,
     inputRef,
     form: formAttr,
@@ -107,6 +114,7 @@ const Checkbox = React.forwardRef<HTMLSpanElement, CheckboxProps>(function Check
       // 非受控态已由上方 state 管理并以受控方式传给 Prism（以便响应 form.reset），
       // 因此这里只传 checked、不传 defaultChecked，避免向 Root 同时给两个属性造成语义歧义。
       checked={isControlled ? controlledChecked : uncontrolledChecked}
+      indeterminate={indeterminateProp}
       inputRef={inputRef}
       onCheckedChange={(next) => {
         const value = Boolean(next)

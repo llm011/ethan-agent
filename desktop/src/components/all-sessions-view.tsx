@@ -10,6 +10,7 @@ import { Input } from "@ethan/shared/ui/input";
 import { Button } from "@ethan/shared/ui/button";
 import { Badge } from "@ethan/shared/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ethan/shared/ui/select";
+import { Checkbox } from "@ethan/shared/ui/checkbox";
 import { ConfirmDialog } from "@ethan/shared/components/confirm-dialog";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetFooter } from "@ethan/shared/ui/sheet";
 import { MessageList } from "./chat/message-list";
@@ -669,11 +670,10 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
                 >
                   {/* 多选模式下右上角显示勾选框（原生 checkbox，与设置页风格一致） */}
                   {selectMode && !session.is_archived && (
-                    <input
-                      type="checkbox"
-                      className="absolute top-3 right-3 h-4 w-4 accent-primary cursor-pointer z-10"
+                    <Checkbox
+                      className="absolute top-3 right-3 z-10 cursor-pointer"
                       checked={selectedIds.has(session.id)}
-                      onChange={() => toggleSelect(session.id)}
+                      onCheckedChange={() => toggleSelect(session.id)}
                       onClick={(e) => e.stopPropagation()}
                       aria-label="选择对话"
                     />

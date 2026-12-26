@@ -340,6 +340,10 @@
   margin: 0;
   opacity: 0;
   cursor: pointer;
+  /* 轨道 `.prism-switch__track` 是 position: relative（Prism 官方样式），在 DOM 里
+     排在 input 之后，会盖在透明 input 上方，导致真实点击命中 track 而不是 input。
+     把 input 提到最上层，保证命中区域与可点击性；外观不受影响（opacity: 0）。 */
+  z-index: 1;
 }
 
 .prism-switch .prism-switch__label {

@@ -5,6 +5,7 @@
 import { useEffect, useState } from "react";
 import { RefreshCw, CheckCircle2, AlertCircle, LoaderCircle, RotateCw } from "lucide-react";
 import { Button } from "@ethan/shared/ui/button";
+import { Switch } from "@ethan/shared/ui/switch";
 import { getVersion as getTauriAppVersion } from "@tauri-apps/api/app";
 import { startAutoUpdate, useUpdater } from "@/lib/use-updater";
 
@@ -42,8 +43,9 @@ export function AboutTab() {
     setAutoUpdateDisabled(localStorage.getItem(AUTO_UPDATE_KEY) === "1");
   }, []);
 
-  const toggleAutoUpdate = () => {
-    const next = !autoUpdateDisabled;
+  // 开关展示「启用」语义（checked = 自动更新开启），持久化仍是 disabled 标记。
+  const toggleAutoUpdate = (nextEnabled: boolean) => {
+    const next = !nextEnabled;
     setAutoUpdateDisabled(next);
     if (next) {
       localStorage.setItem(AUTO_UPDATE_KEY, "1");
@@ -53,17 +55,17 @@ export function AboutTab() {
     }
   };
 
-  const toggleAutostart = async () => {
+  const toggleAutostart = async (nextEnabled: boolean) => {
     if (typeof window === "undefined" || !(window as any).__TAURI_INTERNALS__) return;
     try {
-      const { enable, disable, isEnabled } = await import("@tauri-apps/plugin-autostart");
-      if (autostartEnabled) {
-        await disable();
-        setAutostartEnabled(false);
-      } else {
+      const { enable, disable } = await import("@tauri-apps/plugin-autostart");
+      if (nextEnabled) {
         await enable();
         setAutostartEnabled(true);
         localStorage.setItem("ethan_autostart_initialized", "1");
+      } else {
+        await disable();
+        setAutostartEnabled(false);
       }
     } catch {
       // 忽略错误
@@ -159,16 +161,12 @@ export function AboutTab() {
             关闭后桌面端不再主动检查，但仍可通过上方按钮手动触发。
           </div>
         </div>
-        <button
-          onClick={toggleAutoUpdate}
-          role="switch"
-          aria-checked={!autoUpdateDisabled}
-          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${autoUpdateDisabled ? "bg-muted" : "bg-primary"}`}
-        >
-          <span
-            className={`inline-block h-4 w-4 transform rounded-full bg-background transition-transform ${autoUpdateDisabled ? "translate-x-0.5" : "translate-x-4"}`}
-          />
-        </button>
+        <Switch
+          aria-label="启动时自动检查更新"
+          checked={!autoUpdateDisabled}
+          onCheckedChange={(next) => toggleAutoUpdate(next)}
+          className="shrink-0"
+        />
       </div>
 
       {/* 开机自启开关 */}
@@ -179,16 +177,12 @@ export function AboutTab() {
             登录系统后自动在后台启动 Ethan Agent。
           </div>
         </div>
-        <button
-          onClick={() => void toggleAutostart()}
-          role="switch"
-          aria-checked={autostartEnabled}
-          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${autostartEnabled ? "bg-primary" : "bg-muted"}`}
-        >
-          <span
-            className={`inline-block h-4 w-4 transform rounded-full bg-background transition-transform ${autostartEnabled ? "translate-x-4" : "translate-x-0.5"}`}
-          />
-        </button>
+        <Switch
+          aria-label="开机时自动启动"
+          checked={autostartEnabled}
+          onCheckedChange={(next) => void toggleAutostart(next)}
+          className="shrink-0"
+        />
       </div>
 
       {/* 更新说明 */}
