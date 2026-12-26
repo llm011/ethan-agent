@@ -1,0 +1,207 @@
+name: Heal Desktop Release
+
+# 修复通道：当 Publish Desktop App 的某次 run 因为某个平台 build job 失败/被取消，
+# 导致 fix-updater-json 和 mirror-updater-json 被 skipped、latest.json 缺失或
+# 落后于最新 tag 时，自动把那次 run 的失败 job 重跑一遍。
+#
+# ── 根因（2026-12-26 实测，v1.0.50 ~ v1.0.53 连续四次）──────────────────
+# 每次失败都是某个 macOS build job 在 job 创建后约 15 分钟被 cancelled。
+# 对照 GitHub Actions API 里该 job 的字段：
+#     conclusion: "cancelled"
+#     runner_id: 0            ← 从未分配到 runner
+#     runner_name: ""
+#     steps: []               ← 一个 step 都没开始
+# 而同一 run 里另一个 mac job 拿到 runner 后 8 分钟左右就 success
+# （例：run 51960665957 的 x86_64 job runner 1000018604，
+#   14:33:39 开始 → 14:41:56 完成；同时 aarch64 job 14:23:34 起一直在排队，
+#   14:38:35 被 cancelled，runner_id 还是 0）。
+# 结论：**不是构建失败，是 mac runner 排队等不到被取消**——免费版 macOS
+# runner 并发有限，两个 mac job 同时排队，先拿到跑完，另一个在队列里
+# 等满约 15 分钟就被 GitHub 取消。Windows job 每次都能拿到 runner，所以总成功。
+# 后果：build 矩阵里有一个 job 不 success → fix-updater-json /
+# mirror-updater-json 的 `needs.build.result == 'success'` 不成立 → skipped
+# → release 上没有 latest.json（404），Pages 镜像停在 1.0.49。
+#
+# ── 为什么是「重跑」而不是「合并旧清单」───────────────────────────────
+# latest.json 只有一个顶层 version。若把上一次 release 的旧清单合并进来
+# 凑齐 6 个平台 key，缺架构的平台会拿到「version 是新的、URL 指向旧包」
+# 的条目——版本号说新、包是旧，比不更新更糟。所以 retain 了
+# fix-updater-json 里「缺任何平台就 SystemExit(1)」的硬校验；本 workflow
+# 只负责把缺的那个 build job 重跑起来。重跑成功 → 原 run 的
+# fix-updater-json 条件满足 → 正常合成并发布完整清单。
+# （同理 `fix-updater-json` 不该放宽：它还会从 release assets 重建条目，
+#  资产齐了它自己就能补全并发布。）
+#
+# ── 防死循环 ───────────────────────────────────────────────────────
+# 同一个 run 最多自动重跑到 attempt 2（即重跑一次）。再失败就显性
+# ::error:: 退出，让人工看日志（可能真的是代码问题），不再无限重跑。
+
+on:
+  # 原 workflow 结束时立刻判定一次（成功则直接跳过）
+  workflow_run:
+    workflows: ["Publish Desktop App"]
+    types:
+      - completed
+  # 兜底：每 30 分钟检查一次，覆盖 workflow_run 漏掉 / 当时被限流的情况
+  schedule:
+    - cron: '17,47 * * * *'
+  # 手动触发（owner 决定何时修历史 release）
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to heal (e.g. v1.0.53). Empty = 自动挑最新的落后 release'
+        required: false
+        type: string
+      dry_run:
+        description: '只检查不重跑'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: heal-desktop-release
+  cancel-in-progress: false
+
+jobs:
+  heal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Detect and rerun failed desktop build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          WANT_TAG: ${{ inputs.tag }}
+        run: |
+          python3 - <<'PYEOF'
+          import json, os, subprocess, sys
+
+          repo = os.environ["REPO"]
+          dry_run = os.environ.get("DRY_RUN", "").lower() == "true"
+          want_tag = os.environ.get("WANT_TAG", "").strip()
+
+          def gh(*args):
+              r = subprocess.run(["gh", *args], capture_output=True, text=True)
+              return r.returncode, r.stdout, r.stderr
+
+          def api(path):
+              rc, out, err = gh("api", path)
+              if rc != 0:
+                  print(f"gh api {path} failed: {err.strip()}", file=sys.stderr)
+                  return None
+              return json.loads(out)
+
+          # 1. 找目标 tag：显式给的，或者最新的 release（/releases/latest 会跳过
+          #    draft；比 tags API 的字母序更可靠）
+          if want_tag:
+              tag = want_tag
+          else:
+              rc, out, err = gh("api", f"repos/{repo}/releases/latest")
+              if rc != 0 or not out.strip():
+                  print(f"::warning::取不到最新 release，跳过: {err.strip()}", file=sys.stderr)
+                  sys.exit(0)
+              tag = json.loads(out)["tag_name"]
+              print(f"最新 release tag: {tag}")
+
+          # 2. 判定这个 tag 是否需要修复：release 上没有 latest.json，或它的
+          #    版本落后于 tag。
+          release = api(f"repos/{repo}/releases/tags/{tag}")
+          if release is None:
+              print(f"::warning::release {tag} 还不存在，跳过")
+              sys.exit(0)
+
+          def pep440_to_semver(raw):
+              """和 publish-desktop.yml 里 fix-updater-json 的转换保持一致。"""
+              import re
+              mapping = {"a": "alpha", "b": "beta", "rc": "rc"}
+              v = raw.lstrip("v")
+              m = re.match(r"^(\d+\.\d+\.\d+)(?:(a|b|rc)(\d+))?$", v)
+              if not m:
+                  return v
+              base, pre, num = m.group(1), m.group(2), m.group(3)
+              if not pre:
+                  return base
+              return f"{base}-{mapping[pre]}.{num}"
+
+          assets = release.get("assets", [])
+          lj = next((a for a in assets if a["name"] == "latest.json"), None)
+          need_heal = False
+          if lj is None:
+              print(f"release {tag} 没有 latest.json → 需要修复")
+              need_heal = True
+          else:
+              rc, out, _ = gh("api", f"repos/{repo}/releases/assets/{lj['id']}",
+                              "-H", "Accept: application/octet-stream")
+              if rc != 0:
+                  print("::error::读取 latest.json 失败", file=sys.stderr)
+                  sys.exit(1)
+              version = json.loads(out).get("version", "")
+              expected = pep440_to_semver(tag)
+              if version != expected:
+                  print(f"release {tag} 的 latest.json version={version} 落后 → 需要修复")
+                  need_heal = True
+              else:
+                  print(f"release {tag} 的 latest.json 版本正常 ({version})，无需修复")
+
+          if not need_heal:
+              sys.exit(0)
+
+          # 3. 找这个 tag 对应的 Publish Desktop App run
+          runs = api(
+              f"repos/{repo}/actions/workflows/publish-desktop.yml/runs"
+              f"?event=push&per_page=50"
+          )
+          if runs is None:
+              sys.exit(1)
+          match = None
+          for run in runs.get("workflow_runs", []):
+              if run.get("head_branch") == tag:
+                  match = run
+                  break
+          if match is None:
+              print(f"::warning::找不到 tag {tag} 的 publish-desktop run，跳过")
+              sys.exit(0)
+
+          run_id = match["id"]
+          attempt = int(match.get("run_attempt") or 1)
+          print(f"run {run_id} attempt {attempt} conclusion={match.get('conclusion')}")
+
+          # 4. 已经重跑过就不无限重跑：同一个 run 最多 attempt 2
+          if attempt >= 2:
+              print(f"::error::run {run_id} 已重跑过（attempt {attempt}）仍未产出完整清单，"
+                    "不再自动重跑，请人工看日志确认是否真的有构建失败。"
+                    f"手动补救：gh workflow run publish-desktop.yml -f tag={tag} "
+                    "（workflow_dispatch 会放行 fix-updater-json，"
+                    "从已有 assets 重新合成 latest.json）。",
+                    file=sys.stderr)
+              sys.exit(1)
+
+          # 5. 列出失败/被取消的 job
+          jobs = api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100")
+          if jobs is None:
+              sys.exit(1)
+          failed = [
+              j for j in jobs.get("jobs", [])
+              if j.get("conclusion") in ("failure", "cancelled")
+          ]
+          if not failed:
+              print("没有失败/取消的 job，跳过")
+              sys.exit(0)
+          print("需要重跑的 job:", [j["name"] for j in failed])
+
+          if dry_run:
+              print("dry_run: 不实际重跑")
+              sys.exit(0)
+
+          # 6. 只重跑失败的 job（gh run rerun --failed 会连带依赖 job）
+          rc, out, err = gh("run", "rerun", str(run_id), "--failed", "--repo", repo)
+          if rc != 0:
+              print(f"::error::gh run rerun 失败: {err.strip()}", file=sys.stderr)
+              sys.exit(1)
+          print(f"已重跑 run {run_id} 的失败 job（attempt {attempt + 1}）")
+          PYEOF

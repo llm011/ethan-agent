@@ -78,6 +78,14 @@ MSI 对版本格式限制更严，当前 Windows 只构建 NSIS（`--bundles nsi
 
 GitHub API / 网络超时可能只损坏单个平台。检查各 job 与实际资产，不把“Release 页面存在”当作发版成功。
 
+### mac runner 排队被取消 → 清单缺失（heal-desktop-release.yml）
+
+2026-12-26 实测：v1.0.50 ~ v1.0.53 连续四次 `publish-desktop` 失败，每次都是某个 macOS build job 在 job 创建后约 15 分钟被 `cancelled`。查该 job 的 API 字段是 `runner_id: 0`、`runner_name: ""`、`steps: []`——从未分配到 runner；同 run 里另一个 mac job 拿到 runner 后约 8 分钟就 success。所以根因不是构建失败，而是 **mac runner 排队等不到被取消**。后果：build 矩阵有一个 job 不 success → `fix-updater-json` / `mirror-updater-json` 的 `needs.build.result == 'success'` 不成立 → 两个 job skipped → release 上没有 `latest.json`（404），Pages 镜像停在旧版本。Windows job 每次都能拿到 runner，所以总成功。
+
+防线：`fix-updater-json` 的完整性校验（6 个平台 key 缺一就 `SystemExit(1)`）**不能放宽**——缺架构会让 M 系列 Mac 报 "None of the fallback platforms ..."。所以新增 `heal-desktop-release.yml` 修复通道：`workflow_run`（Publish Desktop App completed）+ 每 30 分钟定时 + 手动 `workflow_dispatch`，检测「最新 release 缺 latest.json 或其版本落后于最新 tag」时执行 `gh run rerun <run_id> --failed` 重跑失败/被取消的 build job；重跑成功 → 原 run 的 `fix-updater-json` 条件满足 → 正常合成并发布完整清单。同一 run 最多自动重跑到 attempt 2，再失败显性 `::error::`（不无限重跑）。不做「合并旧清单补平台」——`latest.json` 只有一个顶层 `version`，旧清单拼进来会出现「版本号说新、包是旧」。
+
+手动修某个历史 release 时也可以 `gh workflow run heal-desktop-release.yml -f tag=vX.Y.Z`（加 `-f dry_run=true` 只检查不重跑）；修完仍要确认 `latest.json` 覆盖全部 6 个平台。`publish-desktop.yml` 里每个 job 都有 `timeout-minutes`（build 45 分钟），但它只兜住真正卡死的构建，救不了已被取消的排队 job。
+
 ### 更新说明的生成
 
 `latest.json.notes`（桌面端更新弹窗 / 关于页）与 GitHub Release body（Android 更新弹窗）由 `scripts/release_notes.py` 从「上一个 tag..当前 tag」的提交标题生成。完整 Release 正文由 `--body` 输出「更新说明 + Docker 部署说明」，`publish-desktop.yml` 与 `publish-docker.yml` 共用这份模板，谁先创建/更新 Release 都不会覆盖对方写入的内容；`fix-updater-json` 会替换旧的占位文案并写回 Release。提交信息保持 conventional commit 格式，更新说明才干净；`chore: bump version`（含带 scope 的写法）会被忽略。没有可用提交时使用兜底句「本次更新包含若干改进与修复。」，后续生成出真实说明时会被替换。手动修复历史 release 直接触发 `gh workflow run publish-desktop.yml -f tag=vX.Y.Z`，即可重新生成并上传 `latest.json`、写回 Release body 并触发 Pages。
