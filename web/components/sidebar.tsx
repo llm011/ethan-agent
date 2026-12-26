@@ -331,11 +331,14 @@ export function Sidebar() {
     router.push("/chat/new");
   };
 
+  // 点击会话行后收起移动端抽屉：即使不跳转（正在重命名标题 / 已经是当前会话），
+  // 用户点了这一行就说明想离开抽屉回到主区。
   const handleSelectSession = (id: string) => {
     if (editingSessionId !== id && activeSessionId !== id) {
       setLoadingSessionId(id);
       router.push(`/chat/${id}`);
     }
+    if (window.innerWidth < 768) setSidebarOpen(false);
   };
 
   const handleDeleteSession = (id: string, e: React.MouseEvent) => {
@@ -475,13 +478,13 @@ export function Sidebar() {
             // 图标槽固定 24×24，常态（emoji/Pin）与 hover（置顶 Button）两层绝对定位叠加：
             // 仅切换可见性，不改变文档流宽度，hover 时标题不会被挤动。
             <span className="shrink-0 relative flex h-6 w-6 items-center justify-center">
-              <span className="absolute inset-0 flex items-center justify-center group-hover:hidden group-focus-within:hidden">
+              <span className="absolute inset-0 flex items-center justify-center group-hover:hidden group-focus-within:hidden [@media(hover:none)]:hidden">
                 {isPinned ? <Pin className="h-3.5 w-3.5 text-primary fill-primary" /> : modeIcon}
               </span>
               <Button
                 variant="ghost"
                 size="icon-xs"
-                className="absolute inset-0 hidden h-6 w-6 shrink-0 rounded p-0 text-muted-foreground hover:bg-transparent hover:text-primary group-hover:block group-focus-within:block"
+                className="absolute inset-0 hidden h-6 w-6 shrink-0 rounded p-0 text-muted-foreground hover:bg-transparent hover:text-primary group-hover:block group-focus-within:block [@media(hover:none)]:block"
                 onClick={(e) => handleTogglePin(s.id, isPinned, e)}
                 title={isPinned ? "取消置顶" : "置顶"}
                 aria-label={isPinned ? "取消置顶" : "置顶"}
@@ -548,9 +551,10 @@ export function Sidebar() {
         ) : (
           // 操作区常态 invisible 占位（保留原宽度），hover/focus 只切 visibility：
           // 不再 display:none→flex 切换，hover 前后标题宽度不变。
+          // 无 hover 能力（触屏）设备上常显，否则手机永远点不到完成/更多。
           <div
             className={`shrink-0 items-center gap-0.5 flex ${
-              openMenuId === s.id ? "" : "invisible group-hover:visible group-focus-within:visible"
+              openMenuId === s.id ? "" : "invisible group-hover:visible group-focus-within:visible [@media(hover:none)]:visible"
             }`}
           >
             <Tooltip>

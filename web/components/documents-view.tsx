@@ -84,7 +84,7 @@ function DocRow({ node, active, onOpen, onToggleFavorite, onLocate, onDelete }: 
       <span className="truncate flex-1" title={node.path}>{node.name}</span>
       {node.favorite && <Star className="h-3.5 w-3.5 shrink-0 fill-amber-500 text-amber-500" />}
       {/* 操作按钮：hover 显示，避免列表视觉噪音 */}
-      <span className="hidden group-hover:flex items-center gap-0.5 shrink-0">
+      <span className="hidden group-hover:flex [@media(hover:none)]:flex items-center gap-0.5 shrink-0">
         <button
           className="p-1 rounded hover:bg-background/80"
           title={node.favorite ? "取消收藏" : "收藏"}

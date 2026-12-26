@@ -714,7 +714,7 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
                       />
                     )}
                     {!session.is_archived && (
-                    <div className={`flex items-center gap-0.5 transition-opacity shrink-0 ${selectMode ? "hidden" : "opacity-0 group-hover:opacity-100"}`}>
+                    <div className={`flex items-center gap-0.5 transition-opacity shrink-0 ${selectMode ? "hidden" : "opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100"}`}>
                       <Button
                         variant="ghost"
                         size="icon-xs"

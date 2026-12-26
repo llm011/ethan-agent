@@ -298,7 +298,7 @@ export function ChatInput({
                     variant="ghost"
                     size="icon-xs"
                     onClick={() => removeFile(realIndex)}
-                    className="absolute -top-1.5 -right-1.5 size-auto h-4 w-4 rounded-full border border-border bg-background p-0 text-muted-foreground hover:bg-background hover:text-foreground opacity-0 group-hover:opacity-100 transition-opacity"
+                    className="absolute -top-1.5 -right-1.5 size-auto h-4 w-4 rounded-full border border-border bg-background p-0 text-muted-foreground hover:bg-background hover:text-foreground opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity"
                   >
                     <X className="h-2.5 w-2.5" />
                   </Button>
