@@ -2,7 +2,8 @@
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import { toast } from "@ethan/shared/components/toaster";
-import { Button } from "@ethan/shared/ui/button";
+import { Button } from "@ethan/shared/ui/button"
+import { Switch } from "@ethan/shared/ui/switch";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@ethan/shared/ui/card";
 import { Badge } from "@ethan/shared/ui/badge";
 import { ExternalLink, Loader2, Unplug, CheckCircle2, AlertTriangle } from "lucide-react";
@@ -201,23 +202,12 @@ export function MubuMcpCard() {
             {(busy || authorizing) && (
               <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
             )}
-            <button
-              type="button"
-              role="switch"
-              aria-checked={enabled}
+            <Switch
               aria-label="启用幕布"
+              checked={enabled}
               disabled={busy || loading}
-              onClick={() => void apply(way, !enabled)}
-              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${
-                enabled ? "bg-primary" : "bg-muted-foreground/30"
-              }`}
-            >
-              <span
-                className={`inline-block h-4 w-4 rounded-full bg-background shadow transition-transform ${
-                  enabled ? "translate-x-4" : "translate-x-0.5"
-                }`}
-              />
-            </button>
+              onCheckedChange={(next) => void apply(way, next)}
+            />
           </div>
         </div>
       </CardHeader>
