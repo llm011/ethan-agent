@@ -612,7 +612,7 @@ export function ScheduleView() {
                                   )}
                                 </div>
                                 {/* Actions — show on hover */}
-                                <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                                <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity shrink-0">
                                   <Tooltip>
                                     <TooltipTrigger render={<Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => triggerJob(job)} disabled={triggeringId === job.id} />}>
                                       {triggeringId === job.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Zap className="h-3 w-3" />}

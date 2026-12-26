@@ -633,7 +633,7 @@ export function AgendaView() {
                                         <Badge variant="outline" className="text-[9px] px-1.5 py-0 h-4 shrink-0">{rep}</Badge>
                                       )}
                                     </div>
-                                    <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                                    <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity shrink-0">
                                       <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => startBreakdownChat(ev)} title="拆解该安排">
                                         <MessageCircle className="h-3 w-3" />
                                       </Button>
