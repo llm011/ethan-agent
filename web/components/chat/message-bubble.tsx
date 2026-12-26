@@ -348,7 +348,7 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
                 <Button
                   variant="outline"
                   size="icon-xs"
-                  onClick={() => onQuote(msg)}
+                  onClick={(e) => { e.stopPropagation(); onQuote(msg); }}
                   className={`absolute -top-2 ${msg.role === "user" ? "-left-7" : "-right-7"} size-6 rounded-md bg-muted text-muted-foreground opacity-0 hover:bg-accent hover:text-foreground group-hover:opacity-100 transition-opacity`}
                 />
               }
@@ -366,7 +366,7 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
                 <Button
                   variant="outline"
                   size="icon-xs"
-                  onClick={() => onRead(msg)}
+                  onClick={(e) => { e.stopPropagation(); onRead(msg); }}
                   className="absolute -top-2 -right-14 size-6 rounded-md bg-muted text-muted-foreground opacity-0 hover:bg-accent hover:text-foreground group-hover:opacity-100 transition-opacity"
                 />
               }
@@ -384,7 +384,7 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
                 <Button
                   variant="outline"
                   size="icon-xs"
-                  onClick={() => onShare(msg)}
+                  onClick={(e) => { e.stopPropagation(); onShare(msg); }}
                   className={`absolute -top-2 ${
                     msg.role === "user"
                       ? "-left-14"
@@ -408,7 +408,7 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
                 <Button
                   variant="outline"
                   size="icon-xs"
-                  onClick={() => onDelete(msg)}
+                  onClick={(e) => { e.stopPropagation(); onDelete(msg); }}
                   className={`absolute -top-2 ${
                     msg.role === "user"
                       ? "-left-21"

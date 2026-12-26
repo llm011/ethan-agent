@@ -236,6 +236,7 @@ Select / Checkbox / Switch 的迁移情况见下方「第四批」。Ethan 其�
 - 文字链接式按钮（`查看定时任务列表` / `在列表中查看`）统一用 `variant="link"` + `size="sm"` + `h-auto px-0 py-0 no-underline hover:no-underline hover:opacity-70`，保持原有 `underline` hover 观感（通过 `hover:opacity-70` 替代原 `hover:underline`）。
 - 非图片附件删除的 `×` 由 `<button>×</button>` 换为 `size="icon-xs" className="size-auto h-4 w-4 rounded p-0 ..."` 的 `Button`，保留 `text-muted-foreground hover:text-foreground`。
 - 侧边栏「全部」小按钮（`text-[10px]`）用 `size="xs"` + `h-auto px-1 py-0 text-[10px]`；针对既有单测 `sidebar-keyboard-a11y.spec.tsx` 对 `group-focus-within:block` 类的断言，置顶按钮保持 `group-hover:block group-focus-within:block` 类名不变，并额外断言 `data-slot="button"`。
+- 按 review 修复：侧边栏置顶按钮改为 `h-6 w-6`（命中热区从 16px 回到 24px，hover/focus 时仍切换显示）；气泡 4 个悬浮按钮的 `onClick` 补 `e.stopPropagation()`，为将来外层加点击选中/折叠留好防护。
 - `knowledge-view.tsx` 的搜索态/树条目按钮使用 `h-auto w-full justify-start text-left whitespace-normal font-normal`（否则 `Button` 基线 `whitespace-nowrap items-center` 会把多行条目压成一行），选中态显式 `hover:bg-primary/10 hover:text-primary` 覆盖 `ghost` 的 `hover:bg-muted`。
 - `chat-input.tsx` 的发送按钮为 `onClick={handleSend}` 手动触发（不在 `<form>` 内，无 submit 语义），`Button` 默认 `type="button"`，回车行为由 textarea 的 `onKeyDown` 处理，未改变；E2E 断言 `type=button`。
 - `reading-mode.tsx` 的标注面板条目（原 `<button>` 内多块排版）保留 `flex-col items-start gap-0 whitespace-normal` 结构，`colorBg` 圆点/书签图标不变；选区工具条里的色块（`style={{background: c.bg}}`）用 `size-6 p-0 hover:opacity-80` 保留色块外观，并补 `aria-label={c.label}` 便于键盘/读屏。

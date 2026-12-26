@@ -477,7 +477,7 @@ export function Sidebar() {
               <Button
                 variant="ghost"
                 size="icon-xs"
-                className="hidden size-auto h-4 w-4 rounded p-0 text-muted-foreground hover:bg-transparent hover:text-primary group-hover:block group-focus-within:block"
+                className="hidden h-6 w-6 shrink-0 rounded p-0 text-muted-foreground hover:bg-transparent hover:text-primary group-hover:block group-focus-within:block"
                 onClick={(e) => handleTogglePin(s.id, isPinned, e)}
                 title={isPinned ? "取消置顶" : "置顶"}
                 aria-label={isPinned ? "取消置顶" : "置顶"}
