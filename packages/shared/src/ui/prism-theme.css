@@ -155,6 +155,21 @@
   .prism-textarea[data-slot="textarea"]::placeholder {
     color: var(--muted-foreground);
   }
+
+  /* Avatar：尺寸、圆角和兜底底色继续由 Ethan Tailwind 类控制；Prism 的
+     默认 2.25rem 尺寸只作为基础值，避免调用方 size 类失效。 */
+  .prism-avatar-root[data-slot="avatar"] {
+    background: transparent;
+  }
+
+  .prism-avatar-image[data-slot="avatar-image"] {
+    background: transparent;
+  }
+
+  .prism-avatar-fallback[data-slot="avatar-fallback"] {
+    background: var(--muted);
+    color: var(--muted-foreground);
+  }
 }
 
 @media (max-width: 640px) {
