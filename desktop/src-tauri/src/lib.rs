@@ -1,4 +1,5 @@
 mod share_clipboard;
+mod window_state_guard;
 use share_clipboard::{copy_share_image, ShareClipboard};
 
 use base64::{engine::general_purpose, Engine as _};
@@ -235,7 +236,15 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
-        .plugin(tauri_plugin_window_state::Builder::new().build())
+        .plugin(
+            tauri_plugin_window_state::Builder::new()
+                // 必须保留默认 StateFlags（含 VISIBLE）：countdown 窗口靠插件把
+                // `visible: false` 恢复回来才不会一启动就弹出来；改成只留 POSITION|SIZE
+                // 会让它失去这个恢复。
+                // 主窗口恢复后的可见性校正由 window_state_guard 在 setup 里做；它同时会
+                // 在移动/缩放/退出时主动落盘，避免更新重启丢最后的位置。
+                .build(),
+        )
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
@@ -243,6 +252,15 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![get_ethan_server_url, save_share_image, copy_share_image, reveal_item_in_dir, set_countdown_always_on_top, close_countdown_window, open_countdown_window_cmd])
         .setup(|app| {
             let _ = app.get_webview_window("main").map(|w| w.set_title(""));
+
+            // 主窗口状态兜底：tauri-plugin-window-state 在窗口创建时就恢复了上次的
+            // 位置/尺寸，这里把落在不可见显示器上、或超出工作区的窗口拉回来；
+            // 再挂上移动/缩放/关闭前的落盘监听（插件只在 Exit 时写文件，更新重启
+            // 换进程时最后的位置会丢）。
+            if let Some(window) = app.get_webview_window("main") {
+                window_state_guard::restore_or_fixup(&window);
+                window_state_guard::attach_listener(app.handle(), &window);
+            }
 
             // 注册 deep-link 处理器：收到 ethan:// URL 时转发给前端
             let handle = app.handle().clone();
@@ -311,6 +329,10 @@ pub fn run() {
                     let _ = window.show();
                     let _ = window.set_focus();
                 }
+            }
+            // 退出前再落一次盘（兜底：上面监听只覆盖移动/缩放，退出时状态可能已变）。
+            if let tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit = event {
+                window_state_guard::persist_main_state(app_handle);
             }
             // 避免 unused variable 警告
             let _ = app_handle;
