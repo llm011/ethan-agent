@@ -619,10 +619,14 @@ export function LarkAgentxTab({ onEnabledChange, onGoPlugins }: { onEnabledChang
               <div className="flex flex-wrap gap-4 text-sm">
                 {[["p2p", "私聊"], ["group", "群聊"], ["topic_group", "话题群"]].map(([id, label]) => (
                   <label key={id} className="flex items-center gap-1.5 cursor-pointer">
-                    <input type="checkbox" className="accent-primary" checked={form.trigger_chat_types.includes(id)} onChange={(e) => {
-                      const next = e.target.checked ? Array.from(new Set([...form.trigger_chat_types, id])) : form.trigger_chat_types.filter((x) => x !== id);
-                      set("trigger_chat_types", next);
-                    }} />{label}
+                    <Checkbox
+                      checked={form.trigger_chat_types.includes(id)}
+                      onCheckedChange={(checked) => {
+                        const next = checked ? Array.from(new Set([...form.trigger_chat_types, id])) : form.trigger_chat_types.filter((x) => x !== id);
+                        set("trigger_chat_types", next);
+                      }}
+                    />
+                    {label}
                   </label>
                 ))}
               </div>

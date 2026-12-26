@@ -26,6 +26,8 @@ import {
   DialogTitle,
 } from "@ethan/shared/ui/dialog";
 import { Input } from "@ethan/shared/ui/input";
+import { Checkbox } from "@ethan/shared/ui/checkbox";
+import { Switch } from "@ethan/shared/ui/switch";
 import { EventDialog } from "./agenda-event-dialog";
 import { AgendaBatchDialog } from "./agenda-batch-dialog";
 import { AgendaTagDialog } from "./agenda-tag-dialog";
@@ -528,7 +530,14 @@ export function AgendaView() {
         {tags.map(tag => <button key={tag} aria-pressed={filter.kind === "tag" && filter.tag === tag} onClick={() => setFilter({ kind: "tag", tag })} className={`rounded px-2 py-1 text-xs ${tagColorClass(tag)} ${filter.kind === "tag" && filter.tag === tag ? "ring-2 ring-primary" : ""}`}>{tag}</button>)}
         <Button size="sm" variant="ghost" onClick={() => setTagMode("manage")}>管理标签</Button>
         <Button size="sm" variant="ghost" onClick={() => { setPreferenceDraft([...channels]); setPreferencesOpen(true); }}>默认通知</Button>
-        <label className="text-xs"><input type="checkbox" checked={visibleEvents.length > 0 && visibleEvents.every(e => selectedIds.includes(e.id))} onChange={e => setSelectedIds(ids => e.target.checked ? Array.from(new Set([...ids, ...visibleEvents.map(e => e.id)])) : ids.filter(id => !visibleEvents.some(ev => ev.id === id)))} />勾选当前筛选</label>
+        <label className="text-xs flex items-center gap-1.5">
+          <Checkbox
+            checked={visibleEvents.length > 0 && visibleEvents.every(e => selectedIds.includes(e.id))}
+            indeterminate={visibleEvents.length > 0 && visibleEvents.some(e => selectedIds.includes(e.id)) && visibleEvents.length !== visibleEvents.filter(e => selectedIds.includes(e.id)).length}
+            onCheckedChange={checked => setSelectedIds(ids => checked ? Array.from(new Set([...ids, ...visibleEvents.map(e => e.id)])) : ids.filter(id => !visibleEvents.some(ev => ev.id === id)))}
+          />
+          勾选当前筛选
+        </label>
         {selectedIds.length > 0 && <><Button size="sm" variant="outline" onClick={() => setTagMode("batch")}>为 {selectedIds.length} 条添加标签</Button><button className="text-xs" onClick={() => setSelectedIds([])}>清空勾选</button></>}
       </div>
       {pageError && <p role="alert" className="px-4 py-2 text-xs text-destructive">{pageError}</p>}
@@ -599,7 +608,11 @@ export function AgendaView() {
                                 }`}>
                                   <div className="flex items-center justify-between gap-2">
                                     <div className="flex items-center gap-2 min-w-0">
-                                      <input type="checkbox" aria-label={`勾选日程 ${ev.title}`} checked={selectedIds.includes(ev.id)} onChange={e => setSelectedIds(ids => e.target.checked ? [...ids, ev.id] : ids.filter(id => id !== ev.id))} />
+                                      <Checkbox
+                                        aria-label={`勾选日程 ${ev.title}`}
+                                        checked={selectedIds.includes(ev.id)}
+                                        onCheckedChange={checked => setSelectedIds(ids => checked ? [...ids, ev.id] : ids.filter(id => id !== ev.id))}
+                                      />
                                       <CompletionToggle event={ev} onChange={(c) => void doSetCompletion(ev, c)} />
                                       <span className={`text-sm font-medium truncate ${
                                         ev.completion === "done" ? "line-through text-muted-foreground" :
@@ -658,16 +671,13 @@ export function AgendaView() {
             </div>
             <div className="flex items-center gap-1 shrink-0">
               {togglingEnabled && <Loader2 className="h-2.5 w-2.5 animate-spin text-muted-foreground" />}
-              <button
-                onClick={() => void toggleEnabled(!enabled)}
-                role="switch"
-                aria-checked={enabled}
-                className={`relative inline-flex h-3.5 w-6 shrink-0 items-center rounded-full transition-colors ${enabled ? "bg-primary" : "bg-muted"}`}
-              >
-                <span
-                  className={`inline-block h-2.5 w-2.5 transform rounded-full bg-background transition-transform ${enabled ? "translate-x-3" : "translate-x-0.5"}`}
-                />
-              </button>
+              <Switch
+                aria-label="启用日程提醒"
+                checked={enabled}
+                disabled={togglingEnabled}
+                onCheckedChange={(next) => void toggleEnabled(next)}
+                className="shrink-0"
+              />
             </div>
           </div>
         </div>

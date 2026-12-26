@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@ethan/shared/ui/button";
 import { Input } from "@ethan/shared/ui/input";
+import { Checkbox } from "@ethan/shared/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ethan/shared/ui/select";
 import { ModelSelect } from "@ethan/shared/ui/model-select";
 import { normalizeModelRef } from "@ethan/shared/lib/model-ref";
@@ -557,11 +558,9 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
 
                     <div className="grid gap-2">
                       <label className="flex items-center gap-2 text-sm cursor-pointer">
-                        <input
-                          type="checkbox"
+                        <Checkbox
                           checked={agentForm.model_sync ?? true}
-                          onChange={(e) => setAgentForm({ ...agentForm, model_sync: e.target.checked })}
-                          className="w-4 h-4"
+                          onCheckedChange={(checked) => setAgentForm({ ...agentForm, model_sync: checked })}
                         />
                         定时/心跳任务跟随默认模型
                       </label>
@@ -594,11 +593,9 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                           className="w-24 bg-background border border-border rounded-md px-3 py-1.5 text-sm outline-none focus:ring-2 focus:ring-ring"
                         />
                         <label className="flex items-center gap-2 text-sm cursor-pointer">
-                          <input
-                            type="checkbox"
+                          <Checkbox
                             checked={agentForm.heartbeat_enabled ?? true}
-                            onChange={(e) => setAgentForm({ ...agentForm, heartbeat_enabled: e.target.checked })}
-                            className="w-4 h-4"
+                            onCheckedChange={(checked) => setAgentForm({ ...agentForm, heartbeat_enabled: checked })}
                           />
                           启用心跳
                         </label>
@@ -729,12 +726,11 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                   <div className="rounded-md border border-border/60 divide-y divide-border/40">
                     {modelList.length > 0 && (
                       <label className="flex items-center gap-2 px-3 py-1.5 text-xs text-muted-foreground cursor-pointer bg-muted/20">
-                        <input
-                          type="checkbox"
-                          className="accent-primary"
+                        <Checkbox
                           checked={modelList.length > 0 && selectedModelKeys.size === modelList.length}
-                          onChange={(e) => {
-                            if (e.target.checked) {
+                          indeterminate={selectedModelKeys.size > 0 && selectedModelKeys.size < modelList.length}
+                          onCheckedChange={(checked) => {
+                            if (checked) {
                               setSelectedModelKeys(new Set(modelList.map((m) => `${m.provider}/${m.id}`)));
                             } else {
                               setSelectedModelKeys(new Set());
@@ -771,14 +767,13 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                           } ${isDragOver ? "bg-primary/5 ring-1 ring-inset ring-primary/20" : ""}`}
                         >
                           <GripVertical className="h-3.5 w-3.5 text-muted-foreground/40 cursor-grab active:cursor-grabbing shrink-0" />
-                          <input
-                            type="checkbox"
-                            className="accent-primary shrink-0"
+                          <Checkbox
+                            className="shrink-0"
                             checked={selectedModelKeys.has(key)}
-                            onChange={(e) => {
+                            onCheckedChange={(checked) => {
                               setSelectedModelKeys((prev) => {
                                 const next = new Set(prev);
-                                if (e.target.checked) next.add(key);
+                                if (checked) next.add(key);
                                 else next.delete(key);
                                 return next;
                               });
@@ -922,17 +917,15 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                             const checked = selectedIds.has(m.id);
                             return (
                               <label key={m.id} className={`flex items-center gap-2 px-3 py-2 text-sm cursor-pointer ${m.exists ? "opacity-50" : "hover:bg-muted/40"}`}>
-                                <input
-                                  type="checkbox"
-                                  className="accent-primary"
+                                <Checkbox
                                   disabled={m.exists}
                                   checked={checked}
-                                  onChange={(e) => {
+                                  onCheckedChange={(next) => {
                                     setSelectedIds((prev) => {
-                                      const next = new Set(prev);
-                                      if (e.target.checked) next.add(m.id);
-                                      else next.delete(m.id);
-                                      return next;
+                                      const nextSet = new Set(prev);
+                                      if (next) nextSet.add(m.id);
+                                      else nextSet.delete(m.id);
+                                      return nextSet;
                                     });
                                   }}
                                 />

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Checkbox } from "../ui/checkbox";
 import { Textarea } from "../ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import type { AgendaPayload, AgendaNotificationChannel, AgendaNotificationAvailability } from "../lib/agenda";
@@ -48,7 +49,7 @@ export function AgendaChannels({ value, onChange, availability, onSettings }: { 
       const status = availability?.[channel];
       const label = channel === "desktop" ? "Desktop 桌面" : "飞书";
       return <div key={channel} className="text-xs">
-        <label className="flex items-center gap-2"><input type="checkbox" checked={value.includes(channel)} onChange={e => onChange(e.target.checked ? [...value, channel] : value.filter(c => c !== channel))} />{label}<span className={status?.available ? "text-green-700 dark:text-green-400" : "text-muted-foreground"}>{status ? (status.available ? "可用" : "不可用") : "状态未知"}</span></label>
+        <label className="flex items-center gap-2"><Checkbox checked={value.includes(channel)} onCheckedChange={checked => onChange(checked ? [...value, channel] : value.filter(c => c !== channel))} />{label}<span className={status?.available ? "text-green-700 dark:text-green-400" : "text-muted-foreground"}>{status ? (status.available ? "可用" : "不可用") : "状态未知"}</span></label>
         {status && !status.available && <p className="mt-1 text-muted-foreground">{status.reason || (channel === "desktop" ? "请打开 Desktop 接收桌面通知；不影响保存日程。" : "请先配置飞书渠道。")}</p>}
       </div>;
     })}
@@ -83,7 +84,7 @@ export function AgendaFields({ value, onChange, tags, availability, onSettings }
         </SelectContent>
       </Select>
     </div>
-    {value.repeat === "weekly" && <div className="flex gap-2">{["一", "二", "三", "四", "五", "六", "日"].map((day, i) => <label key={day} className="text-xs"><input type="checkbox" checked={(value.weekdays || []).includes(i + 1)} onChange={e => patch({ weekdays: e.target.checked ? [...(value.weekdays || []), i + 1] : (value.weekdays || []).filter(d => d !== i + 1) })} />{day}</label>)}</div>}
+    {value.repeat === "weekly" && <div className="flex gap-2">{["一", "二", "三", "四", "五", "六", "日"].map((day, i) => <label key={day} className="text-xs flex items-center gap-1"><Checkbox checked={(value.weekdays || []).includes(i + 1)} onCheckedChange={checked => patch({ weekdays: checked ? [...(value.weekdays || []), i + 1] : (value.weekdays || []).filter(d => d !== i + 1) })} />{day}</label>)}</div>}
     <Textarea aria-label="日程描述" placeholder="描述（可选）" value={value.note || ""} onChange={e => patch({ note: e.target.value })} />
     <AgendaTagPicker value={value.tags || []} tags={tags} onChange={tags => patch({ tags })} />
     <AgendaChannels value={value.notification_channels || []} onChange={notification_channels => patch({ notification_channels })} availability={availability} onSettings={onSettings} />

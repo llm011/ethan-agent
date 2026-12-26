@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Checkbox } from "../ui/checkbox";
 import { ScrollArea } from "../ui/scroll-area";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import type {
@@ -235,12 +236,11 @@ export function HistoryImportDialog({
                 <ul className="divide-y divide-border/40">
                   {preview.sessions.map((session) => (
                     <li key={session.session_id} className="flex items-start gap-2 px-3 py-2">
-                      <input
-                        type="checkbox"
-                        className="mt-0.5"
+                      <Checkbox
+                        className="mt-0.5 shrink-0"
                         disabled={session.status === "empty" || importing}
                         checked={selected.has(session.session_id)}
-                        onChange={() => toggle(session.session_id)}
+                        onCheckedChange={() => toggle(session.session_id)}
                         aria-label={`选择 ${session.title}`}
                       />
                       <div className="min-w-0 flex-1">
@@ -293,7 +293,7 @@ export function HistoryImportDialog({
 
         <DialogFooter>
           <label className="mr-auto flex items-center gap-1.5 text-xs text-muted-foreground">
-            <input type="checkbox" checked={overwrite} onChange={(e) => setOverwrite(e.target.checked)} />
+            <Checkbox checked={overwrite} onCheckedChange={setOverwrite} />
             覆盖已导入且有更新的对话
           </label>
           <Button variant="outline" onClick={onClose} disabled={importing}>关闭</Button>

@@ -110,7 +110,7 @@ Select / Checkbox / Switch 的迁移情况见下方「第四批」。Ethan 其�
 - **Select 定位参数部分受限**：Prism 0.0.1 的 `Content` 内部固定 `Positioner` 为 `align="start"`、`sideOffset={6}`、`collisionPadding={8}`，不开放覆盖。兼容层类型上继续接受 `side/align/sideOffset/alignOffset` 以免破坏编译，但实际由 Prism 默认定位生效（已 grep 确认 Ethan 现有业务调用点均未传这些 props）；`alignItemWithTrigger` 已固定为 `false`。
 - **Select 上下滚动箭头**：Prism `Content` 自带 `<List>` 包裹 children，无法在不污染 `role="option"` 列表索引的前提下把 `ScrollUpArrow/ScrollDownArrow` 插到 List 外部，因此 `SelectContent` 不再默认渲染上下滚动箭头，改由列表原生滚动；`SelectScrollUpButton` / `SelectScrollDownButton` 导出保留但改为静态装饰元素，当前业务无调用点。
 - **`SelectValue` 显示文本规则**：与 Base UI 1.6 / 1.10 原有行为一致——当未向 `Select.Root` 传 `items` 且 `SelectValue` 未传 children 函数时，触发器显示 value 本身（如 `beta`）；传了 `items` 或自定义 `SelectValue` children 时显示对应 label。此行为新旧一致，未做额外改写。
-- **Checkbox 非原生 input 属性**：Checkbox 的 Root 是 `span[role="checkbox"]`，`ref` 指向该 span（隐藏 input 用 `inputRef`），事件回调是 `onCheckedChange(checked)` 而非 `onChange`。其余业务中原生 `<input type="checkbox">`（设置页模型多选、日程、全部对话批量勾选等）与部分自绘 `button[role=switch]` 保持原样，后续逐页评估替换，避免一次性破坏 `onChange` 依赖。
+- **Checkbox 非原生 input 属性**：Checkbox 的 Root 是 `span[role="checkbox"]`，`ref` 指向该 span（隐藏 input 用 `inputRef`），事件回调是 `onCheckedChange(checked)` 而非 `onChange`。第四批先迁移了 larkagentx 的 ToggleRow；其余业务调用点见下方「第五批」。
 
 测试与真实浏览器验收：
 
@@ -122,6 +122,46 @@ Select / Checkbox / Switch 的迁移情况见下方「第四批」。Ethan 其�
   - Switch：综合页连续 4 次点击，轨道颜色、thumb 位移（`translateX(16px)` ↔ `none`）、`aria-checked`、`input.checked`、业务文案同步变化；真实 `/settings/plugins` 页「启用幕布」Switch 连续 4 次点击并请求后端 `/api/mubu/status` 确认 `enabled` 持久化同步 `true/false/true/false`。
   - Select：分组标题/分割线渲染正常且 `role="group"` 的 `aria-labelledby` 指向 label；disabled 选项点击不响应；鼠标选择改变业务状态并关闭弹层；键盘 ArrowDown 展开/移动/Enter 选中、Escape 关闭、点外部关闭后重开均正常。真实 `/settings/general` 语言下拉由「中文」切到「English」、真实 `/sessions` 渠道筛选由「全部渠道」切到「Web」均生效，触发器文本同步更新。
   - E2E 过程中发现并修复了上述 Tailwind preflight 覆盖 Switch input 透明度的问题，并清除了 Checkbox 同时混用 `checked`/`defaultChecked` 的潜在 React 告警（Switch 受控时不传 `defaultChecked`）。
+
+## 第五批：业务调用点全量清理（原生 Checkbox 与自绘 Switch）
+
+第四批只迁移了示范调用点；本批把业务代码里剩余的原生 `<input type="checkbox">` 与自绘 `role="switch"` 全部换成 `@ethan/shared/ui/checkbox` / `@ethan/shared/ui/switch`（底层仍是 Prism 0.0.1 兼容层，未升 0.2.0）。
+
+### Checkbox（原生 `<input type="checkbox">` → 共享 Checkbox）
+
+- **Web**：`settings-view.tsx`（6 处：模型全选、单模型勾选、拉取候选、`model_sync`、`heartbeat_enabled`、`disable_prompt_cache`）、`all-sessions-view.tsx`（多选模式卡片勾选）、`chat/share-mode.tsx`（5 处：消息勾选、显示角色与时间、显示模型与耗时、包含卡片、只分享卡片）、`schedule-view.tsx`（显示已暂停）、`agenda-view.tsx`（全选当前筛选 + 每条日程勾选）、`settings/larkagentx-tab.tsx`（会话类型 3 个）。
+- **Desktop**：与 Web 一一对应的 6 个文件（`settings-view.tsx`、`all-sessions-view.tsx`、`chat/share-mode.tsx`、`schedule-view.tsx`、`agenda-view.tsx`、`settings/larkagentx-tab.tsx`），调用点与 Web 同步。
+- **Shared**：`components/agenda-fields.tsx`（通知渠道多选 + 每周工作日 7 个）、`components/history-import-dialog.tsx`（会话勾选 + 覆盖勾选）、`components/channel-config.tsx`（启用微信渠道）。
+- **半选（indeterminate）补齐**：`Checkbox` 兼容层新增 `indeterminate?: boolean`（透传 Prism/Base UI Root 同名 prop）。`agenda-view.tsx` 的「勾选当前筛选」与 `settings-view.tsx` 的模型「全选」据此在「部分选中」时显示 mixed 态（`aria-checked="mixed"`、`data-indeterminate`）；半选点击后回调传的是「下一个应切换到的值」（全选组语义：半选 → 全选），与原生 checkbox 行为一致。该差异同时写在 `checkbox.tsx` 头部注释里。
+- **样式清理**：移除旧 `<input>` 上的 `h-4 w-4` / `accent-primary` / `w-4 h-4` / `mt-0.5 h-3.5 w-3.5 shrink-0` 等自定义覆盖类；卡片右上角勾选框保留 `absolute top-3 right-3 z-10` 定位与 `onClick: stopPropagation`（点击卡片外层仍走卡片点击）。
+- **按钮不误触**：日程行内「编辑/删除/拆解」按钮仍在外层容器里，与 Checkbox 并列、无嵌套 `<label>`；E2E 实测点击「编辑」不改变勾选态。
+
+### Switch（自绘 `role="switch"` 按钮 → 共享 Switch）
+
+- `desktop/src/components/settings/about-tab.tsx`：启动时自动检查更新、开机时自动启动 2 处（`button[role=switch]` + 自绘 track/thumb → `<Switch checked onCheckedChange />`，handler 改为接收布尔值而不是 `!state` 取反）。
+- `desktop/src/components/agenda-view.tsx` + `web/components/agenda-view.tsx`：Agent 工具开关（`toggleEnabled(next)`，加 `aria-label="启用日程提醒"`，`disabled={togglingEnabled}`）。
+- **命中修复（E2E 真机发现）**：Prism 官方样式里 `.prism-switch__track` 是 `position: relative` 且排在透明 input 之后，会把点击命中从 `input` 抢走（Playwright `click` 直接报 `track intercepts pointer events`，真实用户点击也只点在外层 `<label>`/track 上、部分场景不触发）。`prism-theme.css` 的非 layer 区给 `.prism-switch .prism-switch__input` 补 `z-index: 1`，命中回到 input 上；`mcp-mubu-card` 的既有 Switch 同样受益。
+
+### 保留的例外与说明
+
+- `app/android/ui-preview.html`、`browser-extension/**`（popup.html、reading-mode 注入的 markdown 任务清单）、`ethan/defaults/skills/**`（Python 注入脚本）里的 `<input type="checkbox">` 属于独立 HTML 资源 / 扩展页面 / 技能脚本，不在 Web/Desktop/Shared 组件树内，未替换。
+- 业务代码里没有发现必须保留原生 checkbox 的「特殊自定义图形控件」（没有 `sr-only` + `peer-checked` 装饰轨道的残留）。
+- `web/components/chat/share-mode.tsx` 的「只分享卡片」仍按 `hasCards`（选中消息含 A2UI 卡片）条件渲染，无卡片时不显示——行为未变。
+
+### 测试与真实浏览器验收
+
+- 单测更新：`channels-wechat.spec.tsx`（共享 Checkbox 是 `span[role=checkbox]`，禁用态断言改为 `data-disabled`）、`share-mode.spec.tsx`（`getByRole("checkbox")`、`aria-checked`、`data-disabled`）、`schedule-view-tags.spec.tsx`（`getByRole("checkbox", { name: "显示已暂停" })`）、`agenda-dialogs.test.tsx`（`aria-checked` 断言）。
+- 新增用例：`prism-selection-controls.spec.tsx` 加 3 例——半选态 `aria-checked=mixed` + 点击回传新值；外层 `<label>` 包裹点击文字切换；非 checkbox 按钮/链接不触发 `onCheckedChange`。
+- Desktop 全量 Vitest：48 failed / 754 passed（802 总数），与 `origin/main` 基线（48 failed / 752 passed / 800）失败集合完全一致（`knowledge-view`、`find-history-ready`、`all-sessions-batch`、`all-sessions-archive` 四个既有失败文件），无新增失败。
+- `pnpm --filter web build`、`pnpm --filter ethan-desktop build`（含 `tsc --noEmit`）通过。
+- 真实浏览器 Playwright E2E（隔离后端 `127.0.0.1:8967` + web dev `127.0.0.1:3098`，Chromium 1179，21/21 通过）：
+  - `/agenda`：全选 → 取消全选、单条勾选 → 全选进入半选 `mixed` → 半选点击变全选、清空、hover 点「编辑」不误切 checkbox、Agent 工具开关连续 4 次翻转且后端 `enabled` 与 UI 同步（`enabled=false` 对应 `aria-checked=false`）。
+  - `/settings/general`：「定时/心跳任务跟随默认模型」checkbox 点击翻转；模型列表「全选」可点击并恢复。
+  - `/schedule`：「显示已暂停」checkbox 翻转后暂停任务出现。
+  - `/sessions`：批量操作 → 卡片 `Choose 对话` checkbox 勾选/取消。
+  - `/settings/larkagentx`：「处理的会话类型 · 私聊」checkbox 翻转（未启用插件时为空状态、表单不可达）。
+  - 分享模式：hover 消息 → 分享 → 对话框里「显示角色与时间」翻转；无 A2UI 卡片时「只分享卡片」按条件不渲染。
+  - 深色主题：截图文案与轨道/圆点可读（on：琥珀轨道 + 深色圆点；off：暗轨道 + 浅色圆点），`data-slot="checkbox"` 可见、无 `opacity:1` 原生 input 遮挡（隐藏 input 仍 `position: fixed; width/height: 0`）。
 
 ## 后续批次建议
 

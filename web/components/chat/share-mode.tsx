@@ -5,6 +5,7 @@ import { toPng } from "html-to-image";
 import { ShareMarkdownEditor } from "@ethan/shared/components/share-markdown-editor";
 import "@ethan/shared/components/share-markdown-editor.css";
 import { copyPngToBrowserClipboard } from "@ethan/shared/lib/image-clipboard";
+import { Checkbox } from "@ethan/shared/ui/checkbox";
 import { Share2, Check, Copy, Loader2, X, AlertCircle, Pencil, Eye } from "lucide-react";
 import { MarkdownContent } from "./markdown";
 import { A2uiCard } from "./a2ui-card";
@@ -222,11 +223,10 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
                         : "border-transparent hover:bg-accent/50"
                     }`}
                   >
-                    <input
-                      type="checkbox"
+                    <Checkbox
                       checked={checked}
-                      onChange={() => toggle(k)}
-                      className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-primary"
+                      onCheckedChange={() => toggle(k)}
+                      className="mt-0.5 shrink-0"
                     />
                     <div className="min-w-0">
                       <div className="font-medium text-foreground/80">
@@ -245,43 +245,35 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-background/60 px-4 py-2">
               <div className="flex flex-wrap items-center gap-4">
                 <label className={`flex items-center gap-1.5 text-xs text-muted-foreground ${cardsOnly ? "cursor-not-allowed opacity-40" : "cursor-pointer"}`}>
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     checked={includeMeta}
                     disabled={cardsOnly}
-                    onChange={(e) => setIncludeMeta(e.target.checked)}
-                    className="h-3.5 w-3.5 accent-primary"
+                    onCheckedChange={setIncludeMeta}
                   />
                   显示角色与时间
                 </label>
                 <label className={`flex items-center gap-1.5 text-xs text-muted-foreground ${cardsOnly ? "cursor-not-allowed opacity-40" : "cursor-pointer"}`}>
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     checked={includeStats}
                     disabled={cardsOnly}
-                    onChange={(e) => setIncludeStats(e.target.checked)}
-                    className="h-3.5 w-3.5 accent-primary"
+                    onCheckedChange={setIncludeStats}
                   />
                   显示模型与耗时
                 </label>
                 {hasCards && (
                   <>
                     <label className={`flex items-center gap-1.5 text-xs text-muted-foreground ${cardsOnly ? "cursor-not-allowed opacity-40" : "cursor-pointer"}`}>
-                      <input
-                        type="checkbox"
+                      <Checkbox
                         checked={includeCards}
                         disabled={cardsOnly}
-                        onChange={(e) => setIncludeCards(e.target.checked)}
-                        className="h-3.5 w-3.5 accent-primary"
+                        onCheckedChange={setIncludeCards}
                       />
                       包含卡片
                     </label>
                     <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
-                      <input
-                        type="checkbox"
+                      <Checkbox
                         checked={cardsOnly}
-                        onChange={(e) => setCardsOnly(e.target.checked)}
-                        className="h-3.5 w-3.5 accent-primary"
+                        onCheckedChange={setCardsOnly}
                       />
                       只分享卡片
                     </label>

@@ -33,7 +33,7 @@ for (const [name, Component] of [["Desktop", Desktop], ["Web", Web]] as const) {
       expect(screen.getByText("active-life")).toBeTruthy();
       fireEvent.change(screen.getByLabelText("搜索定时任务"), { target: { value: "paused-work" } });
       expect(screen.queryByText("paused-work")).toBeNull();
-      fireEvent.click(screen.getByLabelText("显示已暂停"));
+      fireEvent.click(screen.getByRole("checkbox", { name: "显示已暂停" }));
       expect(await screen.findByText("paused-work")).toBeTruthy();
       expect(screen.queryByText("待定")).toBeNull();
       fireEvent.click(screen.getByText("清除"));

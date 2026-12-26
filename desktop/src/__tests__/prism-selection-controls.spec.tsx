@@ -421,3 +421,68 @@ describe("嵌套 label 与包裹契约补充回归", () => {
     expect(switches[1]).toHaveProperty("checked", true);
   });
 });
+
+describe("Checkbox 半选（indeterminate）与调用方迁移回归", () => {
+  it("indeterminate：aria-checked=mixed、data-indeterminate，点击回调回传新值", () => {
+    const seen: boolean[] = [];
+    function Harness() {
+      const [checked, setChecked] = useState(false);
+      return (
+        <>
+          <Checkbox
+            aria-label="全选当前筛选"
+            checked={checked}
+            indeterminate
+            onCheckedChange={(next) => {
+              seen.push(next);
+              setChecked(next);
+            }}
+          />
+          <span data-testid="mixed-state">{String(checked)}</span>
+        </>
+      );
+    }
+    render(<Harness />);
+    const cb = screen.getByRole("checkbox", { name: "全选当前筛选" });
+    expect(cb).toHaveAttribute("aria-checked", "mixed");
+    expect(cb).toHaveAttribute("data-indeterminate", "");
+    fireEvent.click(cb);
+    expect(seen).toEqual([true]);
+    expect(screen.getByTestId("mixed-state").textContent).toBe("true");
+    fireEvent.click(cb);
+    expect(seen).toEqual([true, false]);
+    expect(screen.getByTestId("mixed-state").textContent).toBe("false");
+  });
+
+  it("外层 <label> 包裹时点击文字也能切换，且不产生重复 text 命中", () => {
+    function Harness() {
+      const [checked, setChecked] = useState(false);
+      return (
+        <label className="flex items-center gap-1.5">
+          <Checkbox checked={checked} onCheckedChange={setChecked} />
+          只分享卡片
+        </label>
+      );
+    }
+    render(<Harness />);
+    const cb = screen.getByRole("checkbox", { name: "只分享卡片" });
+    fireEvent.click(screen.getByText("只分享卡片"));
+    expect(cb).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(cb);
+    expect(cb).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("点击链接/按钮不触发 checkbox，onClick stopPropagation 保持（卡片勾选）", () => {
+    const onCheckedChange = vi.fn();
+    render(
+      <div>
+        <Checkbox aria-label="选择对话" checked={false} onCheckedChange={onCheckedChange} />
+        <button type="button">编辑</button>
+      </div>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+    expect(onCheckedChange).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "选择对话" }));
+    expect(onCheckedChange).toHaveBeenCalledWith(true);
+  });
+});

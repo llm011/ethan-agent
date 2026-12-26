@@ -14,6 +14,7 @@ import { ConfirmDialog } from "@ethan/shared/components/confirm-dialog";
 import { toast } from "@ethan/shared/components/toaster";
 import { formatTrigger, formatNextRun } from "@/lib/utils";
 import { Input } from "@ethan/shared/ui/input";
+import { Checkbox } from "@ethan/shared/ui/checkbox";
 import { ScheduleCostSummary } from "./schedule-cost-summary";
 import { filterScheduleJobs } from "@ethan/shared/lib/schedule-filter";
 import { filterPausedSchedules, filterScheduleTags, scheduleLabels, scheduleSceneLabel, scheduleTagBackground } from "@ethan/shared/lib/schedule-tags";
@@ -396,7 +397,8 @@ export function ScheduleView() {
           className="max-w-md min-w-48 flex-1"
         />
         <label className="flex items-center gap-1.5 text-xs shrink-0">
-          <input type="checkbox" checked={showPaused} onChange={event => setShowPaused(event.target.checked)} />显示已暂停
+          <Checkbox checked={showPaused} onCheckedChange={setShowPaused} />
+          显示已暂停
         </label>
         {searching && (
           <>

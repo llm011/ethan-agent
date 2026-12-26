@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Checkbox } from "../ui/checkbox";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "../ui/card";
 import { Badge } from "../ui/badge";
 import { ChevronDown, ChevronRight, CheckCircle2, XCircle, Loader2, Power } from "lucide-react";
@@ -294,14 +295,12 @@ export function ChannelConfigPanel({ api }: { api: ChannelApi }) {
                         </div>
                       )}
                       <label className={`flex items-center gap-2 text-sm ${wechatLoggedIn ? "cursor-pointer" : "cursor-not-allowed text-muted-foreground"}`}>
-                        <input
-                          type="checkbox"
-                          className="accent-primary"
+                        <Checkbox
                           disabled={!wechatLoggedIn}
                           checked={Boolean(forms[ch.id]?.enabled)}
-                          onChange={e => setForms(prev => ({
+                          onCheckedChange={checked => setForms(prev => ({
                             ...prev,
-                            [ch.id]: { ...prev[ch.id], enabled: e.target.checked }
+                            [ch.id]: { ...prev[ch.id], enabled: checked }
                           }))}
                         />
                         <span>启用微信渠道</span>
