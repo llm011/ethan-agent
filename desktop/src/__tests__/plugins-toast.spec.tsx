@@ -47,7 +47,8 @@ for (const [name, Component] of [["Desktop", Desktop], ["Web", Web]] as const) {
       install_hint: "将安装 Python 依赖：cua-computer（可能需要几分钟）",
     }]);
     render(<Component />);
-    fireEvent.click(await screen.findByRole("button", { name: /启用/ }));
+    // exact 匹配插件卡片的「启用」按钮：同一页的 LarkAgentX 卡片还有一个「安装并启用」按钮
+    fireEvent.click(await screen.findByRole("button", { name: "启用" }));
     // 等待接口返回期间：按钮变「安装中…」，卡片出现具体安装内容与计时提示
     expect(await screen.findByText("安装中…")).toBeTruthy();
     expect(screen.getByRole("status")).toBeTruthy();
@@ -66,7 +67,8 @@ for (const [name, Component] of [["Desktop", Desktop], ["Web", Web]] as const) {
       status: "not_installed", fields: [], current_values: {},
     }]);
     render(<Component />);
-    fireEvent.click(await screen.findByRole("button", { name: /启用/ }));
+    // exact 匹配插件卡片的「启用」按钮：同一页的 LarkAgentX 卡片还有一个「安装并启用」按钮
+    fireEvent.click(await screen.findByRole("button", { name: "启用" }));
     expect(await screen.findByText(/安装 Python 包: cua-computer/)).toBeTruthy();
     expect(screen.getByText(/下载中/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "收起日志" }));

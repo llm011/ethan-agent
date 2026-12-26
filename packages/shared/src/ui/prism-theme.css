@@ -248,6 +248,53 @@
     color: var(--foreground);
   }
 
+  /* RadioGroup：Prism 默认把 Root 排成 grid（每项一行），Ethan 用 inline-flex 让
+     item 横排或按调用方布局；圆点默认 1.125rem 太大，调到 0.875rem 与 Checkbox
+     的视觉密度一致，颜色桥接到 Ethan token。 */
+  .prism-radio-group.eth-prism-radio-group {
+    display: inline-flex;
+    gap: 0;
+  }
+
+  .prism-radio.eth-prism-radio {
+    position: relative;
+    gap: 0.375rem;
+    color: inherit;
+    font-size: 0.8125rem;
+  }
+
+  .prism-radio.eth-prism-radio[data-disabled] {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+
+  .prism-radio .prism-radio-root {
+    inline-size: 0.875rem;
+    block-size: 0.875rem;
+    border-color: var(--input);
+    background: var(--background);
+  }
+
+  .prism-radio .prism-radio-root[data-checked] {
+    border-color: var(--primary);
+    background: var(--primary);
+  }
+
+  .prism-radio .prism-radio-root[data-checked] .prism-radio-indicator {
+    background: var(--primary-foreground);
+  }
+
+  .prism-radio .prism-radio-root:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  .prism-radio .prism-radio-label {
+    font-size: inherit;
+    line-height: inherit;
+    color: inherit;
+  }
+
   /* Select：Trigger 的高度/宽度/边框由 Ethan Tailwind utilities 接管，
      Prism 自带的 width/min-height/border 只作基础值。 */
   .prism-select-trigger.eth-prism-select-trigger {
@@ -451,4 +498,70 @@
   font-size: 0.875rem;
   line-height: 1.25rem;
   color: var(--foreground);
+}
+
+/* 「按钮式分段」变体（eth-radio-segmented，必须放在 layer 之外）：
+   RadioGroupItem 传这个类名后，隐藏圆点、整块 <label> 变成 pill（选中=primary 底、
+   未选=muted 字），用于原手写 role=radio 按钮分段（如设置页「内建接口 / 官方 MCP」）。
+   放非 layer 区是因为 Tailwind preflight 的 `@layer base` 优先级高于 `@layer prism-base`，
+   会覆盖 layer 内的 padding/字体声明（Switch 的 input opacity 也踩过同一个坑）。 */
+label.prism-radio:has(.eth-radio-segmented) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  padding: 0.25rem 0.625rem;
+  border-radius: 0.25rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: var(--muted-foreground);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+label.prism-radio:has(.eth-radio-segmented):hover {
+  background: color-mix(in oklch, var(--muted) 50%, transparent);
+}
+
+label.prism-radio:has(.eth-radio-segmented[data-checked]) {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+label.prism-radio:has(.eth-radio-segmented[data-checked]):hover {
+  background: color-mix(in oklch, var(--primary) 80%, transparent);
+}
+
+label.prism-radio:has(.eth-radio-segmented[data-disabled]) {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+label.prism-radio:has(.eth-radio-segmented) .prism-radio-root {
+  /* 圆点视觉隐藏但仍保留在可访问性树（display:none 会让 role=radio 消失，
+     读屏和 Playwright 都找不到这个单选项）。 */
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+label.prism-radio:has(.eth-radio-segmented) .prism-radio-root:focus-visible {
+  outline: none;
+}
+
+label.prism-radio:has(.eth-radio-segmented:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+label.prism-radio:has(.eth-radio-segmented) .prism-radio-label {
+  font-size: inherit;
+  line-height: inherit;
+  color: inherit;
 }

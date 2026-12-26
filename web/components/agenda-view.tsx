@@ -160,22 +160,25 @@ function MonthCalendar({ currentDate, eventDates, onSelectDate }: {
     <div className="px-3 py-3 shrink-0">
       <div className="flex items-center justify-between mb-2">
         <div className="flex items-center gap-1">
-          <button onClick={prevMonth} className="p-0.5 rounded hover:bg-muted transition-colors">
-            <ChevronLeft className="h-3.5 w-3.5 text-muted-foreground" />
-          </button>
+          <Button type="button" variant="ghost" size="icon-xs" onClick={prevMonth} aria-label="上个月" className="size-5 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-muted-foreground">
+            <ChevronLeft className="h-3.5 w-3.5" />
+          </Button>
           <span className="text-xs font-medium min-w-[70px] text-center">
             {displayMonth.getFullYear()}年{displayMonth.getMonth() + 1}月
           </span>
-          <button onClick={nextMonth} className="p-0.5 rounded hover:bg-muted transition-colors">
-            <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
-          </button>
+          <Button type="button" variant="ghost" size="icon-xs" onClick={nextMonth} aria-label="下个月" className="size-5 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-muted-foreground">
+            <ChevronRight className="h-3.5 w-3.5" />
+          </Button>
         </div>
-        <button
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
           onClick={goToday}
-          className="text-[10px] text-primary hover:text-primary/80 font-medium px-1.5 py-0.5 rounded hover:bg-primary/10 transition-colors"
+          className="h-auto px-1.5 py-0.5 text-[10px] font-medium text-primary hover:bg-primary/10 hover:text-primary/80"
         >
           今天
-        </button>
+        </Button>
       </div>
       <div className="grid grid-cols-7 gap-0">
         {WEEKDAY_LABELS.map(w => (
@@ -188,14 +191,18 @@ function MonthCalendar({ currentDate, eventDates, onSelectDate }: {
           const isSelected = key === selectedKey;
           const hasEvent = eventDates.has(key);
           return (
-            <button
+            <Button
               key={key}
+              type="button"
+              variant="ghost"
+              size="icon-sm"
               onClick={() => onSelectDate(key)}
-              className={`relative flex flex-col items-center justify-center h-7 rounded text-[11px] transition-colors ${
+              aria-pressed={isSelected}
+              className={`relative flex h-7 w-full flex-col items-center justify-center rounded text-[11px] transition-colors ${
                 isSelected
-                  ? "bg-primary text-primary-foreground"
+                  ? "bg-primary text-primary-foreground hover:bg-primary/80"
                   : isToday
-                    ? "bg-primary/10 text-primary font-semibold"
+                    ? "bg-primary/10 text-primary font-semibold hover:bg-primary/10"
                     : "hover:bg-muted text-foreground"
               }`}
             >
@@ -205,7 +212,7 @@ function MonthCalendar({ currentDate, eventDates, onSelectDate }: {
                   isSelected ? "bg-primary-foreground" : "bg-primary"
                 }`} />
               )}
-            </button>
+            </Button>
           );
         })}
       </div>
@@ -527,7 +534,7 @@ export function AgendaView() {
       <div className="border-b px-4 py-2 flex flex-wrap items-center gap-2">
         <Button size="sm" variant={filter.kind === "all" ? "default" : "outline"} onClick={() => setFilter({ kind: "all" })}>全部标签</Button>
         <Button size="sm" variant={filter.kind === "untagged" ? "default" : "outline"} onClick={() => setFilter({ kind: "untagged" })}>未分类</Button>
-        {tags.map(tag => <button key={tag} aria-pressed={filter.kind === "tag" && filter.tag === tag} onClick={() => setFilter({ kind: "tag", tag })} className={`rounded px-2 py-1 text-xs ${tagColorClass(tag)} ${filter.kind === "tag" && filter.tag === tag ? "ring-2 ring-primary" : ""}`}>{tag}</button>)}
+        {tags.map(tag => <Button key={tag} type="button" variant="ghost" size="xs" aria-pressed={filter.kind === "tag" && filter.tag === tag} onClick={() => setFilter({ kind: "tag", tag })} className={`h-auto rounded px-2 py-1 text-xs font-normal hover:opacity-80 ${tagColorClass(tag)} ${filter.kind === "tag" && filter.tag === tag ? "ring-2 ring-primary" : ""}`}>{tag}</Button>)}
         <Button size="sm" variant="ghost" onClick={() => setTagMode("manage")}>管理标签</Button>
         <Button size="sm" variant="ghost" onClick={() => { setPreferenceDraft([...channels]); setPreferencesOpen(true); }}>默认通知</Button>
         <label className="text-xs flex items-center gap-1.5">
@@ -541,7 +548,7 @@ export function AgendaView() {
           />
           勾选当前筛选
         </label>
-        {selectedIds.length > 0 && <><Button size="sm" variant="outline" onClick={() => setTagMode("batch")}>为 {selectedIds.length} 条添加标签</Button><button className="text-xs" onClick={() => setSelectedIds([])}>清空勾选</button></>}
+        {selectedIds.length > 0 && <><Button size="sm" variant="outline" onClick={() => setTagMode("batch")}>为 {selectedIds.length} 条添加标签</Button><Button type="button" variant="ghost" size="xs" className="h-auto p-0 text-xs font-normal text-muted-foreground hover:bg-transparent hover:text-foreground" onClick={() => setSelectedIds([])}>清空勾选</Button></>}
       </div>
       {pageError && <p role="alert" className="px-4 py-2 text-xs text-destructive">{pageError}</p>}
       {/* 左右布局：左侧时间轴（主体） + 右侧月历 */}
@@ -638,7 +645,7 @@ export function AgendaView() {
                                       </Button>
                                     </div>
                                   </div>
-                                  <div className="mt-1 flex flex-wrap gap-1">{(ev.tags || []).map(tag => <button key={tag} onClick={() => setFilter({ kind: "tag", tag })} className={`rounded px-1.5 py-0.5 text-[10px] ${tagColorClass(tag)}`}>{tag}</button>)}<span className="text-[10px] text-muted-foreground">{(ev.notification_channels || []).map(c => c === "desktop" ? "桌面" : "飞书").join(" · ") || "不通知"}</span></div>
+                                  <div className="mt-1 flex flex-wrap gap-1">{(ev.tags || []).map(tag => <Button key={tag} type="button" variant="ghost" size="xs" onClick={() => setFilter({ kind: "tag", tag })} className={`h-auto rounded px-1.5 py-0.5 text-[10px] font-normal hover:opacity-80 ${tagColorClass(tag)}`}>{tag}</Button>)}<span className="text-[10px] text-muted-foreground">{(ev.notification_channels || []).map(c => c === "desktop" ? "桌面" : "飞书").join(" · ") || "不通知"}</span></div>
                                   {ev.note && (
                                     <p className="mt-1 text-[11px] text-muted-foreground whitespace-pre-wrap break-words line-clamp-2">{ev.note}</p>
                                   )}
