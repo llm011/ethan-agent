@@ -8,4 +8,4 @@ allowBuilds:
   esbuild: true
 minimumReleaseAgeExclude:
   - '@testing-library/jest-dom@7.0.0'
-  - '@llm011/prism-ui@0.0.1'
+  - '@llm011/prism-ui@0.2.0'

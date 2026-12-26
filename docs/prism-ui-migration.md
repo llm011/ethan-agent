@@ -163,6 +163,42 @@ Select / Checkbox / Switch 的迁移情况见下方「第四批」。Ethan 其�
   - 分享模式：hover 消息 → 分享 → 对话框里「显示角色与时间」翻转；无 A2UI 卡片时「只分享卡片」按条件不渲染。
   - 深色主题：截图文案与轨道/圆点可读（on：琥珀轨道 + 深色圆点；off：暗轨道 + 浅色圆点），`data-slot="checkbox"` 可见、无 `opacity:1` 原生 input 遮挡（隐藏 input 仍 `position: fixed; width/height: 0`）。
 
+## 第六批：Prism 0.2.0 升级与剩余共享原语
+
+`@llm011/prism-ui` 从 `0.0.1` 升到公共 npm 的 `0.2.0`（`pnpm-workspace.yaml` 的 `minimumReleaseAgeExclude` 同步；`@ethan/shared` 是 workspace 里唯一声明该依赖的地方，Web/Desktop 通过 `link:` 解析）。0.2.0 新增 13 个 React 组件（Popover、AlertDialog、PreviewCard、RadioGroup、Slider、Toggle、ToggleGroup、Badge、Card、Spinner、Alert、Kbd、Separator）与「棱镜夜玻璃」主题 `data-prism-theme="prism"`。
+
+### 已切到 Prism 的共享原语
+
+| 原语 | 迁移方式 | 备注 |
+| --- | --- | --- |
+| `@ethan/shared/ui/badge` | 底层换 `PrismBadge`（`prism-badge` + `prism-root`），保留 `badgeVariants`、6 个 Ethan variant、`data-slot="badge"`、`data-ethan-variant`、`data-variant` | Ethan `variant` 映射 `PRISM_VARIANT`（default→primary、secondary→secondary、destructive→danger、outline→outline、ghost/link→secondary + `data-ethan-variant` 兜底透明底）；`render` 分支仍走 Base UI `useRender` 并补 `prism-badge` 基线，`<Badge render={<a/>}>` 不受影响 |
+| `@ethan/shared/ui/card` | `Card`/`Card.Header`/`Title`/`Description`/`Content`/`Footer` 全部换 Prism Card 复合子组件 | `edge={false}` 关闭 Prism 的折射边伪元素（Ethan 用 `ring-1` 做边框）；`CardAction` 仍是自有组合（Prism 无对应部件）；spacing 继续走 `--card-spacing` 变量，`p-0`/`p-4` 由 tailwind-merge 与 `utilities` 层覆盖 |
+| `@ethan/shared/ui/separator` | 底层换 `PrismSeparator`，支持函数形式 `className` | 横向/纵向仍由 Ethan 的 `data-horizontal`/`data-vertical` 工具类控制 |
+| `@ethan/shared/ui/alert`（**新增**） | 基于 `PrismAlert` 封装的共享原语，导出 `Alert`/`AlertTitle`/`AlertDescription` | 0.2.0 新增组件；Ethan 此前没有 Alert 原语，本轮先落共享导出与桥接，业务调用点未强制替换 |
+
+### 保留 Base UI 骨架、只复用 Prism 视觉 token 的原语
+
+| 原语 | 为什么没整体切 | 本轮桥接 |
+| --- | --- | --- |
+| `@ethan/shared/ui/dropdown-menu` | Prism 0.2.0 只导出 `Root/Trigger/Item/Separator/Content`；`Content` 不接受 `className`、`side`、`sideOffset`、`onClick`，也没有 Group/Label、Submenu、CheckboxItem、RadioItem。Ethan 的 Sidebar 与 agenda-view 依赖 `align="end"`、`side="bottom"`、`onClick stopPropagation` 与 destructive item 变体 | 交互骨架仍是 Base UI `Menu`，弹层与菜单项复用 `.prism-menu` / `.prism-menu-item` 类（token 由 `prism-theme.css` 桥接） |
+| `@ethan/shared/ui/tooltip` | Prism `Tooltip.Content` 只接受 `children/id/container/side`，不开放 `align`/`alignOffset`/`sideOffset`/`className`，也没有 `Arrow`；66 处 `TooltipContent` 依赖这些 props | 保留 Base UI `Tooltip` 全部行为与导出，继续使用 Ethan 的 `bg-foreground/text-background` 视觉 |
+
+### 0.2.0 新增但 Ethan 暂未消费的组件
+
+`Popover`、`AlertDialog`、`PreviewCard`、`RadioGroup`、`Slider`、`Toggle`、`ToggleGroup`、`Spinner`、`Kbd` 在 0.2.0 中已可用，但 Ethan 业务里目前没有对应原语或复用面足够大的手写实现（ConfirmDialog 走的是共享 Dialog 兼容层，62 处调用点依赖它的 `open/title/description/confirmLabel/destructive` 契约）。本轮只落了 `Alert` 一个共享导出；这些组件待后续批次按页面需要启用，不在本轮强行替换。
+
+### 测试与真实浏览器验收
+
+- `desktop/src/__tests__/prism-display-primitives.spec.tsx`（13 例）：Badge 变体映射/`data-*`/className 合并/`render` 分支/`badgeVariants`；Card `size`、`edge` 关闭、复合子组件 `data-slot` 与标签类型、`p-4`/`p-0` 覆盖；Separator 方向与函数 className；Alert 变体与子组件。
+- `desktop/src/__tests__/prism-overlay-primitives.spec.tsx`（9 例）：DropdownMenu 弹层与 `prism-menu*` 类、点击菜单项触发并关闭、Group/Label/Separator/Shortcut/Submenu/CheckboxItem/RadioGroup 全导出、Escape 关闭、`side`/`align` 定位仍然生效；Tooltip hover 显示→移开消失、`side/align/sideOffset/className` 透传、键盘 focus 触发。
+- `pnpm --filter web build`、`pnpm --filter ethan-desktop build`（含 `tsc --noEmit`）通过；`pnpm install` 后 `@llm011/prism-ui` 实际安装版本为 `0.2.0`。
+- Desktop 全量 Vitest：48 failed / 770 passed，失败文件仍是既有 5 个（`all-sessions-archive`、`all-sessions-batch`、`conversation-find`、`find-history-ready`、`knowledge-view`），与 `origin/main` 基线一致，无新增。
+- Playwright E2E（隔离后端 `127.0.0.1:8975` + Web dev `127.0.0.1:3011`，Chromium 1179，29/29 通过）：
+  - `/schedule`（列表布局）：Badge 渲染 7 个且带 `prism-badge`；Card 两张渲染、CardTitle 正确、卡片在视口内；Tooltip hover 出现 / 移开消失 / 连续 3 次 hover 无残留、位置在视口内未被裁切。
+  - `/agenda`：完成度 DropdownMenu 点开→弹层带 `prism-menu`→菜单项带 `prism-menu-item`→点击某项后弹层关闭→再次点开仍正常→Escape 关闭。
+  - `/sessions?category=scheduled`：会话「更多操作」菜单展开，含「更新标题 / 重命名 / 删除」三项，菜单项带 `prism-menu-item`，Escape 关闭。
+  - 浅色 / 深色（`.dark`）两套主题下 Badge 文字与底色有对比、Card 有独立底色，文字可读。
+
 ## 后续批次建议
 
 1. **浮层兼容层**：优先 Tooltip，再 DropdownMenu；在 Prism 未补齐 `className`、定位参数、Arrow、Submenu/Checkbox/Radio 前，保留 Ethan 实现，不做视觉降级。

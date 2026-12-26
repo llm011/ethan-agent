@@ -1,4 +1,5 @@
 import * as React from "react"
+import { Card as PrismCard } from "@llm011/prism-ui/react/card"
 
 import { cn } from "../lib/utils"
 
@@ -7,8 +8,11 @@ function Card({
   size = "default",
   ...props
 }: React.ComponentProps<"div"> & { size?: "default" | "sm" }) {
+  // Prism Card 的 `edge` 折射边默认开启；Ethan 的卡片靠自己的 ring/边框，
+  // 保留 prism 的玻璃层与间距变量，但关闭 edge 伪元素，避免与业务 ring 叠加。
   return (
-    <div
+    <PrismCard
+      edge={false}
       data-slot="card"
       data-size={size}
       className={cn(
@@ -22,7 +26,7 @@ function Card({
 
 function CardHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
-    <div
+    <PrismCard.Header
       data-slot="card-header"
       className={cn(
         "group/card-header @container/card-header grid auto-rows-min items-start gap-1 rounded-t-xl px-(--card-spacing) has-data-[slot=card-action]:grid-cols-[1fr_auto] has-data-[slot=card-description]:grid-rows-[auto_auto] [.border-b]:pb-(--card-spacing)",
@@ -35,7 +39,7 @@ function CardHeader({ className, ...props }: React.ComponentProps<"div">) {
 
 function CardTitle({ className, ...props }: React.ComponentProps<"div">) {
   return (
-    <div
+    <PrismCard.Title
       data-slot="card-title"
       className={cn(
         "font-heading text-base leading-snug font-medium group-data-[size=sm]/card:text-sm",
@@ -48,7 +52,7 @@ function CardTitle({ className, ...props }: React.ComponentProps<"div">) {
 
 function CardDescription({ className, ...props }: React.ComponentProps<"div">) {
   return (
-    <div
+    <PrismCard.Description
       data-slot="card-description"
       className={cn("text-sm text-muted-foreground", className)}
       {...props}
@@ -71,7 +75,7 @@ function CardAction({ className, ...props }: React.ComponentProps<"div">) {
 
 function CardContent({ className, ...props }: React.ComponentProps<"div">) {
   return (
-    <div
+    <PrismCard.Content
       data-slot="card-content"
       className={cn("px-(--card-spacing)", className)}
       {...props}
@@ -81,7 +85,7 @@ function CardContent({ className, ...props }: React.ComponentProps<"div">) {
 
 function CardFooter({ className, ...props }: React.ComponentProps<"div">) {
   return (
-    <div
+    <PrismCard.Footer
       data-slot="card-footer"
       className={cn(
         "flex items-center rounded-b-xl border-t bg-muted/50 p-(--card-spacing)",
