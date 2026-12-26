@@ -232,18 +232,39 @@ pub fn persist_window_state(app: &AppHandle, window: &WebviewWindow) {
     }
 }
 
+/// 移动/缩放落盘的最小间隔：拖动窗口时 `Moved` 每帧都来，写盘太密会拖慢拖拽。
+const PERSIST_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
+
 /// 给窗口挂上状态落盘监听：移动/缩放后、关闭前都把最新位置写回存档。
 ///
 /// 只在主窗口上挂（countdown 仍由插件自己维护）。注意要先持有 `WebviewWindow`
 /// 再注册，回调里不再借用窗口对象，避免和插件内部的窗口锁冲突。
 pub fn attach_listener(app: &AppHandle, window: &WebviewWindow) {
     let handle = app.clone();
+    let last_write = std::sync::Mutex::new(None::<std::time::Instant>);
     window.on_window_event(move |event| {
-        if let WindowEvent::Moved(_)
-        | WindowEvent::Resized(_)
-        | WindowEvent::CloseRequested { .. } = event
-        {
-            persist_main_state(&handle);
+        match event {
+            WindowEvent::CloseRequested { .. } => {
+                // 关闭前无条件落盘。
+                persist_main_state(&handle);
+            }
+            WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                // 拖动/缩放时节流，保证拖拽结束（停顿）后还有一次最新值落盘。
+                let mut last = match last_write.lock() {
+                    Ok(guard) => guard,
+                    Err(_) => return,
+                };
+                let now = std::time::Instant::now();
+                let due = last
+                    .map(|t| now.duration_since(t) >= PERSIST_INTERVAL)
+                    .unwrap_or(true);
+                if due {
+                    *last = Some(now);
+                    drop(last);
+                    persist_main_state(&handle);
+                }
+            }
+            _ => {}
         }
     });
 }
@@ -307,9 +328,14 @@ pub fn restore_or_fixup(window: &WebviewWindow) -> bool {
         return false;
     }
 
-    let monitors = monitors_of(window);
+    let mut monitors = monitors_of(window);
     if monitors.is_empty() {
-        return false;
+        // available_monitors() 偶尔会返回空（显示器刚切换时），退回主屏兜底。
+        if let Some(primary) = primary_monitor_of(window) {
+            monitors.push(primary);
+        } else {
+            return false;
+        }
     }
 
     let Ok(position) = window.outer_position() else {
