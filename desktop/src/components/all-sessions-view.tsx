@@ -34,6 +34,41 @@ const highlight = (text: string, search: string) => {
   }
 };
 
+// 渠道筛选的聚合项：下拉内部的 key（避免 URL 里出现一长串逗号），
+// 真正发给后端前映射成 source=acp,orca,pi_bridge,orca-pi（历史 acp / pi_bridge 老数据也能筛出来）。
+const ACP_GROUP_KEY = "__acp_group__";
+const ACP_GROUP_SOURCES = ["acp", "orca", "pi_bridge", "orca-pi"].join(",");
+
+const SOURCE_FILTER_VALUES: Record<string, string> = {
+  [ACP_GROUP_KEY]: "ACP / Orca",
+  acp: "ACP",
+  orca: "Orca",
+  "orca-pi": "Orca (Pi)",
+  pi_bridge: "Orca (Pi)",
+  web: "Web",
+  desktop: "桌面端",
+  lark: "飞书",
+  repl: "命令行",
+  cli: "CLI",
+  api: "API",
+  heartbeat: "心跳",
+  codex: "Codex",
+  claude: "Claude Code",
+  opencode: "OpenCode",
+  "browser-extension": "浏览器插件",
+};
+
+/** 下拉选中的渠道值 → 传给后端的 source 参数（聚合项展开为多值，其余原样）。 */
+const toSourceParam = (value: string | undefined): string | undefined =>
+  !value ? undefined : value === ACP_GROUP_KEY ? ACP_GROUP_SOURCES : value;
+
+/** 把 URL 上的 source 参数归一成下拉可识别的 value。 */
+const normalizeSourceKey = (raw: string): string => {
+  if (!raw) return "";
+  if (raw === ACP_GROUP_KEY || raw === ACP_GROUP_SOURCES) return ACP_GROUP_KEY;
+  return raw in SOURCE_FILTER_VALUES ? raw : raw;
+};
+
 interface AllSessionsViewProps {
   onSelectSession: (id: string) => void;
 }
@@ -81,7 +116,7 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
   // 每次切换都先清空旧筛选再应用，避免残留上次选的渠道/模式导致结果为空。
   const applyCategoryFilter = useCallback((cat: string, src: string) => {
     setCategoryFilter(cat === "scheduled" || cat === "heartbeat" || cat === "images" ? cat : "");
-    setFilterSource(src);
+    setFilterSource(normalizeSourceKey(src));
     setFilterMode("__all__");
   }, []);
 
@@ -107,17 +142,18 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
     setLoading(true);
     try {
       const offset = (pageNum - 1) * limit;
+      const srcParam = toSourceParam(src);
       const modeParam = md === "__all__" ? undefined : (md === "__default__" ? "" : md);
       // 排他筛选：定时走服务端 category，心跳走前缀；图片走 has_images
       const prefixes = category === "heartbeat" ? "[心跳]" : undefined;
       if (q) {
         // 搜索：主库 + 全部归档库合并（跨库搜索）
-        const data = await searchAllSessions(q, limit, offset, src || undefined, modeParam, category === "", category === "", prefixes, category === "images" || undefined, true, category === "scheduled" ? "scheduled" : undefined);
+        const data = await searchAllSessions(q, limit, offset, srcParam, modeParam, category === "", category === "", prefixes, category === "images" || undefined, true, category === "scheduled" ? "scheduled" : undefined);
         const t = (data as { total?: number }).total;
         if (t != null) setTotal(t);
         setSessions(category === "" ? data.sessions.filter(s => !isScheduledSession(s)) : data.sessions);
       } else {
-        const data = await fetchSessions(limit, offset, q || undefined, src || undefined, modeParam, category === "", category === "", prefixes, category === "images" || undefined, true, category === "scheduled" ? "scheduled" : undefined);
+        const data = await fetchSessions(limit, offset, q || undefined, srcParam, modeParam, category === "", category === "", prefixes, category === "images" || undefined, true, category === "scheduled" ? "scheduled" : undefined);
         const t = (data as SessionInfo[] & { total?: number }).total;
         if (t != null) setTotal(t);
         setSessions(category === "" ? data.filter(s => !isScheduledSession(s)) : data);
@@ -282,7 +318,7 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
       const modeParam = filterMode === "__all__" ? undefined : (filterMode === "__default__" ? "" : filterMode);
       const prefixes = categoryFilter === "heartbeat" ? "[心跳]" : undefined;
       const current = list[idx];
-      const data = await fetchArchiveSessions(current.file, limit, offset, q || undefined, filterSource || undefined, modeParam, categoryFilter === "", categoryFilter === "", prefixes, categoryFilter === "images" || undefined, true, categoryFilter === "scheduled" ? "scheduled" : undefined);
+      const data = await fetchArchiveSessions(current.file, limit, offset, q || undefined, toSourceParam(filterSource), modeParam, categoryFilter === "", categoryFilter === "", prefixes, categoryFilter === "images" || undefined, true, categoryFilter === "scheduled" ? "scheduled" : undefined);
       const incoming = categoryFilter === "" ? data.sessions.filter(s => !isScheduledSession(s)) : data.sessions;
       setArchivedSessions(prev => {
         const seen = new Set([...sessions.map(s => s.id), ...prev.map(s => s.id)]);
@@ -467,11 +503,16 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
           <Select value={filterSource || "__all__"} onValueChange={(v) => { if (v) setFilterSource(v === "__all__" ? "" : v); }}>
             <SelectTrigger className="h-8 text-xs w-auto min-w-[88px] gap-1">
               <SelectValue placeholder="渠道">
-                {(v: string) => ({ __all__: "全部渠道", web: "Web", desktop: "桌面端", lark: "飞书", repl: "命令行", cli: "CLI", api: "API", heartbeat: "心跳", codex: "Codex", claude: "Claude Code", opencode: "OpenCode", "browser-extension": "浏览器插件" }[v] ?? "渠道")}
+                {(v: string) => ({ __all__: "全部渠道", ...SOURCE_FILTER_VALUES }[v] ?? "渠道")}
               </SelectValue>
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="__all__" className="text-xs">全部渠道</SelectItem>
+              <SelectItem value={ACP_GROUP_KEY} className="text-xs">ACP / Orca</SelectItem>
+              <SelectItem value="acp" className="text-xs">ACP</SelectItem>
+              <SelectItem value="orca" className="text-xs">Orca</SelectItem>
+              <SelectItem value="orca-pi" className="text-xs">Orca (Pi)</SelectItem>
+              <SelectItem value="pi_bridge" className="text-xs">Orca (Pi)</SelectItem>
               <SelectItem value="web" className="text-xs">Web</SelectItem>
               <SelectItem value="desktop" className="text-xs">桌面端</SelectItem>
               <SelectItem value="browser-extension" className="text-xs">浏览器插件</SelectItem>
@@ -589,7 +630,7 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
             {[...sessions, ...archivedSessions].map((session) => {
-              const sourceLabel: Record<string, string> = { lark: "飞书", repl: "命令行", cli: "CLI", api: "API", web: "Web", desktop: "桌面端", heartbeat: "心跳", codex: "Codex", claude: "Claude Code", opencode: "OpenCode", "browser-extension": "浏览器插件" };
+              const sourceLabel: Record<string, string> = { lark: "飞书", repl: "命令行", cli: "CLI", api: "API", web: "Web", desktop: "桌面端", heartbeat: "心跳", codex: "Codex", claude: "Claude Code", opencode: "OpenCode", "browser-extension": "浏览器插件", acp: "ACP", orca: "Orca", "orca-pi": "Orca (Pi)", pi_bridge: "Orca (Pi)" };
               const sourceColor: Record<string, string> = {
                 lark: "bg-blue-500/15 text-blue-600 dark:text-blue-400",
                 repl: "bg-purple-500/15 text-purple-600 dark:text-purple-400",
@@ -601,6 +642,10 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
                 codex: "bg-teal-500/15 text-teal-600 dark:text-teal-400",
                 claude: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
                 opencode: "bg-rose-500/15 text-rose-600 dark:text-rose-400",
+                acp: "bg-violet-500/15 text-violet-600 dark:text-violet-400",
+                orca: "bg-blue-500/15 text-blue-600 dark:text-blue-400",
+                "orca-pi": "bg-blue-500/15 text-blue-600 dark:text-blue-400",
+                pi_bridge: "bg-blue-500/15 text-blue-600 dark:text-blue-400",
               };
               const src = session.source || "web";
               // mode 分类的图标/配色（默认模式不展示徽标）

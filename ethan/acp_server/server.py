@@ -49,6 +49,20 @@ def _configure_stderr_logging() -> None:
     root.setLevel(logging.INFO)
 
 
+def _client_source_from_info(client_info) -> str:
+    """根据 ACP `initialize` 的 client_info 判定会话来源。
+
+    Orca 客户端会发送 `clientInfo.name == "orca"`；其他 ACP 客户端仍记为 `"acp"`。
+    兼容 SDK 对象（`.name` 属性）与 raw dict（`{"name": ...}`）两种形态。
+    """
+    raw = getattr(client_info, "name", None)
+    if raw is None and isinstance(client_info, dict):
+        raw = client_info.get("name")
+    if isinstance(raw, str) and raw.strip().lower() == "orca":
+        return "orca"
+    return "acp"
+
+
 def _extract_orca_system_prompt(field_meta) -> str:
     """读取 ACP session `_meta.orca.systemPrompt.append`（Orca Bot / chat 注入的常驻系统指令）。"""
     if not isinstance(field_meta, dict):
@@ -69,6 +83,8 @@ class EthanACPAgent(Agent):
     def __init__(self):
         self._conn = None
         self._sessions: dict[str, ACPSession] = {}
+        # 由 initialize 的 client_info 判定（orca / acp），默认非 Orca 的 ACP 客户端
+        self._client_source: str = "acp"
 
     # SDK 在连接建立后回调（官方 echo_agent 同款模式）
     def on_connect(self, conn) -> None:
@@ -77,6 +93,7 @@ class EthanACPAgent(Agent):
     # ── initialize ───────────────────────────────────────────────────
 
     async def initialize(self, protocol_version: int, client_capabilities=None, client_info=None, **kw):
+        self._client_source = _client_source_from_info(client_info)
         return InitializeResponse(
             protocol_version=1,
             agent_capabilities=AgentCapabilities(
@@ -92,7 +109,7 @@ class EthanACPAgent(Agent):
         from ethan.memory.session import _generate_id
 
         session_id = _generate_id()
-        session = ACPSession(session_id=session_id, cwd=cwd, conn=self._conn)
+        session = ACPSession(session_id=session_id, cwd=cwd, conn=self._conn, source=self._client_source)
         instructions = _extract_orca_system_prompt(field_meta)
         if instructions:
             session.set_standing_instructions(instructions)
@@ -104,7 +121,7 @@ class EthanACPAgent(Agent):
 
     async def load_session(self, session_id: str, cwd: str = "", mcp_servers=None, field_meta=None, **kw) -> LoadSessionResponse:
         prior = self._sessions.get(session_id)
-        session = ACPSession(session_id=session_id, cwd=cwd, conn=self._conn)
+        session = ACPSession(session_id=session_id, cwd=cwd, conn=self._conn, source=self._client_source)
         instructions = _extract_orca_system_prompt(field_meta)
         if instructions:
             session.set_standing_instructions(instructions)
@@ -126,7 +143,7 @@ class EthanACPAgent(Agent):
             # daemon 可能重启后直接 prompt（未走 load）；尽力按未知会话建新档
 
             logger.warning("prompt for unknown session %s, creating implicitly", session_id)
-            session = ACPSession(session_id=session_id, cwd="", conn=self._conn)
+            session = ACPSession(session_id=session_id, cwd="", conn=self._conn, source=self._client_source)
             await session.create_in_store()
             self._sessions[session_id] = session
 
