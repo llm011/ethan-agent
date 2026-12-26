@@ -7,6 +7,7 @@ import {
   WrapText, Copy, Check, BrainCircuit, MessageSquareText, X, Ban, CircleHelp
 } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
+import { Button } from "../ui/button";
 import { registerPrismLanguages } from "./prism-languages";
 
 // 必须走共享的 PrismLight 实例：只要这里还 import 全量 `Prism`，
@@ -106,13 +107,15 @@ function CancelButton({ onClick }: { onClick: (e: React.MouseEvent) => void }) {
   const [clicked, setClicked] = useState(false);
   if (clicked) return <Loader2 className="ml-auto h-3 w-3 animate-spin text-muted-foreground/50 shrink-0" />;
   return (
-    <button
-      className="ml-auto p-0.5 rounded text-muted-foreground/50 hover:text-red-500 hover:bg-red-500/10 transition-colors shrink-0"
+    <Button
+      variant="ghost"
+      size="icon-xs"
+      className="ml-auto size-auto h-5 w-5 rounded p-0.5 text-muted-foreground/50 hover:bg-red-500/10 hover:text-red-500 transition-colors shrink-0"
       title="终止此工具"
       onClick={(e) => { e.stopPropagation(); setClicked(true); onClick(e); }}
     >
       <X className="h-3 w-3" />
-    </button>
+    </Button>
   );
 }
 
@@ -208,13 +211,15 @@ function ImageOutput({ detail }: { detail: string }) {
         <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
           🖼️ {parsed.filename} · {parsed.mime}
         </span>
-        <button
+        <Button
+          variant="ghost"
+          size="icon-xs"
           onClick={handleCopy}
           title="复制 Base64"
-          className="p-1 rounded hover:bg-muted text-muted-foreground transition-colors"
+          className="size-auto h-5 w-5 rounded p-1 text-muted-foreground hover:bg-muted transition-colors"
         >
           {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-        </button>
+        </Button>
       </div>
       <div className="max-h-96 overflow-y-auto rounded flex justify-center bg-muted/20 p-2">
         <img
@@ -270,20 +275,24 @@ function DetailOutput({ detail, onFetchFull }: { detail: string; onFetchFull?: (
       <div className="flex items-center justify-between mb-0.5 px-0.5">
         <span className="text-[10px] uppercase tracking-wide text-muted-foreground">输出</span>
         <div className="flex items-center gap-0.5">
-          <button
+          <Button
+            variant="ghost"
+            size="icon-xs"
             onClick={() => setWrap(w => !w)}
             title={wrap ? "关闭自动换行" : "开启自动换行"}
-            className={`p-1 rounded hover:bg-muted transition-colors ${wrap ? "text-foreground" : "text-muted-foreground"}`}
+            className={`size-auto h-5 w-5 rounded p-1 hover:bg-muted transition-colors ${wrap ? "text-foreground" : "text-muted-foreground"}`}
           >
             <WrapText className="h-3 w-3" />
-          </button>
-          <button
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-xs"
             onClick={handleCopy}
             title="复制"
-            className="p-1 rounded hover:bg-muted text-muted-foreground transition-colors"
+            className="size-auto h-5 w-5 rounded p-1 text-muted-foreground hover:bg-muted transition-colors"
           >
             {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-          </button>
+          </Button>
         </div>
       </div>
       <div className="max-h-80 overflow-y-auto rounded">
@@ -422,13 +431,15 @@ function ArgsPopover({ text, maxW = "max-w-[800px]", onFetchFull }: { text: stri
       <span className={`text-sm text-muted-foreground ${finding ? "whitespace-pre-wrap break-all" : "truncate"} min-w-0 ${maxW}`}>
         ({text})
       </span>
-      <button
+      <Button
+        variant="ghost"
+        size="icon-xs"
         onClick={handleCopy}
-        className="ml-1 shrink-0 text-muted-foreground/60 hover:text-foreground transition-colors"
+        className="ml-1 size-auto h-4 w-4 shrink-0 rounded p-0 text-muted-foreground/60 hover:bg-transparent hover:text-foreground transition-colors"
         title="复制参数"
       >
         {copied ? <Check className="h-3 w-3 text-green-500" /> : <Copy className="h-3 w-3" />}
-      </button>
+      </Button>
     </span>
   );
 
@@ -491,16 +502,17 @@ function LiveOutputPane({ live, state }: { live: LiveOutputState; state: ToolSte
         {live.droppedChars ? (
           <span title="输出超过保留上限，前面的内容已省略">已省略 {live.droppedChars.toLocaleString()} 字符</span>
         ) : null}
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          size="sm"
           aria-label={expanded ? "收起实时输出" : "展开实时输出"}
           aria-expanded={expanded}
           onClick={(e) => { e.stopPropagation(); toggle(); }}
-          className="ml-auto flex items-center gap-0.5 rounded px-1 py-0.5 hover:bg-muted/60 hover:text-foreground transition-colors"
+          className="ml-auto h-auto gap-0.5 rounded px-1 py-0.5 text-[10px] font-normal hover:bg-muted/60 hover:text-foreground transition-colors"
         >
           {expanded ? <ChevronDown className="h-2.5 w-2.5" /> : <ChevronRight className="h-2.5 w-2.5" />}
           {expanded ? "收起" : `展开全部（${lines.length} 行）`}
-        </button>
+        </Button>
       </div>
       <div
         ref={bodyRef}
@@ -614,26 +626,30 @@ function StepRow({ step, isLast, highlight, fallbackCards, onCancelTool, session
             <ArgsPopover text={step.args} onFetchFull={fetchArgs} />
           )}
           {hasSubs && (
-            <button
-              className="text-xs text-muted-foreground/70 hover:text-foreground flex items-center gap-0.5 px-1 py-0.5 rounded hover:bg-muted/60 transition-colors"
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-auto gap-0.5 rounded px-1 py-0.5 text-xs font-normal text-muted-foreground/70 hover:bg-muted/60 hover:text-foreground transition-colors"
               onClick={(e) => { e.stopPropagation(); setSubOpen(o => !o); }}
             >
               {subOpen
                 ? <ChevronDown className="h-2.5 w-2.5" />
                 : <ChevronRight className="h-2.5 w-2.5" />}
               {subDoneCount}/{step.sub_steps!.length} 步
-            </button>
+            </Button>
           )}
           {hasDetail && (
-            <button
-              className="text-xs text-muted-foreground/70 hover:text-foreground flex items-center gap-0.5 px-1 py-0.5 rounded hover:bg-muted/60 transition-colors"
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-auto gap-0.5 rounded px-1 py-0.5 text-xs font-normal text-muted-foreground/70 hover:bg-muted/60 hover:text-foreground transition-colors"
               onClick={(e) => { e.stopPropagation(); setDetailOpen(o => !o); }}
             >
               {detailOpen
                 ? <ChevronDown className="h-2.5 w-2.5" />
                 : <ChevronRight className="h-2.5 w-2.5" />}
               详情
-            </button>
+            </Button>
           )}
           {(step.gen_ms != null || (step.state === "running" && step.started_at != null) || (step.duration_ms != null && step.state !== "running") || (endedAt && step.state !== "running")) && (
             <span className="ml-auto text-xs text-muted-foreground/60 flex items-center gap-2 shrink-0">
@@ -754,14 +770,15 @@ function StepRow({ step, isLast, highlight, fallbackCards, onCancelTool, session
               </div>
             )}
             <div className="flex justify-center pb-1">
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="sm"
                 aria-label="收起操作详情"
                 onClick={() => setDetailOpen(false)}
-                className="rounded px-2 py-0.5 text-[11px] leading-4 text-muted-foreground/60 hover:text-muted-foreground transition-colors"
+                className="h-auto rounded px-2 py-0.5 text-[11px] leading-4 font-normal text-muted-foreground/60 hover:bg-transparent hover:text-muted-foreground transition-colors"
               >
                 收起 ↑
-              </button>
+              </Button>
             </div>
           </div>
         )}
@@ -833,9 +850,10 @@ export function ToolTimeline({ steps: rawSteps, defaultExpanded = false, highlig
   return (
     <TooltipProvider delay={150}>
     <div className="mb-3 rounded-lg border border-border/50 bg-muted/30 overflow-hidden">
-      <button
-        className="w-full flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground
-                   hover:text-foreground hover:bg-muted/50 transition-colors text-left"
+      <Button
+        variant="ghost"
+        className="w-full h-auto items-center justify-start gap-2 rounded-none px-3 py-2 text-xs font-normal text-muted-foreground
+                   hover:bg-muted/50 hover:text-foreground transition-colors text-left"
         type="button"
         aria-expanded={expanded}
         onClick={() => setExpanded(e => !e)}
@@ -848,7 +866,7 @@ export function ToolTimeline({ steps: rawSteps, defaultExpanded = false, highlig
         </span>
         <span className="truncate opacity-60">{summaryNames}</span>
         {hasRunning && <Loader2 className="h-3 w-3 animate-spin ml-auto shrink-0 text-blue-400" />}
-      </button>
+      </Button>
 
       {expanded && (
         <div className="px-3 pb-1 space-y-0">
@@ -859,14 +877,15 @@ export function ToolTimeline({ steps: rawSteps, defaultExpanded = false, highlig
           ))}
           {/* 收起入口弱化：不占整行、无背景，悬停才略微加深 */}
           <div className="flex justify-center">
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="sm"
               aria-label="收起操作列表"
               onClick={() => setExpanded(false)}
-              className="mt-0.5 rounded px-2 py-0.5 text-[11px] leading-4 text-muted-foreground/60 hover:text-muted-foreground transition-colors"
+              className="mt-0.5 h-auto rounded px-2 py-0.5 text-[11px] leading-4 font-normal text-muted-foreground/60 hover:bg-transparent hover:text-muted-foreground transition-colors"
             >
               收起 ↑
-            </button>
+            </Button>
           </div>
         </div>
       )}

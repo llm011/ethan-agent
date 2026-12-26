@@ -30,6 +30,7 @@ import { applyHighlights, getSelectionOffsets, getSelectionRawText, getSelection
 import { useSpeaking } from "@/hooks/use-speaking";
 import { copyToClipboard } from "@ethan/shared/lib/clipboard";
 import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@ethan/shared/ui/tooltip";
+import { Button } from "@ethan/shared/ui/button";
 
 interface ReadingModeProps {
   open: boolean;
@@ -458,9 +459,11 @@ export function ReadingMode({ open, message, annotations, sessionId, onClose, on
         <Tooltip>
           <TooltipTrigger
             render={
-              <button
+              <Button
+                variant="ghost"
+                size="icon"
                 onClick={onClose}
-                className="flex h-8 w-8 items-center justify-center rounded-md hover:bg-muted text-muted-foreground"
+                className="size-8 rounded-md text-muted-foreground hover:bg-muted"
               />
             }
           >
@@ -476,20 +479,23 @@ export function ReadingMode({ open, message, annotations, sessionId, onClose, on
           <div className="ml-auto flex items-center gap-2">
             <span className="text-xs text-muted-foreground">编辑正文（Markdown），保存后已有标注按原文自动重定位</span>
             {saveError && <span className="text-xs text-destructive">{saveError}</span>}
-            <button
+            <Button
+              variant="outline"
+              size="sm"
               onClick={() => { setEditing(false); setSel(null); setSaveError(null); }}
               disabled={saving}
-              className="rounded-md border border-border px-2.5 py-1 text-xs text-muted-foreground hover:bg-muted disabled:opacity-40"
+              className="h-auto rounded-md px-2.5 py-1 text-xs font-normal text-muted-foreground hover:bg-muted hover:text-muted-foreground"
             >
               取消
-            </button>
-            <button
+            </Button>
+            <Button
+              size="sm"
               onClick={doSave}
               disabled={saving}
-              className="flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-xs text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
+              className="h-auto gap-1 rounded-md px-2.5 py-1 text-xs"
             >
               <Check className="h-3 w-3" /> {saving ? "保存中…" : "保存"}
-            </button>
+            </Button>
           </div>
         ) : (
           <>
@@ -506,9 +512,11 @@ export function ReadingMode({ open, message, annotations, sessionId, onClose, on
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <button
+                  <Button
+                    variant="ghost"
+                    size="icon"
                     onClick={startEdit}
-                    className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted"
+                    className="size-8 rounded-md text-muted-foreground hover:bg-muted"
                   />
                 }
               >
@@ -519,11 +527,13 @@ export function ReadingMode({ open, message, annotations, sessionId, onClose, on
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <button
+                  <Button
+                    variant="ghost"
+                    size="icon"
                     onClick={onToggleSpeak}
                     disabled={ttsReady === false || speaking.state === "connecting"}
                     aria-label={speaking.state === "playing" ? "暂停朗读" : "朗读"}
-                    className={`flex h-8 w-8 items-center justify-center rounded-md hover:bg-muted disabled:opacity-40 ${
+                    className={`size-8 rounded-md hover:bg-muted ${
                       speaking.state === "playing" ? "text-primary" : "text-muted-foreground"
                     }`}
                   />
@@ -551,9 +561,11 @@ export function ReadingMode({ open, message, annotations, sessionId, onClose, on
               <Tooltip>
                 <TooltipTrigger
                   render={
-                    <button
+                    <Button
+                      variant="ghost"
+                      size="icon"
                       onClick={speaking.stop}
-                      className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted"
+                      className="size-8 rounded-md text-muted-foreground hover:bg-muted"
                     />
                   }
                 >
@@ -591,12 +603,14 @@ export function ReadingMode({ open, message, annotations, sessionId, onClose, on
                   : "朗读中"}
           </span>
           {(speaking.state !== "idle" || speaking.error) && (
-            <button
+            <Button
+              variant="outline"
+              size="sm"
               onClick={speaking.stop}
-              className="rounded-md border border-current/30 px-2 py-0.5 hover:bg-current/10"
+              className="h-auto rounded-md border-current/30 px-2 py-0.5 text-xs font-normal text-current hover:bg-current/10"
             >
               停止
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -606,12 +620,14 @@ export function ReadingMode({ open, message, annotations, sessionId, onClose, on
         <div className="flex items-center gap-2 border-b border-border bg-destructive/10 px-4 py-1.5 text-xs text-destructive">
           <AlertCircle className="h-3.5 w-3.5 shrink-0" />
           <span className="flex-1">{syncFails.length} 处标注同步失败，重开会话后可能错位。</span>
-          <button
+          <Button
+            variant="outline"
+            size="sm"
             onClick={retrySync}
-            className="rounded-md border border-destructive/40 px-2 py-0.5 hover:bg-destructive/20"
+            className="h-auto rounded-md border-destructive/40 px-2 py-0.5 text-xs font-normal text-destructive hover:bg-destructive/20 hover:text-destructive"
           >
             重试
-          </button>
+          </Button>
         </div>
       )}
 
@@ -620,12 +636,14 @@ export function ReadingMode({ open, message, annotations, sessionId, onClose, on
         <div className="flex items-center gap-2 border-b border-border bg-destructive/10 px-4 py-1.5 text-xs text-destructive">
           <AlertCircle className="h-3.5 w-3.5 shrink-0" />
           <span className="flex-1">复制失败：浏览器拒绝了剪贴板访问，请手动选中后复制。</span>
-          <button
+          <Button
+            variant="outline"
+            size="sm"
             onClick={() => setCopyFailed(false)}
-            className="rounded-md border border-destructive/40 px-2 py-0.5 hover:bg-destructive/20"
+            className="h-auto rounded-md border-destructive/40 px-2 py-0.5 text-xs font-normal text-destructive hover:bg-destructive/20 hover:text-destructive"
           >
             知道了
-          </button>
+          </Button>
         </div>
       )}
 
@@ -671,14 +689,18 @@ export function ReadingMode({ open, message, annotations, sessionId, onClose, on
             <span className="text-xs font-medium text-muted-foreground">标注 ({local.length})</span>
             {bookmarks.length > 0 && (
               <div className="flex items-center gap-0.5 text-[11px]">
-                <button
+                <Button
+                  variant="ghost"
+                  size="xs"
                   onClick={() => setFilter("all")}
-                  className={`rounded px-1.5 py-0.5 ${filter === "all" ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:bg-muted/60"}`}
-                >全部</button>
-                <button
+                  className={`h-auto rounded px-1.5 py-0.5 text-[11px] ${filter === "all" ? "bg-muted font-medium text-foreground hover:bg-muted" : "font-normal text-muted-foreground hover:bg-muted/60"}`}
+                >全部</Button>
+                <Button
+                  variant="ghost"
+                  size="xs"
                   onClick={() => setFilter("bookmark")}
-                  className={`flex items-center gap-0.5 rounded px-1.5 py-0.5 ${filter === "bookmark" ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:bg-muted/60"}`}
-                ><BookmarkIcon className="h-3 w-3 text-pink-500" />书签</button>
+                  className={`h-auto gap-0.5 rounded px-1.5 py-0.5 text-[11px] ${filter === "bookmark" ? "bg-muted font-medium text-foreground hover:bg-muted" : "font-normal text-muted-foreground hover:bg-muted/60"}`}
+                ><BookmarkIcon className="h-3 w-3 text-pink-500" />书签</Button>
               </div>
             )}
           </div>
@@ -692,11 +714,12 @@ export function ReadingMode({ open, message, annotations, sessionId, onClose, on
               <p className="px-2 py-4 text-xs text-muted-foreground">还没有书签，选中文字后点工具条上的 🔖 即可添加。</p>
             )}
             {shown.map((a) => (
-              <button
+              <Button
                 key={a.id}
+                variant="ghost"
                 onClick={() => jumpTo(a.id)}
-                className={`w-full rounded-md p-2 text-left text-xs hover:bg-muted ${
-                  activeId === a.id ? "bg-muted" : ""
+                className={`w-full h-auto flex-col items-start justify-start gap-0 rounded-md p-2 text-left text-xs font-normal whitespace-normal hover:bg-muted ${
+                  activeId === a.id ? "bg-muted" : "text-foreground hover:text-foreground"
                 }`}
               >
                 <div className="flex items-center gap-1.5">
@@ -716,18 +739,20 @@ export function ReadingMode({ open, message, annotations, sessionId, onClose, on
                     {a.note}
                   </p>
                 )}
-              </button>
+              </Button>
             ))}
           </div>
           {local.length > 0 && (
             <div className="border-t border-border p-2">
-              <button
+              <Button
+                variant="outline"
+                size="sm"
                 onClick={() => activeId != null && doDelete(activeId)}
                 disabled={activeId == null}
-                className="flex w-full items-center justify-center gap-1.5 rounded-md border border-border py-1.5 text-xs text-muted-foreground hover:bg-muted disabled:opacity-40"
+                className="w-full h-auto gap-1.5 rounded-md py-1.5 text-xs font-normal text-muted-foreground hover:bg-muted hover:text-muted-foreground"
               >
                 <Trash2 className="h-3.5 w-3.5" /> 删除所选标注
-              </button>
+              </Button>
             </div>
           )}
         </aside>
@@ -747,21 +772,23 @@ export function ReadingMode({ open, message, annotations, sessionId, onClose, on
               <Tooltip>
                 <TooltipTrigger
                   render={
-                    <button
+                    <Button
+                      variant="ghost"
+                      size="sm"
                       onClick={doCopy}
                       // 复制是纯读操作，不依赖后端落库，任何消息（含未持久化的）都能复制
                       aria-label="复制选中文字"
-                      className={`flex h-7 items-center gap-1 rounded px-2 text-xs ${
+                      className={`h-7 gap-1 rounded px-2 text-xs ${
                         copyFailed
-                          ? "text-destructive"
+                          ? "text-destructive hover:bg-muted/50 hover:text-destructive"
                           : copied
-                            ? "bg-primary/10 text-primary"
-                            : "text-muted-foreground hover:bg-muted"
+                            ? "bg-primary/10 text-primary hover:bg-primary/10 hover:text-primary"
+                            : "font-normal text-muted-foreground hover:bg-muted hover:text-foreground"
                       }`}
                     >
                       {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                       {copied ? "已复制" : copyFailed ? "复制失败" : "复制"}
-                    </button>
+                    </Button>
                   }
                 />
                 <TooltipContent side="top">复制选中文字（⌘/Ctrl + C）</TooltipContent>
@@ -771,9 +798,11 @@ export function ReadingMode({ open, message, annotations, sessionId, onClose, on
                 <Tooltip key={c.key as string}>
                   <TooltipTrigger
                     render={
-                      <button
+                      <Button
+                        variant="ghost"
+                        aria-label={c.label}
                         onClick={() => doCreate("highlight", c.key)}
-                        className="h-6 w-6 rounded"
+                        className="size-6 rounded p-0 hover:opacity-80"
                         style={{ background: c.bg }}
                       />
                     }
@@ -785,9 +814,12 @@ export function ReadingMode({ open, message, annotations, sessionId, onClose, on
               <Tooltip>
                 <TooltipTrigger
                   render={
-                    <button
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label="划线"
                       onClick={() => doCreate("underline")}
-                      className="flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-muted"
+                      className="size-7 rounded text-muted-foreground hover:bg-muted hover:text-foreground"
                     />
                   }
                 >
@@ -798,9 +830,12 @@ export function ReadingMode({ open, message, annotations, sessionId, onClose, on
               <Tooltip>
                 <TooltipTrigger
                   render={
-                    <button
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label="书签"
                       onClick={() => doCreate("bookmark")}
-                      className="flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-muted"
+                      className="size-7 rounded text-muted-foreground hover:bg-muted hover:text-foreground"
                     />
                   }
                 >
@@ -811,9 +846,12 @@ export function ReadingMode({ open, message, annotations, sessionId, onClose, on
               <Tooltip>
                 <TooltipTrigger
                   render={
-                    <button
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label="批注"
                       onClick={() => setNoteMode(true)}
-                      className="flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-muted"
+                      className="size-7 rounded text-muted-foreground hover:bg-muted hover:text-foreground"
                     />
                   }
                 >
@@ -834,21 +872,24 @@ export function ReadingMode({ open, message, annotations, sessionId, onClose, on
                 placeholder="写点批注…"
                 className="w-40 rounded border border-border bg-background px-2 py-1 text-xs outline-none"
               />
-              <button
+              <Button
+                size="sm"
                 onClick={() => doCreate("comment", "yellow", noteText)}
-                className="rounded bg-primary px-2 py-1 text-xs text-primary-foreground"
+                className="h-auto rounded px-2 py-1 text-xs"
               >
                 保存
-              </button>
-              <button
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
                 onClick={() => {
                   setNoteMode(false);
                   setNoteText("");
                 }}
-                className="rounded px-2 py-1 text-xs text-muted-foreground hover:bg-muted"
+                className="h-auto rounded px-2 py-1 text-xs font-normal text-muted-foreground hover:bg-muted hover:text-foreground"
               >
                 取消
-              </button>
+              </Button>
             </div>
           )}
         </div>

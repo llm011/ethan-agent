@@ -167,19 +167,20 @@ export function ChatHeader({ sessionId, title, source, isScheduled, usage, sched
       return (
         <div className="mt-2 text-xs bg-muted/50 rounded-md p-2 flex items-center justify-between gap-4 text-muted-foreground border border-border/50">
           <span className="flex items-center gap-1"><Clock className="h-3 w-3" /> 定时任务</span>
-          <button
-            type="button"
-            className="text-primary hover:underline cursor-pointer"
+          <Button
+            variant="link"
+            size="sm"
+            className="h-auto px-0 py-0 text-xs no-underline hover:no-underline hover:opacity-70"
             onClick={() => go("/schedule")}
-          >查看定时任务列表</button>
+          >查看定时任务列表</Button>
         </div>
       );
     }
     return (
       <div className="mt-2 text-xs bg-muted/50 rounded-md p-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground border border-border/50">
-        <button
-          type="button"
-          className="flex flex-wrap items-center gap-x-4 gap-y-1 text-left hover:text-foreground transition-colors cursor-pointer min-w-0"
+        <Button
+          variant="ghost"
+          className="h-auto min-w-0 flex-wrap justify-start gap-x-4 gap-y-1 rounded-md px-0 py-0 text-xs font-normal text-muted-foreground hover:bg-transparent hover:text-foreground transition-colors"
           onClick={() => { setDetailJobId(currentJob.id); setDetailOpen(true); }}
           aria-label={`查看定时任务详情：${currentJob.name}`}
           title="查看定时任务详情"
@@ -190,12 +191,13 @@ export function ChatHeader({ sessionId, title, source, isScheduled, usage, sched
           </span>
           <span className="flex items-center gap-1"><Clock className="h-3 w-3" /> {formatTrigger(currentJob.trigger)}</span>
           <span className="flex items-center gap-1"><Calendar className="h-3 w-3" /> 下次执行: {currentJob.next_run_time ? formatNextRun(currentJob.next_run_time) : "暂无下次执行"}</span>
-        </button>
-        <button
-          type="button"
-          className="ml-auto text-primary hover:underline cursor-pointer shrink-0"
+        </Button>
+        <Button
+          variant="link"
+          size="sm"
+          className="ml-auto h-auto shrink-0 px-0 py-0 text-xs no-underline hover:no-underline hover:opacity-70"
           onClick={() => go(scheduleJobLink(currentJob.id))}
-        >在列表中查看</button>
+        >在列表中查看</Button>
       </div>
     );
   })() : null;
@@ -215,21 +217,24 @@ export function ChatHeader({ sessionId, title, source, isScheduled, usage, sched
                 onKeyDown={(e) => { if (e.key === "Enter") commitRename(); if (e.key === "Escape") cancelEdit(); }}
                 className="flex-1 min-w-0 bg-transparent outline-none border-b border-primary text-lg font-semibold"
               />
-              <button onClick={commitRename} className="text-primary hover:opacity-70"><Check className="h-4 w-4" /></button>
-              <button onClick={cancelEdit} className="text-muted-foreground hover:opacity-70"><X className="h-4 w-4" /></button>
+              <Button variant="ghost" size="icon-xs" onClick={commitRename} className="size-6 rounded px-0 text-primary hover:bg-transparent hover:text-primary hover:opacity-70"><Check className="h-4 w-4" /></Button>
+              <Button variant="ghost" size="icon-xs" onClick={cancelEdit} className="size-6 rounded px-0 text-muted-foreground hover:bg-transparent hover:text-muted-foreground hover:opacity-70"><X className="h-4 w-4" /></Button>
             </div>
           ) : (
             <div className="flex items-center gap-1 group min-w-0 flex-1">
-              <button
-                className="flex items-center gap-1.5 text-lg font-semibold truncate hover:text-primary"
+              <Button
+                variant="ghost"
+                className="h-auto min-w-0 items-center gap-1.5 rounded px-0 py-0 text-lg font-semibold text-foreground hover:bg-transparent hover:text-primary"
                 onClick={startEdit}
                 title="Click to rename"
               >
                 <span key={title} className="truncate animate-in fade-in slide-in-from-bottom-1 duration-300">{scheduledSessionTitle(title)}</span>
                 <Pencil className="h-3 w-3 opacity-0 group-hover:opacity-50 shrink-0" />
-              </button>
-              <button
-                className="opacity-0 group-hover:opacity-50 hover:!opacity-100 shrink-0 text-muted-foreground hover:text-primary"
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                className="size-5 shrink-0 rounded px-0 text-muted-foreground opacity-0 hover:bg-transparent hover:text-primary hover:opacity-100 group-hover:opacity-50"
                 onClick={async (e) => {
                   e.stopPropagation();
                   if (!sessionId) return;
@@ -247,15 +252,17 @@ export function ChatHeader({ sessionId, title, source, isScheduled, usage, sched
                 title="更新标题"
               >
                 <RefreshCw className={`h-3 w-3 ${regenerating ? "animate-spin" : ""}`} />
-              </button>
+              </Button>
               {onTogglePin && (
-                <button
-                  className={`shrink-0 hover:text-primary ${pinnedAt && pinnedAt > 0 ? "opacity-70 text-primary" : "opacity-0 group-hover:opacity-50 hover:!opacity-100 text-muted-foreground"}`}
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  className={`size-5 shrink-0 rounded px-0 hover:bg-transparent hover:text-primary ${pinnedAt && pinnedAt > 0 ? "opacity-70 text-primary" : "opacity-0 text-muted-foreground group-hover:opacity-50 hover:opacity-100"}`}
                   onClick={(e) => { e.stopPropagation(); onTogglePin(); }}
                   title={pinnedAt && pinnedAt > 0 ? "取消置顶" : "置顶"}
                 >
                   {pinnedAt && pinnedAt > 0 ? <PinOff className="h-3 w-3" /> : <Pin className="h-3 w-3" />}
-                </button>
+                </Button>
               )}
             </div>
           )
@@ -276,8 +283,10 @@ export function ChatHeader({ sessionId, title, source, isScheduled, usage, sched
           >
             <span className="opacity-60">{kernelKind || "kernel"}:</span>
             <code className="font-mono">{kernelSessionId.slice(0, 12)}{kernelSessionId.length > 12 ? "…" : ""}</code>
-            <button
-              className="hover:text-primary"
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              className="size-4 rounded px-0 hover:bg-transparent hover:text-primary"
               onClick={async (e) => {
                 e.stopPropagation();
                 try {
@@ -291,7 +300,7 @@ export function ChatHeader({ sessionId, title, source, isScheduled, usage, sched
               title="复制完整 session id"
             >
               {kernelCopied ? <Check className="h-2.5 w-2.5 text-green-500" /> : <Copy className="h-2.5 w-2.5" />}
-            </button>
+            </Button>
           </span>
         )}
 

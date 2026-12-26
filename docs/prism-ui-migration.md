@@ -199,13 +199,74 @@ Select / Checkbox / Switch 的迁移情况见下方「第四批」。Ethan 其�
   - `/sessions?category=scheduled`：会话「更多操作」菜单展开，含「更新标题 / 重命名 / 删除」三项，菜单项带 `prism-menu-item`，Escape 关闭。
   - 浅色 / 深色（`.dark`）两套主题下 Badge 文字与底色有对比、Card 有独立底色，文字可读。
 
+## 第七批：聊天、侧边栏、会话管理与知识库的原生 `<button>` 清理
+
+范围：`web/components/chat/{reading-mode,message-bubble,chat-input,chat-header,share-mode}.tsx`、`desktop/src/components/chat/{reading-mode,message-bubble,chat-input,chat-header,share-mode}.tsx`、`packages/shared/src/components/tool-timeline.tsx`、`web/components/sidebar.tsx`、`desktop/src/components/Sidebar.tsx`、`web/components/all-sessions-view.tsx`、`desktop/src/components/all-sessions-view.tsx`、`web/components/knowledge-view.tsx`、`desktop/src/components/knowledge-view.tsx`。日程、议程、设置域由另一批并行负责，未触碰；`packages/shared/src/ui/` 未改。
+
+### 替换统计
+
+| 文件 | 替换前原生 `<button>` | 本批替换 | 保留原生 |
+| --- | ---: | ---: | ---: |
+| `web/components/chat/reading-mode.tsx` | 20 | 20 | 0 |
+| `desktop/src/components/chat/reading-mode.tsx` | 20 | 20 | 0 |
+| `web/components/chat/message-bubble.tsx` | 11 | 11 | 0 |
+| `desktop/src/components/chat/message-bubble.tsx` | 11 | 11 | 0 |
+| `packages/shared/src/components/tool-timeline.tsx` | 11 | 11 | 0 |
+| `web/components/chat/chat-input.tsx` | 10 | 10 | 0 |
+| `desktop/src/components/chat/chat-input.tsx` | 10 | 10 | 0 |
+| `web/components/chat/chat-header.tsx` | 9 | 9 | 0 |
+| `desktop/src/components/chat/chat-header.tsx` | 9 | 9 | 0 |
+| `web/components/sidebar.tsx` | 7 | 7 | 0 |
+| `desktop/src/components/Sidebar.tsx` | 7 | 7 | 0 |
+| `web/components/all-sessions-view.tsx` | 6 | 6 | 0 |
+| `desktop/src/components/all-sessions-view.tsx` | 6 | 6 | 0 |
+| `web/components/knowledge-view.tsx` | 5 | 5 | 0 |
+| `desktop/src/components/knowledge-view.tsx` | 5 | 5 | 0 |
+| `web/components/chat/share-mode.tsx` | 6 | 5 | 1 |
+| `desktop/src/components/chat/share-mode.tsx` | 7 | 6 | 1 |
+| **合计** | **160** | **158** | **2** |
+
+> 统计口径：以 `grep -c '<button'` 记单个 JSX 标签；同一张「浅色 / 深色」等成对出现的按钮分别计数。
+
+### 迁移时的样式防退化做法
+
+- 尺寸/对齐小按钮统一用 `size="icon-xs" | "icon-sm" | "xs" | "sm"` + 显式 `h-* w-* p-0 min-w-0 rounded-*` 精确覆盖，避免 Prism 默认 `h-8 px-2.5`/`gap-6px` 把 24px 小图标撑大。
+- 悬浮在气泡角落的 4 个图标按钮（引用 / 阅读 / 分享 / 删除）保留 `absolute -top-2 ... opacity-0 group-hover:opacity-100`，`variant="outline"` + `className="size-6 rounded-md bg-muted text-muted-foreground ..."`，`hover:bg-accent` 与 `hover:text-foreground/destructive` 一并写进 className，**原有的 `e.stopPropagation()` / `e.preventDefault()` 全部保留**（消息操作不会触发气泡选中/折叠）。
+- 气泡/侧边栏 hover 操作的 `onMouseDown` 从未存在，无需额外补；工具栏按钮的 `title`、`aria-label`、`aria-expanded`、`data-share-control` 原样保留。
+- 文字链接式按钮（`查看定时任务列表` / `在列表中查看`）统一用 `variant="link"` + `size="sm"` + `h-auto px-0 py-0 no-underline hover:no-underline hover:opacity-70`，保持原有 `underline` hover 观感（通过 `hover:opacity-70` 替代原 `hover:underline`）。
+- 非图片附件删除的 `×` 由 `<button>×</button>` 换为 `size="icon-xs" className="size-auto h-4 w-4 rounded p-0 ..."` 的 `Button`，保留 `text-muted-foreground hover:text-foreground`。
+- 侧边栏「全部」小按钮（`text-[10px]`）用 `size="xs"` + `h-auto px-1 py-0 text-[10px]`；针对既有单测 `sidebar-keyboard-a11y.spec.tsx` 对 `group-focus-within:block` 类的断言，置顶按钮保持 `group-hover:block group-focus-within:block` 类名不变，并额外断言 `data-slot="button"`。
+- 按 review 修复：侧边栏置顶按钮改为 `h-6 w-6`（命中热区从 16px 回到 24px，hover/focus 时仍切换显示）；气泡 4 个悬浮按钮的 `onClick` 补 `e.stopPropagation()`，为将来外层加点击选中/折叠留好防护。
+- `knowledge-view.tsx` 的搜索态/树条目按钮使用 `h-auto w-full justify-start text-left whitespace-normal font-normal`（否则 `Button` 基线 `whitespace-nowrap items-center` 会把多行条目压成一行），选中态显式 `hover:bg-primary/10 hover:text-primary` 覆盖 `ghost` 的 `hover:bg-muted`。
+- `chat-input.tsx` 的发送按钮为 `onClick={handleSend}` 手动触发（不在 `<form>` 内，无 submit 语义），`Button` 默认 `type="button"`，回车行为由 textarea 的 `onKeyDown` 处理，未改变；E2E 断言 `type=button`。
+- `reading-mode.tsx` 的标注面板条目（原 `<button>` 内多块排版）保留 `flex-col items-start gap-0 whitespace-normal` 结构，`colorBg` 圆点/书签图标不变；选区工具条里的色块（`style={{background: c.bg}}`）用 `size-6 p-0 hover:opacity-80` 保留色块外观，并补 `aria-label={c.label}` 便于键盘/读屏。
+- `tool-timeline.tsx` 的 `CancelButton`、复制/换行/子步骤/详情展开、头部折叠和「收起 ↑」全部更换；`CancelButton` 保留 `e.stopPropagation()` 与乐观隐藏（`clicked` state），`ArgsPopover` 的 `handleCopy` 保留 `e.stopPropagation(); e.preventDefault()`。
+- `share-mode.tsx` 的宽度档位 chips（`inline-flex overflow-hidden rounded-md border` 分段控件）用 `variant={cardWidth === w.value ? "default" : "ghost"}` + `className="h-auto rounded-none px-2 py-0.5 text-[11px] leading-5 ..."` 还原分段观感；`copyImage`/`downloadImage`/`generate` 大按钮用默认 `size`（`h-8`）+ `px-3/px-4 text-sm` 保留原 `px-3 py-1.5` 大小。
+
+### 保留的原生 `<button>`（2 处，均为 `share-edit-btn`）
+
+- `web/components/chat/share-mode.tsx` 与 `desktop/src/components/chat/share-mode.tsx` 中，分享卡片内每条消息头部的编辑按钮：`className="share-edit-btn"` + `data-share-control="true"`。样式来自 `web/app/globals.css` / `desktop/src/styles.css` 里的 `.share-edit-btn`（独立 `margin-left:auto; border:none; background:transparent; padding:2px; opacity:.5; ...`，且 `hover` 颜色 `#0969da` 是分享卡片截图上的固定色，不跟主题变量）。换成 `Button` 需要写一长串 `!important` 才能压住 Prism 的 `height/background/border-color` 与 Tailwind 的 `hover:bg-*` 工具类，故**保留原生**，和迁移文档里「需要一长串 `!important` 才能压住默认样式」的保留条件一致。
+- 分享对话框主体里「生成图片」之外的 `share-edit-btn` 属于分享卡片自身（截图导出时 `data-share-control="true"` 的控件会被 `html-to-image` 过滤），不应混入页面样式。
+
+### 测试与真实浏览器验收
+
+- 单测：`desktop/src/__tests__/sidebar-keyboard-a11y.spec.tsx` 的 `group-focus-within:block` 断言保留并补 `data-slot="button"`（置顶按钮从原生 button 换成共享 Button 后 `className` 不再只有原类名，断言改为检查共享 Button 的属性）。
+- Desktop 全量 Vitest：48 failed / 779 passed（827 总数），失败集合仍为既有 4 个文件（`all-sessions-archive`、`all-sessions-batch`、`find-history-ready`、`knowledge-view`），与 `origin/main` 基线一致，无新增。
+- `pnpm --filter web build`、`pnpm --filter ethan-desktop build`（含 `tsc --noEmit`）通过；改动的 Web 文件 ESLint error 数与该文件在 `origin/main` 上的既有 error 数一致（均落在未改动的历史行，如 `react-hooks/refs`、`no-explicit-any`），无新增。
+- 真实浏览器 Playwright E2E（隔离数据目录 `/tmp/ethan-prism-chat-e2e`、后端 `127.0.0.1:8976` + Web dev server `127.0.0.1:3017`，Chromium 1179）：
+  - `/knowledge`：搜索模式按钮（混合/关键词）带 `data-slot="button"` 点击切换正常；目录折叠按钮 `aria-expanded` 翻转；条目按钮点击出详情；搜索结果条用 Button 渲染；编辑 → 保存/取消按钮可点，取消回详情态；选中态 `bg-primary/10 text-primary` 在浅/深色主题下文字颜色有对比（`lab(...)` 实测）。
+  - `/sessions`：卡片 hover 出操作按钮（置顶/完成/编辑/删除）带 `data-slot="button"`；点置顶只执行行内动作，URL 不变（不切换当前会话），成功后按钮 title 变「取消置顶」；点编辑进编辑态，点取消退出；批量模式下全选/勾选 checkbox 状态不被旁边的操作按钮干扰。
+  - `/chat`：消息气泡 hover 后引用/分享/阅读/删除 4 个按钮为 `prism-button`（`prism-button eth-prism-button`），引用按钮点击出现引用条、取消按钮关闭；分享按钮打开 ShareMode 对话框，宽度档位切换 `data-ethan-variant` 在 `default`/`ghost` 间切换，关闭按钮带 `data-slot="button"`；气泡阅读按钮进入阅读模式、退出按钮（TooltipTrigger 内 Button）点击退出；chat-input 附件按钮可用、展开/收起编辑器、发送按钮 `type=button` 且输入后可用、超级权限按钮弹二次确认；chat-header 标题点击进重命名、取消按钮退出、置顶按钮 title 切换「置顶 ↔ 取消置顶」、更新标题按钮带 `data-slot="button"`。
+  - 浅色 / 深色（`ethan-theme=dark`）两套主题截图：`chat-bubble-light.png` / `chat-bubble-dark.png`、`chat-sidebar-light.png`、`sessions-light.png` / `sessions-dark.png`、`knowledge-light.png` / `knowledge-dark.png`、`knowledge-search-selected-light.png` / `-dark.png`、`reading-mode-light.png`、`share-light.png`、`chat-input-light.png`，核对无按钮挤压换行、文字溢出、图标偏移或样式穿透。
+  - 截图目检：气泡角落 4 个悬浮按钮 24×24、位置与迁移前一致；`剪藏`、`全部` 等小字按钮未撑高；分享对话框宽度 chips 分段连续无断裂。
+
 ## 后续批次建议
 
 1. **浮层兼容层**：优先 Tooltip，再 DropdownMenu；在 Prism 未补齐 `className`、定位参数、Arrow、Submenu/Checkbox/Radio 前，保留 Ethan 实现，不做视觉降级。
 2. **表单控件剩余项**：Select 需要兼容层保留 className、Group/Label/Separator、滚动按钮与定位，Checkbox/Switch 需要先补齐 Ethan 原生表单/reset 契约适配。AlertDialog 仍缺正式导出。
 3. **展示与布局**：Badge、Card、Separator、ScrollArea、Table、InputGroup、Command、Sheet、Popover、Toast、Skeleton 等。
 4. **独立页面**：登录、下载、隐私政策、Docs、Desktop Countdown、PPT Preview、`a2ui-test` 单独验收。
-5. **原生控件替换**：其余原生 `<button>/<input>/<textarea>/<select>/<details>/<table>/<form>` 按页面和交互风险逐批迁移，保留键盘、焦点、表单提交、ARIA 与移动布局。
+5. **原生控件替换**：聊天/侧边栏/会话管理/知识库域的原生 `<button>` 已在第七批清理（158 替换 + 2 保留）；`<input>/<textarea>/<select>/<details>/<table>/<form>` 与日程/议程/设置域的 `<button>` 由后续批次按页面和交互风险逐批迁移，保留键盘、焦点、表单提交、ARIA 与移动布局。
 
 ## Prism 0.0.1 没有对应实现的能力
 

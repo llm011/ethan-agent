@@ -10,6 +10,7 @@ import { WysiwygMarkdownEditor } from "@ethan/shared/components/wysiwyg-markdown
 import { QueuedMessages } from "./queued-messages";
 import type { QueuedMessage } from "./use-input-store";
 import { ConfirmDialog } from "@ethan/shared/components/confirm-dialog";
+import { Button } from "@ethan/shared/ui/button";
 
 // 哨兵值：旧会话存的纯 model id 命中多个 provider 时的「待重选」态，不可作为真实选择提交
 const NEED_CHOICE = "__need_model_choice__";
@@ -237,13 +238,15 @@ export function ChatInput({
             <span className="truncate text-muted-foreground/80 flex-1">
               {quote.content.replace(/\n/g, " ")}
             </span>
-            <button
+            <Button
+              variant="ghost"
+              size="icon-xs"
               onClick={onQuoteCancel}
-              className="text-muted-foreground hover:text-foreground shrink-0"
+              className="size-auto h-4 w-4 shrink-0 rounded p-0 text-muted-foreground hover:bg-transparent hover:text-foreground"
               title="取消引用"
             >
               <X className="h-3 w-3" />
-            </button>
+            </Button>
           </div>
         )}
 
@@ -254,13 +257,15 @@ export function ChatInput({
             {models
               .filter((m) => m.id === selectedModel)
               .map((m) => (
-                <button
+                <Button
                   key={fullIdOf(m)}
+                  variant="ghost"
+                  size="sm"
                   onClick={() => onModelChange(fullIdOf(m))}
-                  className="px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-900/60 hover:bg-amber-200 dark:hover:bg-amber-900 font-mono"
+                  className="h-auto rounded px-2 py-0.5 text-[11px] font-mono font-normal text-amber-900 dark:text-amber-100 bg-amber-100 dark:bg-amber-900/60 hover:bg-amber-200 dark:hover:bg-amber-900"
                 >
                   {fullIdOf(m)}
-                </button>
+                </Button>
               ))}
           </div>
         )}
@@ -288,12 +293,14 @@ export function ChatInput({
                     alt={f.name}
                     className="h-16 w-16 object-cover rounded-md border border-border"
                   />
-                  <button
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
                     onClick={() => removeFile(realIndex)}
-                    className="absolute -top-1.5 -right-1.5 h-4 w-4 rounded-full bg-background border border-border flex items-center justify-center text-muted-foreground hover:text-foreground opacity-0 group-hover:opacity-100 transition-opacity"
+                    className="absolute -top-1.5 -right-1.5 size-auto h-4 w-4 rounded-full border border-border bg-background p-0 text-muted-foreground hover:bg-background hover:text-foreground opacity-0 group-hover:opacity-100 transition-opacity"
                   >
                     <X className="h-2.5 w-2.5" />
-                  </button>
+                  </Button>
                 </div>
               );
             })}
@@ -308,7 +315,12 @@ export function ChatInput({
               return (
                 <span key={i} className="text-xs bg-muted px-2 py-1 rounded-md flex items-center gap-1">
                   📎 {f.name}
-                  <button onClick={() => removeFile(realIndex)} className="text-muted-foreground hover:text-foreground">×</button>
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    onClick={() => removeFile(realIndex)}
+                    className="size-auto h-4 w-4 rounded p-0 text-muted-foreground hover:bg-transparent hover:text-foreground"
+                  >×</Button>
                 </span>
               );
             })}
@@ -339,24 +351,28 @@ export function ChatInput({
                 className="w-full resize-none bg-transparent px-4 pt-3 pb-2 text-sm outline-none min-h-[52px] max-h-[200px] leading-relaxed"
                 rows={1}
               />
-              <button
+              <Button
+                variant="ghost"
+                size="icon-xs"
                 onClick={() => setExpanded(true)}
-                className="absolute top-2 right-2 h-6 w-6 flex items-center justify-center rounded-md text-muted-foreground/50 hover:text-foreground hover:bg-muted transition-colors"
+                className="absolute top-2 right-2 size-6 rounded-md text-muted-foreground/50 hover:bg-muted hover:text-foreground transition-colors"
                 title="展开为 Markdown 编辑器"
               >
                 <Maximize2 className="h-3.5 w-3.5" />
-              </button>
+              </Button>
             </div>
           )}
           {!dragging && expanded && (
             <div className="relative">
-              <button
+              <Button
+                variant="ghost"
+                size="icon-xs"
                 onClick={() => setExpanded(false)}
-                className="absolute top-2 right-2 z-10 h-6 w-6 flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+                className="absolute top-2 right-2 z-10 size-6 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
                 title="收起编辑器"
               >
                 <Minimize2 className="h-3.5 w-3.5" />
-              </button>
+              </Button>
               <div className="[&>div]:min-h-[280px] [&>div]:border-0 [&>div]:rounded-none">
                 <WysiwygMarkdownEditor
                   value={input}
@@ -369,14 +385,16 @@ export function ChatInput({
             </div>
           )}
           <div className="flex items-center gap-1 px-3 pb-2.5">
-            <button
+            <Button
+              variant="ghost"
+              size="icon-sm"
               onClick={() => fileRef.current?.click()}
               disabled={streaming}
-              className="h-7 w-7 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors disabled:opacity-40"
+              className="size-7 rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
               title="附件 / 图片"
             >
               <Paperclip className="h-4 w-4" />
-            </button>
+            </Button>
             <input ref={fileRef} type="file" className="hidden" multiple accept="*/*" onChange={handleFileUpload} />
             <ModelSelect
               models={models}
@@ -442,40 +460,45 @@ export function ChatInput({
                 用户容易忘了自己开着自动批准，导致普通 shell/写文件操作一路放行。
                 取消弹窗则不改变状态（保持关闭）。 */}
             {onAutoConsentChange && (
-              <button
+              <Button
+                variant="ghost"
+                size="sm"
                 onClick={() => {
                   if (autoConsent) onAutoConsentChange(false);
                   else setShowAutoConsentConfirm(true); // 仅关→开时确认
                 }}
-                className={`h-7 flex items-center gap-1 px-1.5 rounded-lg transition-colors text-xs ${autoConsent ? "bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400" : "text-muted-foreground hover:text-foreground hover:bg-muted"}`}
+                className={`h-7 gap-1 rounded-lg px-1.5 text-xs font-normal transition-colors ${autoConsent ? "bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}
                 title={autoConsent ? "超级权限已开启：普通操作自动批准；高危命令仍会弹窗确认" : "超级权限：开启后自动批准普通工具授权，高危命令仍需确认"}
               >
                 {autoConsent ? <ShieldCheck className="h-4 w-4" /> : <Shield className="h-4 w-4" />}
                 <span>{autoConsent ? "已授权" : "授权"}</span>
-              </button>
+              </Button>
             )}
             <div className="flex-1" />
             {(streaming || serverRunning) && (
-              <button
+              <Button
+                variant="secondary"
+                size="icon-sm"
                 onClick={() => { if (!stopping) onStop?.(); }}
                 disabled={stopping}
-                className={`h-7 w-7 flex items-center justify-center rounded-lg transition-opacity mr-1 ${stopping ? "bg-muted opacity-60 cursor-not-allowed" : "bg-muted text-foreground hover:opacity-80"}`}
+                className={`mr-1 size-7 rounded-lg transition-opacity ${stopping ? "bg-muted opacity-60 cursor-not-allowed" : "bg-muted text-foreground hover:bg-muted hover:opacity-80"}`}
                 title={stopping ? "正在停止..." : "停止生成"}
               >
                 {stopping
                   ? <span className="h-3 w-3 rounded-full border-2 border-foreground/50 border-t-transparent animate-spin" />
                   : <Square className="h-3 w-3 fill-current" />
                 }
-              </button>
+              </Button>
             )}
-            <button
+            <Button
+              size="icon-sm"
               onClick={handleSend}
               disabled={ambiguousLegacy || (!input.trim() && pendingFiles.length === 0)}
-              className="h-7 w-7 flex items-center justify-center rounded-lg bg-primary text-primary-foreground hover:opacity-90 transition-opacity disabled:opacity-40 disabled:cursor-not-allowed"
+              className="size-7 rounded-lg transition-opacity hover:opacity-90"
               title={ambiguousLegacy ? "请先选择要使用的 provider" : streaming ? "排队发送" : "发送"}
             >
               <Send className="h-3.5 w-3.5" />
-            </button>
+            </Button>
           </div>
         </div>
       </div>

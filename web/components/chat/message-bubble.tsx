@@ -20,6 +20,7 @@ import { usePreview } from "@/components/preview-panel/preview-context";
 import { applyHighlights } from "@/lib/highlight";
 import { fetchMessageIntermediate, fetchToolRaw } from "@/lib/api-sessions";
 import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@ethan/shared/ui/tooltip";
+import { Button } from "@ethan/shared/ui/button";
 import { ActionConfirmBar } from "@ethan/shared/chat/action-confirm-bar";
 import { UserAvatar } from "@ethan/shared/chat/user-avatar";
 import { useUserIdentity } from "@ethan/shared/chat/use-user-identity";
@@ -144,14 +145,15 @@ function InjectBox({ onInject, onOpenChange }: { onInject: (content: string) => 
 
   if (!open) {
     return (
-      <button
-        type="button"
+      <Button
+        variant="outline"
+        size="sm"
         onClick={() => { setOpen(true); setTimeout(() => taRef.current?.focus(), 30); }}
         title="给运行中的任务补充信息，下一轮调用模型时读取"
-        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/25 bg-primary/[0.07] px-2 py-0.5 text-[11px] font-medium text-primary/80 transition-colors hover:border-primary/40 hover:bg-primary/[0.14] hover:text-primary"
+        className="h-auto shrink-0 gap-1 rounded-full border-primary/25 bg-primary/[0.07] px-2 py-0.5 text-[11px] font-medium text-primary/80 hover:border-primary/40 hover:bg-primary/[0.14] hover:text-primary"
       >
         <PlusIcon className="h-3 w-3" /> 补充信息
-      </button>
+      </Button>
     );
   }
 
@@ -181,21 +183,24 @@ function InjectBox({ onInject, onOpenChange }: { onInject: (content: string) => 
           )}
         </div>
         <div className="flex gap-1.5">
-          <button
+          <Button
+            variant="ghost"
+            size="sm"
             onClick={() => { setOpen(false); setText(""); setStatus(null); }}
-            className="text-xs px-2 py-0.5 rounded text-muted-foreground hover:bg-muted transition-colors"
+            className="h-auto rounded px-2 py-0.5 text-xs font-normal text-muted-foreground hover:bg-muted transition-colors"
             disabled={!text.trim()}
           >
             收起
-          </button>
-          <button
+          </Button>
+          <Button
+            size="sm"
             onClick={handleSubmit}
-            className="text-xs px-2.5 py-0.5 rounded bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors inline-flex items-center gap-1"
+            className="h-auto gap-1 rounded px-2.5 py-0.5 text-xs transition-colors"
             disabled={!text.trim()}
           >
             <SendIcon className="h-3 w-3" />
             提交
-          </button>
+          </Button>
         </div>
       </div>
     </div>
@@ -340,9 +345,11 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
           <Tooltip>
             <TooltipTrigger
               render={
-                <button
-                  onClick={() => onQuote(msg)}
-                  className={`absolute -top-2 ${msg.role === "user" ? "-left-7" : "-right-7"} opacity-0 group-hover:opacity-100 transition-opacity h-6 w-6 flex items-center justify-center rounded-md bg-muted border border-border text-muted-foreground hover:text-foreground hover:bg-accent`}
+                <Button
+                  variant="outline"
+                  size="icon-xs"
+                  onClick={(e) => { e.stopPropagation(); onQuote(msg); }}
+                  className={`absolute -top-2 ${msg.role === "user" ? "-left-7" : "-right-7"} size-6 rounded-md bg-muted text-muted-foreground opacity-0 hover:bg-accent hover:text-foreground group-hover:opacity-100 transition-opacity`}
                 />
               }
             >
@@ -356,9 +363,11 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
           <Tooltip>
             <TooltipTrigger
               render={
-                <button
-                  onClick={() => onRead(msg)}
-                  className="absolute -top-2 -right-14 opacity-0 group-hover:opacity-100 transition-opacity h-6 w-6 flex items-center justify-center rounded-md bg-muted border border-border text-muted-foreground hover:text-foreground hover:bg-accent"
+                <Button
+                  variant="outline"
+                  size="icon-xs"
+                  onClick={(e) => { e.stopPropagation(); onRead(msg); }}
+                  className="absolute -top-2 -right-14 size-6 rounded-md bg-muted text-muted-foreground opacity-0 hover:bg-accent hover:text-foreground group-hover:opacity-100 transition-opacity"
                 />
               }
             >
@@ -372,15 +381,17 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
           <Tooltip>
             <TooltipTrigger
               render={
-                <button
-                  onClick={() => onShare(msg)}
+                <Button
+                  variant="outline"
+                  size="icon-xs"
+                  onClick={(e) => { e.stopPropagation(); onShare(msg); }}
                   className={`absolute -top-2 ${
                     msg.role === "user"
                       ? "-left-14"
                       : onRead && isPersistedId(msg.id)
                         ? "-right-21"
                         : "-right-14"
-                  } opacity-0 group-hover:opacity-100 transition-opacity h-6 w-6 flex items-center justify-center rounded-md bg-muted border border-border text-muted-foreground hover:text-foreground hover:bg-accent`}
+                  } size-6 rounded-md bg-muted text-muted-foreground opacity-0 hover:bg-accent hover:text-foreground group-hover:opacity-100 transition-opacity`}
                 />
               }
             >
@@ -394,15 +405,17 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
           <Tooltip>
             <TooltipTrigger
               render={
-                <button
-                  onClick={() => onDelete(msg)}
+                <Button
+                  variant="outline"
+                  size="icon-xs"
+                  onClick={(e) => { e.stopPropagation(); onDelete(msg); }}
                   className={`absolute -top-2 ${
                     msg.role === "user"
                       ? "-left-21"
                       : onRead && isPersistedId(msg.id)
                         ? "-right-28"
                         : "-right-21"
-                  } opacity-0 group-hover:opacity-100 transition-opacity h-6 w-6 flex items-center justify-center rounded-md bg-muted border border-border text-muted-foreground hover:text-destructive hover:bg-accent`}
+                  } size-6 rounded-md bg-muted text-muted-foreground opacity-0 hover:bg-accent hover:text-destructive group-hover:opacity-100 transition-opacity`}
                 />
               }
             >
@@ -527,7 +540,7 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
                   </summary>
                   <div className="px-3 py-2 border-t border-border/50 bg-background/30 process-record">
                     <MarkdownContent content={msg.intermediateOutput} />
-                    <button onClick={() => setProcessOpen(false)} className="mt-2 text-xs text-muted-foreground hover:text-foreground transition-colors">收起 ↑</button>
+                    <Button variant="ghost" size="sm" onClick={() => setProcessOpen(false)} className="mt-2 h-auto rounded px-0 py-0 text-xs font-normal text-muted-foreground hover:bg-transparent hover:text-foreground transition-colors">收起 ↑</Button>
                   </div>
                 </details>
               )
@@ -560,7 +573,7 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
                     <div className="text-xs text-muted-foreground/70">已保存 · 点击展开加载</div>
                   )}
                   {intermediateContent && (
-                    <button onClick={() => setIntermediateOpen(false)} className="mt-2 text-xs text-muted-foreground hover:text-foreground transition-colors">收起 ↑</button>
+                    <Button variant="ghost" size="sm" onClick={() => setIntermediateOpen(false)} className="mt-2 h-auto rounded px-0 py-0 text-xs font-normal text-muted-foreground hover:bg-transparent hover:text-foreground transition-colors">收起 ↑</Button>
                   )}
                 </div>
               </details>
@@ -586,13 +599,15 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
                   <div key={pi.id} className="flex items-start gap-2 text-xs text-muted-foreground bg-background/60 rounded-md px-2 py-1.5">
                     <span className="whitespace-pre-wrap break-words flex-1 leading-relaxed">{pi.content}</span>
                     {onRemoveInjected && (
-                      <button
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
                         onClick={() => onRemoveInjected(pi.id)}
-                        className="shrink-0 opacity-40 hover:opacity-100 transition-opacity mt-0.5"
+                        className="mt-0.5 size-auto h-4 w-4 shrink-0 rounded p-0 text-inherit opacity-40 hover:bg-transparent hover:opacity-100 transition-opacity"
                         title="删除（模型下一轮就读不到了）"
                       >
                         <XIcon className="h-3 w-3" />
-                      </button>
+                      </Button>
                     )}
                   </div>
                 ))}
@@ -618,14 +633,16 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
                   <span>任务执行中，完成后这里会显示结果</span>
                 </span>
                 {onRefresh && (
-                  <button
+                  <Button
+                    variant="ghost"
+                    size="sm"
                     onClick={() => void manualRefresh()}
-                    className="ml-auto shrink-0 inline-flex items-center gap-1 text-[10px] text-blue-600/70 dark:text-blue-400/70 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+                    className="ml-auto h-auto shrink-0 gap-1 rounded px-0 py-0 text-[10px] font-normal text-blue-600/70 hover:bg-transparent hover:text-blue-600 dark:text-blue-400/70 dark:hover:text-blue-400 transition-colors"
                     title="拉取最新进度"
                   >
                     <RefreshCwIcon className={`h-3 w-3 ${refreshing ? "animate-spin" : ""}`} />
                     刷新
-                  </button>
+                  </Button>
                 )}
               </div>
             )}
