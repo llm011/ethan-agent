@@ -2,9 +2,11 @@
 
 import { useState } from "react";
 import { Check, Plus, X } from "lucide-react";
+import { Button } from "../ui/button";
 import { Badge } from "../ui/badge";
 import { Input } from "../ui/input";
 import { normalizeScheduleTags, scheduleSceneLabel, scheduleTagColor, validateScheduleTags } from "../lib/schedule-tags";
+import { cn } from "../lib/utils";
 import { toast } from "./toaster";
 
 export function ScheduleTagChips({ tags = [] }: { tags?: string[] }) {
@@ -68,24 +70,29 @@ export function ScheduleTagsInput({ tags, onChange, scene, onSceneChange, sceneO
       {sceneEnabled ? options.map(option => {
         const optionLabel = scheduleSceneLabel(option);
         const active = option === scene;
-        return <button
+        return <Button
           key={`scene:${option}`}
           type="button"
+          variant="ghost"
+          size="sm"
           aria-pressed={active}
           title="切换分类"
           onClick={() => onSceneChange(option)}
-          className={`rounded-4xl transition ${active ? "" : "opacity-45 hover:opacity-80"}`}
+          className={cn(
+            "h-auto rounded-4xl p-0 hover:bg-transparent",
+            active ? "" : "opacity-45 hover:opacity-80",
+          )}
         >
           <Badge variant="outline" className={`text-[10px] ${active ? "border-foreground/25 font-medium" : "border-border/50"} ${scheduleTagColor(optionLabel)}`}>{optionLabel}</Badge>
-        </button>;
+        </Button>;
       }) : normalizeScheduleTags(leadingTags).map(tag => (
         <Badge key={`leading:${tag}`} variant="outline" className={`text-[10px] break-all whitespace-normal border-border/50 ${scheduleTagColor(tag)}`}>{tag}</Badge>
       ))}
-      {tags.map(tag => <button key={tag} type="button" aria-label={`移除标签 ${tag}`} title="点击移除" onClick={() => onChange(tags.filter(value => value !== tag))}>
+      {tags.map(tag => <Button key={tag} type="button" variant="ghost" size="sm" aria-label={`移除标签 ${tag}`} title="点击移除" onClick={() => onChange(tags.filter(value => value !== tag))} className="h-auto rounded-4xl p-0 hover:bg-transparent">
         <Badge variant="outline" className={`text-[10px] break-all whitespace-normal border-border/50 ${scheduleTagColor(tag)}`}>
           <span>{tag}</span><X className="h-2.5 w-2.5 opacity-60" aria-hidden="true" />
         </Badge>
-      </button>)}
+      </Button>)}
       {editing ? (
         <span className="inline-flex items-center gap-1">
           <Input
@@ -100,23 +107,25 @@ export function ScheduleTagsInput({ tags, onChange, scene, onSceneChange, sceneO
             }}
             className="h-5 w-28 rounded-4xl px-2 py-0 text-[11px]"
           />
-          <button type="button" aria-label="确认添加标签" title="添加" className="inline-flex h-5 w-5 items-center justify-center rounded-full text-emerald-600 hover:bg-emerald-500/10 dark:text-emerald-400" onClick={submit}>
+          <Button type="button" variant="ghost" size="icon-xs" aria-label="确认添加标签" title="添加" className="size-5 rounded-full text-emerald-600 hover:bg-emerald-500/10 hover:text-emerald-600 dark:text-emerald-400 dark:hover:text-emerald-400" onClick={submit}>
             <Check className="h-3.5 w-3.5" />
-          </button>
-          <button type="button" aria-label="取消添加标签" title="取消" className="inline-flex h-5 w-5 items-center justify-center rounded-full text-muted-foreground hover:bg-muted" onClick={cancel}>
+          </Button>
+          <Button type="button" variant="ghost" size="icon-xs" aria-label="取消添加标签" title="取消" className="size-5 rounded-full text-muted-foreground hover:bg-muted hover:text-muted-foreground" onClick={cancel}>
             <X className="h-3.5 w-3.5" />
-          </button>
+          </Button>
         </span>
       ) : (
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="icon-xs"
           aria-label="添加标签"
           title="添加标签"
           onClick={start}
-          className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-dashed border-border text-muted-foreground transition-colors hover:border-primary hover:text-primary"
+          className="size-5 rounded-full border border-dashed border-border text-muted-foreground hover:border-primary hover:bg-transparent hover:text-primary"
         >
           <Plus className="h-3 w-3" />
-        </button>
+        </Button>
       )}
     </div>
   </div>;

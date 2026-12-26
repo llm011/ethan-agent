@@ -1,6 +1,6 @@
 # Prism UI 迁移盘点
 
-本文记录 Web / Desktop 共用界面向 `@llm011/prism-ui` 的正式迁移进度。包版本固定为 `0.0.1`，来源为公共 npm registry；不使用本地 tarball、模拟接口或私有数据。
+本文记录 Web / Desktop 共用界面向 `@llm011/prism-ui` 的正式迁移进度。当前包版本为 `0.2.0`（第六批起，见下），来源为公共 npm registry；不使用本地 tarball、模拟接口或私有数据。
 
 ## 基线与范围
 
@@ -260,13 +260,59 @@ Select / Checkbox / Switch 的迁移情况见下方「第四批」。Ethan 其�
   - 浅色 / 深色（`ethan-theme=dark`）两套主题截图：`chat-bubble-light.png` / `chat-bubble-dark.png`、`chat-sidebar-light.png`、`sessions-light.png` / `sessions-dark.png`、`knowledge-light.png` / `knowledge-dark.png`、`knowledge-search-selected-light.png` / `-dark.png`、`reading-mode-light.png`、`share-light.png`、`chat-input-light.png`，核对无按钮挤压换行、文字溢出、图标偏移或样式穿透。
   - 截图目检：气泡角落 4 个悬浮按钮 24×24、位置与迁移前一致；`剪藏`、`全部` 等小字按钮未撑高；分享对话框宽度 chips 分段连续无断裂。
 
+## 第八批：RadioGroup 共享原语 + 日程/议程/设置页原生按钮
+
+`@llm011/prism-ui@0.2.0` 的 `RadioGroup`（子路径 `@llm011/prism-ui/react/radio-group`）首次被 Ethan 消费。范围限定在「日程、议程与设置页」域（与并行的聊天/侧栏域不重叠）。
+
+### 新增共享原语 `@ethan/shared/ui/radio-group`
+
+- **底层直接使用** `PrismRadioGroup.Root` / `PrismRadioGroup.Item`（Base UI 1.10 的 `RadioGroup` + `Radio.Root`/`Radio.Indicator`），共享 Prism 内置的同一份 Base UI Context，避免 Select 第四批踩过的「两份 Base UI Context 隔离」。
+- 导出 `RadioGroup` / `RadioGroupItem` 两个扁平 API（与 Checkbox/Switch 命名一致）。`RadioGroup` 的 `onValueChange(value)` 只回调值变化（点击已选中项不触发），与 Base UI 语义一致；`RadioGroupItem` 的 `label` 接受 ReactNode，也支持直接把文字作为 `children`，或给自定义样式传 `className`（落在 `prism-radio-root` 上）。两种形态都保留 `role="radiogroup"` / `role="radio"` / `aria-checked` / 键盘方向键移动并选中 / 单选组 Tab 只有一个停靠点 / 点击整行 label 切换 / `disabled`（组级与单选项）/ `name`/`form` 隐藏 input 表单取值。
+- `prism-theme.css` 桥接：`.eth-prism-radio-group` 为 `inline-flex`，基础圆点尺寸 0.875rem 与 Checkbox 视觉密度一致，颜色/焦点环桥接到 Ethan token。
+
+### 自绘 `role="radiogroup"` → `RadioGroup`（mcp-mubu-card）
+
+- `web/components/settings/mcp-mubu-card.tsx` 与 `desktop/src/components/settings/mcp-mubu-card.tsx` 手写的 `role="radiogroup"` + `role="radio"` 按钮分段（「内建接口 / 官方 MCP」）改为 `RadioGroup` + `RadioGroupItem`：`value={way}`（`"off"` 时回落到 `preferred_mode`），`onValueChange` 触发 `apply(next, enabled)` 并同步 `/api/mubu/mode` 持久化 `preferred_mode`，`disabled={busy}` 透传。
+- **「按钮式分段」变体 `eth-radio-segmented`**：原设计是 pill 分段（选中项整块 primary 底），不是圆点单选。`RadioGroupItem` 传 `className="eth-radio-segmented"` 后，`prism-theme.css`（**必须放 `@layer` 之外**——Tailwind preflight 的 `@layer base` 优先级高于 `@layer prism-base`，会吃掉 layer 里的 `padding`/字号）隐藏圆点、整块 `<label>` 变成 `px-2.5 py-1` 的 pill（选中 primary / 未选 muted 字），并保留 radio 的 a11y：圆点 span 用 `position:absolute; 1px; clip-path: inset(50%); opacity:0` 隐藏（**不能 `display:none`**，否则 `role=radio` 从可访问性树消失，读屏与 Playwright 都找不到），键盘焦点环改画在 pill label 上。
+- 保留原行为：总开关关着时也能切（只记偏好）；点击 pill 文字/内边距都能切换；方向键左右在两项间循环切换并同步选中与后端。
+
+### 原生 `<button>` → 共享 `Button`
+
+范围内 9 个文件（双端）里的原生 `<button>` 全部替换为 `@ethan/shared/ui/button` 的 `Button`，无残留：
+
+| 文件 | 位置 |
+| --- | --- |
+| `web/components/settings/mcp-mubu-card.tsx`、`desktop/src/components/settings/mcp-mubu-card.tsx` | 原 `role=radio` 按钮 → `RadioGroupItem`（见上） |
+| `web/components/settings-view.tsx`、`desktop/src/components/settings-view.tsx` | 侧栏 tab 按钮、外观主题按钮、模型行「测试/删除」、Provider「重命名/删除」、预设列表项 |
+| `web/components/schedule-view.tsx`、`desktop/src/components/schedule-view.tsx` | 「今天/全部」「时间轴/列表」分段切换、展开提示链接（`Button variant="link"`）、「定时任务对话 / 心跳对话」折叠头、会话行 |
+| `web/components/agenda-view.tsx`、`desktop/src/components/agenda-view.tsx` | 月历「上个月/下个月/今天」、日期格、「全部标签/未分类」之外的标签筛选、事件卡内标签按钮、「清空勾选」 |
+| `packages/shared/src/components/agenda-fields.tsx` | 标签「前移/后移/移除」、候选标签「+ xxx」、通知渠道设置链接 |
+| `packages/shared/src/components/schedule-tags.tsx` | 场景标签 chip、移除标签 chip、添加/确认/取消标签按钮 |
+
+- **尺寸回退**：共享 Button 自带 `h-8 px-2.5 gap-1.5 text-sm`，用 `size="xs"`/`size="icon-xs"`/`h-auto p-0 text-xs`/`rounded-none`/`justify-start`/`flex-col` 等 `className` 覆盖（tailwind-merge 正确合并，实测 `h-auto p-0` 覆盖默认 `h-8 px-2.5`），保证 pill/分段/行内按钮尺寸与原设计一致、不换行、不遮挡。
+- **保留属性**：`type="button"`（避免 form 内误提交）、`disabled`、`aria-label`/`title`、`aria-pressed`/`aria-expanded`（分段切换、折叠头）、`aria-current="page"`（settings 侧栏 tab 选中态）。日程「今天/全部」「时间轴/列表」两个切换组补了 `role="group"` + `aria-label="视图模式"`/`"视图布局"`，读屏可辨、也便于测试定位。
+- 没有「特殊自定义绘图/拖拽手柄/进度条内嵌点击区」等必须保留原生 `<button>` 的控件，故本范围原生 `<button>` 归零。
+
+### 测试与真实浏览器验收
+
+- 新增 `desktop/src/__tests__/prism-radio-group.spec.tsx`（6 例）：受控 `onValueChange` + `aria-checked` 同步、click label 文字切换、方向键 ArrowLeft/ArrowRight 移动并选中 + 单一 Tab 停靠点（Base UI 在 focus 后下一微任务提交选中，测试用 `waitFor` 等待）、组级 `disabled` 不响应点击/方向键、单选项 `disabled` 只禁用该项（已选中项再点不触发）、非受控 `defaultValue` 切换。
+- 同步修 `desktop/src/__tests__/plugins-toast.spec.tsx`：`/启用/` 正则在同一页 `LarkAgentX` 卡片的「安装并启用」按钮出现后会同时命中两个按钮（原先靠时序抢跑才通过）。改为精确 `name: "启用"`（精确匹配插件卡片的启用按钮），消除竞态。
+- `pnpm --filter web build`、`pnpm --filter ethan-desktop build`（含 `tsc --noEmit`）通过。
+- Desktop 全量 Vitest：**48 failed / 785 passed（833）**，失败文件仍是既有 4 个（`all-sessions-archive` 8、`all-sessions-batch` 10、`find-history-ready` 2、`knowledge-view` 28），与干净 `origin/main`（`b74d8421`）基线对比**完全一致、无新增**；通过数 785 比基线 779 多 6（新增 radio-group 用例）。
+- Playwright E2E（隔离数据目录 `/tmp/ethan-prism-sched-e2e`、后端 `127.0.0.1:8979`、Web dev `127.0.0.1:3019`，Chromium 1179，**37/37 通过**）：
+  - `/settings/plugins` mcp-mubu 卡片：`radiogroup` 含 2 个 `role=radio`（`data-slot=radio-group-item`）；点击「官方 MCP」→ POST `/api/mubu/mode {mode:"mcp",enabled:false}` → `aria-checked` 同步且后端 `preferred_mode=mcp`；`ArrowLeft`/`ArrowRight` 在两项间循环切换并同步后端 `internal`；点 label 文字切换；radiogroup 仅 1 个 tab 停靠点、从相邻 Switch Tab 进来落在当前选中项；点 radio 不改变旁边「启用幕布」Switch。截图核对 pill 分段（选中整块 green，文字不遮挡），旧圆点视觉已隐藏。
+  - `/schedule`：`视图模式`组「今天/全部」、`视图布局`组「时间轴/列表」`aria-pressed` 翻转与卡片布局切换、标签筛选按钮与「显示已暂停」checkbox 同排不误触、会话折叠头 `aria-expanded` 翻转。
+  - `/agenda`：月历「上个月/下个月/今天」切月、日期格 `aria-pressed`、「工作」标签筛选只剩工作事件、勾选 -> 出现「清空勾选」→ 点击后该按钮消失、事件取消勾选、「勾选当前筛选」checkbox 由 `mixed` 回到 `false`（非误触全选）、事件卡内标签按钮触发筛选。
+  - `/settings/general`：5 个主题按钮全部带 `aria-pressed`，点击切换选中态并回切；侧栏「心跳任务」tab 按钮点击后 URL 变 `/settings/heartbeat` 且 `aria-current=page`。
+  - 浅色与 `.dark` 两套主题各截图核对（mubu 分段、schedule 头部按钮组、agenda 筛选行/事件卡/月历、settings 主题按钮/侧栏）：按钮未因 padding/高度变化换行或错位，文字可读。
+
 ## 后续批次建议
 
 1. **浮层兼容层**：优先 Tooltip，再 DropdownMenu；在 Prism 未补齐 `className`、定位参数、Arrow、Submenu/Checkbox/Radio 前，保留 Ethan 实现，不做视觉降级。
 2. **表单控件剩余项**：Select 需要兼容层保留 className、Group/Label/Separator、滚动按钮与定位，Checkbox/Switch 需要先补齐 Ethan 原生表单/reset 契约适配。AlertDialog 仍缺正式导出。
 3. **展示与布局**：Badge、Card、Separator、ScrollArea、Table、InputGroup、Command、Sheet、Popover、Toast、Skeleton 等。
 4. **独立页面**：登录、下载、隐私政策、Docs、Desktop Countdown、PPT Preview、`a2ui-test` 单独验收。
-5. **原生控件替换**：聊天/侧边栏/会话管理/知识库域的原生 `<button>` 已在第七批清理（158 替换 + 2 保留）；`<input>/<textarea>/<select>/<details>/<table>/<form>` 与日程/议程/设置域的 `<button>` 由后续批次按页面和交互风险逐批迁移，保留键盘、焦点、表单提交、ARIA 与移动布局。
+5. **原生控件替换**：聊天/侧边栏/会话管理/知识库域的原生 `<button>` 已在第七批清理（158 替换 + 2 保留）；日程/议程/设置域的原生 `<button>` 与自绘 `role="radiogroup"` 已在第八批清理（新增共享 RadioGroup 原语）。`<input>/<textarea>/<select>/<details>/<table>/<form>` 与其余页面控件由后续批次按页面和交互风险逐批迁移，保留键盘、焦点、表单提交、ARIA 与移动布局。
 
 ## Prism 0.0.1 没有对应实现的能力
 

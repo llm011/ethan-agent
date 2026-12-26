@@ -418,17 +418,21 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                 {group.group}
               </div>
               {[...group.items, ...(group.group === "基础配置" && larkagentxEnabled ? [{ id: "larkagentx" as TabId, label: "LarkAgentX" }] : [])].map(item => (
-                <button
+                <Button
                   key={item.id}
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-current={activeTab === item.id ? "page" : undefined}
                   onClick={() => handleTabChange(item.id)}
-                  className={`mx-2 w-[calc(100%_-_1rem)] text-left px-3 py-2 rounded-lg text-sm transition-colors ${
+                  className={`mx-2 h-auto w-[calc(100%_-_1rem)] justify-start rounded-lg px-3 py-2 text-left text-sm font-normal transition-colors ${
                     activeTab === item.id
-                      ? "bg-sidebar-accent text-sidebar-accent-foreground font-medium"
+                      ? "bg-sidebar-accent text-sidebar-accent-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground font-medium"
                       : "text-foreground/80 hover:bg-muted hover:text-foreground"
                   }`}
                 >
                   {item.label}
-                </button>
+                </Button>
               ))}
             </div>
           ))}
@@ -566,8 +570,11 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                               {m.description && m.description !== m.id && (
                                 <span className="text-xs text-muted-foreground truncate">· {m.description}</span>
                               )}
-                              <button
-                                className="ml-auto text-xs text-muted-foreground hover:text-red-400 shrink-0"
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="xs"
+                                className="ml-auto h-auto shrink-0 p-0 text-xs font-normal text-muted-foreground hover:bg-transparent hover:text-red-400"
                                 onClick={async () => {
                                   const r = await deleteModel(m.provider, m.id);
                                   if (r.ok) {
@@ -576,7 +583,7 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                                   }
                                   else setMessage({ type: "error", text: r.error || "删除失败" });
                                 }}
-                              >删除</button>
+                              >删除</Button>
                             </div>
                           );
                         })}
@@ -720,20 +727,22 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                       <label className="text-sm font-medium">外观主题</label>
                       <div className="flex flex-wrap gap-2">
                         {THEMES.map((t) => (
-                          <button
+                          <Button
                             key={t.id}
                             type="button"
+                            variant="outline"
+                            aria-pressed={theme === t.id}
                             onClick={() => setTheme(t.id)}
-                            className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors ${
+                            className={`h-auto gap-2 rounded-lg border px-3 py-2 text-sm font-normal ${
                               theme === t.id
-                                ? "border-primary bg-primary/10 text-foreground"
-                                : "border-border text-muted-foreground hover:bg-muted"
+                                ? "border-primary bg-primary/10 text-foreground hover:bg-primary/10"
+                                : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-muted-foreground"
                             }`}
                           >
                             <ThemeSwatch colors={t.swatch} />
                             {t.label}
                             {theme === t.id && <Check className="h-3.5 w-3.5 text-primary" />}
-                          </button>
+                          </Button>
                         ))}
                       </div>
                     </div>
@@ -870,8 +879,12 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-2">
                             <h4 className="font-medium text-sm capitalize">{key}</h4>
-                            <button
-                              className="text-xs text-muted-foreground hover:text-foreground flex items-center gap-1"
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-xs"
+                              className="size-5 shrink-0 p-0 text-muted-foreground hover:bg-transparent hover:text-foreground"
+                              aria-label="重命名"
                               title="重命名"
                               onClick={() => {
                                 setRenameProviderTarget(key);
@@ -879,14 +892,17 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                               }}
                             >
                               <Pencil className="h-3.5 w-3.5" />
-                            </button>
+                            </Button>
                           </div>
-                          <button
-                            className="text-xs text-muted-foreground hover:text-red-500 flex items-center gap-1"
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="xs"
+                            className="h-auto shrink-0 gap-1 p-0 text-xs font-normal text-muted-foreground hover:bg-transparent hover:text-red-500"
                             onClick={() => setDeleteProviderKey(key)}
                           >
                             <Trash2 className="h-3.5 w-3.5" />删除
-                          </button>
+                          </Button>
                         </div>
                         <div className="grid gap-3">
                           <div className="grid gap-2">
@@ -1083,9 +1099,11 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                     {providerPresets
                       .filter(p => !providerForm[p.key])
                       .map(preset => (
-                        <button
+                        <Button
                           key={preset.key}
-                          className="w-full text-left px-3 py-2 text-sm hover:bg-muted/40 flex items-center justify-between"
+                          type="button"
+                          variant="ghost"
+                          className="h-auto w-full justify-between gap-0 rounded-none px-3 py-2 text-left text-sm font-normal hover:bg-muted/40"
                           onClick={() => applyPresetToForm(preset)}
                         >
                           <div>
@@ -1093,7 +1111,7 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                             <div className="text-xs text-muted-foreground">{preset.description}</div>
                           </div>
                           <Plus className="h-4 w-4 text-muted-foreground" />
-                        </button>
+                        </Button>
                       ))}
                     {providerPresets.every(p => providerForm[p.key]) && (
                       <div className="px-3 py-3 text-xs text-muted-foreground text-center">所有预设已添加</div>

@@ -349,34 +349,50 @@ export function ScheduleView() {
         <div className="flex items-center gap-2">
           <Button size="sm" onClick={() => setCreateOpen(true)}>创建任务</Button>
           {/* View mode switch: today / all */}
-          <div className="flex items-center rounded-md border border-border overflow-hidden">
-            <button
+          <div role="group" aria-label="视图模式" className="flex items-center rounded-md border border-border overflow-hidden">
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              aria-pressed={viewMode === "today"}
               onClick={() => setViewMode("today")}
-              className={`px-2.5 py-1 text-xs transition-colors ${
-                viewMode === "today" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
+              className={`h-auto rounded-none px-2.5 py-1 text-xs font-normal ${
+                viewMode === "today" ? "bg-primary text-primary-foreground hover:bg-primary/80 hover:text-primary-foreground" : "text-muted-foreground hover:bg-transparent hover:text-foreground"
               }`}
-            >今天</button>
-            <button
+            >今天</Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              aria-pressed={viewMode === "all"}
               onClick={() => setViewMode("all")}
-              className={`px-2.5 py-1 text-xs transition-colors ${
-                viewMode === "all" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
+              className={`h-auto rounded-none px-2.5 py-1 text-xs font-normal ${
+                viewMode === "all" ? "bg-primary text-primary-foreground hover:bg-primary/80 hover:text-primary-foreground" : "text-muted-foreground hover:bg-transparent hover:text-foreground"
               }`}
-            >全部</button>
+            >全部</Button>
           </div>
           {/* View layout switch: timeline / list */}
-          <div className="flex items-center rounded-md border border-border overflow-hidden">
-            <button
+          <div role="group" aria-label="视图布局" className="flex items-center rounded-md border border-border overflow-hidden">
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              aria-pressed={viewLayout === "timeline"}
               onClick={() => setViewLayout("timeline")}
-              className={`px-2.5 py-1 text-xs transition-colors ${
-                viewLayout === "timeline" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
+              className={`h-auto rounded-none px-2.5 py-1 text-xs font-normal ${
+                viewLayout === "timeline" ? "bg-primary text-primary-foreground hover:bg-primary/80 hover:text-primary-foreground" : "text-muted-foreground hover:bg-transparent hover:text-foreground"
               }`}
-            >时间轴</button>
-            <button
+            >时间轴</Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              aria-pressed={viewLayout === "list"}
               onClick={() => setViewLayout("list")}
-              className={`px-2.5 py-1 text-xs transition-colors ${
-                viewLayout === "list" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
+              className={`h-auto rounded-none px-2.5 py-1 text-xs font-normal ${
+                viewLayout === "list" ? "bg-primary text-primary-foreground hover:bg-primary/80 hover:text-primary-foreground" : "text-muted-foreground hover:bg-transparent hover:text-foreground"
               }`}
-            >列表</button>
+            >列表</Button>
           </div>
           <Tooltip>
             <TooltipTrigger render={<Button variant="ghost" size="icon" onClick={loadData} disabled={loading} />}>
@@ -428,19 +444,25 @@ export function ScheduleView() {
           {/* 展开：all 模式下有被时间窗截掉的任务时显示，带剩余数量（与 tab badge 对得上） */}
           {hiddenCount > 0 && !loading && (
             <div className="pb-3 text-center">
-              <button
+              <Button
+                type="button"
+                variant="link"
+                size="xs"
                 onClick={() => setExpandAll(true)}
-                className="text-xs text-primary hover:underline"
-              >还有 {hiddenCount} 个更远期的任务，点击展开…</button>
+                className="h-auto p-0 text-xs font-normal text-primary hover:underline"
+              >还有 {hiddenCount} 个更远期的任务，点击展开…</Button>
             </div>
           )}
           {/* today 模式：badge 只数今明两天，这里提示其余任务去了哪（一键切到全部） */}
           {otherDayCount > 0 && !loading && (
             <div className="pb-3 text-center">
-              <button
+              <Button
+                type="button"
+                variant="link"
+                size="xs"
                 onClick={() => setViewMode("all")}
-                className="text-xs text-primary hover:underline"
-              >本分类还有 {otherDayCount} 个其他日期的任务，切换到「全部」查看…</button>
+                className="h-auto p-0 text-xs font-normal text-primary hover:underline"
+              >本分类还有 {otherDayCount} 个其他日期的任务，切换到「全部」查看…</Button>
             </div>
           )}
           {loading && visibleJobs.length === 0 ? (
@@ -652,8 +674,12 @@ export function ScheduleView() {
         <div className="w-[260px] border-l border-border shrink-0 overflow-y-auto p-3 space-y-3">
           {/* 定时任务对话记录 */}
           <div className="border border-border/40 rounded-lg overflow-hidden">
-            <button
-              className="w-full flex items-center gap-2 px-3 py-2.5 text-sm font-medium bg-muted/20 hover:bg-muted/40 transition-colors text-left"
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-expanded={sessionsExpanded}
+              className="h-auto w-full justify-start gap-2 rounded-none px-3 py-2.5 text-left text-sm font-medium hover:bg-muted/40"
               onClick={() => setSessionsExpanded(v => !v)}
             >
               {sessionsExpanded ? (
@@ -662,7 +688,7 @@ export function ScheduleView() {
                 <ChevronRight className="h-4 w-4 text-muted-foreground" />
               )}
               定时任务对话 ({scheduledSessions.length})
-            </button>
+            </Button>
             {sessionsExpanded && (
               <div className="divide-y divide-border/30 max-h-[40vh] overflow-y-auto">
                 {scheduledSessions.length === 0 ? (
@@ -675,14 +701,16 @@ export function ScheduleView() {
                       hour: "2-digit", minute: "2-digit",
                     });
                     return (
-                      <button
+                      <Button
                         key={s.id}
-                        className="w-full flex flex-col px-3 py-2 text-xs hover:bg-muted/30 transition-colors text-left"
+                        type="button"
+                        variant="ghost"
+                        className="h-auto w-full flex-col items-stretch justify-start gap-0 rounded-none px-3 py-2 text-left text-xs font-normal hover:bg-muted/30"
                         onClick={() => navigate(`/chat/${s.id}`)}
                       >
                         <span className="truncate text-foreground/90">{displayTitle}</span>
                         <span className="shrink-0 text-muted-foreground mt-0.5">{date}</span>
-                      </button>
+                      </Button>
                     );
                   })
                 )}
@@ -692,8 +720,12 @@ export function ScheduleView() {
 
           {/* 心跳对话记录 */}
           <div className="border border-border/40 rounded-lg overflow-hidden">
-            <button
-              className="w-full flex items-center gap-2 px-3 py-2.5 text-sm font-medium bg-muted/20 hover:bg-muted/40 transition-colors text-left"
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-expanded={heartbeatExpanded}
+              className="h-auto w-full justify-start gap-2 rounded-none px-3 py-2.5 text-left text-sm font-medium hover:bg-muted/40"
               onClick={() => setHeartbeatExpanded(v => !v)}
             >
               {heartbeatExpanded ? (
@@ -702,7 +734,7 @@ export function ScheduleView() {
                 <ChevronRight className="h-4 w-4 text-muted-foreground" />
               )}
               心跳对话 ({heartbeatSessions.length})
-            </button>
+            </Button>
             {heartbeatExpanded && (
               <div className="divide-y divide-border/30 max-h-[40vh] overflow-y-auto">
                 {heartbeatSessions.length === 0 ? (
@@ -717,14 +749,16 @@ export function ScheduleView() {
                       hour: "2-digit", minute: "2-digit",
                     });
                     return (
-                      <button
+                      <Button
                         key={s.id}
-                        className="w-full flex flex-col px-3 py-2 text-xs hover:bg-muted/30 transition-colors text-left"
+                        type="button"
+                        variant="ghost"
+                        className="h-auto w-full flex-col items-stretch justify-start gap-0 rounded-none px-3 py-2 text-left text-xs font-normal hover:bg-muted/30"
                         onClick={() => navigate(`/chat/${s.id}`)}
                       >
                         <span className="truncate text-foreground/90">{displayTitle}</span>
                         <span className="shrink-0 text-muted-foreground mt-0.5">{date}</span>
-                      </button>
+                      </Button>
                     );
                   })
                 )}

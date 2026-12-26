@@ -32,12 +32,12 @@ export function AgendaTagPicker({ value, tags, onChange }: { value: string[]; ta
     <div className="flex flex-wrap gap-1">
       {value.map((tag, i) => <div key={tag} className={`flex items-center rounded px-2 py-1 text-xs ${tagColorClass(tag)}`}>
         <span>{tag}</span>
-        <button type="button" aria-label={`前移 ${tag}`} disabled={i === 0} onClick={() => move(i, -1)} className="ml-2 disabled:opacity-30">←</button>
-        <button type="button" aria-label={`后移 ${tag}`} disabled={i === value.length - 1} onClick={() => move(i, 1)} className="ml-1 disabled:opacity-30">→</button>
-        <button type="button" aria-label={`移除 ${tag}`} onClick={() => onChange(value.filter(t => t !== tag))} className="ml-2">×</button>
+        <Button type="button" variant="ghost" size="icon-xs" aria-label={`前移 ${tag}`} disabled={i === 0} onClick={() => move(i, -1)} className="ml-2 size-4 rounded-sm p-0 text-xs hover:bg-transparent">←</Button>
+        <Button type="button" variant="ghost" size="icon-xs" aria-label={`后移 ${tag}`} disabled={i === value.length - 1} onClick={() => move(i, 1)} className="ml-1 size-4 rounded-sm p-0 text-xs hover:bg-transparent">→</Button>
+        <Button type="button" variant="ghost" size="icon-xs" aria-label={`移除 ${tag}`} onClick={() => onChange(value.filter(t => t !== tag))} className="ml-2 size-4 rounded-sm p-0 text-xs hover:bg-transparent">×</Button>
       </div>)}
     </div>
-    <div className="flex flex-wrap gap-1">{tags.filter(t => !value.includes(t)).map(tag => <button type="button" key={tag} onClick={() => onChange([...value, tag])} className="rounded border px-2 py-1 text-xs hover:bg-muted">+ {tag}</button>)}</div>
+    <div className="flex flex-wrap gap-1">{tags.filter(t => !value.includes(t)).map(tag => <Button type="button" variant="outline" size="xs" key={tag} onClick={() => onChange([...value, tag])} className="rounded px-2 py-1 text-xs">+ {tag}</Button>)}</div>
     <div className="flex gap-2"><Input aria-label="新标签" placeholder="创建标签" value={newTag} onChange={e => setNewTag(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); add(); } }} /><Button type="button" variant="outline" onClick={add} disabled={!newTag.trim()}>加入</Button></div>
   </fieldset>;
 }
@@ -53,7 +53,7 @@ export function AgendaChannels({ value, onChange, availability, onSettings }: { 
         {status && !status.available && <p className="mt-1 text-muted-foreground">{status.reason || (channel === "desktop" ? "请打开 Desktop 接收桌面通知；不影响保存日程。" : "请先配置飞书渠道。")}</p>}
       </div>;
     })}
-    <button type="button" onClick={onSettings} className="text-xs text-primary underline">打开通知渠道设置</button>
+    <Button type="button" variant="link" size="sm" onClick={onSettings} className="h-auto p-0 text-xs text-primary underline">打开通知渠道设置</Button>
   </fieldset>;
 }
 

@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { toast } from "@ethan/shared/components/toaster";
 import { Button } from "@ethan/shared/ui/button"
+import { RadioGroup, RadioGroupItem } from "@ethan/shared/ui/radio-group";
 import { Switch } from "@ethan/shared/ui/switch";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@ethan/shared/ui/card";
 import { Badge } from "@ethan/shared/ui/badge";
@@ -215,29 +216,22 @@ export function MubuMcpCard() {
       <CardContent className="pt-0 pb-0 space-y-2">
         {/* 左右二选一：关着总开关时也能切，只是记偏好、不生效 */}
         <div className="flex items-center gap-2">
-          <div
-            role="radiogroup"
+          <RadioGroup<Way>
             aria-label="幕布接入方式"
-            className="inline-flex rounded-md border p-0.5"
+            value={way}
+            onValueChange={(next) => void apply(next, enabled)}
+            disabled={busy}
+            className="inline-flex gap-0 rounded-md border border-border p-0.5"
           >
             {WAYS.map(opt => (
-              <button
+              <RadioGroupItem
                 key={opt.value}
-                type="button"
-                role="radio"
-                aria-checked={way === opt.value}
-                disabled={busy}
-                onClick={() => { if (way !== opt.value) void apply(opt.value, enabled); }}
-                className={`rounded px-2.5 py-1 text-xs transition-colors disabled:opacity-50 ${
-                  way === opt.value
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:bg-muted/50"
-                }`}
-              >
-                {opt.title}
-              </button>
+                value={opt.value}
+                className="eth-radio-segmented"
+                label={opt.title}
+              />
             ))}
-          </div>
+          </RadioGroup>
           <span className="text-[11px] text-muted-foreground truncate">
             {wayInfo.desc}
           </span>

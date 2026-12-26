@@ -444,17 +444,21 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                 {group.group}
               </div>
               {[...group.items, ...(group.group === "基础配置" && larkagentxEnabled ? [{ id: "larkagentx" as TabId, label: "LarkAgentX" }] : [])].map(item => (
-                <button
+                <Button
                   key={item.id}
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-current={activeTab === item.id ? "page" : undefined}
                   onClick={() => handleTabChange(item.id)}
-                  className={`mx-2 w-[calc(100%_-_1rem)] text-left px-3 py-2 rounded-lg text-sm transition-colors ${
+                  className={`mx-2 h-auto w-[calc(100%_-_1rem)] justify-start rounded-lg px-3 py-2 text-left text-sm font-normal transition-colors ${
                     activeTab === item.id
-                      ? "bg-sidebar-accent text-sidebar-accent-foreground font-medium"
+                      ? "bg-sidebar-accent text-sidebar-accent-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground font-medium"
                       : "text-foreground/80 hover:bg-muted hover:text-foreground"
                   }`}
                 >
                   {item.label}
-                </button>
+                </Button>
               ))}
             </div>
           ))}
@@ -521,20 +525,22 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                       <label className="text-sm font-medium">外观主题</label>
                       <div className="flex flex-wrap gap-2">
                         {THEMES.map((t) => (
-                          <button
+                          <Button
                             key={t.id}
                             type="button"
+                            variant="outline"
+                            aria-pressed={theme === t.id}
                             onClick={() => setTheme(t.id)}
-                            className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors ${
+                            className={`h-auto gap-2 rounded-lg border px-3 py-2 text-sm font-normal ${
                               theme === t.id
-                                ? "border-primary bg-primary/10 text-foreground"
-                                : "border-border text-muted-foreground hover:bg-muted"
+                                ? "border-primary bg-primary/10 text-foreground hover:bg-primary/10"
+                                : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-muted-foreground"
                             }`}
                           >
                             <ThemeSwatch colors={t.swatch} />
                             {t.label}
                             {theme === t.id && <Check className="h-3.5 w-3.5 text-primary" />}
-                          </button>
+                          </Button>
                         ))}
                       </div>
                     </div>
@@ -784,8 +790,11 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                           {m.description && m.description !== m.id && (
                             <span className="text-xs text-muted-foreground truncate">· {m.description}</span>
                           )}
-                          <button
-                            className="ml-auto text-xs text-muted-foreground hover:text-primary shrink-0 disabled:opacity-50"
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="xs"
+                            className="ml-auto h-auto shrink-0 p-0 text-xs font-normal text-muted-foreground hover:bg-transparent hover:text-primary"
                             disabled={modelTesting === key}
                             title="给这个模型发一句 hi，确认当前配置能通"
                             onClick={async () => {
@@ -798,9 +807,12 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                                 setModelTesting(null);
                               }
                             }}
-                          >{modelTesting === key ? "测试中…" : "测试"}</button>
-                          <button
-                            className="text-xs text-muted-foreground hover:text-red-400 shrink-0"
+                          >{modelTesting === key ? "测试中…" : "测试"}</Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="xs"
+                            className="h-auto shrink-0 p-0 text-xs font-normal text-muted-foreground hover:bg-transparent hover:text-red-400"
                             onClick={async () => {
                               const r = await deleteModel(m.provider, m.id);
                               if (r.ok) {
@@ -809,7 +821,7 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                               }
                               else setMessage({ type: "error", text: r.error || "删除失败" });
                             }}
-                          >删除</button>
+                          >删除</Button>
                           {modelTestResult[key] && (
                             // 结果常驻在行内而不是 toast：测完要能对照着看回复，
                             // toast 三秒就没了
