@@ -40,7 +40,7 @@ export function SearchCardCarousel({ cards }: SearchCardCarouselProps) {
 
   return (
     <>
-      <div className="flex gap-2 overflow-x-auto pb-2">
+      <div className="flex gap-2 overflow-x-auto pb-2" data-scrollbar-autohide>
         {cards.map((card, i) => (
           <button
             key={`${card.url}-${i}`}

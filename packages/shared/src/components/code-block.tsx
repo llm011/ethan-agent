@@ -52,6 +52,10 @@ export function CodeBlock({ language, code }: CodeBlockProps) {
     pre.style.whiteSpace = wrap ? "pre-wrap" : "pre";
     pre.style.wordBreak = wrap ? "break-all" : "normal";
     pre.style.overflowX = wrap ? "hidden" : "auto";
+    // 横向滚动条自动隐藏：真正的滚动容器是这个 <pre>（SyntaxHighlighter 渲染出来的），
+    // 挂上标记后由对话容器的 delegate 统一驱动显隐（见 scrollbar-autohide.ts）。
+    // 自动换行时 overflowX=hidden，本来就没有滚动条，标记留着也无害。
+    pre.setAttribute("data-scrollbar-autohide", "");
   }, [wrap]);
 
   // Memoised so the object reference stays stable across parent re-renders

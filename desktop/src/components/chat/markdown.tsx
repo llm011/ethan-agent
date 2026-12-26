@@ -143,8 +143,10 @@ export const markdownComponents: Components = {
     }
     return <span className={className}>{children}</span>;
   },
+  // data-scrollbar-autohide：对话容器的事件委托据此接管横向滚动条的显隐
+  // （见 shared/lib/scrollbar-autohide.ts 的 delegate 选项）。
   table: ({ children }) => (
-    <div className="table-wrapper">
+    <div className="table-wrapper" data-scrollbar-autohide>
       <table>{children}</table>
     </div>
   ),

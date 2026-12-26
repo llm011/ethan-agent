@@ -397,10 +397,9 @@
 .prose .table-wrapper::-webkit-scrollbar {
   height: 8px;
 }
-.prose .table-wrapper::-webkit-scrollbar-thumb {
-  background: color-mix(in oklch, var(--border) 60%, var(--primary));
-  border-radius: 4px;
-}
+/* 滑块颜色交给共享的 [data-scrollbar-autohide] 规则（theme-scrollbars.css）管理：
+   未滚动时透明、滚动 / 悬停时上色。这里不再写死不透明颜色，否则会盖掉自动隐藏
+   （.prose .table-wrapper 的特异性比 [data-scrollbar-autohide] 高）。 */
 .prose .table-wrapper::-webkit-scrollbar-track {
   background: transparent;
 }

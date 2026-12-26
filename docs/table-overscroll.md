@@ -8,6 +8,21 @@ Markdown 渲染器的 `.prose .table-wrapper` 保留 `overflow-x: auto`、原有
 
 涉及 `web/app/globals.css` 与 `desktop/src/styles.css`，不影响独立的 `.share-prose` 分享导出表格。
 
+## 滚动条自动隐藏（横向）
+
+表格容器的横向滚动条与对话消息流的竖向滚动条共用同一套自动隐藏：
+
+- `.table-wrapper` 在 Markdown 组件里带 `data-scrollbar-autohide` 标记；对话消息流容器
+  用 `useScrollbarAutoHide({ delegate: true })`（`packages/shared/src/lib/scrollbar-autohide.ts`）
+  在捕获阶段接管子树里所有带标记的子节点（含 `MutationObserver` 跟进流式新增节点），
+  滚动时滑块显色、停止 600ms 后变透明；指针停在滚动条槽位（容器底缘）时保持可见。
+- `web/app/globals.css` / `desktop/src/styles.css` 里原先写死的
+  `.prose .table-wrapper::-webkit-scrollbar-thumb` 颜色已移除，改由共享的
+  `packages/shared/src/ui/theme-scrollbars.css` 统一管理（只在
+  `data-scrollbar-visible` 存在时才把滑块画透明——阅读模式 / 分享页等没有对话容器
+  驱动的场景保持浏览器默认颜色，不会变成永久透明）。
+- 滚动条槽位宽度不变（不用 `display: none` / `scrollbar-width: none`），显隐之间无布局位移。
+
 ## 自动回归
 
 在仓库根目录：

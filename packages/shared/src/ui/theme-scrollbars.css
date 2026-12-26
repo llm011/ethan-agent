@@ -29,10 +29,11 @@
   }
 }
 
-/* === 左右侧面板滚动条自动隐藏（Web 与 Desktop 共用） ===
+/* === 滚动条自动隐藏（Web 与 Desktop 共用） ===
    未滚动时滑块透明，滚动中显示，停止后延迟隐藏（延时与状态机见
-   lib/scrollbar-autohide.ts）。只作用于带 data-scrollbar-autohide 的滚动容器，
-   不影响对话消息流、设置页、弹窗等其它滚动区域。
+   lib/scrollbar-autohide.ts）。只作用于带 data-scrollbar-autohide 的滚动容器：
+   左右侧面板、对话消息流，以及对话里横向溢出的代码块 / 表格（由对话容器的事件
+   委托驱动，见 hook 的 delegate 选项）；设置页、弹窗等其它滚动区域不受影响。
 
    实现取舍（都是实测结论）：
    - 隐藏用「滑块透明」而不是 display:none / scrollbar-width:none：后两者会连
@@ -45,10 +46,16 @@
    - 悬停滚动条时保持可见：鼠标停在滚动条上时用户正要拖它，此时隐藏会让人以为
      滚动条消失了。但滚动条伪元素不吃 :hover（实测三种写法都不会让透明滑块
      显形），所以「指针在不在滚动条上」由 JS 判断后写进 data-scrollbar-visible，
-     这里只认这一个属性。
+     这里只认这一个属性。纵向槽位在容器右缘、横向槽位在容器底缘，两者都算。
+   - 横向滚动条与纵向用同一套机制：`::-webkit-scrollbar-thumb` 不分方向，
+     滚轮 / 触控板横滑 / 拖动滑块都会触发容器的 scroll 事件。
    - 不覆盖 iframe 内部的滚动条：这些规则只作用于容器自己的滚动条，进不了 iframe
-     文档。HTML 预览在 sandbox iframe 内滚动，其滚动条不受影响。 */
-[data-scrollbar-autohide]::-webkit-scrollbar-thumb {
+     文档。HTML 预览在 sandbox iframe 内滚动，其滚动条不受影响。
+   - 「透明」只在 JS 真的在驱动它时才生效（data-scrollbar-visible 属性存在时，
+     由 lib/scrollbar-autohide.ts 挂载时写入 "false"/"true"）。带标记但没有被
+     驱动的元素——例如阅读模式 / 分享页里的 .table-wrapper 与代码块，那里没有
+     对话容器的事件委托——保持浏览器默认颜色，不会变成永久透明。 */
+[data-scrollbar-autohide][data-scrollbar-visible="false"]::-webkit-scrollbar-thumb {
   background-color: transparent;
 }
 [data-scrollbar-autohide][data-scrollbar-visible="true"]::-webkit-scrollbar-thumb {
@@ -60,7 +67,7 @@
 /* Firefox：标准属性没有「只透明滑块」的伪元素，用 scrollbar-color 的透明前景
    达到同样的效果（槽位同样保留）。 */
 @supports not selector(::-webkit-scrollbar) {
-  [data-scrollbar-autohide] {
+  [data-scrollbar-autohide][data-scrollbar-visible="false"] {
     scrollbar-color: transparent transparent;
   }
   [data-scrollbar-autohide][data-scrollbar-visible="true"] {
