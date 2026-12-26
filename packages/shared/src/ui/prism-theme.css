@@ -282,9 +282,11 @@
   /* variant="ghost" / "link" 在 Prism 里没有对应档位，退回 secondary 的 data-variant；
      ghost 需要透明底，显式交还给调用方（cva 已处理），只补默认不透明兜底。 */
   .prism-badge[data-ethan-variant="ghost"] {
-    background: transparent;
+    --_badge-bg: transparent;
+    --_badge-fg: var(--foreground);
+    background: var(--_badge-bg);
     border-color: transparent;
-    color: var(--foreground);
+    color: var(--_badge-fg);
   }
 
   .prism-badge[data-ethan-variant="link"] {
@@ -302,10 +304,15 @@
     color: var(--card-foreground);
     gap: var(--card-spacing, 1rem);
     padding-block: var(--card-spacing, 1rem);
-    padding-inline: 0;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
     box-shadow: none;
+  }
+
+  /* 只有没有业务 padding 类（p-* / px-*）的 Card 才吃这条横向内边距兜底；
+     带 p-4 / p-0 的交给 Tailwind utilities（更后层）说了算。 */
+  .prism-card[data-slot="card"]:not([class*="p-"]) {
+    padding-inline: 0;
   }
 
   .prism-card[data-slot="card"] > .prism-card__title,

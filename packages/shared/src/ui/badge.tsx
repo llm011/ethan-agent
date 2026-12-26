@@ -68,7 +68,7 @@ function Badge({
           badgeVariants({ variant: resolvedVariant }),
           className
         ),
-      } as Record<string, unknown>,
+      },
       render,
     })
   }
