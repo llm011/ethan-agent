@@ -11,6 +11,7 @@ import { QueuedMessages } from "./queued-messages";
 import type { QueuedMessage } from "./use-input-store";
 import { ConfirmDialog } from "@ethan/shared/components/confirm-dialog";
 import { Button } from "@ethan/shared/ui/button";
+import { sendShortcutLabel } from "@ethan/shared/lib/platform";
 
 // 哨兵值：旧会话存的纯 model id 命中多个 provider 时的「待重选」态，不可作为真实选择提交
 const NEED_CHOICE = "__need_model_choice__";
@@ -328,7 +329,7 @@ export function ChatInput({
         )}
 
         <div
-          className={`rounded-2xl border bg-muted/40 focus-within:border-ring/50 focus-within:bg-background transition-colors ${dragging ? "border-ring/70 bg-primary/5" : "border-border"}`}
+          className={`rounded-2xl border bg-muted/40 focus-within:border-ring/50 focus-within:bg-background transition-colors overflow-hidden ${dragging ? "border-ring/70 bg-primary/5" : "border-border"}`}
           onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
           onDragLeave={() => setDragging(false)}
           onDrop={handleDrop}
@@ -363,13 +364,21 @@ export function ChatInput({
             </div>
           )}
           {!dragging && expanded && (
-            <div className="relative">
+            <div className="relative" onKeyDownCapture={(e) => {
+              // capture 阶段先拦：TipTap 的 Mod-Enter 会把光标处 heading 等块“退出”成新段落，
+              // 冒泡阶段再发送时 content 已多出尾随空行；先拦下既避免改文档，也保证发送的是按下前的输入。
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault();
+                e.stopPropagation();
+                handleSend();
+              }
+            }}>
               <Button
                 variant="ghost"
                 size="icon-xs"
                 onClick={() => setExpanded(false)}
                 className="absolute top-2 right-2 z-10 size-6 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-                title="收起编辑器"
+                title={`收起编辑器 (${sendShortcutLabel()} 发送)`}
               >
                 <Minimize2 className="h-3.5 w-3.5" />
               </Button>
@@ -377,7 +386,7 @@ export function ChatInput({
                 <WysiwygMarkdownEditor
                   value={input}
                   onChange={setInput}
-                  placeholder="输入 Markdown 内容…"
+                  placeholder={`输入消息… (Enter 换行，${sendShortcutLabel()} 发送，可直接粘贴图片)`}
                   ariaLabel="编辑消息"
                   minHeight={280}
                 />

@@ -9,6 +9,7 @@ import { QueuedMessages } from "./queued-messages";
 import type { QueuedMessage } from "./use-input-store";
 import { ConfirmDialog } from "@ethan/shared/components/confirm-dialog";
 import { Button } from "@ethan/shared/ui/button";
+import { sendShortcutLabel } from "@ethan/shared/lib/platform";
 
 // 哨兵值：旧会话存的纯 model id 命中多个 provider 时的「待重选」态，不可作为真实选择提交
 const NEED_CHOICE = "__need_model_choice__";
@@ -337,7 +338,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
         )}
 
         <div
-          className={`rounded-2xl border bg-muted/40 focus-within:border-ring/50 focus-within:bg-background transition-colors ${dragging ? "border-ring/70 bg-primary/5" : "border-border"}`}
+          className={`rounded-2xl border bg-muted/40 focus-within:border-ring/50 focus-within:bg-background transition-colors overflow-hidden ${dragging ? "border-ring/70 bg-primary/5" : "border-border"}`}
           onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
           onDragLeave={() => setDragging(false)}
           onDrop={handleDrop}
@@ -386,7 +387,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
                 size="icon-xs"
                 onClick={() => setExpanded(false)}
                 className="absolute top-2 right-2 z-10 size-6 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-                title="收起编辑器 (Cmd/Ctrl+Enter 发送)"
+                title={`收起编辑器 (${sendShortcutLabel()} 发送)`}
               >
                 <Minimize2 className="h-3.5 w-3.5" />
               </Button>
@@ -394,7 +395,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
                 <WysiwygMarkdownEditor
                   value={input}
                   onChange={setInput}
-                  placeholder="输入 Markdown 内容… (Cmd/Ctrl+Enter 发送)"
+                  placeholder={`输入消息… (Enter 换行，${sendShortcutLabel()} 发送，可直接粘贴图片)`}
                   ariaLabel="编辑消息"
                   minHeight={280}
                 />
