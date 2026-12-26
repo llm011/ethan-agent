@@ -87,7 +87,7 @@ for (const [name, Sidebar, navMock] of [
       render(<Sidebar />);
       await screen.findByText("普通会话一");
       const row = screen.getByRole("group", { name: /会话：普通会话一/ });
-      const wrap = row.querySelector(".group-focus-within\\:flex");
+      const wrap = row.querySelector(".group-focus-within\\:visible");
       expect(wrap).not.toBeNull();
       // 置顶按钮（共享 Button 原语，仍是原生 button）在键盘聚焦时也要从 hidden 切到显示
       const pinBtn = row.querySelector("button[title='置顶'], button[title='取消置顶']");

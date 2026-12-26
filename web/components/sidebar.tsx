@@ -472,12 +472,16 @@ export function Sidebar() {
             <span title="工作助手模式" className="shrink-0 text-xs opacity-60">🛠️</span>
           );
           return (
-            <span className="shrink-0 relative">
-              <span className="group-hover:hidden group-focus-within:hidden">{isPinned ? <Pin className="h-3.5 w-3.5 text-primary fill-primary" /> : modeIcon}</span>
+            // 图标槽固定 24×24，常态（emoji/Pin）与 hover（置顶 Button）两层绝对定位叠加：
+            // 仅切换可见性，不改变文档流宽度，hover 时标题不会被挤动。
+            <span className="shrink-0 relative flex h-6 w-6 items-center justify-center">
+              <span className="absolute inset-0 flex items-center justify-center group-hover:hidden group-focus-within:hidden">
+                {isPinned ? <Pin className="h-3.5 w-3.5 text-primary fill-primary" /> : modeIcon}
+              </span>
               <Button
                 variant="ghost"
                 size="icon-xs"
-                className="hidden h-6 w-6 shrink-0 rounded p-0 text-muted-foreground hover:bg-transparent hover:text-primary group-hover:block group-focus-within:block"
+                className="absolute inset-0 hidden h-6 w-6 shrink-0 rounded p-0 text-muted-foreground hover:bg-transparent hover:text-primary group-hover:block group-focus-within:block"
                 onClick={(e) => handleTogglePin(s.id, isPinned, e)}
                 title={isPinned ? "取消置顶" : "置顶"}
                 aria-label={isPinned ? "取消置顶" : "置顶"}
@@ -542,9 +546,11 @@ export function Sidebar() {
             </Button>
           </div>
         ) : (
+          // 操作区常态 invisible 占位（保留原宽度），hover/focus 只切 visibility：
+          // 不再 display:none→flex 切换，hover 前后标题宽度不变。
           <div
-            className={`shrink-0 items-center gap-0.5 ${
-              openMenuId === s.id ? "flex" : "hidden group-hover:flex group-focus-within:flex"
+            className={`shrink-0 items-center gap-0.5 flex ${
+              openMenuId === s.id ? "" : "invisible group-hover:visible group-focus-within:visible"
             }`}
           >
             <Tooltip>
