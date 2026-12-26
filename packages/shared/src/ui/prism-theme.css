@@ -170,6 +170,152 @@
     background: var(--muted);
     color: var(--muted-foreground);
   }
+
+  /* Checkbox：Prism 的方块视觉（1.25rem）与 Ethan 的 primary/ring 对齐，
+     焦点环使用 --ring，disabled 半透明且不响应。 */
+  .prism-checkbox-root.eth-prism-checkbox {
+    border-color: var(--input);
+    border-radius: var(--radius-sm, 6px);
+    background: var(--background);
+    transition: background-color 120ms ease, border-color 120ms ease;
+  }
+
+  .prism-checkbox-root.eth-prism-checkbox[data-checked] {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: var(--primary-foreground);
+  }
+
+  .prism-checkbox-root.eth-prism-checkbox[data-indeterminate] {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: var(--primary-foreground);
+  }
+
+  .prism-checkbox-root.eth-prism-checkbox:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  .prism-checkbox-root.eth-prism-checkbox[data-disabled] {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+
+  /* Switch：尺寸、圆点与主题色桥接到 Ethan token；
+     label 不撑满宽度，轨道尺寸保持 Prism 20×34。 */
+  label.prism-switch[data-slot="switch-label"],
+  .prism-switch[data-slot="switch-wrapper"] {
+    width: fit-content;
+    gap: 0.5rem;
+  }
+
+  .prism-switch .prism-switch__track {
+    width: 2.25rem;
+    height: 1.25rem;
+    background: var(--input);
+    flex: none;
+  }
+
+  .prism-switch .prism-switch__thumb {
+    width: 1rem;
+    height: 1rem;
+    top: 0.125rem;
+    left: 0.125rem;
+    background: var(--background);
+  }
+
+  .prism-switch .prism-switch__input:checked + .prism-switch__track {
+    background: var(--primary);
+  }
+
+  .prism-switch .prism-switch__input:checked + .prism-switch__track .prism-switch__thumb {
+    transform: translateX(1rem);
+  }
+
+  .prism-switch .prism-switch__input:focus-visible + .prism-switch__track {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  .prism-switch[data-disabled] {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+
+  .prism-switch .prism-switch__label {
+    font-size: 0.875rem;
+    color: var(--foreground);
+  }
+
+  /* Select：Trigger 的高度/宽度/边框由 Ethan Tailwind utilities 接管，
+     Prism 自带的 width/min-height/border 只作基础值。 */
+  .prism-select-trigger.eth-prism-select-trigger {
+    width: fit-content;
+    min-height: 0;
+    border-color: var(--input);
+    background: transparent;
+    color: var(--foreground);
+  }
+
+  .prism-select-trigger.eth-prism-select-trigger[data-placeholder] {
+    color: var(--muted-foreground);
+  }
+
+  .prism-select-trigger.eth-prism-select-trigger:focus-visible {
+    outline: none;
+  }
+
+  .prism-select-trigger.eth-prism-select-trigger .prism-select-icon {
+    color: var(--muted-foreground);
+    margin-inline-start: 0;
+    pointer-events: none;
+  }
+
+  /* Popup 位于独立 container 下的 Portal（不在 .prism-root 下），直接桥接
+     Ethan 的 popover 背景与前景 token，避免浅色/深色主题下弹层底色错配。 */
+  .eth-prism-select-popup {
+    border-color: var(--border);
+    background: var(--popover);
+    color: var(--popover-foreground);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: var(--tw-shadow, 0 4px 16px rgb(0 0 0 / 0.12));
+  }
+
+  .eth-prism-select-popup .prism-select-list {
+    max-height: min(18rem, calc(var(--available-height, 80vh) - 0.5rem));
+    padding: 0.25rem;
+  }
+
+  .eth-prism-select-popup .prism-select-item {
+    justify-content: flex-start;
+    min-height: 0;
+    font-size: 0.875rem;
+  }
+
+  .eth-prism-select-popup .prism-select-item-text {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .eth-prism-select-popup .prism-select-indicator {
+    flex: none;
+    color: var(--primary);
+    font-size: 0.75rem;
+  }
+
+  .eth-prism-select-popup .prism-select-item[data-highlighted],
+  .dark .eth-prism-select-popup .prism-select-item[data-highlighted],
+  [data-prism-theme="dark"] .eth-prism-select-popup .prism-select-item[data-selected],
+  .eth-prism-select-popup .prism-select-item[data-selected] {
+    background: var(--accent);
+    color: var(--accent-foreground);
+  }
 }
 
 @media (max-width: 640px) {
@@ -180,4 +326,25 @@
     max-width: none;
     transform: translateY(-50%);
   }
+}
+
+/* Switch 原生 input 隐藏修复（必须放在 layer 之外）：
+   Tailwind preflight 的 `@layer base` 中有 `input { opacity: 1 }`，layer 优先级高于
+   `@layer prism-base`，会把 Prism `.prism-switch__input { opacity: 0 }` 覆盖成不透明，
+   导致原生 checkbox 盖在轨道与文案上（可点区域和视觉错位）。这里放到非 layer 区。 */
+.prism-switch .prism-switch__input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.prism-switch .prism-switch__label {
+  font-family: inherit;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: var(--foreground);
 }

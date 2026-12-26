@@ -1,5 +1,6 @@
-import { useState, useEffect, useCallback, useRef } from "react";
-import { Button } from "@ethan/shared/ui/button";
+import { useState, useEffect, useCallback, useRef, useId } from "react";
+import { Button } from "@ethan/shared/ui/button"
+import { Checkbox } from "@ethan/shared/ui/checkbox";
 import { Input } from "@ethan/shared/ui/input";
 import { Textarea } from "@ethan/shared/ui/textarea";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@ethan/shared/ui/card";
@@ -71,14 +72,20 @@ function parseList(text: string): string[] {
 }
 
 function ToggleRow({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void }) {
+  const id = useId();
   return (
-    <label className="flex items-start gap-2 text-sm cursor-pointer">
-      <input type="checkbox" className="mt-1 accent-primary" checked={checked} onChange={(e) => onChange(e.target.checked)} />
-      <span>
-        <span className="font-medium">{label}</span>
+    <div className="flex items-start gap-2 text-sm">
+      <Checkbox
+        id={id}
+        className="mt-1 shrink-0"
+        checked={checked}
+        onCheckedChange={onChange}
+      />
+      <label htmlFor={id} className="cursor-pointer">
+        <span className="font-medium block">{label}</span>
         {hint && <span className="block text-xs text-muted-foreground">{hint}</span>}
-      </span>
-    </label>
+      </label>
+    </div>
   );
 }
 
