@@ -453,8 +453,8 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                   onClick={() => handleTabChange(item.id)}
                   className={`mx-2 h-auto w-[calc(100%_-_1rem)] justify-start rounded-lg px-3 py-2 text-left text-sm font-normal transition-colors ${
                     activeTab === item.id
-                      ? "bg-sidebar-accent text-sidebar-accent-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground font-medium aria-expanded:bg-sidebar-accent"
-                      : "text-foreground/80 hover:bg-muted hover:text-foreground aria-expanded:bg-muted"
+                      ? "bg-sidebar-accent text-sidebar-accent-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground font-medium"
+                      : "text-foreground/80 hover:bg-muted hover:text-foreground"
                   }`}
                 >
                   {item.label}

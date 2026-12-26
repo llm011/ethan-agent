@@ -215,10 +215,10 @@ export function MubuMcpCard() {
       <CardContent className="pt-0 pb-0 space-y-2">
         {/* 左右二选一：关着总开关时也能切，只是记偏好、不生效 */}
         <div className="flex items-center gap-2">
-          <RadioGroup
+          <RadioGroup<Way>
             aria-label="幕布接入方式"
             value={way}
-            onValueChange={(next: string) => { if (next !== way) void apply(next as Way, enabled); }}
+            onValueChange={(next) => void apply(next, enabled)}
             disabled={busy}
             className="inline-flex gap-0 rounded-md border border-border p-0.5"
           >
