@@ -84,7 +84,7 @@ GitHub API / 网络超时可能只损坏单个平台。检查各 job 与实际�
 
 防线：`fix-updater-json` 的完整性校验（6 个平台 key 缺一就 `SystemExit(1)`）**不能放宽**——缺架构会让 M 系列 Mac 报 "None of the fallback platforms ..."。所以新增 `heal-desktop-release.yml` 修复通道：`workflow_run`（Publish Desktop App completed）+ 每 30 分钟定时 + 手动 `workflow_dispatch`，检测「最新 release 缺 latest.json 或其版本落后于最新 tag」时执行 `gh run rerun <run_id> --failed` 重跑失败/被取消的 build job；重跑成功 → 原 run 的 `fix-updater-json` 条件满足 → 正常合成并发布完整清单。同一 run 最多自动重跑到 attempt 2，再失败显性 `::error::`（不无限重跑）。不做「合并旧清单补平台」——`latest.json` 只有一个顶层 `version`，旧清单拼进来会出现「版本号说新、包是旧」。
 
-手动修某个历史 release 时也可以 `gh workflow run heal-desktop-release.yml -f tag=vX.Y.Z`（加 `-f dry_run=true` 只检查不重跑）；修完仍要确认 `latest.json` 覆盖全部 6 个平台。`publish-desktop.yml` 里每个 job 都有 `timeout-minutes`（build 45 分钟），但它只兜住真正卡死的构建，救不了已被取消的排队 job。
+手动修某个历史 release 时也可以 `gh workflow run heal-desktop-release.yml -f tag=vX.Y.Z`（加 `-f dry_run=true` 只检查不重跑）；修完仍要确认 `latest.json` 覆盖全部 6 个平台。`workflow_run` 触发时优先用 `github.event.workflow_run.head_branch` 当 tag（按 tag 发布时它就是 tag 名），避免 release 还没被 docker workflow 创建时查到旧 release。`publish-desktop.yml` 里每个 job 都有 `timeout-minutes`（build 45 分钟），但它只兜住真正卡死的构建，救不了已被取消的排队 job。
 
 ### 更新说明的生成
 

@@ -77,6 +77,10 @@ jobs:
           REPO: ${{ github.repository }}
           DRY_RUN: ${{ inputs.dry_run }}
           WANT_TAG: ${{ inputs.tag }}
+          # workflow_run 触发时直接对准刚结束那个 run 的 tag（按 tag 发布，
+          # head_branch 就是 tag 名）。比查 releases/latest 更准：release 可能
+          # 还没被 docker workflow 创建出来。
+          EVENT_TAG: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_branch || '' }}
         run: |
           python3 - <<'PYEOF'
           import json, os, subprocess, sys
@@ -84,6 +88,7 @@ jobs:
           repo = os.environ["REPO"]
           dry_run = os.environ.get("DRY_RUN", "").lower() == "true"
           want_tag = os.environ.get("WANT_TAG", "").strip()
+          event_tag = os.environ.get("EVENT_TAG", "").strip()
 
           def gh(*args):
               r = subprocess.run(["gh", *args], capture_output=True, text=True)
@@ -96,10 +101,13 @@ jobs:
                   return None
               return json.loads(out)
 
-          # 1. 找目标 tag：显式给的，或者最新的 release（/releases/latest 会跳过
-          #    draft；比 tags API 的字母序更可靠）
+          # 1. 找目标 tag：手动 tag > workflow_run 的 tag > 最新 release
+          #    （/releases/latest 会跳过 draft；比 tags API 的字母序更可靠）
           if want_tag:
               tag = want_tag
+          elif event_tag:
+              tag = event_tag
+              print(f"触发 run 的 tag: {tag}")
           else:
               rc, out, err = gh("api", f"repos/{repo}/releases/latest")
               if rc != 0 or not out.strip():

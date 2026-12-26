@@ -125,6 +125,13 @@ def test_heal_workflow_checks_latest_json_missing_or_stale():
     assert "落后" in src
 
 
+def test_heal_workflow_uses_workflow_run_head_branch_as_tag():
+    """workflow_run 触发时直接用刚结束那个 run 的 tag，不靠 releases/latest 猜。"""
+    src = _src(HEAL)
+    assert "github.event.workflow_run.head_branch" in src
+    assert "EVENT_TAG" in src
+
+
 def test_heal_workflow_never_merges_old_manifest():
     """绝不能把旧清单拼进来凑平台——version 说新、包是旧。"""
     src = _src(HEAL)
