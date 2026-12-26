@@ -138,15 +138,16 @@ const Switch = React.forwardRef<HTMLInputElement, SwitchProps>(function Switch(
     )
   }
 
+  // 不传 label 时用 <span> 而非 <label> 包裹，避免调用方在外层再包 <label> 时产生非法嵌套 label；
+  // input 自身铺满轨道区域仍可点击，外部 <label htmlFor={id}> 关联 id 也正常切换。
   return (
-    <label
-      htmlFor={id}
+    <span
       data-disabled={disabled || undefined}
       data-slot="switch-wrapper"
       className={cn("prism-switch", className, wrapperClassName)}
     >
       {control}
-    </label>
+    </span>
   )
 })
 

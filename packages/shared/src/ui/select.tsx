@@ -151,17 +151,10 @@ function SelectContent({
     if (current.props.style && typeof current.props.style === "object") {
       Object.assign(popup.style, current.props.style)
     }
-    for (const [key, value] of Object.entries(current.props)) {
-      if (
-        key === "children" ||
-        key === "style" ||
-        value === undefined ||
-        value === null ||
-        typeof value === "function" ||
-        typeof value === "boolean"
-      ) {
-        continue
-      }
+    const allowedAttrs = current.props as Record<string, unknown>
+    for (const [key, value] of Object.entries(allowedAttrs)) {
+      if (!key.startsWith("data-") && !key.startsWith("aria-")) continue
+      if (key === "data-slot" || value === undefined || value === null || typeof value === "function") continue
       if (popup.getAttribute(key) !== String(value)) {
         popup.setAttribute(key, String(value))
       }

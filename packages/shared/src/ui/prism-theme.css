@@ -205,19 +205,19 @@
   /* Switch：尺寸、圆点与主题色桥接到 Ethan token；
      label 不撑满宽度，轨道尺寸保持 Prism 20×34。 */
   label.prism-switch[data-slot="switch-label"],
-  label.prism-switch[data-slot="switch-wrapper"] {
+  .prism-switch[data-slot="switch-wrapper"] {
     width: fit-content;
     gap: 0.5rem;
   }
 
-  label.prism-switch .prism-switch__track {
+  .prism-switch .prism-switch__track {
     width: 2.25rem;
     height: 1.25rem;
     background: var(--input);
     flex: none;
   }
 
-  label.prism-switch .prism-switch__thumb {
+  .prism-switch .prism-switch__thumb {
     width: 1rem;
     height: 1rem;
     top: 0.125rem;
@@ -225,25 +225,25 @@
     background: var(--background);
   }
 
-  label.prism-switch .prism-switch__input:checked + .prism-switch__track {
+  .prism-switch .prism-switch__input:checked + .prism-switch__track {
     background: var(--primary);
   }
 
-  label.prism-switch .prism-switch__input:checked + .prism-switch__track .prism-switch__thumb {
+  .prism-switch .prism-switch__input:checked + .prism-switch__track .prism-switch__thumb {
     transform: translateX(1rem);
   }
 
-  label.prism-switch .prism-switch__input:focus-visible + .prism-switch__track {
+  .prism-switch .prism-switch__input:focus-visible + .prism-switch__track {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
   }
 
-  label.prism-switch[data-disabled] {
+  .prism-switch[data-disabled] {
     cursor: not-allowed;
     opacity: 0.5;
   }
 
-  label.prism-switch .prism-switch__label {
+  .prism-switch .prism-switch__label {
     font-size: 0.875rem;
     color: var(--foreground);
   }
@@ -332,7 +332,7 @@
    Tailwind preflight 的 `@layer base` 中有 `input { opacity: 1 }`，layer 优先级高于
    `@layer prism-base`，会把 Prism `.prism-switch__input { opacity: 0 }` 覆盖成不透明，
    导致原生 checkbox 盖在轨道与文案上（可点区域和视觉错位）。这里放到非 layer 区。 */
-label.prism-switch .prism-switch__input {
+.prism-switch .prism-switch__input {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -342,7 +342,7 @@ label.prism-switch .prism-switch__input {
   cursor: pointer;
 }
 
-label.prism-switch .prism-switch__label {
+.prism-switch .prism-switch__label {
   font-family: inherit;
   font-size: 0.875rem;
   line-height: 1.25rem;

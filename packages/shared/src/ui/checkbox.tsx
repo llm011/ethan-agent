@@ -104,8 +104,9 @@ const Checkbox = React.forwardRef<HTMLSpanElement, CheckboxProps>(function Check
       data-slot="checkbox"
       {...props}
       form={formAttr}
+      // 非受控态已由上方 state 管理并以受控方式传给 Prism（以便响应 form.reset），
+      // 因此这里只传 checked、不传 defaultChecked，避免向 Root 同时给两个属性造成语义歧义。
       checked={isControlled ? controlledChecked : uncontrolledChecked}
-      defaultChecked={defaultChecked}
       inputRef={inputRef}
       onCheckedChange={(next) => {
         const value = Boolean(next)

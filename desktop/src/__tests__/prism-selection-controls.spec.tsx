@@ -378,3 +378,46 @@ describe("Prism Select 兼容层", () => {
     expect(screen.getByTestId("down")).toHaveAttribute("data-slot", "select-scroll-down-button");
   });
 });
+
+describe("嵌套 label 与包裹契约补充回归", () => {
+  it("Checkbox 被外层 <label> 直接包裹时点击文本仍切换", () => {
+    function Harness() {
+      const [checked, setChecked] = useState(false);
+      return (
+        <label>
+          <Checkbox checked={checked} onCheckedChange={setChecked} />
+          外层包裹勾选
+        </label>
+      );
+    }
+    render(<Harness />);
+    fireEvent.click(screen.getByText("外层包裹勾选"));
+    expect(screen.getByRole("checkbox")).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("Switch 不传 label 时不渲染嵌套 label，可被外层 <label> 包裹或外部 label htmlFor 关联", () => {
+    function Harness() {
+      const [a, setA] = useState(false);
+      const [b, setB] = useState(false);
+      return (
+        <>
+          <label>
+            <Switch checked={a} onCheckedChange={setA} />
+            内包开关
+          </label>
+          <label htmlFor="sw-outer-assoc">外部关联开关</label>
+          <Switch id="sw-outer-assoc" checked={b} onCheckedChange={setB} />
+        </>
+      );
+    }
+    const { container } = render(<Harness />);
+    expect(container.querySelectorAll("label label")).toHaveLength(0);
+
+    const switches = screen.getAllByRole("switch");
+    fireEvent.click(switches[0]);
+    expect(switches[0]).toHaveProperty("checked", true);
+
+    fireEvent.click(screen.getByText("外部关联开关"));
+    expect(switches[1]).toHaveProperty("checked", true);
+  });
+});
