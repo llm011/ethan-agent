@@ -12,3 +12,19 @@ export function isApplePlatform(): boolean {
 export function sendShortcutLabel(): "Cmd+Enter" | "Ctrl+Enter" {
   return isApplePlatform() ? "Cmd+Enter" : "Ctrl+Enter";
 }
+
+/** 判断键盘事件是否为发送组合键（Cmd+Enter / Ctrl+Enter，IME 组合中与 Shift+Enter 除外）。 */
+export function isSendShortcut(event: {
+  key: string;
+  shiftKey: boolean;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  nativeEvent: { isComposing: boolean };
+}): boolean {
+  return (
+    event.key === "Enter" &&
+    !event.shiftKey &&
+    !event.nativeEvent.isComposing &&
+    (event.metaKey || event.ctrlKey)
+  );
+}
