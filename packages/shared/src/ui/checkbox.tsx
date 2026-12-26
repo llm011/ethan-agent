@@ -21,15 +21,10 @@ import { cn } from "../lib/utils"
  * - `<label htmlFor="id">` 关联的是隐藏 input 的 id，Root 通过 `aria-labelledby` 关联
  *   label；通过 `id` + `<label htmlFor>` 点击仍能切换状态。
  * - 自带 Prism 的方块视觉（`prism-checkbox-root` / `prism-checkbox-indicator`）。
- * - **半选态（indeterminate）原生 input 不支持**：Base UI 的 Root 接受 `indeterminate`
- *   prop（会在 Root 上写 `data-indeterminate`、隐藏 input 上写 `indeterminate`）。本兼容层
- *   把 `indeterminate` 补齐为组件级 prop：
- *   - 视觉与 `aria` 跟随该 prop；
- *   - **点击后 `onCheckedChange(next)` 回传的不是「取反」而是「从此刻起应当切换到的值」**，
- *     语义由调用方决定（如全选组：半选点击 → 全选，即 `next = true`），与原生
- *     `<input>` 半选点击后变全选一致。
- * - `onCheckedChange` 的 `next` 在受控模式下可能与你传入的 `checked` 不相等（例如半选代
- *     表部分选中，点击后应为全选）：调用方必须把 `next` 写回 `checked` 才算闭环。
+ * - **半选态（indeterminate）**：Base UI 的 Root 接受 `indeterminate` prop（Root 上写
+ *   `data-indeterminate`、隐藏 input 上写 `indeterminate`）。本兼容层把它补齐为组件级
+ *   prop，视觉与 aria 跟随它；点击后 `onCheckedChange(next)` 回传的是「切换后的目标值」
+ *   （如全选组：半选点击 → 全选 `next = true`），受控方要把 next 写回 checked 才算闭环。
  */
 type PrismCheckboxProps = React.ComponentProps<typeof PrismCheckbox.Root>
 

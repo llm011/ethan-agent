@@ -533,7 +533,10 @@ export function AgendaView() {
         <label className="text-xs flex items-center gap-1.5">
           <Checkbox
             checked={visibleEvents.length > 0 && visibleEvents.every(e => selectedIds.includes(e.id))}
-            indeterminate={visibleEvents.length > 0 && visibleEvents.some(e => selectedIds.includes(e.id)) && visibleEvents.length !== visibleEvents.filter(e => selectedIds.includes(e.id)).length}
+            indeterminate={
+              visibleEvents.some(e => selectedIds.includes(e.id))
+              && visibleEvents.some(e => !selectedIds.includes(e.id))
+            }
             onCheckedChange={checked => setSelectedIds(ids => checked ? Array.from(new Set([...ids, ...visibleEvents.map(e => e.id)])) : ids.filter(id => !visibleEvents.some(ev => ev.id === id)))}
           />
           勾选当前筛选
