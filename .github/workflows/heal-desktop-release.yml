@@ -209,7 +209,11 @@ jobs:
               print("dry_run: 不实际重跑")
               sys.exit(0)
 
-          # 6. 只重跑失败的 job（gh run rerun --failed 会连带依赖 job）
+          # 6. 重跑所有失败 job。
+          #    用 `--failed`（= GitHub UI 的 "Re-run failed jobs"），它会把该 run
+          #    里未成功的 job（failure + cancelled）连同依赖一起重跑。
+          #    别改成按 job id 逐个 rerun：第一次 rerun 立刻产生 attempt 2，
+          #    第二个 --job 会指向已失效的 attempt 1 job id。
           rc, out, err = gh("run", "rerun", str(run_id), "--failed", "--repo", repo)
           if rc != 0:
               print(f"::error::gh run rerun 失败: {err.strip()}", file=sys.stderr)
