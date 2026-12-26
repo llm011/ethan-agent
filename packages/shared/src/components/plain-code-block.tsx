@@ -17,6 +17,8 @@ export function PlainCodeBlock({ code, className = "" }: PlainCodeBlockProps) {
     setTimeout(() => setCopied(false), 2000);
   };
 
+  // data-scrollbar-autohide：横向滚动条自动隐藏（由对话容器的事件委托驱动，
+  // 见 shared/lib/scrollbar-autohide.ts 的 delegate 选项）。
   return (
     <div className={`relative group my-3 ${className}`}>
       <div className="absolute right-2 top-2 z-10 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
@@ -40,6 +42,7 @@ export function PlainCodeBlock({ code, className = "" }: PlainCodeBlockProps) {
         </button>
       </div>
       <pre
+        data-scrollbar-autohide
         className={`bg-zinc-900 text-zinc-100 rounded-lg p-4 overflow-x-auto text-xs leading-relaxed font-mono ${
           wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre"
         }`}

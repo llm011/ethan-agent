@@ -54,6 +54,7 @@ export const SCROLLBAR_GUTTER_FALLBACK_PX = 6;
 
 /**
  * 指针是否落在滚动容器的纵向滚动条槽位里。
+ * 判断依据是「指针 x 落在容器右缘往左一个槽位宽度的范围内」。
  *
  * 滚动条伪元素不吃 `:hover`（实测 `.sc:hover::-webkit-scrollbar-thumb`、
  * `::-webkit-scrollbar:hover`、`::-webkit-scrollbar-thumb:hover` 三种写法在滑块
@@ -69,11 +70,27 @@ export const SCROLLBAR_GUTTER_FALLBACK_PX = 6;
 export function isPointerOnScrollbar(
   el: HTMLElement,
   clientX: number,
+  clientY?: number,
 ): boolean {
   const rect = el.getBoundingClientRect();
   const measured = el.offsetWidth - el.clientWidth;
   const gutter = measured > 0 ? measured : SCROLLBAR_GUTTER_FALLBACK_PX;
-  return clientX >= rect.right - gutter;
+  if (clientX >= rect.right - gutter) return true;
+  // 横向滚动条（对话里的代码块 / 表格）：槽位在容器底缘。
+  if (clientY !== undefined) {
+    const measuredH = el.offsetHeight - el.clientHeight;
+    const gutterH = measuredH > 0 ? measuredH : SCROLLBAR_GUTTER_FALLBACK_PX;
+    if (clientY >= rect.bottom - gutterH) return true;
+  }
+  return false;
+}
+
+/**
+ * 容器当前是否有可滚动的方向。悬停判定只在真的能滚时生效：内容没溢出时
+ * 右缘 / 底缘那 6px 是普通内容区，在那里显示一个滑块会让人误以为能滚。
+ */
+export function isScrollable(el: HTMLElement): boolean {
+  return el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth;
 }
 
 /**
@@ -138,11 +155,10 @@ function attachAutoHide(el: HTMLElement): () => void {
   };
 
   // 指针在容器内移动时，按「是否落在滚动条槽位」切换悬停态。
-  // 只在可纵向滚动时才算：内容没溢出时右缘那 6px 是普通内容区，
+  // 只在真的能滚动时才算：内容没溢出时右缘那 6px（底缘那 6px）是普通内容区，
   // 在那里显示一个滑块会让人误以为能滚。
   const onPointerMove = (e: PointerEvent) => {
-    const scrollable = el.scrollHeight > el.clientHeight;
-    state.setHovering(scrollable && isPointerOnScrollbar(el, e.clientX));
+    state.setHovering(isScrollable(el) && isPointerOnScrollbar(el, e.clientX, e.clientY));
     sync();
   };
   const onPointerLeave = () => {
@@ -178,14 +194,97 @@ function attachAutoHide(el: HTMLElement): () => void {
  *   - `data-scrollbar-visible` 只在显隐真的变化时写一次；
  *   - 元素卸载 / 替换时清定时器、摘监听。
  */
-export function useScrollbarAutoHide<T extends HTMLElement>() {
+export function useScrollbarAutoHide<T extends HTMLElement>(options?: {
+  /**
+   * 一并接管容器内「嵌套的可滚动后代」（对话正文里的代码块 / 表格等横向滚动容器）。
+   *
+   * 这类节点由 markdown 渲染结果自动生成，逐个挂 ref 不现实，所以改成事件委托：
+   * 祖先容器上监听一次 `scroll`（scroll 不冒泡，但捕获阶段能收到所有后代的），
+   * 命中带 `SCROLLBAR_AUTOHIDE_ATTR` 的后代就只驱动它自己的显隐属性。
+   * 子元素是否带标记由渲染方决定（data-scrollbar-autohide），本选项只决定「谁来驱动」。
+   */
+  delegate?: boolean;
+}) {
   // 当前挂载的清理函数：ref 回调再次触发（换元素 / 置空）时先清掉上一份。
   const cleanupRef = useRef<(() => void) | null>(null);
+  // 每个被委托的后代元素各自的清理函数，祖先卸载 / 换元素时一并摘掉。
+  const delegatedRef = useRef<Map<HTMLElement, () => void>>(new Map());
+  const delegate = options?.delegate ?? false;
   // React 每次渲染都会重新调用「内联箭头函数」形式的 ref，这里用 useCallback
   // 保住同一个函数身份，避免每次渲染都拆装一遍监听。
   return useCallback((el: T | null) => {
     cleanupRef.current?.();
     cleanupRef.current = null;
-    if (el) cleanupRef.current = attachAutoHide(el);
-  }, []);
+    for (const cleanup of delegatedRef.current.values()) cleanup();
+    delegatedRef.current.clear();
+    if (!el) return;
+
+    const cleanup = attachAutoHide(el);
+    if (!delegate) {
+      cleanupRef.current = cleanup;
+      return;
+    }
+
+    const managed = delegatedRef.current;
+
+    // 子树里所有带 data-scrollbar-autohide 的后代接管过来（不含 el 自身）：
+    // attachAutoHide 挂载时会把 data-scrollbar-visible 写成 "false"，样式据此
+    // 把滑块画成透明 —— 不提前挂的话，首次滚动前滑块仍是默认颜色。
+    const attachIfMarked = (node: Element) => {
+      if (!(node instanceof HTMLElement) || node === el) return;
+      if (!node.hasAttribute(SCROLLBAR_AUTOHIDE_ATTR)) return;
+      if (!managed.has(node)) managed.set(node, attachAutoHide(node));
+    };
+    const attachTree = (root: Element) => {
+      if (root instanceof HTMLElement && root !== el) attachIfMarked(root);
+      root.querySelectorAll?.(`[${SCROLLBAR_AUTOHIDE_ATTR}]`).forEach((n) => attachIfMarked(n));
+    };
+    el.querySelectorAll(`[${SCROLLBAR_AUTOHIDE_ATTR}]`).forEach((n) => attachIfMarked(n));
+
+    // 流式输出 / 切会话会不断插进新的 markdown 子树，用 MutationObserver 跟进；
+    // 节点被摘掉时连同监听一起清掉，免得 React 卸载后留下悬挂回调。
+    const mo = new MutationObserver((records) => {
+      for (const rec of records) {
+        rec.addedNodes.forEach((n) => {
+          if (n instanceof Element) attachTree(n);
+        });
+        rec.removedNodes.forEach((n) => {
+          if (n instanceof HTMLElement && managed.has(n)) {
+            managed.get(n)!();
+            managed.delete(n);
+          }
+        });
+      }
+    });
+    mo.observe(el, { childList: true, subtree: true });
+
+    // scroll 不冒泡，但捕获阶段能收到所有后代的滚动；pointermove 由后代自己处理，
+    // 指针离开后代（pointerleave 也不冒泡）时这里沿祖先链找到被管理的元素转发离开。
+    const findManaged = (target: EventTarget | null): HTMLElement | null => {
+      let node: Element | null = target instanceof Element ? target : null;
+      while (node && node !== el) {
+        if (node instanceof HTMLElement && managed.has(node)) return node;
+        node = node.parentElement;
+      }
+      return null;
+    };
+    const onScrollCapture = (e: Event) => {
+      const target = e.target;
+      if (target instanceof Element && target !== el) attachIfMarked(target);
+    };
+    const onPointerLeaveCapture = (e: Event) => {
+      const target = findManaged(e.target);
+      if (target) target.dispatchEvent(new Event("pointerleave"));
+    };
+    el.addEventListener("scroll", onScrollCapture, { capture: true, passive: true });
+    el.addEventListener("pointerleave", onPointerLeaveCapture, { capture: true });
+    cleanupRef.current = () => {
+      cleanup();
+      mo.disconnect();
+      el.removeEventListener("scroll", onScrollCapture, { capture: true });
+      el.removeEventListener("pointerleave", onPointerLeaveCapture, { capture: true });
+      for (const c of managed.values()) c();
+      managed.clear();
+    };
+  }, [delegate]);
 }

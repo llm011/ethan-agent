@@ -352,7 +352,7 @@ function formatDate(raw: string): string {
 
 function SearchResultList({ results }: { results: SearchResultCard[] }) {
   return (
-    <div className="flex gap-3 overflow-x-auto pb-1 rounded-md">
+    <div className="flex gap-3 overflow-x-auto pb-1 rounded-md" data-scrollbar-autohide>
       {results.map((r, i) => {
         let domain = "";
         try { domain = new URL(r.url).hostname.replace(/^www\./, ""); } catch {}

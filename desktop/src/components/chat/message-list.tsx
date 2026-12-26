@@ -1,5 +1,6 @@
 import { useRef, useEffect, useCallback, useState } from "react";
 import { ConversationFindContext, useRenderedConversationFind, type ConversationFindState } from "@ethan/shared/chat/conversation-find";
+import { useScrollbarAutoHide } from "@ethan/shared/lib/scrollbar-autohide";
 import { ArrowDown } from "lucide-react";
 import { MessageBubble } from "./message-bubble";
 import { QueryDots } from "./query-dots";
@@ -52,6 +53,16 @@ interface MessageListProps {
 
 export function MessageList({ find, messages, streaming, sessionId, onQuote, onCardAction, onRead, onShare, onDelete, onInject, pendingInjected, onRemoveInjected, onCancelTool, onActionConfirm, onResume, onRefresh, onLoadOlder, hasOlder, loadingOlder, annotationsByMessage, fetchIntermediate, fetchToolRaw: fetchToolRawProp }: MessageListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  // 对话区滚动条自动隐藏：消息流本身 + 它内部横向溢出的代码块/表格
+  // （delegate: 由本容器在捕获阶段统一驱动带 data-scrollbar-autohide 的后代，
+  // 那些节点是 markdown 渲染结果，没法逐个挂 ref；见 shared/lib/scrollbar-autohide.ts）。
+  const scrollbarRef = useScrollbarAutoHide<HTMLDivElement>({ delegate: true });
+  // 两个 ref 都要挂到同一个容器上：scrollRef 被跟随滚动 / 查找定位的既有逻辑用，
+  // scrollbarRef 是自动隐藏的 ref。React 只接受一个 ref，这里手动转发给两者。
+  const setScrollNode = useCallback((el: HTMLDivElement | null) => {
+    scrollRef.current = el;
+    scrollbarRef(el);
+  }, [scrollbarRef]);
   const findStyle = useRenderedConversationFind(scrollRef, find);
   const sentinelRef = useRef<HTMLDivElement>(null);
 
@@ -344,7 +355,7 @@ export function MessageList({ find, messages, streaming, sessionId, onQuote, onC
     <style>{findStyle + '\n[data-conversation-finding] [class*="line-clamp"] { -webkit-line-clamp: unset; }'}</style>
     {/* pl-7 给左侧圆点导航让位——圆点栏是 absolute left-0 w-7 叠在容器上的，
         不留padding 会被消息内容压住。 */}
-    <div ref={scrollRef} data-conversation-finding={find?.open || undefined} className="flex-1 min-h-0 overflow-y-auto p-4 pl-7">
+    <div ref={setScrollNode} data-scrollbar-autohide data-conversation-finding={find?.open || undefined} className="flex-1 min-h-0 overflow-y-auto p-4 pl-7">
       <div className="max-w-3xl mx-auto w-full flex flex-col gap-6">
         {/* 顶部加载更多指示器：
             本地还有未展开的消息、或服务端还有更早一页时都要挂哨兵。
