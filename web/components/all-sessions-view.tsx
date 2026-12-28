@@ -111,7 +111,7 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
   const [archiveLoading, setArchiveLoading] = useState(false);
   const [archiveMsg, setArchiveMsg] = useState("");
   const limit = 21;
-  const viewRef = useSessionsFooterLayout(sessions.length > 0, selectMode);
+  const viewRef = useSessionsFooterLayout(sessions.length > 0);
 
   // 侧栏分类入口通过 URL 参数进入：?category=scheduled|heartbeat|images 或 ?source=browser-extension。
   // 每次切换都先清空旧筛选再应用，避免残留上次选的渠道/模式导致结果为空。
@@ -457,345 +457,349 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
         onConfirm={doBatchDelete}
         onCancel={() => setBatchConfirm(false)}
       />
-      <div className="sessions-view__header relative p-4 border-b border-border bg-sidebar flex items-center justify-between gap-3 shrink-0 flex-wrap">
-        <HeaderFillet />
-        <h1 className="text-lg font-semibold shrink-0">全部对话 <span className="text-sm font-normal text-muted-foreground ml-1">({total})</span></h1>
-        <div className="flex items-center gap-2 flex-wrap">
-          <Button
-            variant={selectMode ? "default" : "outline"}
-            size="sm"
-            className="h-8 text-xs px-2.5"
-            onClick={() => (selectMode ? exitSelectMode() : setSelectMode(true))}
-            title="进入批量操作：勾选多个对话后统一删除 / 标记完成"
-          >
-            <ListChecks className="h-3.5 w-3.5 mr-1" />
-            {selectMode ? "退出批量" : "批量操作"}
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-8 text-xs px-2.5 text-muted-foreground hover:text-foreground"
-            disabled={cleanupLoading}
-            onClick={doCleanup}
-            title="清理试探性对话（hi/hello/你是谁/测试等）"
-          >
-            <Eraser className="h-3.5 w-3.5 mr-1" />
-            {cleanupLoading ? "清理中…" : "清理无意义对话"}
-          </Button>
-          {cleanupMsg && (
-            <span className="text-xs text-muted-foreground">{cleanupMsg}</span>
-          )}
-          {/* 定时/心跳/图片：互斥的排他筛选，选中后只显示该类会话 */}
-          {([
-            ["scheduled", "定时"],
-            ["heartbeat", "心跳"],
-            ["images", "图片"],
-          ] as const).map(([value, label]) => (
-            <Button
-              key={value}
-              variant={categoryFilter === value ? "default" : "outline"}
-              size="sm"
-              className="h-8 text-xs px-2.5"
-              onClick={() => setCategoryFilter(v => (v === value ? "" : value))}
-            >
-              {label}
-            </Button>
-          ))}
-          {/* 渠道筛选 */}
-          <Select value={filterSource || "__all__"} onValueChange={(v) => { if (v) setFilterSource(v === "__all__" ? "" : v); }}>
-            <SelectTrigger className="h-8 text-xs w-auto min-w-[88px] gap-1">
-              <SelectValue placeholder="渠道">
-                {(v: string) => ({ __all__: "全部渠道", ...SOURCE_FILTER_VALUES }[v] ?? "渠道")}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__all__" className="text-xs">全部渠道</SelectItem>
-              <SelectItem value={ACP_GROUP_KEY} className="text-xs">ACP / Orca</SelectItem>
-              <SelectItem value="acp" className="text-xs">ACP</SelectItem>
-              <SelectItem value="orca" className="text-xs">Orca</SelectItem>
-              <SelectItem value="orca-pi" className="text-xs">Orca (Pi)</SelectItem>
-              <SelectItem value="pi_bridge" className="text-xs">Orca (Pi)</SelectItem>
-              <SelectItem value="web" className="text-xs">Web</SelectItem>
-              <SelectItem value="desktop" className="text-xs">桌面端</SelectItem>
-              <SelectItem value="browser-extension" className="text-xs">浏览器插件</SelectItem>
-              <SelectItem value="lark" className="text-xs">飞书</SelectItem>
-              <SelectItem value="repl" className="text-xs">命令行</SelectItem>
-              <SelectItem value="cli" className="text-xs">CLI</SelectItem>
-              <SelectItem value="api" className="text-xs">API</SelectItem>
-              <SelectItem value="heartbeat" className="text-xs">心跳</SelectItem>
-              <SelectItem value="codex" className="text-xs">Codex</SelectItem>
-              <SelectItem value="claude" className="text-xs">Claude Code</SelectItem>
-              <SelectItem value="opencode" className="text-xs">OpenCode</SelectItem>
-            </SelectContent>
-          </Select>
-          {/* 模式筛选（数据驱动：默认 + 各对话模式） */}
-          <Select value={filterMode} onValueChange={(v) => { if (v) setFilterMode(v); }}>
-            <SelectTrigger className="h-8 text-xs w-auto min-w-[88px] gap-1">
-              <SelectValue placeholder="模式">
-                {(v: string) => {
-                  if (v === "__all__") return "全部模式";
-                  const cur = modes.find((m) => (m.key || "__default__") === v);
-                  if (!cur) return "模式";
-                  return (
-                    <span className="inline-flex items-center gap-1">
-                      {cur.icon && <span>{cur.icon}</span>}
-                      <span>{cur.label}</span>
-                    </span>
-                  );
-                }}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__all__" className="text-xs">全部模式</SelectItem>
-              {modes.map((m) => (
-                <SelectItem key={m.key || "__default__"} value={m.key || "__default__"} className="text-xs">
-                  <span className="inline-flex items-center gap-1">
-                    {m.icon && <span>{m.icon}</span>}
-                    <span>{m.label}</span>
-                  </span>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <div className="relative w-56">
-            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-            <Input
-              placeholder="搜索对话..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="pl-9 bg-background h-8 text-sm"
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* 批量操作条：仅在多选模式出现 */}
-      {selectMode && (
-        <div className="sessions-view__batch flex items-center gap-2 flex-wrap px-4 py-2.5 border-b border-border bg-primary/5 shrink-0">
-          <span className="text-xs font-medium">已选 {selectedIds.size} 项</span>
-          <Button variant="outline" size="sm" className="h-7 text-xs px-2" onClick={toggleSelectAll}>
-            {allSelected ? "取消全选" : "全选本页"}
-          </Button>
-          <span className="w-px h-5 bg-border mx-0.5" />
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-7 text-xs px-2"
-            disabled={batchBusy || selectedIds.size === 0}
-            onClick={() => doBatchToggleDone(true)}
-          >
-            <CircleCheck className="h-3.5 w-3.5 mr-1" />
-            标记完成
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-7 text-xs px-2"
-            disabled={batchBusy || selectedIds.size === 0}
-            onClick={() => doBatchToggleDone(false)}
-          >
-            取消完成
-          </Button>
-          <Button
-            variant="destructive"
-            size="sm"
-            className="h-7 text-xs px-2"
-            disabled={batchBusy || selectedIds.size === 0}
-            onClick={() => setBatchConfirm(true)}
-          >
-            <Trash2 className="h-3.5 w-3.5 mr-1" />
-            删除
-          </Button>
-          {batchBusy && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />}
-          {batchMsg && <span className="text-xs text-muted-foreground">{batchMsg}</span>}
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 text-xs px-2 ml-auto text-muted-foreground"
-            onClick={exitSelectMode}
-          >
-            退出
-          </Button>
-        </div>
-      )}
-
-      <div className="sessions-view__list flex-1 overflow-y-auto p-4">
-        {loading && sessions.length === 0 && archivedSessions.length === 0 ? (
-          <div className="flex items-center justify-center h-full">
-            <Loader2 className="h-8 w-8 animate-spin text-primary" />
-          </div>
-        ) : sessions.length === 0 && archivedSessions.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-full text-muted-foreground">
-            <MessageSquare className="h-12 w-12 mb-4 opacity-20" />
-            <p>未找到相关对话</p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-            {[...sessions, ...archivedSessions].map((session) => {
-              const sourceLabel: Record<string, string> = { lark: "飞书", repl: "命令行", cli: "CLI", api: "API", web: "Web", desktop: "桌面端", heartbeat: "心跳", codex: "Codex", claude: "Claude Code", opencode: "OpenCode", "browser-extension": "浏览器插件", acp: "ACP", orca: "Orca", "orca-pi": "Orca (Pi)", pi_bridge: "Orca (Pi)" };
-              const sourceColor: Record<string, string> = {
-                lark: "bg-blue-500/15 text-blue-600 dark:text-blue-400",
-                repl: "bg-purple-500/15 text-purple-600 dark:text-purple-400",
-                cli: "bg-purple-500/15 text-purple-600 dark:text-purple-400",
-                api: "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400",
-                web: "bg-green-500/15 text-green-600 dark:text-green-400",
-                desktop: "bg-cyan-500/15 text-cyan-600 dark:text-cyan-400",
-                heartbeat: "bg-orange-500/15 text-orange-600 dark:text-orange-400",
-                codex: "bg-teal-500/15 text-teal-600 dark:text-teal-400",
-                claude: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
-                opencode: "bg-rose-500/15 text-rose-600 dark:text-rose-400",
-                acp: "bg-violet-500/15 text-violet-600 dark:text-violet-400",
-                orca: "bg-blue-500/15 text-blue-600 dark:text-blue-400",
-                "orca-pi": "bg-blue-500/15 text-blue-600 dark:text-blue-400",
-                pi_bridge: "bg-blue-500/15 text-blue-600 dark:text-blue-400",
-              };
-              const src = session.source || "web";
-              // mode 分类的图标/配色（默认模式不展示徽标）
-              const modeAccentRing: Record<string, string> = {
-                blue: "ring-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-400",
-                pink: "ring-pink-500/30 bg-pink-500/10 text-pink-600 dark:text-pink-400",
-                amber: "ring-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400",
-                neutral: "ring-border bg-muted text-muted-foreground",
-              };
-              const curMode = session.mode ? modes.find((m) => m.key === session.mode) : undefined;
-              const modeRing = curMode ? (modeAccentRing[curMode.accent] ?? modeAccentRing.neutral) : "ring-border bg-muted/60 text-muted-foreground";
-              return (
-                <div
-                  key={session.id}
-                  onClick={() => (selectMode && !session.is_archived ? toggleSelect(session.id) : handlePreviewSession(session))}
-                  className={`group relative p-4 rounded-2xl border bg-card transition-all duration-200 cursor-pointer flex flex-col min-h-[112px] ${
-                    selectMode && selectedIds.has(session.id)
-                      ? "border-primary ring-1 ring-primary/40 shadow-lg shadow-primary/5"
-                      : "border-border hover:border-primary/40 hover:shadow-lg hover:shadow-primary/5 hover:-translate-y-0.5"
-                  }`}
+      <div className="sessions-view__body">
+        <div className="sessions-view__top">
+          <div className="relative p-4 border-b border-border bg-sidebar flex items-center justify-between gap-3 shrink-0 flex-wrap">
+            <HeaderFillet />
+            <h1 className="text-lg font-semibold shrink-0">全部对话 <span className="text-sm font-normal text-muted-foreground ml-1">({total})</span></h1>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Button
+                variant={selectMode ? "default" : "outline"}
+                size="sm"
+                className="h-8 text-xs px-2.5"
+                onClick={() => (selectMode ? exitSelectMode() : setSelectMode(true))}
+                title="进入批量操作：勾选多个对话后统一删除 / 标记完成"
+              >
+                <ListChecks className="h-3.5 w-3.5 mr-1" />
+                {selectMode ? "退出批量" : "批量操作"}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-8 text-xs px-2.5 text-muted-foreground hover:text-foreground"
+                disabled={cleanupLoading}
+                onClick={doCleanup}
+                title="清理试探性对话（hi/hello/你是谁/测试等）"
+              >
+                <Eraser className="h-3.5 w-3.5 mr-1" />
+                {cleanupLoading ? "清理中…" : "清理无意义对话"}
+              </Button>
+              {cleanupMsg && (
+                <span className="text-xs text-muted-foreground">{cleanupMsg}</span>
+              )}
+              {/* 定时/心跳/图片：互斥的排他筛选，选中后只显示该类会话 */}
+              {([
+                ["scheduled", "定时"],
+                ["heartbeat", "心跳"],
+                ["images", "图片"],
+              ] as const).map(([value, label]) => (
+                <Button
+                  key={value}
+                  variant={categoryFilter === value ? "default" : "outline"}
+                  size="sm"
+                  className="h-8 text-xs px-2.5"
+                  onClick={() => setCategoryFilter(v => (v === value ? "" : value))}
                 >
-                  {/* 多选模式下左上角显示勾选框（原生 checkbox，与设置页风格一致） */}
-                  {selectMode && !session.is_archived && (
-                    <Checkbox
-                      className="absolute top-3 right-3 z-10 cursor-pointer"
-                      checked={selectedIds.has(session.id)}
-                      onCheckedChange={() => toggleSelect(session.id)}
-                      onClick={(e) => e.stopPropagation()}
-                      aria-label="选择对话"
-                    />
-                  )}
-                  {!selectMode && !session.is_archived && hasUnread(session) && (
-                    <UnreadDot className="absolute top-3 right-3 ring-4 ring-card group-hover:opacity-0 transition-opacity" />
-                  )}
-                  <div className="flex items-start gap-2.5 mb-1">
-                    {/* mode/会话 图标头像 */}
-                    <div className={`shrink-0 h-9 w-9 rounded-xl ring-1 flex items-center justify-center text-base ${modeRing}`}>
-                      {curMode?.icon || <MessageSquare className="h-4 w-4 opacity-60" />}
-                    </div>
-                    {session.is_archived ? (
-                      <h3
-                        className="font-semibold text-sm text-card-foreground line-clamp-2 leading-snug group-hover:text-primary transition-colors flex-1 min-w-0 pt-0.5"
-                        dangerouslySetInnerHTML={{ __html: highlight(scheduledSessionTitle(session.title), search) }}
+                  {label}
+                </Button>
+              ))}
+              {/* 渠道筛选 */}
+              <Select value={filterSource || "__all__"} onValueChange={(v) => { if (v) setFilterSource(v === "__all__" ? "" : v); }}>
+                <SelectTrigger className="h-8 text-xs w-auto min-w-[88px] gap-1">
+                  <SelectValue placeholder="渠道">
+                    {(v: string) => ({ __all__: "全部渠道", ...SOURCE_FILTER_VALUES }[v] ?? "渠道")}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__all__" className="text-xs">全部渠道</SelectItem>
+                  <SelectItem value={ACP_GROUP_KEY} className="text-xs">ACP / Orca</SelectItem>
+                  <SelectItem value="acp" className="text-xs">ACP</SelectItem>
+                  <SelectItem value="orca" className="text-xs">Orca</SelectItem>
+                  <SelectItem value="orca-pi" className="text-xs">Orca (Pi)</SelectItem>
+                  <SelectItem value="pi_bridge" className="text-xs">Orca (Pi)</SelectItem>
+                  <SelectItem value="web" className="text-xs">Web</SelectItem>
+                  <SelectItem value="desktop" className="text-xs">桌面端</SelectItem>
+                  <SelectItem value="browser-extension" className="text-xs">浏览器插件</SelectItem>
+                  <SelectItem value="lark" className="text-xs">飞书</SelectItem>
+                  <SelectItem value="repl" className="text-xs">命令行</SelectItem>
+                  <SelectItem value="cli" className="text-xs">CLI</SelectItem>
+                  <SelectItem value="api" className="text-xs">API</SelectItem>
+                  <SelectItem value="heartbeat" className="text-xs">心跳</SelectItem>
+                  <SelectItem value="codex" className="text-xs">Codex</SelectItem>
+                  <SelectItem value="claude" className="text-xs">Claude Code</SelectItem>
+                  <SelectItem value="opencode" className="text-xs">OpenCode</SelectItem>
+                </SelectContent>
+              </Select>
+              {/* 模式筛选（数据驱动：默认 + 各对话模式） */}
+              <Select value={filterMode} onValueChange={(v) => { if (v) setFilterMode(v); }}>
+                <SelectTrigger className="h-8 text-xs w-auto min-w-[88px] gap-1">
+                  <SelectValue placeholder="模式">
+                    {(v: string) => {
+                      if (v === "__all__") return "全部模式";
+                      const cur = modes.find((m) => (m.key || "__default__") === v);
+                      if (!cur) return "模式";
+                      return (
+                        <span className="inline-flex items-center gap-1">
+                          {cur.icon && <span>{cur.icon}</span>}
+                          <span>{cur.label}</span>
+                        </span>
+                      );
+                    }}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__all__" className="text-xs">全部模式</SelectItem>
+                  {modes.map((m) => (
+                    <SelectItem key={m.key || "__default__"} value={m.key || "__default__"} className="text-xs">
+                      <span className="inline-flex items-center gap-1">
+                        {m.icon && <span>{m.icon}</span>}
+                        <span>{m.label}</span>
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <div className="relative w-56">
+                <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                <Input
+                  placeholder="搜索对话..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className="pl-9 bg-background h-8 text-sm"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* 批量操作条：仅在多选模式出现 */}
+          {selectMode && (
+            <div className="flex items-center gap-2 flex-wrap px-4 py-2.5 border-b border-border bg-primary/5 shrink-0">
+              <span className="text-xs font-medium">已选 {selectedIds.size} 项</span>
+              <Button variant="outline" size="sm" className="h-7 text-xs px-2" onClick={toggleSelectAll}>
+                {allSelected ? "取消全选" : "全选本页"}
+              </Button>
+              <span className="w-px h-5 bg-border mx-0.5" />
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 text-xs px-2"
+                disabled={batchBusy || selectedIds.size === 0}
+                onClick={() => doBatchToggleDone(true)}
+              >
+                <CircleCheck className="h-3.5 w-3.5 mr-1" />
+                标记完成
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 text-xs px-2"
+                disabled={batchBusy || selectedIds.size === 0}
+                onClick={() => doBatchToggleDone(false)}
+              >
+                取消完成
+              </Button>
+              <Button
+                variant="destructive"
+                size="sm"
+                className="h-7 text-xs px-2"
+                disabled={batchBusy || selectedIds.size === 0}
+                onClick={() => setBatchConfirm(true)}
+              >
+                <Trash2 className="h-3.5 w-3.5 mr-1" />
+                删除
+              </Button>
+              {batchBusy && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />}
+              {batchMsg && <span className="text-xs text-muted-foreground">{batchMsg}</span>}
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 text-xs px-2 ml-auto text-muted-foreground"
+                onClick={exitSelectMode}
+              >
+                退出
+              </Button>
+            </div>
+          )}
+        </div>
+
+        <div className="sessions-view__list flex-1 p-4">
+          {loading && sessions.length === 0 && archivedSessions.length === 0 ? (
+            <div className="flex items-center justify-center h-full">
+              <Loader2 className="h-8 w-8 animate-spin text-primary" />
+            </div>
+          ) : sessions.length === 0 && archivedSessions.length === 0 ? (
+            <div className="flex flex-col items-center justify-center h-full text-muted-foreground">
+              <MessageSquare className="h-12 w-12 mb-4 opacity-20" />
+              <p>未找到相关对话</p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              {[...sessions, ...archivedSessions].map((session) => {
+                const sourceLabel: Record<string, string> = { lark: "飞书", repl: "命令行", cli: "CLI", api: "API", web: "Web", desktop: "桌面端", heartbeat: "心跳", codex: "Codex", claude: "Claude Code", opencode: "OpenCode", "browser-extension": "浏览器插件", acp: "ACP", orca: "Orca", "orca-pi": "Orca (Pi)", pi_bridge: "Orca (Pi)" };
+                const sourceColor: Record<string, string> = {
+                  lark: "bg-blue-500/15 text-blue-600 dark:text-blue-400",
+                  repl: "bg-purple-500/15 text-purple-600 dark:text-purple-400",
+                  cli: "bg-purple-500/15 text-purple-600 dark:text-purple-400",
+                  api: "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400",
+                  web: "bg-green-500/15 text-green-600 dark:text-green-400",
+                  desktop: "bg-cyan-500/15 text-cyan-600 dark:text-cyan-400",
+                  heartbeat: "bg-orange-500/15 text-orange-600 dark:text-orange-400",
+                  codex: "bg-teal-500/15 text-teal-600 dark:text-teal-400",
+                  claude: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
+                  opencode: "bg-rose-500/15 text-rose-600 dark:text-rose-400",
+                  acp: "bg-violet-500/15 text-violet-600 dark:text-violet-400",
+                  orca: "bg-blue-500/15 text-blue-600 dark:text-blue-400",
+                  "orca-pi": "bg-blue-500/15 text-blue-600 dark:text-blue-400",
+                  pi_bridge: "bg-blue-500/15 text-blue-600 dark:text-blue-400",
+                };
+                const src = session.source || "web";
+                // mode 分类的图标/配色（默认模式不展示徽标）
+                const modeAccentRing: Record<string, string> = {
+                  blue: "ring-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-400",
+                  pink: "ring-pink-500/30 bg-pink-500/10 text-pink-600 dark:text-pink-400",
+                  amber: "ring-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400",
+                  neutral: "ring-border bg-muted text-muted-foreground",
+                };
+                const curMode = session.mode ? modes.find((m) => m.key === session.mode) : undefined;
+                const modeRing = curMode ? (modeAccentRing[curMode.accent] ?? modeAccentRing.neutral) : "ring-border bg-muted/60 text-muted-foreground";
+                return (
+                  <div
+                    key={session.id}
+                    onClick={() => (selectMode && !session.is_archived ? toggleSelect(session.id) : handlePreviewSession(session))}
+                    className={`group relative p-4 rounded-2xl border bg-card transition-all duration-200 cursor-pointer flex flex-col min-h-[112px] ${
+                      selectMode && selectedIds.has(session.id)
+                        ? "border-primary ring-1 ring-primary/40 shadow-lg shadow-primary/5"
+                        : "border-border hover:border-primary/40 hover:shadow-lg hover:shadow-primary/5 hover:-translate-y-0.5"
+                    }`}
+                  >
+                    {/* 多选模式下左上角显示勾选框（原生 checkbox，与设置页风格一致） */}
+                    {selectMode && !session.is_archived && (
+                      <Checkbox
+                        className="absolute top-3 right-3 z-10 cursor-pointer"
+                        checked={selectedIds.has(session.id)}
+                        onCheckedChange={() => toggleSelect(session.id)}
+                        onClick={(e) => e.stopPropagation()}
+                        aria-label="选择对话"
                       />
-                    ) : editingId === session.id ? (
-                      <div className="flex items-center gap-1 flex-1 min-w-0" onClick={e => e.stopPropagation()}>
-                        <Input
-                          autoFocus
-                          value={editingTitle}
-                          onChange={e => setEditingTitle(e.target.value)}
-                          onKeyDown={e => {
-                            if (e.key === "Enter") commitRename(session.id);
-                            if (e.key === "Escape") setEditingId(null);
-                          }}
-                          className="h-auto flex-1 min-w-0 bg-transparent outline-none border-b border-primary text-sm font-medium"
-                        />
-                        <Button variant="ghost" size="icon-xs" onClick={e => { e.stopPropagation(); commitRename(session.id); }} className="size-6 shrink-0 rounded px-0 text-primary hover:bg-transparent hover:text-primary"><Check className="h-3.5 w-3.5" /></Button>
-                        <Button variant="ghost" size="icon-xs" onClick={e => { e.stopPropagation(); setEditingId(null); }} className="size-6 shrink-0 rounded px-0 text-muted-foreground hover:bg-transparent hover:text-muted-foreground"><X className="h-3.5 w-3.5" /></Button>
+                    )}
+                    {!selectMode && !session.is_archived && hasUnread(session) && (
+                      <UnreadDot className="absolute top-3 right-3 ring-4 ring-card group-hover:opacity-0 transition-opacity" />
+                    )}
+                    <div className="flex items-start gap-2.5 mb-1">
+                      {/* mode/会话 图标头像 */}
+                      <div className={`shrink-0 h-9 w-9 rounded-xl ring-1 flex items-center justify-center text-base ${modeRing}`}>
+                        {curMode?.icon || <MessageSquare className="h-4 w-4 opacity-60" />}
                       </div>
-                    ) : (
-                      <h3
-                        className="font-semibold text-sm text-card-foreground line-clamp-2 leading-snug group-hover:text-primary transition-colors flex-1 min-w-0 pt-0.5"
+                      {session.is_archived ? (
+                        <h3
+                          className="font-semibold text-sm text-card-foreground line-clamp-2 leading-snug group-hover:text-primary transition-colors flex-1 min-w-0 pt-0.5"
+                          dangerouslySetInnerHTML={{ __html: highlight(scheduledSessionTitle(session.title), search) }}
+                        />
+                      ) : editingId === session.id ? (
+                        <div className="flex items-center gap-1 flex-1 min-w-0" onClick={e => e.stopPropagation()}>
+                          <Input
+                            autoFocus
+                            value={editingTitle}
+                            onChange={e => setEditingTitle(e.target.value)}
+                            onKeyDown={e => {
+                              if (e.key === "Enter") commitRename(session.id);
+                              if (e.key === "Escape") setEditingId(null);
+                            }}
+                            className="h-auto flex-1 min-w-0 bg-transparent outline-none border-b border-primary text-sm font-medium"
+                          />
+                          <Button variant="ghost" size="icon-xs" onClick={e => { e.stopPropagation(); commitRename(session.id); }} className="size-6 shrink-0 rounded px-0 text-primary hover:bg-transparent hover:text-primary"><Check className="h-3.5 w-3.5" /></Button>
+                          <Button variant="ghost" size="icon-xs" onClick={e => { e.stopPropagation(); setEditingId(null); }} className="size-6 shrink-0 rounded px-0 text-muted-foreground hover:bg-transparent hover:text-muted-foreground"><X className="h-3.5 w-3.5" /></Button>
+                        </div>
+                      ) : (
+                        <h3
+                          className="font-semibold text-sm text-card-foreground line-clamp-2 leading-snug group-hover:text-primary transition-colors flex-1 min-w-0 pt-0.5"
+                          dangerouslySetInnerHTML={{
+                            __html: highlight(scheduledSessionTitle(session.title), search)
+                          }}
+                        />
+                      )}
+                      {!session.is_archived && (
+                      <div className={`flex items-center gap-0.5 transition-opacity shrink-0 ${selectMode ? "hidden" : "opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100"}`}>
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          onClick={e => handleTogglePin(session.id, e)}
+                          className="size-7 rounded-lg p-1.5 text-muted-foreground hover:bg-primary/10 hover:text-primary"
+                          title={session.pinned_at && session.pinned_at > 0 ? "取消置顶" : "置顶"}
+                        >
+                          {session.pinned_at && session.pinned_at > 0
+                            ? <PinOff className="h-3.5 w-3.5" />
+                            : <Pin className="h-3.5 w-3.5" />}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          onClick={e => handleToggleDone(session.id, session.title, e)}
+                          className="size-7 rounded-lg p-1.5 text-muted-foreground hover:bg-primary/10 hover:text-primary"
+                          title={session.title.startsWith("✅") ? "取消完成标记（仅标识标题，会话仍可继续聊）" : "标记完成（仅标识标题，会话仍可继续聊）"}
+                        >
+                          <CircleCheck className={`h-3.5 w-3.5 ${session.title.startsWith("✅") ? "text-primary" : ""}`} />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          onClick={e => { e.stopPropagation(); setEditingTitle(session.title); setEditingId(session.id); }}
+                          className="size-7 rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          onClick={e => { e.stopPropagation(); handleDelete(session.id); }}
+                          className="size-7 rounded-lg p-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+                      )}
+                    </div>
+
+                    {session.snippet && (
+                      <p
+                        className="text-xs text-muted-foreground/70 line-clamp-1 mb-2 pl-[46px]"
                         dangerouslySetInnerHTML={{
-                          __html: highlight(scheduledSessionTitle(session.title), search)
+                          __html: highlight(session.snippet.slice(0, 40), search)
                         }}
                       />
                     )}
-                    {!session.is_archived && (
-                    <div className={`flex items-center gap-0.5 transition-opacity shrink-0 ${selectMode ? "hidden" : "opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100"}`}>
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        onClick={e => handleTogglePin(session.id, e)}
-                        className="size-7 rounded-lg p-1.5 text-muted-foreground hover:bg-primary/10 hover:text-primary"
-                        title={session.pinned_at && session.pinned_at > 0 ? "取消置顶" : "置顶"}
-                      >
-                        {session.pinned_at && session.pinned_at > 0
-                          ? <PinOff className="h-3.5 w-3.5" />
-                          : <Pin className="h-3.5 w-3.5" />}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        onClick={e => handleToggleDone(session.id, session.title, e)}
-                        className="size-7 rounded-lg p-1.5 text-muted-foreground hover:bg-primary/10 hover:text-primary"
-                        title={session.title.startsWith("✅") ? "取消完成标记（仅标识标题，会话仍可继续聊）" : "标记完成（仅标识标题，会话仍可继续聊）"}
-                      >
-                        <CircleCheck className={`h-3.5 w-3.5 ${session.title.startsWith("✅") ? "text-primary" : ""}`} />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        onClick={e => { e.stopPropagation(); setEditingTitle(session.title); setEditingId(session.id); }}
-                        className="size-7 rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        onClick={e => { e.stopPropagation(); handleDelete(session.id); }}
-                        className="size-7 rounded-lg p-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
-                    )}
-                  </div>
 
-                  {session.snippet && (
-                    <p
-                      className="text-xs text-muted-foreground/70 line-clamp-1 mb-2 pl-[46px]"
-                      dangerouslySetInnerHTML={{
-                        __html: highlight(session.snippet.slice(0, 40), search)
-                      }}
-                    />
-                  )}
-
-                  <div className="flex items-center gap-1.5 mt-auto flex-wrap pl-[46px]">
-                    {session.is_archived && (
-                      <Badge variant="outline" className="text-[10px] px-1.5 py-0 h-4 font-medium text-muted-foreground border-dashed" title={session.archive_file || ""}>
-                        已归档
-                      </Badge>
-                    )}
-                    <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${sourceColor[src] || sourceColor.web}`}>
-                      {sourceLabel[src] || src}
-                    </span>
-                    {curMode && (
-                      <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium inline-flex items-center gap-0.5 ${modeAccentRing[curMode.accent] ?? modeAccentRing.neutral}`}>
-                        <span>{curMode.icon}</span>{curMode.label}
+                    <div className="flex items-center gap-1.5 mt-auto flex-wrap pl-[46px]">
+                      {session.is_archived && (
+                        <Badge variant="outline" className="text-[10px] px-1.5 py-0 h-4 font-medium text-muted-foreground border-dashed" title={session.archive_file || ""}>
+                          已归档
+                        </Badge>
+                      )}
+                      <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${sourceColor[src] || sourceColor.web}`}>
+                        {sourceLabel[src] || src}
                       </span>
-                    )}
-                    <span className="text-[10px] text-muted-foreground">
-                      {format(session.updated_at * 1000, "MM-dd HH:mm")}
-                    </span>
-                    <span className="text-[10px] text-muted-foreground ml-auto truncate max-w-[100px]">
-                      {session.model.split('/').pop() || session.model}
-                    </span>
+                      {curMode && (
+                        <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium inline-flex items-center gap-0.5 ${modeAccentRing[curMode.accent] ?? modeAccentRing.neutral}`}>
+                          <span>{curMode.icon}</span>{curMode.label}
+                        </span>
+                      )}
+                      <span className="text-[10px] text-muted-foreground">
+                        {format(session.updated_at * 1000, "MM-dd HH:mm")}
+                      </span>
+                      <span className="text-[10px] text-muted-foreground ml-auto truncate max-w-[100px]">
+                        {session.model.split('/').pop() || session.model}
+                      </span>
+                    </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
+                );
+              })}
+            </div>
+          )}
 
+        </div>
       </div>
 
-      {/* 空间足够时底栏常驻；放不下时允许换行，并随矮窗中的列表滚动。 */}
+      {/* 底栏独立于会话列表滚动，加载更多时操作仍留在原处。 */}
       <footer className="sessions-footer shrink-0 px-4 pb-5 pt-4">
         <div className="sessions-footer__cq">
           <div className="sessions-footer__row">

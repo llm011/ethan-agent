@@ -1,13 +1,34 @@
 /* 「全部对话」底部栏：分页 + 加载已归档会话 */
 
-/* 空间紧张时让整个页面可滚动，页头、列表和底栏都不会被窗口裁掉。 */
-.sessions-view:not([data-fixed-footer]) {
+/* 列表与页头共享一个滚动区，底栏在其外；追加卡片不会把操作推到列表底部。 */
+.sessions-view__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-block-size: 0;
   overflow-y: auto;
+  /* 保留 HeaderFillet 向侧栏延伸的 1px。 */
+  margin-inline-start: -1px;
+  padding-inline-start: 1px;
 }
 
-.sessions-view:not([data-fixed-footer]) > .sessions-view__list {
+.sessions-view__top {
   flex-shrink: 0;
-  overflow: visible;
+}
+
+/* 空间够时页头保持常驻，矮窗下可随列表滚出视口。两种布局使用同一滚动区。 */
+.sessions-view__top[data-sticky] {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background: var(--background);
+}
+
+.sessions-footer {
+  max-block-size: 50%;
+  overflow-y: auto;
+  /* 底栏需要滚动时仍保持可用宽度不变，避免换行和溢出相互影响。 */
+  scrollbar-gutter: stable both-edges;
 }
 
 .sessions-footer__cq {

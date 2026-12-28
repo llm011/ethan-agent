@@ -1,18 +1,17 @@
 import { useLayoutEffect, useRef } from "react";
 
 /** Fit the shared footer to the rendered controls, including user font sizing. */
-export function useSessionsFooterLayout(hasPager: boolean, hasBatchBar: boolean) {
+export function useSessionsFooterLayout(hasPager: boolean) {
   const viewRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
     const view = viewRef.current;
-    const header = view?.querySelector(".sessions-view__header");
-    const batchBar = view?.querySelector(".sessions-view__batch");
-    const footer = view?.querySelector(".sessions-footer");
-    const row = footer?.querySelector(".sessions-footer__row");
+    const body = view?.querySelector(".sessions-view__body");
+    const top = body?.querySelector(".sessions-view__top");
+    const row = view?.querySelector(".sessions-footer__row");
     const pager = row?.querySelector(".sessions-footer__pager");
     const archive = row?.querySelector(".sessions-footer__archive");
-    if (!view || !header || !footer || !row || !archive) return;
+    if (!body || !top || !row || !archive) return;
 
     const fit = () => {
       const gap = parseFloat(getComputedStyle(row).columnGap);
@@ -21,10 +20,9 @@ export function useSessionsFooterLayout(hasPager: boolean, hasBatchBar: boolean)
         pager.getBoundingClientRect().width + 2 * (gap + archive.getBoundingClientRect().width);
       row.toggleAttribute("data-inline", inline);
 
-      const available = view.clientHeight - header.getBoundingClientRect().height -
-        (batchBar?.getBoundingClientRect().height ?? 0) - footer.getBoundingClientRect().height;
-      // Keep a usable list viewport; otherwise scroll the whole view, including the footer.
-      view.toggleAttribute("data-fixed-footer", available >= 4 * parseFloat(getComputedStyle(view).fontSize));
+      // Sticky positioning doesn't change the scrollport size or the header's flow height.
+      const available = body.clientHeight - top.getBoundingClientRect().height;
+      top.toggleAttribute("data-sticky", available >= 4 * parseFloat(getComputedStyle(body).fontSize));
     };
 
     fit();
@@ -34,14 +32,14 @@ export function useSessionsFooterLayout(hasPager: boolean, hasBatchBar: boolean)
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(fit);
     });
-    for (const el of [view, header, batchBar, footer, row, pager, archive]) {
+    for (const el of [body, top, row, pager, archive]) {
       if (el) observer.observe(el, { box: "border-box" });
     }
     return () => {
       observer.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [hasPager, hasBatchBar]);
+  }, [hasPager]);
 
   return viewRef;
 }
