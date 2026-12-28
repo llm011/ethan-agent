@@ -43,7 +43,7 @@ function openMenu(name = "更多操作") {
   fireEvent.mouseDown(screen.getByRole("button", { name }), { button: 0 });
 }
 
-describe("DropdownMenu 兼容层（Prism 0.2.0 样式桥接）", () => {
+describe("DropdownMenu 兼容层（Prism 0.3.1）", () => {
   it("展开后渲染 prism-menu 类与 Ethan 的 popover 视觉类，并关闭时卸载", async () => {
     render(
       <DropdownMenu>
@@ -144,7 +144,7 @@ describe("DropdownMenu 兼容层（Prism 0.2.0 样式桥接）", () => {
             >
               显示已暂停
             </DropdownMenuCheckboxItem>
-            <DropdownMenuRadioGroup value={value} onValueChange={setValue}>
+            <DropdownMenuRadioGroup value={value} onValueChange={(value) => setValue(String(value))}>
               <DropdownMenuRadioItem value="a">最近</DropdownMenuRadioItem>
               <DropdownMenuRadioItem value="b">最早</DropdownMenuRadioItem>
             </DropdownMenuRadioGroup>
@@ -161,11 +161,17 @@ describe("DropdownMenu 兼容层（Prism 0.2.0 样式桥接）", () => {
     expect(
       document.querySelector("[data-slot='dropdown-menu-checkbox-item']"),
     ).toHaveAttribute("data-checked", "");
+    expect(
+      document.querySelector("[data-slot='dropdown-menu-checkbox-item-indicator']"),
+    ).toBeTruthy();
     expect(screen.getByText("显示已暂停")).toBeTruthy();
 
     realClick(screen.getByText("最早"));
     expect(
       document.querySelector("[data-slot='dropdown-menu-radio-item'][data-checked]"),
+    ).toBeTruthy();
+    expect(
+      document.querySelector("[data-slot='dropdown-menu-radio-item-indicator']"),
     ).toBeTruthy();
   });
 
@@ -185,6 +191,34 @@ describe("DropdownMenu 兼容层（Prism 0.2.0 样式桥接）", () => {
 
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     await waitFor(() => expect(screen.queryByText("重命名")).toBeNull());
+  });
+
+  it("菜单项点击不冒泡触发行选择，Esc 关闭后焦点回到触发器", async () => {
+    const onRowSelect = vi.fn();
+    render(
+      <div role="row" onClick={onRowSelect}>
+        <DropdownMenu>
+          <DropdownMenuTrigger>更多操作</DropdownMenuTrigger>
+          <DropdownMenuContent onClick={(event) => event.stopPropagation()}>
+            <DropdownMenuItem>删除</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>,
+    );
+
+    const trigger = screen.getByRole("button", { name: "更多操作" });
+    openMenu();
+    const item = await screen.findByText("删除");
+    realClick(item);
+
+    expect(onRowSelect).not.toHaveBeenCalled();
+
+    // 重新打开后验证 Esc 的焦点归还。
+    openMenu();
+    await screen.findByText("删除");
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByText("删除")).toBeNull());
+    expect(document.activeElement).toBe(trigger);
   });
 
   it("定位 props 透传：side=top 与 align=end 仍可用", async () => {

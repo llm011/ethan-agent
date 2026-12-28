@@ -1,34 +1,34 @@
-
 import * as React from "react"
-import { Menu as MenuPrimitive } from "@base-ui/react/menu"
+import { DropdownMenu as PrismDropdownMenu } from "@llm011/prism-ui/react/dropdown-menu"
 
 import { cn } from "../lib/utils"
-import { ChevronRightIcon, CheckIcon } from "lucide-react"
-
+import { CheckIcon } from "lucide-react"
 /**
- * DropdownMenu 兼容层（Prism 0.2.0 桥接）。
+ * DropdownMenu 兼容层（Prism 0.3.1）。
  *
- * Prism 0.2.0 只导出 `DropdownMenu.Root/Trigger/Item/Separator/Content`，且
- * `Content` 不接受 `className` / `side` / `sideOffset` / `onClick`，也没有
- * Group/Label、Submenu、CheckboxItem、RadioItem。Ethan 的 4 处消费点
- * （两端 Sidebar 与 agenda-view）依赖 `align="end"`、`side="bottom"`、
- * `onClick={(e) => e.stopPropagation()}` 与 destructive item 变体，不能降级。
- *
- * 因此这里保留 Base UI `Menu` 的交互骨架与全部导出，只在视觉层复用 Prism
- * 的 `.prism-menu` / `.prism-menu-item` 类（token 由 prism-theme.css 桥接到
- * Ethan 主题）。Prism 补齐上述能力后再整体切换。
+ * Prism 0.3.1 已支持 Ethan 使用的定位、className、onClick、Group/Label、
+ * Submenu、CheckboxItem、RadioItem 与 Arrow；这里继续保留 Ethan 的默认尺寸、
+ * data-slot、视觉类和业务事件签名。
  */
-function DropdownMenu({ ...props }: MenuPrimitive.Root.Props) {
-  return <MenuPrimitive.Root data-slot="dropdown-menu" {...props} />
+function DropdownMenu({ ...props }: React.ComponentProps<typeof PrismDropdownMenu.Root>) {
+  return <PrismDropdownMenu.Root data-slot="dropdown-menu" {...props} />
 }
 
-function DropdownMenuPortal({ ...props }: MenuPrimitive.Portal.Props) {
-  return <MenuPrimitive.Portal data-slot="dropdown-menu-portal" {...props} />
+function DropdownMenuPortal({
+  ...props
+}: React.ComponentProps<typeof PrismDropdownMenu.Portal>) {
+  return <PrismDropdownMenu.Portal data-slot="dropdown-menu-portal" {...props} />
 }
 
-function DropdownMenuTrigger({ ...props }: MenuPrimitive.Trigger.Props) {
-  return <MenuPrimitive.Trigger data-slot="dropdown-menu-trigger" {...props} />
+function DropdownMenuTrigger({
+  ...props
+}: React.ComponentProps<typeof PrismDropdownMenu.Trigger>) {
+  return <PrismDropdownMenu.Trigger data-slot="dropdown-menu-trigger" {...props} />
 }
+
+type DropdownMenuContentProps = React.ComponentProps<
+  typeof PrismDropdownMenu.Content
+>
 
 function DropdownMenuContent({
   align = "start",
@@ -37,45 +37,38 @@ function DropdownMenuContent({
   sideOffset = 4,
   className,
   ...props
-}: MenuPrimitive.Popup.Props &
-  Pick<
-    MenuPrimitive.Positioner.Props,
-    "align" | "alignOffset" | "side" | "sideOffset"
-  >) {
+}: DropdownMenuContentProps) {
   return (
-    <MenuPrimitive.Portal>
-      <MenuPrimitive.Positioner
-        className="isolate z-50 outline-none"
-        align={align}
-        alignOffset={alignOffset}
-        side={side}
-        sideOffset={sideOffset}
-      >
-        <MenuPrimitive.Popup
-          data-slot="dropdown-menu-content"
-          className={cn("prism-menu prism-root z-50 max-h-(--available-height) w-(--anchor-width) min-w-32 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 outline-none data-[side=bottom]:slide-in-from-top-2 data-[side=inline-end]:slide-in-from-left-2 data-[side=inline-start]:slide-in-from-right-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:overflow-hidden data-closed:fade-out-0 data-closed:zoom-out-95", className )}
-          {...props}
-        />
-      </MenuPrimitive.Positioner>
-    </MenuPrimitive.Portal>
+    <PrismDropdownMenu.Content
+      data-slot="dropdown-menu-content"
+      align={align}
+      alignOffset={alignOffset}
+      side={side}
+      sideOffset={sideOffset}
+      className={cn(
+        "z-50 max-h-(--available-height) w-(--anchor-width) min-w-32 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 outline-none data-[side=bottom]:slide-in-from-top-2 data-[side=inline-end]:slide-in-from-left-2 data-[side=inline-start]:slide-in-from-right-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:overflow-hidden data-closed:fade-out-0 data-closed:zoom-out-95",
+        className
+      )}
+      {...props}
+    />
   )
 }
 
-function DropdownMenuGroup({ ...props }: MenuPrimitive.Group.Props) {
-  return <MenuPrimitive.Group data-slot="dropdown-menu-group" {...props} />
+function DropdownMenuGroup({
+  ...props
+}: React.ComponentProps<typeof PrismDropdownMenu.Group>) {
+  return <PrismDropdownMenu.Group data-slot="dropdown-menu-group" {...props} />
 }
 
 function DropdownMenuLabel({
   className,
   inset,
   ...props
-}: MenuPrimitive.GroupLabel.Props & {
-  inset?: boolean
-}) {
+}: React.ComponentProps<typeof PrismDropdownMenu.Label>) {
   return (
-    <MenuPrimitive.GroupLabel
+    <PrismDropdownMenu.Label
       data-slot="dropdown-menu-label"
-      data-inset={inset}
+      inset={inset}
       className={cn(
         "px-1.5 py-1 text-xs font-medium text-muted-foreground data-inset:pl-7",
         className
@@ -90,17 +83,14 @@ function DropdownMenuItem({
   inset,
   variant = "default",
   ...props
-}: MenuPrimitive.Item.Props & {
-  inset?: boolean
-  variant?: "default" | "destructive"
-}) {
+}: React.ComponentProps<typeof PrismDropdownMenu.Item>) {
   return (
-    <MenuPrimitive.Item
+    <PrismDropdownMenu.Item
       data-slot="dropdown-menu-item"
-      data-inset={inset}
-      data-variant={variant}
+      inset={inset}
+      variant={variant}
       className={cn(
-        "prism-menu-item group/dropdown-menu-item relative flex cursor-default items-center gap-1.5 rounded-md px-1.5 py-1 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground data-inset:pl-7 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 data-[variant=destructive]:*:[svg]:text-destructive",
+        "group/dropdown-menu-item relative flex cursor-default items-center gap-1.5 rounded-md px-1.5 py-1 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground data-inset:pl-7 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 data-[variant=destructive]:*:[svg]:text-destructive",
         className
       )}
       {...props}
@@ -108,8 +98,10 @@ function DropdownMenuItem({
   )
 }
 
-function DropdownMenuSub({ ...props }: MenuPrimitive.SubmenuRoot.Props) {
-  return <MenuPrimitive.SubmenuRoot data-slot="dropdown-menu-sub" {...props} />
+function DropdownMenuSub({
+  ...props
+}: React.ComponentProps<typeof PrismDropdownMenu.Sub>) {
+  return <PrismDropdownMenu.Sub data-slot="dropdown-menu-sub" {...props} />
 }
 
 function DropdownMenuSubTrigger({
@@ -117,13 +109,11 @@ function DropdownMenuSubTrigger({
   inset,
   children,
   ...props
-}: MenuPrimitive.SubmenuTrigger.Props & {
-  inset?: boolean
-}) {
+}: React.ComponentProps<typeof PrismDropdownMenu.SubTrigger>) {
   return (
-    <MenuPrimitive.SubmenuTrigger
+    <PrismDropdownMenu.SubTrigger
       data-slot="dropdown-menu-sub-trigger"
-      data-inset={inset}
+      inset={inset}
       className={cn(
         "flex cursor-default items-center gap-1.5 rounded-md px-1.5 py-1 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground data-inset:pl-7 data-popup-open:bg-accent data-popup-open:text-accent-foreground data-open:bg-accent data-open:text-accent-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
@@ -131,8 +121,7 @@ function DropdownMenuSubTrigger({
       {...props}
     >
       {children}
-      <ChevronRightIcon className="ml-auto" />
-    </MenuPrimitive.SubmenuTrigger>
+    </PrismDropdownMenu.SubTrigger>
   )
 }
 
@@ -145,13 +134,16 @@ function DropdownMenuSubContent({
   ...props
 }: React.ComponentProps<typeof DropdownMenuContent>) {
   return (
-    <DropdownMenuContent
+    <PrismDropdownMenu.SubContent
       data-slot="dropdown-menu-sub-content"
-      className={cn("w-auto min-w-[96px] rounded-lg bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-foreground/10 duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95", className )}
       align={align}
       alignOffset={alignOffset}
       side={side}
       sideOffset={sideOffset}
+      className={cn(
+        "w-auto min-w-[96px] rounded-lg bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-foreground/10 duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+        className
+      )}
       {...props}
     />
   )
@@ -161,39 +153,39 @@ function DropdownMenuCheckboxItem({
   className,
   children,
   checked,
-  inset,
+  indicator,
   ...props
-}: MenuPrimitive.CheckboxItem.Props & {
-  inset?: boolean
-}) {
+}: React.ComponentProps<typeof PrismDropdownMenu.CheckboxItem>) {
   return (
-    <MenuPrimitive.CheckboxItem
+    <PrismDropdownMenu.CheckboxItem
       data-slot="dropdown-menu-checkbox-item"
-      data-inset={inset}
+      checked={checked}
+      indicator={
+        indicator === false ? false : (
+          <span
+            data-slot="dropdown-menu-checkbox-item-indicator"
+            className="flex items-center justify-center"
+          >
+            {indicator ?? <CheckIcon className="h-3.5 w-3.5" />}
+          </span>
+        )
+      }
       className={cn(
         "relative flex cursor-default items-center gap-1.5 rounded-md py-1 pr-8 pl-1.5 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground focus:**:text-accent-foreground data-inset:pl-7 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
-      checked={checked}
       {...props}
     >
-      <span
-        className="pointer-events-none absolute right-2 flex items-center justify-center"
-        data-slot="dropdown-menu-checkbox-item-indicator"
-      >
-        <MenuPrimitive.CheckboxItemIndicator>
-          <CheckIcon
-          />
-        </MenuPrimitive.CheckboxItemIndicator>
-      </span>
       {children}
-    </MenuPrimitive.CheckboxItem>
+    </PrismDropdownMenu.CheckboxItem>
   )
 }
 
-function DropdownMenuRadioGroup({ ...props }: MenuPrimitive.RadioGroup.Props) {
+function DropdownMenuRadioGroup({
+  ...props
+}: React.ComponentProps<typeof PrismDropdownMenu.RadioGroup>) {
   return (
-    <MenuPrimitive.RadioGroup
+    <PrismDropdownMenu.RadioGroup
       data-slot="dropdown-menu-radio-group"
       {...props}
     />
@@ -203,41 +195,39 @@ function DropdownMenuRadioGroup({ ...props }: MenuPrimitive.RadioGroup.Props) {
 function DropdownMenuRadioItem({
   className,
   children,
-  inset,
+  indicator,
   ...props
-}: MenuPrimitive.RadioItem.Props & {
-  inset?: boolean
-}) {
+}: React.ComponentProps<typeof PrismDropdownMenu.RadioItem>) {
   return (
-    <MenuPrimitive.RadioItem
+    <PrismDropdownMenu.RadioItem
       data-slot="dropdown-menu-radio-item"
-      data-inset={inset}
+      indicator={
+        indicator === false ? false : (
+          <span
+            data-slot="dropdown-menu-radio-item-indicator"
+            className="flex items-center justify-center"
+          >
+            {indicator ?? <CheckIcon className="h-3.5 w-3.5" />}
+          </span>
+        )
+      }
       className={cn(
         "relative flex cursor-default items-center gap-1.5 rounded-md py-1 pr-8 pl-1.5 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground focus:**:text-accent-foreground data-inset:pl-7 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
       {...props}
     >
-      <span
-        className="pointer-events-none absolute right-2 flex items-center justify-center"
-        data-slot="dropdown-menu-radio-item-indicator"
-      >
-        <MenuPrimitive.RadioItemIndicator>
-          <CheckIcon
-          />
-        </MenuPrimitive.RadioItemIndicator>
-      </span>
       {children}
-    </MenuPrimitive.RadioItem>
+    </PrismDropdownMenu.RadioItem>
   )
 }
 
 function DropdownMenuSeparator({
   className,
   ...props
-}: MenuPrimitive.Separator.Props) {
+}: React.ComponentProps<typeof PrismDropdownMenu.Separator>) {
   return (
-    <MenuPrimitive.Separator
+    <PrismDropdownMenu.Separator
       data-slot="dropdown-menu-separator"
       className={cn("-mx-1 my-1 h-px bg-border", className)}
       {...props}
@@ -248,9 +238,9 @@ function DropdownMenuSeparator({
 function DropdownMenuShortcut({
   className,
   ...props
-}: React.ComponentProps<"span">) {
+}: React.ComponentProps<typeof PrismDropdownMenu.Shortcut>) {
   return (
-    <span
+    <PrismDropdownMenu.Shortcut
       data-slot="dropdown-menu-shortcut"
       className={cn(
         "ml-auto text-xs tracking-widest text-muted-foreground group-focus/dropdown-menu-item:text-accent-foreground",
