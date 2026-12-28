@@ -2,11 +2,12 @@
 
 import { useState, useEffect } from "react";
 import { Button } from "@ethan/shared/ui/button";
-import { Input } from "@ethan/shared/ui/input";
 import {
   fetchFastRules, fetchFastRuleOptions, updateFastRules,
   FastRules, FastRule, FastRuleOptions,
 } from "@/lib/api";
+import { Input } from "@ethan/shared/ui/input";
+import { Textarea } from "@ethan/shared/ui/textarea";
 
 export function FastRulesTab() {
   const [data, setData] = useState<FastRules | null>(null);
@@ -115,8 +116,8 @@ export function FastRulesTab() {
 
           <div className="grid gap-1.5">
             <label className="text-xs text-muted-foreground">触发关键字（命中任一即走 Fast，支持通配 *，每行一个）</label>
-            <textarea
-              className="font-mono text-sm bg-background border border-border rounded-md px-3 py-2 outline-none focus:ring-2 focus:ring-ring resize-none"
+            <Textarea
+              className="font-mono text-sm bg-background border border-border rounded-md px-3 py-2 outline-none focus:ring-2 focus:ring-ring resize-none field-sizing-fixed"
               rows={4}
               value={rule.keywords.join("\n")}
               onChange={(e) => updateRule(idx, { keywords: e.target.value.split("\n").map((s) => s.trim()).filter(Boolean) })}

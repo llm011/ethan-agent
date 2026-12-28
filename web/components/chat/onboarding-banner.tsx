@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { completeOnboarding } from "@/lib/api";
+import { Input } from "@ethan/shared/ui/input";
 
 interface OnboardingBannerProps {
   onDismiss: () => void;
@@ -38,25 +39,25 @@ export function OnboardingBanner({ onDismiss }: OnboardingBannerProps) {
           <label className="text-xs font-medium text-muted-foreground block mb-1">
             What would you like to call me? <span className="opacity-60">(default: Ethan)</span>
           </label>
-          <input
+          <Input
             type="text"
             placeholder="Ethan"
             value={agentName}
             onChange={(e) => setAgentName(e.target.value)}
-            className="w-full bg-background border border-border rounded-lg px-3 py-1.5 text-sm outline-none focus:ring-2 focus:ring-ring"
+            className="h-auto w-full bg-background border border-border rounded-lg px-3 py-1.5 text-sm outline-none focus:ring-2 focus:ring-ring"
           />
         </div>
         <div>
           <label className="text-xs font-medium text-muted-foreground block mb-1">
             Who are you? <span className="opacity-60">(e.g. "I'm Alex, a software engineer")</span>
           </label>
-          <input
+          <Input
             type="text"
             placeholder="I'm ..."
             value={userInfo}
             onChange={(e) => setUserInfo(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter") handleSubmit(); }}
-            className="w-full bg-background border border-border rounded-lg px-3 py-1.5 text-sm outline-none focus:ring-2 focus:ring-ring"
+            className="h-auto w-full bg-background border border-border rounded-lg px-3 py-1.5 text-sm outline-none focus:ring-2 focus:ring-ring"
           />
         </div>
       </div>

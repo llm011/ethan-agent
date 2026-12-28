@@ -338,13 +338,24 @@ Select / Checkbox / Switch 的迁移情况见下方「第四批」。Ethan 其�
 
 真实浏览器验收临时预览路由（已删除）：三档尺寸为 17/20/30px，边框旋转动画为 `prism-spin 0.7s`，文本颜色桥接生效；`prefers-reduced-motion: reduce` 下动画停止并降低不透明度。
 
+## 第十二批：剩余可见文本输入/文本域统一到 Prism 原语
+
+将业务代码中剩余的可见原生 `<input>`（文本、数字、日期、搜索、重命名、内联链接等）和 `<textarea>` 统一替换为已有的 `@ethan/shared/ui/input` / `textarea` 兼容层，覆盖 Web/Desktop/Shared 共 28 个文件。
+
+保留：
+
+- 所有受控/非受控 `value/defaultValue`、`onChange`、`onKeyDown`、IME `isComposing`、`ref`、`autoFocus`、`disabled`、`aria-label/placeholder` 与自定义尺寸/布局类。
+- `<input type="file">` 隐藏上传控件（3 处）、Checkbox/Switch 内部隐藏 input（已有原语内部实现）、历史导入的原生 `<select>`（需单独迁移到 Select 复合 API）、`<details>` 折叠区和测试文件。
+
+真实浏览器验收：聊天输入框多行值、查找输入框、设置数字输入和 390px 移动布局均正常，`data-slot` 已落到 Prism 根元素；双端构建与 72 个输入相关测试通过。
+
 ## 后续批次建议
 
 1. **浮层兼容层**：优先 Tooltip，再 DropdownMenu；在 Prism 未补齐 `className`、定位参数、Arrow、Submenu/Checkbox/Radio 前，保留 Ethan 实现，不做视觉降级。
 2. **表单控件剩余项**：Select 定位参数与滚动箭头仍受 Prism API 限制；Checkbox/Switch 已完成业务调用点迁移。
 3. **展示与布局**：Badge、Card、Separator、Progress、Spinner 已接入；ScrollArea、Table、InputGroup、Command、Sheet、Popover、Toast、Skeleton 等继续按真实消费点迁移。
 4. **独立页面**：登录、下载、隐私政策、Docs、Desktop Countdown、PPT Preview、`a2ui-test` 单独验收。
-5. **原生控件替换**：聊天/侧边栏/会话管理/知识库域的原生 `<button>` 已在第七批清理（158 替换 + 2 保留）；日程/议程/设置域的原生 `<button>` 与自绘 `role="radiogroup"` 已在第八批清理（新增共享 RadioGroup 原语）。`<input>/<textarea>/<select>/<details>/<table>/<form>` 与其余页面控件由后续批次按页面和交互风险逐批迁移，保留键盘、焦点、表单提交、ARIA 与移动布局。
+5. **原生控件替换**：可见文本 `<input>/<textarea>` 已在第十二批统一到共享 Input/Textarea；剩余 `<input type="file">`、原生 `<select>`、`<details>`、`<table>`、`<form>` 按独立风险和真实消费点迁移。
 
 ## Prism 0.0.1 没有对应实现的能力
 

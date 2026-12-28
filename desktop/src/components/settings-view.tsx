@@ -1,7 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@ethan/shared/ui/button";
-import { Input } from "@ethan/shared/ui/input";
 import { Checkbox } from "@ethan/shared/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ethan/shared/ui/select";
 import { ModelSelect } from "@ethan/shared/ui/model-select";
@@ -34,6 +33,8 @@ import { LarkAgentxTab } from "./settings/larkagentx-tab";
 import { fetchLarkAgentxStatus } from "@/lib/api";
 import { ToolTiersView } from "./tool-tiers-view";
 import { AboutTab } from "./settings/about-tab";
+import { Input } from "@ethan/shared/ui/input";
+import { Textarea } from "@ethan/shared/ui/textarea";
 
 interface SettingsViewProps {
   models: { id: string; description: string }[];
@@ -590,13 +591,13 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                     <div className="grid gap-2">
                       <label className="text-sm font-medium">心跳间隔（分钟）</label>
                       <div className="flex items-center gap-3">
-                        <input
+                        <Input
                           type="number"
                           min={1}
                           max={1440}
                           value={agentForm.heartbeat_interval_minutes ?? 10}
                           onChange={(e) => { const n = parseInt(e.target.value); if (!isNaN(n)) setAgentForm({ ...agentForm, heartbeat_interval_minutes: n }); }}
-                          className="w-24 bg-background border border-border rounded-md px-3 py-1.5 text-sm outline-none focus:ring-2 focus:ring-ring"
+                          className="h-auto w-24 bg-background border border-border rounded-md px-3 py-1.5 text-sm outline-none focus:ring-2 focus:ring-ring"
                         />
                         <label className="flex items-center gap-2 text-sm cursor-pointer">
                           <Checkbox
@@ -846,7 +847,7 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                   {/* 添加模型：provider 只选一次，手工添加 / 拉取候选 / 批量添加共用 */}
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     <Input
-                      className="flex-1 min-w-[140px]"
+                      className="h-auto flex-1 min-w-[140px]"
                       placeholder="model id（如 gemini-3-flash），回车添加"
                       value={newModel.id}
                       onChange={(e) => setNewModel({ ...newModel, id: e.target.value })}
@@ -920,7 +921,7 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                         placeholder="搜索 model id…"
                         value={discoverSearch}
                         onChange={(e) => setDiscoverSearch(e.target.value)}
-                        className="mb-2"
+                        className="h-auto mb-2"
                       />
                       <div className="rounded-md border border-border/60 max-h-80 overflow-y-auto divide-y divide-border/30">
                         {discovered
@@ -1209,7 +1210,7 @@ export function SettingsView({ models, initialTab = "general" }: SettingsViewPro
                       placeholder="Key 名称（如 my-app）"
                       value={apiKeyNewName}
                       onChange={e => setApiKeyNewName(e.target.value)}
-                      className="max-w-xs"
+                      className="h-auto max-w-xs"
                     />
                     <Button
                       size="sm"
@@ -1421,8 +1422,8 @@ Content-Type: application/json
             </div>
             <div className="grid gap-2">
               <label className="text-xs text-muted-foreground">Model ID 列表</label>
-              <textarea
-                className="min-h-[140px] rounded-md border border-border/60 bg-transparent px-3 py-2 font-mono text-sm focus:outline-none focus:ring-1 focus:ring-ring"
+              <Textarea
+                className="min-h-[140px] rounded-md border border-border/60 bg-transparent px-3 py-2 font-mono text-sm focus:outline-none focus:ring-1 focus:ring-ring field-sizing-fixed"
                 placeholder={"gpt-5.2\ngpt-5.2-mini\ndeepseek-ai/DeepSeek-V3"}
                 value={batchAddText}
                 onChange={(e) => setBatchAddText(e.target.value)}

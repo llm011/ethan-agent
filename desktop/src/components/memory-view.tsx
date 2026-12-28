@@ -32,6 +32,7 @@ import {
   useLoadMoreOnReachEnd,
 } from "@ethan/shared/lib/use-memory-list";
 import { Archive, Calendar, Check, Loader2, Pencil, RefreshCw, RotateCcw, Trash2, X, Zap } from "lucide-react";
+import { Input } from "@ethan/shared/ui/input";
 
 const CJK = /[一-鿿㐀-䶿　-〿＀-￯⺀-⻿]/;
 function fixBold(text: string): string {
@@ -458,9 +459,9 @@ export function MemoryView() {
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <div className="flex items-center gap-2">
                 <Calendar className="h-4 w-4 text-muted-foreground" />
-                <input
+                <Input
                   type="date"
-                  className="text-sm px-2 py-1 border border-border rounded bg-background"
+                  className="text-sm px-2 py-1 border border-border rounded bg-background h-auto"
                   value={dateFilter}
                   onChange={event => setDateFilter(event.target.value)}
                 />

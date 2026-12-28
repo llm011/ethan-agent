@@ -28,6 +28,7 @@ import { ChatStatusBanner } from "@ethan/shared/chat/status-banner";
 import type { CardData, Message } from "@ethan/shared/chat/types";
 import { assetUrl, fetchUserIdentity } from "@/lib/api";
 import type { Annotation } from "@/lib/api";
+import { Textarea } from "@ethan/shared/ui/textarea";
 
 const URL_RE = /https?:\/\/[^\s<>"')\]\u0000-\u001f\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+/g;
 
@@ -159,9 +160,9 @@ function InjectBox({ onInject, onOpenChange }: { onInject: (content: string) => 
 
   return (
     <div className="mt-1 mb-1 w-full basis-full rounded-lg border border-primary/25 bg-primary/[0.04] px-2.5 py-1.5">
-      <textarea
+      <Textarea
         ref={taRef}
-        className="w-full bg-transparent text-sm resize-none focus:outline-none placeholder:text-muted-foreground/40 leading-relaxed"
+        className="w-full bg-transparent text-sm resize-none focus:outline-none placeholder:text-muted-foreground/40 leading-relaxed field-sizing-fixed"
         style={{ minHeight: "2.2em" }}
         rows={2}
         placeholder="补充一些信息给运行中的任务…（Enter 提交，Shift+Enter 换行）"

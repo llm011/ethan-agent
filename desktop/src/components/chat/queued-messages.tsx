@@ -8,6 +8,7 @@
 import { useState, useCallback } from "react";
 import { GripVertical, Pencil, X, Check } from "lucide-react";
 import type { QueuedMessage } from "./use-input-store";
+import { Input } from "@ethan/shared/ui/input";
 
 interface QueuedMessagesProps {
   items: QueuedMessage[];
@@ -100,7 +101,7 @@ export function QueuedMessages({ items, onRemove, onEdit, onReorder }: QueuedMes
               {/* 内容 */}
               {editingId === item.id ? (
                 <div className="flex-1 flex items-center gap-1.5">
-                  <input
+                  <Input
                     type="text"
                     value={editText}
                     onChange={(e) => setEditText(e.target.value)}
@@ -108,7 +109,7 @@ export function QueuedMessages({ items, onRemove, onEdit, onReorder }: QueuedMes
                       if (e.key === "Enter") confirmEdit();
                       if (e.key === "Escape") cancelEdit();
                     }}
-                    className="flex-1 text-xs bg-background border border-border rounded-md px-2 py-1 outline-none focus:ring-1 focus:ring-ring"
+                    className="h-auto flex-1 text-xs bg-background border border-border rounded-md px-2 py-1 outline-none focus:ring-1 focus:ring-ring"
                     autoFocus
                   />
                   <button
