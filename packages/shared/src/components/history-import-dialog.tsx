@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
+
 import { Button } from "../ui/button";
+import { Spinner } from "../ui/spinner";
 import { Input } from "../ui/input";
 import { Checkbox } from "../ui/checkbox";
 import { Progress } from "../ui/progress";
@@ -203,7 +204,7 @@ export function HistoryImportDialog({
             />
           </label>
           <Button variant="outline" size="sm" onClick={handlePreview} disabled={previewing || importing}>
-            {previewing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            {previewing && <Spinner size="sm" label="预览中" aria-hidden className="h-3.5 w-3.5 text-current" />}
             预览
           </Button>
           {preview && (
@@ -308,7 +309,7 @@ export function HistoryImportDialog({
           </label>
           <Button variant="outline" onClick={onClose} disabled={importing}>关闭</Button>
           <Button onClick={handleImport} disabled={preview === null || selected.size === 0 || importing || previewing}>
-            {importing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            {importing && <Spinner size="sm" label="导入中" aria-hidden className="h-3.5 w-3.5 text-current" />}
             {importing && progress ? `导入中 ${progress.done}/${progress.total}` : `导入所选（${selected.size}）`}
           </Button>
         </DialogFooter>
