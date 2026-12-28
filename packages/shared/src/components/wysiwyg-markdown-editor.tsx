@@ -7,6 +7,8 @@ import {
   List, ListOrdered, ListTodo, Quote, Code, Link2, Undo2, Redo2,
 } from "lucide-react";
 import { isSafeMarkdownLink, markdownSourceReason, shareMarkdownExtensions } from "./share-markdown-format";
+import { Textarea } from "../ui/textarea";
+import { Input } from "../ui/input";
 
 export interface WysiwygMarkdownEditorProps {
   value: string;
@@ -194,7 +196,7 @@ export function WysiwygMarkdownEditor({
             setLinkOpen(false);
           }}
         >
-          <input
+          <Input
             value={link}
             disabled={disabled}
             aria-label="链接地址"
@@ -208,7 +210,7 @@ export function WysiwygMarkdownEditor({
         </form>
       )}
       {sourceMode ? (
-        <textarea
+        <Textarea
           value={value}
           disabled={disabled}
           aria-label={`${ariaLabel}（Markdown 源码）`}
@@ -219,7 +221,7 @@ export function WysiwygMarkdownEditor({
             if (editor) setReason(markdownSourceReason(editor, event.target.value));
           }}
           style={maxHeight ? { height: minHeight, minHeight: 0 } : { minHeight }}
-          className={`w-full bg-transparent p-3 font-mono text-[13px] leading-relaxed outline-none ${
+          className={`w-full bg-transparent p-3 font-mono text-[13px] leading-relaxed outline-none field-sizing-fixed ${
             maxHeight ? "resize-none overflow-y-auto overscroll-contain" : "resize-y"
           }`}
         />

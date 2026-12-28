@@ -23,7 +23,6 @@ import {
 import { useSidebar } from "@/app/layout-shell";
 import { useScrollbarAutoHide } from "@ethan/shared/lib/scrollbar-autohide";
 import { Button } from "@ethan/shared/ui/button";
-import { Input } from "@ethan/shared/ui/input";
 import { Separator } from "@ethan/shared/ui/separator";
 import {
   SessionInfo,
@@ -49,6 +48,7 @@ import { useServerHealth } from "@/lib/use-server-health";
 import { hasUnread, withReadMark } from "@ethan/shared/lib/unread";
 import { activeSessionIdFromPathname } from "@ethan/shared/lib/routes";
 import { UnreadDot } from "@ethan/shared/components/unread-dot";
+import { Input } from "@ethan/shared/ui/input";
 
 export function Sidebar() {
   const router = useRouter();
@@ -495,7 +495,7 @@ export function Sidebar() {
           );
         })()}
         {editingSessionId === s.id ? (
-          <input
+          <Input
             autoFocus
             value={editingTitle}
             onChange={(e) => setEditingTitle(e.target.value)}
@@ -504,7 +504,7 @@ export function Sidebar() {
               if (e.key === "Escape") cancelEdit();
             }}
             onClick={(e) => e.stopPropagation()}
-            className="flex-1 bg-transparent outline-none border-b border-primary"
+            className="h-auto flex-1 bg-transparent outline-none border-b border-primary"
           />
         ) : (
           <>

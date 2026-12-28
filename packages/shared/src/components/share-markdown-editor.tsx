@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { EditorContent, useEditor, useEditorState } from "@tiptap/react";
 import { isSafeMarkdownLink, markdownSourceReason, pasteMarkdownAtSelection, shareMarkdownExtensions } from "./share-markdown-format";
+import { Textarea } from "../ui/textarea";
+import { Input } from "../ui/input";
 
 export interface ShareMarkdownEditorProps {
   value: string;
@@ -151,13 +153,13 @@ export function ShareMarkdownEditor({
         else editor.chain().focus().extendMarkRange("link").unsetLink().run();
         setLinkOpen(false);
       }}>
-        <label>链接地址<input value={link} disabled={disabled} aria-label="链接地址" autoFocus
+        <label>链接地址<Input value={link} disabled={disabled} aria-label="链接地址" autoFocus
           onChange={(event) => { setLink(event.target.value); setLinkError(false); }} placeholder="https://…" /></label>
         <button type="submit" disabled={disabled}>应用</button>
         <button type="button" onClick={() => setLinkOpen(false)}>取消</button>
         {linkError && <span role="alert">请使用安全的 http、https、mailto 或相对链接。</span>}
       </form>}
-      {sourceMode ? <textarea ref={sourceRef} className="share-markdown-source" value={value}
+      {sourceMode ? <Textarea ref={sourceRef} className="share-markdown-source field-sizing-fixed" value={value}
         disabled={disabled} aria-label={`${ariaLabel}（Markdown 源码）`} placeholder={placeholder}
         onChange={(event) => {
           lastEmitted.current = event.target.value;

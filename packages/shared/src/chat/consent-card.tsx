@@ -7,6 +7,7 @@ import { ShieldCheck, ShieldOff, ChevronDown, ChevronRight } from "lucide-react"
 import { Card } from "../ui/card";
 import { Button } from "../ui/button";
 import { ConsentDialog, type ConsentRequest } from "../components/consent-dialog";
+import { Textarea } from "../ui/textarea";
 
 const TOOL_LABELS: Record<string, string> = {
   get_secret: "读取密钥",
@@ -67,8 +68,8 @@ function ConsentCard({ request, onRespond }: ConsentCardProps) {
           补充说明（可选）
         </button>
         {expanded && (
-          <textarea
-            className="mt-2 w-full rounded-md border border-border bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring resize-none"
+          <Textarea
+            className="mt-2 w-full rounded-md border border-border bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring resize-none field-sizing-fixed"
             rows={2}
             placeholder="输入补充信息，会传给模型作为上下文参考..."
             value={message}

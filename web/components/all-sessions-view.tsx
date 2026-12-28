@@ -8,7 +8,6 @@ import { SessionInfo, fetchSessions, isScheduledSession, scheduledSessionTitle, 
 import { hasUnread } from "@ethan/shared/lib/unread";
 import { UnreadDot } from "@ethan/shared/components/unread-dot";
 import { Loader2, Search, Calendar, MessageSquare, ChevronLeft, ChevronRight, Pencil, Trash2, Check, X, Eraser, Pin, PinOff, CircleCheck, ListChecks } from "lucide-react";
-import { Input } from "@ethan/shared/ui/input";
 import { Button } from "@ethan/shared/ui/button";
 import { Badge } from "@ethan/shared/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ethan/shared/ui/select";
@@ -19,6 +18,7 @@ import { MessageList } from "./chat/message-list";
 import { mapDetailMessages } from "./chat/chat-helpers";
 import { HeaderFillet } from "@/components/header-fillet";
 import type { Message } from "@ethan/shared/chat/types";
+import { Input } from "@ethan/shared/ui/input";
 
 const escapeReg = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
@@ -692,7 +692,7 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
                       />
                     ) : editingId === session.id ? (
                       <div className="flex items-center gap-1 flex-1 min-w-0" onClick={e => e.stopPropagation()}>
-                        <input
+                        <Input
                           autoFocus
                           value={editingTitle}
                           onChange={e => setEditingTitle(e.target.value)}
@@ -700,7 +700,7 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
                             if (e.key === "Enter") commitRename(session.id);
                             if (e.key === "Escape") setEditingId(null);
                           }}
-                          className="flex-1 min-w-0 bg-transparent outline-none border-b border-primary text-sm font-medium"
+                          className="h-auto flex-1 min-w-0 bg-transparent outline-none border-b border-primary text-sm font-medium"
                         />
                         <Button variant="ghost" size="icon-xs" onClick={e => { e.stopPropagation(); commitRename(session.id); }} className="size-6 shrink-0 rounded px-0 text-primary hover:bg-transparent hover:text-primary"><Check className="h-3.5 w-3.5" /></Button>
                         <Button variant="ghost" size="icon-xs" onClick={e => { e.stopPropagation(); setEditingId(null); }} className="size-6 shrink-0 rounded px-0 text-muted-foreground hover:bg-transparent hover:text-muted-foreground"><X className="h-3.5 w-3.5" /></Button>

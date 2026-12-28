@@ -31,6 +31,8 @@ import { useSpeaking } from "@/hooks/use-speaking";
 import { copyToClipboard } from "@ethan/shared/lib/clipboard";
 import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@ethan/shared/ui/tooltip";
 import { Button } from "@ethan/shared/ui/button";
+import { Textarea } from "@ethan/shared/ui/textarea";
+import { Input } from "@ethan/shared/ui/input";
 
 interface ReadingModeProps {
   open: boolean;
@@ -651,7 +653,7 @@ export function ReadingMode({ open, message, annotations, sessionId, onClose, on
         {editing ? (
           /* 编辑态：与正文同布局的 textarea */
           <div className="flex-1 overflow-y-auto px-4 py-10">
-            <textarea
+            <Textarea
               autoFocus
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
@@ -659,7 +661,7 @@ export function ReadingMode({ open, message, annotations, sessionId, onClose, on
                 if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) doSave();
               }}
               spellCheck={false}
-              className="mx-auto block h-full min-h-[60vh] w-full max-w-[720px] resize-none rounded-md border border-border bg-background p-4 text-sm leading-7 outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              className="mx-auto block h-full min-h-[60vh] w-full max-w-[720px] resize-none field-sizing-fixed rounded-md border border-border bg-background p-4 text-sm leading-7 outline-none focus-visible:ring-1 focus-visible:ring-ring"
               placeholder="编辑正文内容（Markdown）…"
             />
           </div>
@@ -862,7 +864,7 @@ export function ReadingMode({ open, message, annotations, sessionId, onClose, on
             </>
           ) : (
             <div className="flex items-center gap-1">
-              <input
+              <Input
                 autoFocus
                 value={noteText}
                 onChange={(e) => setNoteText(e.target.value)}
@@ -870,7 +872,7 @@ export function ReadingMode({ open, message, annotations, sessionId, onClose, on
                   if (e.key === "Enter") doCreate("comment", "yellow", noteText);
                 }}
                 placeholder="写点批注…"
-                className="w-40 rounded border border-border bg-background px-2 py-1 text-xs outline-none"
+                className="h-auto w-40 rounded border border-border bg-background px-2 py-1 text-xs outline-none"
               />
               <Button
                 size="sm"

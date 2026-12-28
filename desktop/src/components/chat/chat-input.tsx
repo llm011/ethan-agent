@@ -10,6 +10,7 @@ import type { QueuedMessage } from "./use-input-store";
 import { ConfirmDialog } from "@ethan/shared/components/confirm-dialog";
 import { Button } from "@ethan/shared/ui/button";
 import { isSendShortcut, sendShortcutLabel } from "@ethan/shared/lib/platform";
+import { Textarea } from "@ethan/shared/ui/textarea";
 
 // 哨兵值：旧会话存的纯 model id 命中多个 provider 时的「待重选」态，不可作为真实选择提交
 const NEED_CHOICE = "__need_model_choice__";
@@ -351,14 +352,14 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
           )}
           {!dragging && !expanded && (
             <div className="relative">
-              <textarea
+              <Textarea
                 ref={inputRef}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={handleKeyDown}
                 onPaste={handlePaste}
                 placeholder="输入消息… (Enter 发送，Shift+Enter 换行，可直接粘贴图片)"
-                className="w-full resize-none bg-transparent px-4 pt-3 pb-2 text-sm outline-none min-h-[52px] max-h-[200px] leading-relaxed"
+                className="w-full resize-none bg-transparent px-4 pt-3 pb-2 text-sm outline-none min-h-[52px] max-h-[200px] leading-relaxed field-sizing-fixed rounded-none"
                 rows={1}
               />
               <Button

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { fetchLogs } from "@/lib/api";
 import { RefreshCw, Search, Terminal } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ethan/shared/ui/select";
+import { Input } from "@ethan/shared/ui/input";
 
 const LINE_OPTIONS = [
   { value: "100", label: "100 lines" },
@@ -78,12 +79,12 @@ export function LogsView() {
         <div className="flex items-center gap-3">
           <form onSubmit={handleSearch} className="relative flex items-center">
             <Search className="w-4 h-4 absolute left-2 text-slate-400" />
-            <input
+            <Input
               type="text"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder="Filter logs..."
-              className="pl-8 pr-3 py-1 bg-slate-900 border border-slate-700 rounded-md text-sm focus:outline-none focus:border-indigo-500 text-white"
+              className="h-auto pl-8 pr-3 py-1 bg-slate-900 border border-slate-700 rounded-md text-sm focus:outline-none focus:border-indigo-500 text-white"
             />
           </form>
           
