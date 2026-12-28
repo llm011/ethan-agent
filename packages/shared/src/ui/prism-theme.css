@@ -648,3 +648,12 @@ label.prism-radio:has(.eth-radio-segmented) .prism-radio-label {
   background: var(--popover);
   border: 0;
 }
+
+/* Ethan Table：仅文档表格外壳复用 Prism 滚动结构；th/td 仍由 docs-view 的
+   Markdown 渲染器提供原生类，因此这里只桥接外壳表面与边框。 */
+.eth-table.prism-table {
+  background: var(--card);
+  border-color: var(--border);
+  color: var(--card-foreground);
+  box-shadow: none;
+}

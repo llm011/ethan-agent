@@ -5,6 +5,7 @@ import { markdownRemarkPlugins } from "@ethan/shared/lib/markdown";
 import { fetchDoc, resolveDocsImageUrl } from "@/lib/api";
 import { DOC_NAV } from "@/lib/docs-nav";
 import { CodeBlock } from "@ethan/shared/components/code-block";
+import { Table } from "@ethan/shared/ui/table";
 import { PlainCodeBlock } from "@ethan/shared/components/plain-code-block";
 import { Loader2, ChevronDown, ChevronRight } from "lucide-react";
 
@@ -227,9 +228,9 @@ export function DocsView({ initialSlug }: DocsViewProps = {}) {
                   </a>
                 ),
                 table: ({ children }) => (
-                  <div className="overflow-x-auto my-3">
-                    <table className="text-sm w-full border-collapse">{children}</table>
-                  </div>
+                  <Table className="my-3 rounded-none border-0 shadow-none">
+                    {children}
+                  </Table>
                 ),
                 th: ({ children }) => (
                   <th className="border border-border px-3 py-1.5 bg-muted text-left font-medium">
