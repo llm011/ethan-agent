@@ -842,23 +842,23 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
             </Button>
           </div>
         </div>
-        {(archives !== null && archiveIdx < archives.length && archives.length > 0) ||
-        (archives !== null && archivedSessions.length === 0 && archiveLoading === false && archiveMsg) ||
-        (archiveMsg && archivedSessions.length > 0) ? (
-          <div className="sessions-footer__messages mt-1.5 flex flex-col items-center gap-1.5">
-            {archives !== null && archiveIdx < archives.length && archives.length > 0 && (
-              <span className="text-[11px] text-muted-foreground">
-                当前归档：{archives[archiveIdx].start_date} ~ {archives[archiveIdx].end_date}
-              </span>
-            )}
-            {archives !== null && archivedSessions.length === 0 && archiveLoading === false && archiveMsg && (
-              <span className="text-[11px] text-muted-foreground">{archiveMsg}</span>
-            )}
-            {archiveMsg && archivedSessions.length > 0 && (
-              <span className="text-[11px] text-muted-foreground">{archiveMsg}</span>
-            )}
-          </div>
-        ) : null}
+        <div
+          className="sessions-footer__messages mt-1.5 grid content-start gap-1.5"
+          role="status"
+          tabIndex={archiveMsg || (archives !== null && archiveIdx < archives.length) ? 0 : undefined}
+        >
+          {archives !== null && archiveIdx < archives.length && archives.length > 0 && (
+            <span className="text-[11px] text-muted-foreground">
+              当前归档：{archives[archiveIdx].start_date} ~ {archives[archiveIdx].end_date}
+            </span>
+          )}
+          {archives !== null && archivedSessions.length === 0 && archiveLoading === false && archiveMsg && (
+            <span className="text-[11px] text-muted-foreground">{archiveMsg}</span>
+          )}
+          {archiveMsg && archivedSessions.length > 0 && (
+            <span className="text-[11px] text-muted-foreground">{archiveMsg}</span>
+          )}
+        </div>
       </footer>
 
       <Sheet open={previewSessionId != null} onOpenChange={(open) => {

@@ -35,6 +35,14 @@
   container-type: inline-size;
 }
 
+/* 状态区始终占同样的高度，文案出现或换行时不移动上方的操作。 */
+.sessions-footer__messages {
+  block-size: 3.5rem;
+  overflow-y: auto;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
 /* 默认允许换行；无分页时，归档按钮自然居中。 */
 .sessions-footer__row {
   display: flex;
