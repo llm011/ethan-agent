@@ -366,11 +366,17 @@ Prism 0.3.1 的 DropdownMenu 已补齐 Ethan 所需的 `className`、`side/align
 
 真实浏览器验收（隔离数据目录与临时预览路由，验收后删除）：Server 切换菜单在底部向上展开（`side="top"`，256px）；主题菜单向下展开并支持方向键/Esc；复合菜单包含 Group/Label/Separator/Checkbox/Radio/Submenu，子菜单向右侧展开；390px 窄屏宽 224px 且不溢出；深色主题背景/文字正常。双端构建与相关测试通过。
 
+## 第十五批：文档 Markdown 表格接入 Prism Table
+
+新增 `@ethan/shared/ui/table` 兼容层，仅复用 Prism 0.3.1 Table 的外壳与滚动容器（关闭默认玻璃描边/阴影、hover 与 grid 分隔），表面和边框由 Ethan token 桥接。本批仅替换 Web/Desktop 文档视图 Markdown 表格的外层容器；`th/td` 仍由 docs-view 的 Markdown 渲染器使用原生 Ethan 类，不声称迁移单元格。聊天 Markdown 的 `.table-wrapper` 滚动契约、PPT 表格和工具等级表保持现有业务布局，不做强制重写。
+
+真实浏览器与 main 同视口对比：390px 下两侧内容表格宽度均为 306px，main 滚动区 96px、本分支因 Prism 滚动条 gutter 为 90px，属于容器宽度差异而非内容列压缩；横向滚动不溢出。键盘 End/方向键在 main 与本分支均不能稳定滚动到末列（既有滚动容器行为），本批不扩大修复范围。亮/暗主题外壳背景和边框使用 Ethan token。相关滚动与 Markdown 测试通过。
+
 ## 后续批次建议
 
 1. **浮层兼容层**：Tooltip 已在第十三批接入，DropdownMenu 已在第十四批接入；剩余浮层如 Popover/Sheet/Command 仍按独立契约评估。
 2. **表单控件剩余项**：Select 定位参数与滚动箭头仍受 Prism API 限制；Checkbox/Switch 已完成业务调用点迁移。
-3. **展示与布局**：Badge、Card、Separator、Progress、Spinner 已接入；ScrollArea、Table、InputGroup、Command、Sheet、Popover、Toast、Skeleton 等继续按真实消费点迁移。
+3. **展示与布局**：Badge、Card、Separator、Progress、Spinner、Table（文档 Markdown 场景）已接入；ScrollArea、InputGroup、Command、Sheet、Popover、Toast、Skeleton 等继续按真实消费点迁移。
 4. **独立页面**：登录、下载、隐私政策、Docs、Desktop Countdown、PPT Preview、`a2ui-test` 单独验收。
 5. **原生控件替换**：可见文本 `<input>/<textarea>` 已在第十二批统一到共享 Input/Textarea；剩余 `<input type="file">`、原生 `<select>`、`<details>`、`<table>`、`<form>` 按独立风险和真实消费点迁移。
 
