@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 
 import { createContext, useContext, useId } from "react";
 import { findRenderedText, paintFindRanges, type RenderedFindMatch } from "./find-dom";
+import { Input } from "../ui/input";
 export { literalMatches } from "./find-dom";
 export const ConversationFindContext = createContext(false);
 export const useConversationFindActive = () => useContext(ConversationFindContext);
@@ -100,11 +101,11 @@ export function ConversationFindBox({ find }: { find: ConversationFindState }) {
   if (!find.open) return null;
   return <div role="search" aria-label="查找当前对话" className="border-b bg-background px-4 py-2">
     <div className="flex items-center gap-2 max-w-3xl mx-auto">
-      <input ref={find.inputRef} aria-label="查找对话内容" placeholder="查找当前对话…" value={find.query}
+      <Input ref={find.inputRef} aria-label="查找对话内容" placeholder="查找当前对话…" value={find.query}
         onChange={e => find.setQuery(e.target.value)}
         onKeyDown={e => {
           if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); find.move(e.shiftKey ? -1 : 1); }
-        }} className="min-w-0 flex-1 rounded border bg-background px-2 py-1 text-sm" />
+        }} className="h-auto min-w-0 flex-1 rounded border bg-background px-2 py-1 text-sm" />
       <span role="status" className="text-xs text-muted-foreground whitespace-nowrap">
         {find.loading ? "加载完整历史…" : `${find.matches.length ? find.index + 1 : 0} / ${find.matches.length}`}
       </span>

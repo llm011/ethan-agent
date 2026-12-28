@@ -15,6 +15,7 @@ import { ScheduleJobDialog, type ScheduleJobLike, type ScheduleJobPatch } from "
 import { findScheduleJob, scheduleJobLink } from "@ethan/shared/lib/schedule-session";
 import { toast } from "@ethan/shared/components/toaster";
 import { ServerStatusBadge } from "@/components/server-status-badge";
+import { Input } from "@ethan/shared/ui/input";
 
 interface ChatHeaderProps {
   sessionId: string | null;
@@ -210,12 +211,12 @@ export function ChatHeader({ sessionId, title, source, isScheduled, usage, sched
         {sessionId && title && (
           isEditing ? (
             <div className="flex items-center gap-1 flex-1 min-w-0">
-              <input
+              <Input
                 autoFocus
                 value={editingTitle}
                 onChange={(e) => setEditingTitle(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter") commitRename(); if (e.key === "Escape") cancelEdit(); }}
-                className="flex-1 min-w-0 bg-transparent outline-none border-b border-primary text-lg font-semibold"
+                className="h-auto flex-1 min-w-0 bg-transparent outline-none border-b border-primary text-lg font-semibold"
               />
               <Button variant="ghost" size="icon-xs" onClick={commitRename} className="size-6 rounded px-0 text-primary hover:bg-transparent hover:text-primary hover:opacity-70"><Check className="h-4 w-4" /></Button>
               <Button variant="ghost" size="icon-xs" onClick={cancelEdit} className="size-6 rounded px-0 text-muted-foreground hover:bg-transparent hover:text-muted-foreground hover:opacity-70"><X className="h-4 w-4" /></Button>

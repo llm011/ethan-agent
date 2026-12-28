@@ -632,3 +632,8 @@ label.prism-radio:has(.eth-radio-segmented) .prism-radio-label {
   border-color: color-mix(in oklch, currentColor 25%, transparent);
   border-block-start-color: currentColor;
 }
+
+/* 业务文本域需要保持原有固定/高度规则，不使用 Prism 默认的 content 自动增长。 */
+.field-sizing-fixed {
+  field-sizing: fixed;
+}
