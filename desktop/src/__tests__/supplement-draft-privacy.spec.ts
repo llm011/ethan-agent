@@ -107,22 +107,91 @@ describe("Rejected supplement storage privacy", () => {
     await act(async () => { await result.current.updateRejectedSupplement(entry.id); });
   });
 
-  it("does not overwrite unread storage after a blocked read even if writes are allowed", async () => {
+  it("preserves unread drafts when storage access returns", async () => {
     const storage = sessionStorage;
+    await writeFixture(endpoint, "restricted-fixture");
+    const [key] = Object.keys(storage);
     const write = vi.fn();
     vi.stubGlobal("sessionStorage", {
       getItem() { throw new DOMException("Blocked", "SecurityError"); },
       setItem: write,
     });
     const { result } = renderRecovery(endpoint, "restricted-fixture");
-    await act(async () => { await result.current.updateRejectedSupplement(entry.id, entry); });
+    const second = { ...entry, id: "second-id", draft: "Second synthetic draft" };
+    await act(async () => { await result.current.updateRejectedSupplement(second.id, second); });
     expect(write).not.toHaveBeenCalled();
     expect(result.current.recoveryMemoryOnly).toBe(true);
-    expect(result.current.rejectedSupplements).toEqual([entry]);
+    expect(result.current.rejectedSupplements).toEqual([second]);
+    expect(JSON.parse(storage.getItem(key)!)).toEqual([entry]);
     vi.stubGlobal("sessionStorage", storage);
-    expect(Object.keys(sessionStorage)).toEqual([]);
-    await act(async () => { await result.current.updateRejectedSupplement(entry.id); });
-    expect(result.current.rejectedSupplements).toEqual([]);
+    await act(async () => { await result.current.updateRejectedSupplement(second.id); });
+    expect(JSON.parse(storage.getItem(key)!)).toEqual([entry]);
+    expect(result.current.rejectedSupplements).toEqual([entry]);
+    expect(result.current.recoveryMemoryOnly).toBe(false);
+  });
+
+  it("keeps an unrecognized stored value intact", async () => {
+    await writeFixture(endpoint, "unrecognized-storage");
+    const [key] = Object.keys(sessionStorage);
+    sessionStorage.setItem(key, JSON.stringify({ futureVersion: true }));
+    const { result } = renderRecovery(endpoint, "unrecognized-storage");
+    await act(async () => { await result.current.updateRejectedSupplement(entry.id, entry); });
+    expect(JSON.parse(sessionStorage.getItem(key)!)).toEqual({ futureVersion: true });
+    expect(result.current.recoveryMemoryOnly).toBe(true);
+    expect(result.current.rejectedSupplements).toEqual([entry]);
+  });
+
+  it("does not restore discarded drafts after a transient quota error clears", async () => {
+    const storage = sessionStorage;
+    const { result, unmount } = renderRecovery(endpoint, "quota-recovery");
+    const second = { ...entry, id: "second-id", draft: "Second synthetic draft" };
+    await act(async () => { await result.current.updateRejectedSupplement(entry.id, entry); });
+    const [key] = Object.keys(storage);
+    vi.stubGlobal("sessionStorage", {
+      getItem: (key: string) => storage.getItem(key),
+      setItem() { throw new DOMException("Blocked", "QuotaExceededError"); },
+    });
+    await act(async () => { await result.current.updateRejectedSupplement(second.id, second); });
+    expect(result.current.recoveryMemoryOnly).toBe(true);
+    expect(result.current.rejectedSupplements).toEqual([entry, second]);
+    expect(JSON.parse(storage.getItem(key)!)).toEqual([entry]);
+    vi.stubGlobal("sessionStorage", storage);
+    await act(async () => {
+      await result.current.updateRejectedSupplement(entry.id);
+      await result.current.updateRejectedSupplement(second.id);
+    });
+    unmount();
+    expect(storage.getItem(key)).toBeNull();
+    const restored = renderRecovery(endpoint, "quota-recovery");
+    await act(async () => { await restored.result.current.updateRejectedSupplement("missing-id"); });
+    expect(restored.result.current.rejectedSupplements).toEqual([]);
+    expect(restored.result.current.recoveryMemoryOnly).toBe(false);
+  });
+
+  it("replays only local changes over freshly read storage and preserves a newer same-ID update", async () => {
+    const storage = sessionStorage;
+    const { result } = renderRecovery(endpoint, "external-update");
+    const second = { ...entry, id: "second-id", draft: "Second synthetic draft" };
+    const later = { ...entry, id: "later-id", draft: "Externally added draft" };
+    const revised = { ...entry, draft: "Externally revised draft" };
+    await act(async () => { await result.current.updateRejectedSupplement(entry.id, entry); });
+    const [key] = Object.keys(storage);
+    vi.stubGlobal("sessionStorage", {
+      getItem: (key: string) => storage.getItem(key),
+      setItem() { throw new DOMException("Blocked", "QuotaExceededError"); },
+      removeItem() { throw new DOMException("Blocked", "SecurityError"); },
+    });
+    await act(async () => {
+      await result.current.updateRejectedSupplement(second.id, second);
+      await result.current.updateRejectedSupplement(entry.id);
+    });
+    expect(result.current.rejectedSupplements).toEqual([second]);
+    storage.setItem(key, JSON.stringify([revised, later]));
+    vi.stubGlobal("sessionStorage", storage);
+    await act(async () => { await result.current.updateRejectedSupplement(second.id); });
+    expect(JSON.parse(storage.getItem(key)!)).toEqual([revised, later]);
+    expect(result.current.rejectedSupplements).toEqual([revised, later]);
+    expect(result.current.recoveryMemoryOnly).toBe(false);
   });
 
   it.each([[409, "run-ended"], [401, "auth"], [403, "auth"], [500, "failed"]] as const)(

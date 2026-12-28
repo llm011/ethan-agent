@@ -12,7 +12,13 @@ export interface RejectedSupplement {
 
 export type SubmitSupplement = (content: string, draft: string, submissionId: string) => Promise<{ ok: boolean; error?: string }>;
 
-const memoryFallback = new Map<string, string>();
+interface MemoryFallback {
+  snapshot: string;
+  // null means no storage snapshot was readable. An empty array is a known empty key.
+  base: RejectedSupplement[] | null;
+}
+
+const memoryFallback = new Map<string, MemoryFallback>();
 const changeEvent = "ethan:rejected-supplements-changed";
 const emptySnapshot = () => "[]";
 
@@ -51,7 +57,7 @@ async function storageKeyFor(serverUrl: string, scope: string): Promise<string |
 
 function readSnapshot(scope: string, key: string | null): string {
   const cached = memoryFallback.get(scope);
-  if (cached !== undefined) return cached;
+  if (cached !== undefined) return cached.snapshot;
   try { return key ? sessionStorage.getItem(key) ?? "[]" : "[]"; } catch { return "[]"; }
 }
 
@@ -64,6 +70,38 @@ function parseDrafts(snapshot: string): RejectedSupplement[] {
       : []);
   } catch { /* ignore malformed tab state */ }
   return [];
+}
+
+// A malformed or unrecognized value is not a known empty key and must not be overwritten.
+function readStoredDrafts(key: string): RejectedSupplement[] | null {
+  try {
+    const raw = sessionStorage.getItem(key);
+    if (raw === null) return [];
+    const items: unknown = JSON.parse(raw);
+    if (!Array.isArray(items) || !items.every(item => item && typeof item.id === "string"
+      && typeof item.draft === "string" && item.failure === normalizeSupplementFailure(item.failure)
+      && Object.keys(item).length === 3)) return null;
+    return new Set(items.map(item => item.id)).size === items.length ? items : null;
+  } catch { return null; }
+}
+
+function sameDraft(a: RejectedSupplement | undefined, b: RejectedSupplement | undefined): boolean {
+  return a?.draft === b?.draft && a?.failure === b?.failure;
+}
+
+function reconcileDrafts(base: RejectedSupplement[] | null, local: RejectedSupplement[], stored: RejectedSupplement[]) {
+  const original = new Map(base?.map(item => [item.id, item]));
+  const updated = new Map(local.map(item => [item.id, item]));
+  const merged = new Map(stored.map(item => [item.id, item]));
+  for (const id of new Set([...original.keys(), ...updated.keys()])) {
+    const before = original.get(id);
+    const after = updated.get(id);
+    // Replay only changed IDs whose stored value still matches what we initially read.
+    if (sameDraft(before, after) || !sameDraft(before, merged.get(id))) continue;
+    if (after) merged.set(id, after);
+    else merged.delete(id);
+  }
+  return [...merged.values()];
 }
 
 /** Unlike the ordinary localStorage composer draft, failures are private to this tab's session. */
@@ -104,28 +142,32 @@ export function useRejectedSupplements(serverUrl: string, sessionId: string | nu
   const update = useCallback(async (id: string, rejected?: RejectedSupplement) => {
     if (!scope) return;
     const storageKey = await resolveKey();
-    let previous = memoryFallback.get(scope);
-    let canWrite = Boolean(storageKey && previous === undefined);
-    if (storageKey && canWrite) {
-      try { previous = sessionStorage.getItem(storageKey) ?? "[]"; }
-      catch { canWrite = false; } // Do not overwrite drafts we could not read.
-    }
-    const items = parseDrafts(previous ?? "[]");
+    const fallback = memoryFallback.get(scope);
+    const stored = storageKey ? readStoredDrafts(storageKey) : null;
+    const base = fallback ? fallback.base : stored;
+    const items = fallback ? parseDrafts(fallback.snapshot) : [...(stored ?? [])];
     const index = items.findIndex(item => item.id === id);
     if (rejected) {
       const entry = { id, draft: rejected.draft, failure: normalizeSupplementFailure(rejected.failure) };
       if (index === -1) items.push(entry);
       else items[index] = entry;
     } else if (index !== -1) items.splice(index, 1);
-    else return;
-    const next = JSON.stringify(items);
-    if (storageKey && canWrite) {
+    else if (!fallback) return;
+    // A fresh read and the write are synchronous: merge by ID, not by replacing the old snapshot.
+    const merged = stored === null ? items : reconcileDrafts(base, items, stored);
+    const snapshot = JSON.stringify(merged);
+    let persisted = false;
+    if (storageKey && stored !== null) {
       try {
-        if (items.length) sessionStorage.setItem(storageKey, next);
-        else sessionStorage.removeItem(storageKey);
-      } catch { canWrite = false; }
+        if (snapshot !== JSON.stringify(stored)) {
+          if (merged.length) sessionStorage.setItem(storageKey, snapshot);
+          else sessionStorage.removeItem(storageKey);
+        }
+        memoryFallback.delete(scope);
+        persisted = true;
+      } catch { /* Retain the merged result and its basis for the next operation. */ }
     }
-    if (!canWrite) memoryFallback.set(scope, next);
+    if (!persisted) memoryFallback.set(scope, { snapshot, base: stored ?? base });
     window.dispatchEvent(new Event(changeEvent));
   }, [scope, resolveKey]);
 
