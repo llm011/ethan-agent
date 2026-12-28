@@ -17,7 +17,7 @@
     "react": ">=18",
     "react-dom": ">=18",
     "lucide-react": ">=1",
-    "@base-ui/react": ">=1",
+    "@base-ui/react": "1.10.0",
     "react-syntax-highlighter": ">=15",
     "clsx": ">=2",
     "tailwind-merge": ">=2",
@@ -40,7 +40,7 @@
     "typescript": "^5.0.0"
   },
   "dependencies": {
-    "@llm011/prism-ui": "0.2.0",
+    "@llm011/prism-ui": "0.3.1",
     "@tiptap/react": "3.34.0",
     "@tiptap/pm": "3.34.0",
     "@tiptap/starter-kit": "3.34.0",
