@@ -1,0 +1,215 @@
+import { expect, test } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+
+// Build both renderers first. The browser serves the builds and synthetic API
+// responses by interception; it never needs an Ethan server or Tauri bridge.
+test.use({ serviceWorkers: 'block', viewport: { width: 420, height: 630 } });
+const root = path.resolve(__dirname, '../..');
+const origin = 'http://supplement-text.test';
+
+for (const renderer of ['web', 'desktop'] as const) {
+  test(`${renderer}: supplement text focus and keyboard contract`, async ({ page }) => {
+    const build = path.join(root, renderer === 'web' ? 'web/out' : 'desktop/dist');
+    await page.routeWebSocket('**/*', socket => socket.close());
+    await page.route('**/*', async route => {
+      const url = new URL(route.request().url());
+      if (url.origin !== origin || url.pathname.startsWith('/api/')) return route.abort();
+      const requestPath = url.pathname === '/chat/synthetic/' ? '/chat/index.html' : url.pathname;
+      const file = path.resolve(build, `.${requestPath.endsWith('/') ? `${requestPath}index.html` : requestPath}`);
+      if (!file.startsWith(`${build}${path.sep}`)) return route.abort();
+      const types: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
+      const body = await readFile(file).catch(() => null);
+      return body ? route.fulfill({ body, contentType: types[path.extname(file)] }) : route.fulfill({ status: 404 });
+    });
+    await page.addInitScript((origin) => {
+      localStorage.setItem('ethan_token', 'synthetic-token');
+      localStorage.setItem('ethan_api_url', origin);
+      const fixture = window as Window & { requests: string[]; finish: (ok: boolean) => void; emit: (event: object) => void };
+      fixture.requests = [];
+      // Hold only the idle autofocus timer so the focus race is reproducible.
+      const schedule = window.setTimeout.bind(window);
+      const held = new Set<number>();
+      window.setTimeout = (callback, delay, ...args) => {
+        if (delay === 50 && String(callback).includes('.focus(')) {
+          const timer = schedule(callback, 2_000, ...args);
+          held.add(timer);
+          return timer;
+        }
+        return schedule(callback, delay, ...args);
+      };
+      const cancel = window.clearTimeout.bind(window);
+      window.clearTimeout = (id) => { if (id !== undefined) held.delete(id); return cancel(id); };
+      Object.assign(fixture, { pendingAutofocus: () => held.size });
+      const fetchAsset = window.fetch.bind(window);
+      window.fetch = async (input, options) => {
+        const url = new URL(input instanceof Request ? input.url : input, location.origin);
+        if (!url.pathname.startsWith('/api/')) return fetchAsset(input, options);
+        if (url.pathname.endsWith('/sessions/synthetic')) return Response.json({
+          id: 'synthetic', title: 'Synthetic fixture', model: 'fake', active_run: !location.search.includes("idle"), has_more: false,
+          messages: [{ id: 1, role: 'user', content: 'Synthetic question', created_at: 1 }],
+        });
+        if (url.pathname.endsWith('/chat/synthetic/stream')) {
+          const encoder = new TextEncoder();
+          let event_id = 0;
+          return new Response(new ReadableStream({ start(controller) {
+            fixture.emit = (event) => controller.enqueue(encoder.encode(`data: ${JSON.stringify({ ...event, event_id: ++event_id, run_id: 'synthetic-run' })}\n\n`));
+            fixture.emit({ content: 'Synthetic running answer' });
+          } }), { headers: { 'Content-Type': 'text/event-stream' } });
+        }
+        if (url.pathname.endsWith('/chat/synthetic/inject')) {
+          fixture.requests.push(JSON.parse(String(options?.body)).content);
+          return new Promise<Response>(resolve => {
+            fixture.finish = (ok) => resolve(Response.json(ok ? { ok: true, id: `inj_${fixture.requests.length}` } : { detail: 'Synthetic submission failed' }, { status: ok ? 200 : 409 }));
+          });
+        }
+        if (url.pathname.endsWith('/health')) return Response.json({ status: 'ok', version: 'test' });
+        if (url.pathname.endsWith('/poll')) {
+          const active = location.search.includes('idle') ? [] : ['synthetic'];
+          return Response.json({ sessions: [], active_sessions: active, active_sessions_all: active });
+        }
+        if (url.pathname.endsWith('/models')) return Response.json({ models: [{ id: 'fake', provider: 'synthetic', description: 'Synthetic model', alias: [] }] });
+        if (url.pathname.endsWith('/modes')) return Response.json({ modes: [{ key: '', label: '默认' }, { key: 'synthetic', label: 'Fixture mode' }] });
+        return Response.json({ ok: true, sessions: [], models: [], modes: [], jobs: [], tasks: [], runs: [] });
+      };
+    }, origin);
+    await page.goto(`${origin}${renderer === 'web' ? '/chat/synthetic/' : '/#/chat/synthetic'}`);
+    await expect(page.getByText('Synthetic running answer')).toBeVisible();
+    const composer = page.getByPlaceholder(/^输入消息…/);
+    const chip = page.getByRole('button', { name: '补充信息' });
+    await expect(page.getByTitle('停止生成')).toBeVisible();
+    await chip.press('Enter');
+    const supplement = page.getByPlaceholder(/^补充一些信息/);
+    await expect(supplement).toBeFocused();
+    expect(await page.evaluate(() => (window as unknown as { pendingAutofocus: () => number }).pendingAutofocus())).toBe(0);
+    const themeAndField = (el: Element) => {
+      const style = getComputedStyle(el);
+      const sample = document.createElement('span');
+      el.parentElement!.append(sample);
+      sample.style.color = 'var(--foreground)';
+      const foreground = getComputedStyle(sample).color;
+      sample.style.color = 'var(--muted-foreground)';
+      const muted = getComputedStyle(sample).color;
+      sample.remove();
+      return {
+        color: style.color, foreground, muted, placeholder: getComputedStyle(el, '::placeholder').color,
+        border: style.borderBottomWidth, radius: style.borderRadius, outline: style.outlineStyle,
+        shadow: style.boxShadow,
+        outerOutline: getComputedStyle(el.closest('.rounded-lg, .rounded-2xl')!).outlineStyle,
+        outerWidth: getComputedStyle(el.closest('.rounded-lg, .rounded-2xl')!).outlineWidth,
+        background: style.backgroundColor,
+      };
+    };
+    const requests = () => page.evaluate(() => (window as unknown as { requests: string[] }).requests);
+    const finish = (ok: boolean) => page.evaluate((result) => (window as unknown as { finish: (ok: boolean) => void }).finish(result), ok);
+    const emit = (event: object) => page.evaluate((value) => (window as unknown as { emit: (value: object) => void }).emit(value), event);
+    const assertField = async (input: typeof supplement, focused: boolean) => {
+      await expect.poll(async () => {
+        const { color, foreground } = await input.evaluate(themeAndField);
+        return color === foreground;
+      }).toBe(true);
+      const state = await input.evaluate(themeAndField);
+      expect(state.placeholder).toBe(state.muted);
+      expect(state.color).not.toBe(state.placeholder);
+      expect(state.border).toBe('0px');
+      expect(state.radius).toBe('0px');
+      expect(state.outline).toBe('none');
+      expect(state.shadow).not.toMatch(/0px 0px 0px [1-9]\d*px/);
+      await expect.poll(async () => (await input.evaluate(themeAndField)).outerOutline).toBe(focused ? 'solid' : 'none');
+      if (focused) expect((await input.evaluate(themeAndField)).outerWidth).toBe('2px');
+      expect(state.background).toBe('rgba(0, 0, 0, 0)');
+    };
+    const dark = (enabled: boolean) => page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), enabled);
+    for (const isDark of [false, true]) {
+      await dark(isDark);
+      await supplement.click();
+      await assertField(supplement, true);
+      await assertField(composer, false);
+      await composer.click();
+      await assertField(supplement, false);
+      await assertField(composer, true);
+    }
+    await expect(page.getByTitle('停止生成')).toBeVisible();
+    await expect(page.getByTitle('附件 / 图片')).toBeDisabled();
+    await expect(page.getByRole('combobox')).toHaveCount(2);
+    await expect(page.getByRole('combobox').first()).toBeDisabled();
+    await supplement.focus();
+    await page.keyboard.insertText('   ');
+    await page.keyboard.press('Enter');
+    expect(await requests()).toEqual([]);
+    await page.keyboard.press('ControlOrMeta+A');
+    await page.keyboard.insertText('Synthetic first');
+    await page.keyboard.press('Shift+Enter');
+    await page.keyboard.insertText('Synthetic second');
+    const draft = 'Synthetic first\nSynthetic second';
+    await expect(supplement).toHaveValue(draft);
+    // Exercise DOM IME event variants without needing an OS input-source installation.
+    const uncancelled = await supplement.evaluate(el => [
+      new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }),
+      new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true, cancelable: true }),
+    ].map(event => el.dispatchEvent(event)));
+    expect(uncancelled).toEqual([true, true]);
+    expect(await requests()).toEqual([]);
+    await emit({ content: ' — synthetic update' });
+    await expect(page.getByText(/synthetic update/)).toBeVisible();
+    await expect(supplement).toBeFocused();
+    await expect(supplement).toHaveValue(draft);
+
+    await page.keyboard.press('Enter');
+    await expect.poll(requests).toEqual([draft]);
+    await expect(supplement).toHaveJSProperty('readOnly', true);
+    await page.keyboard.press('Enter');
+    await page.keyboard.insertText('ignored while pending');
+    expect(await requests()).toEqual([draft]);
+    await expect(supplement).toHaveValue(draft);
+    await finish(false);
+    await expect(page.getByRole('alert').filter({ hasText: 'Synthetic submission failed' })).toBeVisible();
+    await expect(supplement).toHaveValue(draft);
+    await expect(supplement).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect.poll(requests).toEqual([draft, draft]);
+    await finish(true);
+    await expect(supplement).toHaveValue('');
+    await expect(supplement).toBeFocused();
+
+    const collapse = page.getByRole('button', { name: '收起', exact: true });
+    await page.keyboard.insertText('Keep this draft');
+    await collapse.focus();
+    await page.keyboard.press('Enter');
+    await chip.focus();
+    await page.keyboard.press('Enter');
+    await expect(supplement).toHaveValue('Keep this draft');
+    await expect(supplement).toBeFocused();
+
+    await page.goto(renderer === 'web' ? `${origin}/chat/synthetic/?idle` : `${origin}/?idle#/chat/synthetic`);
+    await expect(composer).toBeVisible();
+    for (const isDark of [false, true]) {
+      await dark(isDark);
+      await composer.click();
+      await assertField(composer, true);
+      await page.getByTitle('展开为 Markdown 编辑器').focus();
+      await expect(composer).not.toBeFocused();
+      await assertField(composer, false);
+    }
+    await expect(page.getByTitle('附件 / 图片')).toBeEnabled();
+    await expect(page.getByTitle('停止生成')).toHaveCount(0);
+    const models = page.getByRole('combobox').first();
+    await models.press('Enter');
+    await expect(page.getByRole('listbox')).toBeVisible();
+    await page.keyboard.press('Escape');
+    const modes = page.getByRole('combobox').last();
+    await modes.press('Enter');
+    await expect(page.getByRole('option', { name: 'Fixture mode' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    const openEditor = page.getByTitle('展开为 Markdown 编辑器');
+    await openEditor.press('Enter');
+    const editor = page.getByRole('textbox', { name: '编辑消息' });
+    await expect(editor).toBeVisible();
+    const toolbar = page.getByRole('toolbar', { name: 'Markdown 格式' });
+    expect(await toolbar.evaluate(el => el.parentElement!.style.maxHeight)).toBe('50vh');
+    await page.getByTitle(/^收起编辑器/).press('Enter');
+    await composer.focus();
+    await page.keyboard.insertText('Synthetic normal draft');
+    await expect(page.getByTitle('发送', { exact: true })).toBeEnabled();
+  });
+}

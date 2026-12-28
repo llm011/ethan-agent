@@ -28,7 +28,7 @@ import { ChatStatusBanner } from "@ethan/shared/chat/status-banner";
 import type { CardData, Message } from "@ethan/shared/chat/types";
 import { assetUrl, fetchUserIdentity } from "@/lib/api";
 import type { Annotation } from "@/lib/api";
-import { Textarea } from "@ethan/shared/ui/textarea";
+import { ComposerTextarea, isSupplementSubmitKey } from "@ethan/shared/chat/composer-textarea";
 
 const URL_RE = /https?:\/\/[^\s<>"')\]\u0000-\u001f\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+/g;
 
@@ -101,6 +101,8 @@ function CardRenderer({ cards, sessionId }: { cards: CardData[]; sessionId?: str
 function InjectBox({ onInject, onOpenChange }: { onInject: (content: string) => Promise<{ ok: boolean; error?: string }>; onOpenChange?: (open: boolean) => void }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
   const [status, setStatus] = useState<{ kind: "ok" | "err"; msg: string } | null>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
 
@@ -121,26 +123,28 @@ function InjectBox({ onInject, onOpenChange }: { onInject: (content: string) => 
 
   useEffect(() => {
     onOpenChange?.(open);
+    if (open) taRef.current?.focus();
   }, [open, onOpenChange]);
 
   const handleSubmit = async () => {
     const content = text.trim();
-    if (!content) return;
-    // 按下提交后立即清空输入框、关掉「发送中」观感——让用户感知即刻响应。
-    // 失败时才把内容恢复回来并报错；成功状态提示异步呈现。
-    setText("");
-    const fire = onInject(content);
+    if (!content || sendingRef.current) return;
+    sendingRef.current = true;
+    setSending(true);
+    setStatus(null);
     try {
-      const res = await fire;
+      const res = await onInject(content);
       if (res.ok) {
+        setText("");
         setStatus({ kind: "ok", msg: "已加入上下文，下一轮调用模型时读取" });
       } else {
-        setText(content);
         setStatus({ kind: "err", msg: res.error || "提交失败" });
       }
     } catch (e) {
-      setText(content);
       setStatus({ kind: "err", msg: e instanceof Error ? e.message : "提交失败" });
+    } finally {
+      sendingRef.current = false;
+      setSending(false);
     }
   };
 
@@ -149,7 +153,7 @@ function InjectBox({ onInject, onOpenChange }: { onInject: (content: string) => 
       <Button
         variant="outline"
         size="sm"
-        onClick={() => { setOpen(true); setTimeout(() => taRef.current?.focus(), 30); }}
+        onClick={() => setOpen(true)}
         title="给运行中的任务补充信息，下一轮调用模型时读取"
         className="h-auto shrink-0 gap-1 rounded-full border-primary/25 bg-primary/[0.07] px-2 py-0.5 text-[11px] font-medium text-primary/80 hover:border-primary/40 hover:bg-primary/[0.14] hover:text-primary"
       >
@@ -159,26 +163,27 @@ function InjectBox({ onInject, onOpenChange }: { onInject: (content: string) => 
   }
 
   return (
-    <div className="mt-1 mb-1 w-full basis-full rounded-lg border border-primary/25 bg-primary/[0.04] px-2.5 py-1.5">
-      <Textarea
+    <div className="my-1 w-full basis-full rounded-lg border border-primary/25 bg-primary/[0.04] px-2.5 py-1.5 has-[textarea:focus]:outline-2 has-[textarea:focus]:-outline-offset-1 has-[textarea:focus]:outline-ring">
+      <ComposerTextarea
         ref={taRef}
-        className="w-full bg-transparent text-sm resize-none focus:outline-none placeholder:text-muted-foreground/40 leading-relaxed field-sizing-fixed"
+        aria-label="补充信息"
+        readOnly={sending}
+        className="text-sm resize-none leading-relaxed field-sizing-fixed"
         style={{ minHeight: "2.2em" }}
         rows={2}
         placeholder="补充一些信息给运行中的任务…（Enter 提交，Shift+Enter 换行）"
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-            e.preventDefault();
-            handleSubmit();
-          }
+          if (!isSupplementSubmitKey(e)) return;
+          e.preventDefault();
+          if (!e.repeat) void handleSubmit();
         }}
       />
       <div className="flex justify-between items-center mt-1 gap-1.5">
         <div className="text-xs min-h-[1em]">
           {status && (
-            <span className={status.kind === "ok" ? "text-green-600/70 dark:text-green-400/70" : "text-red-600/70 dark:text-red-400/70"}>
+            <span role={status.kind === "err" ? "alert" : "status"} className={status.kind === "ok" ? "text-green-600/70 dark:text-green-400/70" : "text-red-600/70 dark:text-red-400/70"}>
               {status.kind === "ok" ? "✓ " : "⚠ "}{status.msg}
             </span>
           )}
@@ -187,9 +192,9 @@ function InjectBox({ onInject, onOpenChange }: { onInject: (content: string) => 
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => { setOpen(false); setText(""); setStatus(null); }}
+            onClick={() => { setOpen(false); setStatus(null); }}
             className="h-auto rounded px-2 py-0.5 text-xs font-normal text-muted-foreground hover:bg-muted transition-colors"
-            disabled={!text.trim()}
+            disabled={sending}
           >
             收起
           </Button>
@@ -197,7 +202,7 @@ function InjectBox({ onInject, onOpenChange }: { onInject: (content: string) => 
             size="sm"
             onClick={handleSubmit}
             className="h-auto gap-1 rounded px-2.5 py-0.5 text-xs transition-colors"
-            disabled={!text.trim()}
+            disabled={sending || !text.trim()}
           >
             <SendIcon className="h-3 w-3" />
             提交

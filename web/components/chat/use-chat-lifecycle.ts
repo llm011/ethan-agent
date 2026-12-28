@@ -439,6 +439,16 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
   }, []);
 
   useEffect(() => {
+    if (streaming || find.open) return;
+    const timer = setTimeout(() => {
+      // A reconnect can mount the supplement while the initial idle timer is pending.
+      // Never move focus away from an input or control the user has already selected.
+      if (document.activeElement === document.body) inputRef.current?.focus();
+    }, 50);
+    return () => clearTimeout(timer);
+  }, [initialSessionId, streaming, find.open, inputRef]);
+
+  useEffect(() => {
     // 仅 streaming 从 true→false 时 drain 队列；切会话（initialSessionId 变化）不触发
     const sessionChanged = prevSessionRef.current !== initialSessionId;
     const oldSession = prevSessionRef.current;
@@ -467,7 +477,6 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
     }
 
     if (!streaming) {
-      setTimeout(() => { if (!find.open) inputRef.current?.focus(); }, 50);
       // streaming 结束后，如果有排队消息，自动发送第一条（附带其图片）
       const store = inputStoreRef.current;
       if (store.queue.length > 0) {
