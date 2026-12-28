@@ -86,7 +86,7 @@ export function LayoutShell() {
   return (
     <SidebarContext.Provider value={{ sidebarOpen, setSidebarOpen }}>
       <PreviewProvider>
-      <div className="flex h-screen bg-background overflow-hidden rounded-xl">
+      <div className="flex h-dvh bg-background overflow-hidden rounded-xl">
         {/* Mobile overlay backdrop */}
         {sidebarOpen && (
           <div
@@ -105,7 +105,7 @@ export function LayoutShell() {
             flex flex-col shrink-0 transition-all duration-200
             ${
               sidebarOpen
-                ? `fixed inset-y-0 left-0 z-40 w-72 shadow-xl md:shadow-none md:relative md:z-auto md:inset-auto md:w-[var(--sb-w)]${resizing ? " md:transition-none" : ""}`
+                ? `fixed inset-y-0 left-0 z-40 w-72 max-w-full shadow-xl md:shadow-none md:relative md:z-auto md:inset-auto md:w-[var(--sb-w)]${resizing ? " md:transition-none" : ""}`
                 : "hidden md:flex md:w-0 md:overflow-hidden"
             }
           `}
@@ -113,7 +113,10 @@ export function LayoutShell() {
         >
           {/* 内层保持固定宽度：收起动画时外层 w-0 渐收、overflow-hidden 裁切，
               内容宽度不变才能呈现「滑出」而不是「压扁」 */}
-          <div className="relative flex flex-col w-full h-full md:w-[var(--sb-w)]">
+          <div
+            className="relative flex min-h-0 flex-1 flex-col w-full md:w-[var(--sb-w)]"
+            inert={!sidebarOpen}
+          >
             <Sidebar />
             {/* 分隔线：仅桌面端、且侧边栏打开时——收起态没有可拖的边界。
                 overlay + edge=right：贴在 sidebar 右缘，不占布局宽度；侧边栏不再画 border-r，
@@ -144,7 +147,7 @@ export function LayoutShell() {
 
         {/* Main content
             注意：不要加 overflow-hidden —— HeaderFillet 需要向左溢出 1px 与 sidebar 右缘对齐；
-            垂直/水平溢出由外层 h-screen overflow-hidden 兜底 */}
+            垂直/水平溢出由外层 h-dvh overflow-hidden 兜底 */}
         <main className="flex-1 flex flex-col min-w-0 relative">
           {!sidebarOpen && (
             <button

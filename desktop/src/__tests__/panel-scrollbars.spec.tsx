@@ -183,8 +183,10 @@ for (const [name, parts] of CLIENTS) {
         expect(el, `应能在侧栏里找到 ${el?.tagName ?? "元素"}`).toBeTruthy();
         expect(list.contains(el)).toBe(false);
       }
-      // 列表容器的布局类原样保留（只多了 ref 与 data 属性，不改布局）
-      expect(list.className).toBe("flex-1 p-2 pt-0 flex flex-col gap-2 overflow-y-auto");
+      // 短窗口中列表先缩小并滚动，标题和底部入口不参与压缩。
+      expect(list).toHaveClass("min-h-0", "flex-1", "overflow-y-auto");
+      expect(aside.firstElementChild).toHaveClass("shrink-0");
+      expect(settings.parentElement).toHaveClass("shrink-0");
     });
 
     it("未滚动时隐藏，滚动时显示，停止后延迟隐藏", async () => {
