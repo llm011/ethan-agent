@@ -17,6 +17,7 @@ import { mapDetailMessages } from "./chat/chat-helpers";
 import { HeaderFillet } from "@/components/header-fillet";
 import type { Message } from "@ethan/shared/chat/types";
 import { Input } from "@ethan/shared/ui/input";
+import { useSessionsFooterLayout } from "@ethan/shared/ui/use-sessions-footer-layout";
 
 
 // 转义正则元字符，避免用户输入 ( [ * \ 等导致 new RegExp 抛 SyntaxError
@@ -112,6 +113,7 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
   const [archiveLoading, setArchiveLoading] = useState(false);
   const [archiveMsg, setArchiveMsg] = useState("");
   const limit = 21;
+  const viewRef = useSessionsFooterLayout(sessions.length > 0, selectMode);
 
   // 侧栏分类入口通过 URL 参数进入：?category=scheduled|heartbeat|images 或 ?source=browser-extension。
   // 每次切换都先清空旧筛选再应用，避免残留上次选的渠道/模式导致结果为空。
@@ -439,7 +441,7 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
   };
 
   return (
-    <div className="flex-1 flex flex-col h-full bg-background overflow-hidden">
+    <div ref={viewRef} className="sessions-view flex-1 flex flex-col h-full min-h-0 bg-background overflow-hidden">
       <ConfirmDialog
         open={confirmState.open}
         title="删除对话"
@@ -456,7 +458,7 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
         onConfirm={doBatchDelete}
         onCancel={() => setBatchConfirm(false)}
       />
-      <div className="relative p-4 border-b border-border bg-sidebar flex items-center justify-between gap-3 shrink-0 flex-wrap">
+      <div className="sessions-view__header relative p-4 border-b border-border bg-sidebar flex items-center justify-between gap-3 shrink-0 flex-wrap">
         <HeaderFillet />
         <h1 className="text-lg font-semibold shrink-0">全部对话 <span className="text-sm font-normal text-muted-foreground ml-1">({total})</span></h1>
         <div className="flex items-center gap-2 flex-wrap">
@@ -570,7 +572,7 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
 
       {/* 批量操作条：仅在多选模式出现 */}
       {selectMode && (
-        <div className="flex items-center gap-2 flex-wrap px-4 py-2.5 border-b border-border bg-primary/5 shrink-0">
+        <div className="sessions-view__batch flex items-center gap-2 flex-wrap px-4 py-2.5 border-b border-border bg-primary/5 shrink-0">
           <span className="text-xs font-medium">已选 {selectedIds.size} 项</span>
           <Button variant="outline" size="sm" className="h-7 text-xs px-2" onClick={toggleSelectAll}>
             {allSelected ? "取消全选" : "全选本页"}
@@ -618,7 +620,7 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
         </div>
       )}
 
-      <div className="flex-1 overflow-y-auto p-4">
+      <div className="sessions-view__list flex-1 overflow-y-auto p-4">
         {loading && sessions.length === 0 && archivedSessions.length === 0 ? (
           <div className="flex items-center justify-center h-full">
             <Loader2 className="h-8 w-8 animate-spin text-primary" />
@@ -794,12 +796,10 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
 
       </div>
 
-      {/* 底部栏：分页与「加载已归档会话」同行。
-          宽容器走三列网格（分页居中、按钮贴右）；窄容器退化为可换行的居中 flex。
-          分页从滚动区移到此处后与归档按钮一起常驻，长列表无需滚到底即可翻页/加载归档。 */}
+      {/* 空间足够时底栏常驻；放不下时允许换行，并随矮窗中的列表滚动。 */}
       <footer className="sessions-footer shrink-0 px-4 pb-5 pt-4">
         <div className="sessions-footer__cq">
-          <div className={`sessions-footer__row${sessions.length > 0 ? "" : " sessions-footer__row--solo"}`}>
+          <div className="sessions-footer__row">
             {sessions.length > 0 && (() => {
               const totalPages = Math.max(1, Math.ceil(total / limit));
               return (

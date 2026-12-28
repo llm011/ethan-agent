@@ -1,13 +1,20 @@
 /* 「全部对话」底部栏：分页 + 加载已归档会话 */
 
-/* 容器查询锚点：以底部栏内容宽度（已扣除 footer 的 px-4）为准，
-   而不是视口宽度——侧栏可拖拽/折叠，断点必须跟随实际可用宽度。 */
+/* 空间紧张时让整个页面可滚动，页头、列表和底栏都不会被窗口裁掉。 */
+.sessions-view:not([data-fixed-footer]) {
+  overflow-y: auto;
+}
+
+.sessions-view:not([data-fixed-footer]) > .sessions-view__list {
+  flex-shrink: 0;
+  overflow: visible;
+}
+
 .sessions-footer__cq {
   container-type: inline-size;
 }
 
-/* 窄容器：可换行的居中 flex。空间不足时归档按钮整组换到下一行，
-   flex 换行天然不会重叠；各子项保留 min-content，超宽才会溢出而非互压。 */
+/* 默认允许换行；无分页时，归档按钮自然居中。 */
 .sessions-footer__row {
   display: flex;
   flex-wrap: wrap;
@@ -22,38 +29,30 @@
   row-gap: 0.375rem;
 }
 
+/* 保留控件的自然宽度，以便两种布局下都能用同一尺寸判断是否放得下。 */
+.sessions-footer__pager,
 .sessions-footer__archive {
-  /* 按钮文案不折行，避免窄宽度下文字竖排 */
-  white-space: nowrap;
+  inline-size: max-content;
+  max-inline-size: 100cqi;
 }
 
-/* 宽度足够：三列等宽轨道 + 自适应中列，左右轨道对称，
-   分页因此相对容器精确居中；归档按钮落在右轨道末端贴容器最右。
-   断点按实测最小内容宽留余量：分页组约 300px、归档按钮约 155px、
-   列间距 24px，680px 时左右轨道各约 177px，按钮不溢出、不重叠。 */
-@container (min-width: 680px) {
-  .sessions-footer__row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-    align-items: center;
-    column-gap: 0.75rem;
-    row-gap: 0;
-  }
+.sessions-footer__archive {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 
-  .sessions-footer__pager {
-    grid-column: 2;
-    justify-self: center;
-    flex-wrap: nowrap;
-  }
+/* 只有等宽的两侧轨道都能容下归档按钮时，才保证分页精确居中、归档贴右。 */
+.sessions-footer__row[data-inline] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+}
 
-  .sessions-footer__archive {
-    grid-column: 3;
-    justify-self: end;
-  }
+.sessions-footer__row[data-inline] .sessions-footer__pager {
+  grid-column: 2;
+  justify-self: center;
+}
 
-  /* 无分页（主库 0 条会话）时只有归档按钮：回到中列居中，延续旧版观感。 */
-  .sessions-footer__row--solo .sessions-footer__archive {
-    grid-column: 2;
-    justify-self: center;
-  }
+.sessions-footer__row[data-inline] .sessions-footer__archive {
+  grid-column: 3;
+  justify-self: end;
 }
