@@ -4,6 +4,7 @@ import { useScrollbarAutoHide } from "@ethan/shared/lib/scrollbar-autohide";
 import { ArrowDown } from "lucide-react";
 import { MessageBubble } from "./message-bubble";
 import { QueryDots } from "./query-dots";
+import type { SubmitSupplement } from "@ethan/shared/chat/use-rejected-supplements";
 import type { Message } from "@ethan/shared/chat/types";
 import { isPersistedId } from "@ethan/shared/chat/history";
 import type { Annotation } from "@/lib/api";
@@ -32,7 +33,7 @@ interface MessageListProps {
   onRead?: (msg: Message) => void;
   onShare?: (msg: Message) => void;
   onDelete?: (msg: Message) => void;
-  onInject?: (content: string, draft: string) => Promise<{ ok: boolean; error?: string }>;
+  onInject?: SubmitSupplement;
   pendingInjected?: { id: string; content: string }[];
   onRemoveInjected?: (injId: string) => void;
   onCancelTool?: (toolCallId: string) => void;

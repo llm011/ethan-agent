@@ -15,7 +15,7 @@ for (const renderer of ['web', 'desktop'] as const) {
     await page.route('**/*', async route => {
       const url = new URL(route.request().url());
       if (url.origin !== origin || url.pathname.startsWith('/api/')) return route.abort();
-      const requestPath = /^\/chat\/(synthetic|other)\/$/.test(url.pathname) ? '/chat/index.html' : url.pathname;
+      const requestPath = /^\/chat\/(synthetic|other)\/?$/.test(url.pathname) ? '/chat/index.html' : url.pathname;
       const file = path.resolve(build, `.${requestPath.endsWith('/') ? `${requestPath}index.html` : requestPath}`);
       if (!file.startsWith(`${build}${path.sep}`)) return route.abort();
       const types: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
@@ -25,8 +25,18 @@ for (const renderer of ['web', 'desktop'] as const) {
     await page.addInitScript((origin) => {
       localStorage.setItem('ethan_token', 'synthetic-token');
       localStorage.setItem('ethan_api_url', origin);
+      if (!localStorage.getItem('ethan_server_profiles')) {
+        localStorage.setItem('ethan_server_profiles', JSON.stringify([
+          { id: 'default', name: 'Fixture profile', url: origin, token: 'synthetic-token' },
+          { id: 'other-profile', name: 'Other fixture profile', url: origin, token: 'synthetic-token' },
+        ]));
+        localStorage.setItem('ethan_active_server_id', 'default');
+      }
       const fixture = window as Window & { requests: string[]; finish: (ok: boolean) => void; emit: (event: object) => void };
-      let ended = false;
+      const tab = new URL(location.href);
+      if (tab.searchParams.has('next-run')) sessionStorage.removeItem('fixture-run-ended');
+      const runEnded = () => sessionStorage.getItem('fixture-run-ended') === '1';
+      Object.assign(fixture, { documentId: Math.random() });
       fixture.requests = [];
       // Hold only the idle autofocus timer so the focus race is reproducible.
       const schedule = window.setTimeout.bind(window);
@@ -46,12 +56,17 @@ for (const renderer of ['web', 'desktop'] as const) {
       window.fetch = async (input, options) => {
         const url = new URL(input instanceof Request ? input.url : input, location.origin);
         if (!url.pathname.startsWith('/api/')) return fetchAsset(input, options);
+        const sessions = [
+          { id: 'synthetic', title: 'Synthetic fixture', model: 'fake', created_at: 1, updated_at: 2 },
+          { id: 'other', title: 'Other synthetic conversation', model: 'fake', created_at: 1, updated_at: 1 },
+        ];
+        if (url.pathname.endsWith('/sessions')) return Response.json({ sessions: url.searchParams.has('source') || url.searchParams.has('category') ? [] : sessions });
         if (url.pathname.endsWith('/sessions/other')) return Response.json({
           id: 'other', title: 'Other synthetic conversation', model: 'fake', active_run: false, has_more: false,
           messages: [{ id: 3, role: 'user', content: 'Other synthetic question', created_at: 1 }],
         });
         if (url.pathname.endsWith('/sessions/synthetic')) return Response.json({
-          id: 'synthetic', title: 'Synthetic fixture', model: 'fake', active_run: !ended && !location.search.includes("idle"), has_more: false,
+          id: 'synthetic', title: 'Synthetic fixture', model: 'fake', active_run: !runEnded() && !location.search.includes("idle"), has_more: false,
           messages: [{ id: 1, role: 'user', content: 'Synthetic question', created_at: 1 }],
         });
         if (url.pathname.endsWith('/chat/synthetic/stream')) {
@@ -59,9 +74,9 @@ for (const renderer of ['web', 'desktop'] as const) {
           let event_id = 0;
           return new Response(new ReadableStream({ start(controller) {
             fixture.emit = (event) => {
-              if ('done' in event) ended = true;
+              if ('done' in event) sessionStorage.setItem('fixture-run-ended', '1');
               controller.enqueue(encoder.encode(`data: ${JSON.stringify({ ...event, event_id: ++event_id, run_id: 'synthetic-run' })}\n\n`));
-              if (ended) controller.close();
+              if (runEnded()) controller.close();
             };
             fixture.emit({ content: 'Synthetic running answer' });
           } }), { headers: { 'Content-Type': 'text/event-stream' } });
@@ -74,8 +89,8 @@ for (const renderer of ['web', 'desktop'] as const) {
         }
         if (url.pathname.endsWith('/health')) return Response.json({ status: 'ok', version: 'test' });
         if (url.pathname.endsWith('/poll')) {
-          const active = ended || location.search.includes('idle') ? [] : ['synthetic'];
-          return Response.json({ sessions: [], active_sessions: active, active_sessions_all: active });
+          const active = runEnded() || location.search.includes('idle') ? [] : ['synthetic'];
+          return Response.json({ sessions, active_sessions: active, active_sessions_all: active });
         }
         if (url.pathname.endsWith('/models')) return Response.json({ models: [{ id: 'fake', provider: 'synthetic', description: 'Synthetic model', alias: [] }] });
         if (url.pathname.endsWith('/modes')) return Response.json({ modes: [{ key: '', label: '默认' }, { key: 'synthetic', label: 'Fixture mode' }] });
@@ -215,23 +230,66 @@ for (const renderer of ['web', 'desktop'] as const) {
     expect(await recovered.evaluate((el: HTMLTextAreaElement) => el.value.slice(el.selectionStart, el.selectionEnd))).toBe(closingDraft);
     expect(await requests()).toEqual([draft, draft, 'Keep this draft']);
 
-    async function switchSession(id: 'synthetic' | 'other') {
-      await page.evaluate(({ renderer, id }) => {
-        if (renderer === 'desktop') location.hash = `/chat/${id}`;
-        else history.pushState(null, '', `/chat/${id}/`);
-      }, { renderer, id });
+    const documentId = () => page.evaluate(() => (window as unknown as { documentId: number }).documentId);
+    const firstDocument = await documentId();
+    async function clickSession(title: string) {
+      const row = page.getByRole('group', { name: `会话：${title}（按 Enter 打开）` }).first();
+      if (!(await row.isVisible())) await page.getByRole('button', { name: 'Open menu' }).click();
+      await row.click();
     }
-    await switchSession('other');
+    await clickSession('Other synthetic conversation');
     await expect(page.getByText('Other synthetic question')).toBeVisible();
     await expect(recovered).toHaveCount(0);
     await expect(composer).toHaveValue('');
-    expect(await requests()).toHaveLength(3);
-    await switchSession('synthetic');
+    if (renderer === 'web') expect(await documentId()).not.toBe(firstDocument);
+    await clickSession('Synthetic fixture');
     await expect(recovered).toHaveValue(closingDraft);
     await expect(composer).toHaveValue('Independent normal draft');
-    await page.getByRole('button', { name: '丢弃草稿' }).press('Enter');
+
+    // A fresh run in the same session, with a distinct submission identity.
+    await page.goto(renderer === 'web' ? `${origin}/chat/synthetic/?next-run` : `${origin}/?next-run#/chat/synthetic`);
+    await expect(page.getByText('Synthetic running answer')).toBeVisible();
+    await chip.press('Enter');
+    // Even identical text is unrelated when entered in a new editor.
+    await page.keyboard.insertText(closingDraft);
+    await page.keyboard.press('Enter');
+    await expect.poll(requests).toEqual(['Keep this draft']);
+    await finish(true);
+    await expect(supplement).toHaveValue('');
+    await page.keyboard.insertText('Second independent failure');
+    await page.keyboard.press('Enter');
+    await expect.poll(requests).toEqual(['Keep this draft', 'Second independent failure']);
+    await finish(false);
+    await expect(supplement).toHaveJSProperty('readOnly', false);
+    await page.keyboard.press('ControlOrMeta+A');
+    await page.keyboard.insertText('Edited into a new submission');
+    await page.keyboard.press('Enter');
+    await expect.poll(requests).toEqual(['Keep this draft', 'Second independent failure', 'Edited into a new submission']);
+    await finish(true);
+    await expect(supplement).toHaveValue('');
+    await emit({ done: true, message_id: 4 });
+    await expect(supplement).toHaveCount(0);
+    const earlier = page.getByRole('group', { name: '未发送的补充草稿' }).first();
+    const later = page.getByRole('group', { name: '未发送的补充草稿' }).last();
+    await expect(recovered).toHaveCount(2);
+    await expect(earlier.getByRole('textbox')).toHaveValue(closingDraft);
+    await expect(later.getByRole('textbox')).toHaveValue('Second independent failure');
+
+    // Simulate a different configured profile at the same endpoint and session ID.
+    await page.evaluate(() => localStorage.setItem('ethan_active_server_id', 'other-profile'));
+    const idleRoute = renderer === 'web' ? `${origin}/chat/synthetic/?idle` : `${origin}/?idle#/chat/synthetic`;
+    await page.goto(idleRoute);
+    await expect(page.getByText('Synthetic question')).toBeVisible();
     await expect(recovered).toHaveCount(0);
-    expect(await requests()).toHaveLength(3);
+    await page.evaluate(() => localStorage.setItem('ethan_active_server_id', 'default'));
+    await page.reload();
+    await expect(recovered).toHaveCount(2);
+    await expect(composer).toHaveValue('Independent normal draft');
+    await later.getByRole('button', { name: '丢弃草稿' }).press('Enter');
+    await expect(recovered).toHaveValue(closingDraft);
+    await earlier.getByRole('button', { name: '丢弃草稿' }).press('Enter');
+    await expect(recovered).toHaveCount(0);
+    expect(await requests()).toHaveLength(0);
 
     await page.goto(renderer === 'web' ? `${origin}/chat/synthetic/?idle` : `${origin}/?idle#/chat/synthetic`);
     await expect(composer).toBeVisible();

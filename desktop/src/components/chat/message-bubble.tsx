@@ -3,7 +3,7 @@ import { Quote as QuoteIcon, BookOpen as BookOpenIcon, Share2 as ShareIcon, Plus
 import { ToolTimeline } from "@ethan/shared/components/tool-timeline";
 import { ThinkingIndicator, hasVisibleText } from "@ethan/shared/components/thinking-indicator";
 import { SwimlaneDiagram } from "@ethan/shared/components/swimlane-diagram";
-import { isPersistedId } from "@ethan/shared/chat/history";
+import { isPersistedId, makeTempId } from "@ethan/shared/chat/history";
 import { fmtTokens, formatEpochDateTime } from "@/lib/utils";
 import { A2uiCard } from "./a2ui-card";
 import { McpAppView } from "./mcp-app-view";
@@ -26,6 +26,7 @@ import { ChatStatusBanner } from "@ethan/shared/chat/status-banner";
 import type { CardData, Message } from "@ethan/shared/chat/types";
 import { assetUrl, fetchUserIdentity } from "@/lib/api";
 import type { Annotation } from "@/lib/api";
+import type { SubmitSupplement } from "@ethan/shared/chat/use-rejected-supplements";
 import { ComposerTextarea, isSupplementSubmitKey } from "@ethan/shared/chat/composer-textarea";
 
 const URL_RE = /https?:\/\/[^\s<>"')\]\u0000-\u001f\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+/g;
@@ -95,11 +96,12 @@ function CardRenderer({ cards, sessionId }: { cards: CardData[]; sessionId?: str
 
 // 运行中「补充信息」输入框：点击按钮内联展开（非弹窗），提交后塞入当前 run 的 inbox，
 // agent loop 下一轮调模型前会 append 到 working 末尾（prompt 结尾）。
-function InjectBox({ onInject, onOpenChange }: { onInject: (content: string, draft: string) => Promise<{ ok: boolean; error?: string }>; onOpenChange?: (open: boolean) => void }) {
+function InjectBox({ onInject, onOpenChange }: { onInject: SubmitSupplement; onOpenChange?: (open: boolean) => void }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
+  const submissionId = useRef<string | undefined>(undefined);
   const [status, setStatus] = useState<{ kind: "ok" | "err"; msg: string } | null>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
 
@@ -130,8 +132,9 @@ function InjectBox({ onInject, onOpenChange }: { onInject: (content: string, dra
     setSending(true);
     setStatus(null);
     try {
-      const res = await onInject(content, text);
+      const res = await onInject(content, text, submissionId.current ??= makeTempId());
       if (res.ok) {
+        submissionId.current = undefined;
         setText("");
         setStatus({ kind: "ok", msg: "已加入上下文，下一轮调用模型时读取" });
       } else {
@@ -170,7 +173,11 @@ function InjectBox({ onInject, onOpenChange }: { onInject: (content: string, dra
         rows={2}
         placeholder="补充一些信息给运行中的任务…（Enter 提交，Shift+Enter 换行）"
         value={text}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          // Editing creates a new submission; only an unchanged retry may clear its failed entry.
+          submissionId.current = undefined;
+          setText(e.target.value);
+        }}
         onKeyDown={(e) => {
           if (!isSupplementSubmitKey(e)) return;
           e.preventDefault();
@@ -243,7 +250,7 @@ interface MessageBubbleProps {
   onRead?: (msg: Message) => void;
   onShare?: (msg: Message) => void;
   onDelete?: (msg: Message) => void;
-  onInject?: (content: string, draft: string) => Promise<{ ok: boolean; error?: string }>;
+  onInject?: SubmitSupplement;
   pendingInjected?: { id: string; content: string }[];
   onRemoveInjected?: (injId: string) => void;
   onCancelTool?: (toolCallId: string) => void;
