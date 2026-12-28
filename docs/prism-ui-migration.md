@@ -360,9 +360,15 @@ Prism 0.3.1 的 Tooltip 已开放 Ethan 所需的 `side/align/alignOffset/sideOf
 
 真实浏览器验收（隔离数据目录与临时预览路由，验收后删除）：长文本 500×114、限高 200px 可滚动；`side="bottom" align="start" sideOffset=8` 定位与 Arrow 正确；顶部/右侧/多行提示正常；键盘 focus 可显示、Esc 可关闭；390px 窄屏宽度 312px 不溢出；深色主题背景/文字/箭头对比正常。相关 Tooltip 测试与双端构建通过。
 
+## 第十四批：DropdownMenu 接入 Prism 0.3.1
+
+Prism 0.3.1 的 DropdownMenu 已补齐 Ethan 所需的 `className`、`side/align/sideOffset/alignOffset/collisionPadding`、`onClick`、Arrow、Group/Label、Submenu、Checkbox/Radio item。`@ethan/shared/ui/dropdown-menu` 因此从 Base UI Menu 骨架切换到 Prism DropdownMenu，同时保留 Ethan 的 `data-slot`、默认尺寸/动画、popover 视觉类、destructive item、`inset` 业务参数和全部既有导出。
+
+真实浏览器验收（隔离数据目录与临时预览路由，验收后删除）：Server 切换菜单在底部向上展开（`side="top"`，256px）；主题菜单向下展开并支持方向键/Esc；复合菜单包含 Group/Label/Separator/Checkbox/Radio/Submenu，子菜单向右侧展开；390px 窄屏宽 224px 且不溢出；深色主题背景/文字正常。双端构建与相关测试通过。
+
 ## 后续批次建议
 
-1. **浮层兼容层**：Tooltip 已在第十三批接入；DropdownMenu 仍需评估 0.3.1 新增的 Content 定位/className/Arrow、Group/Submenu/Checkbox/Radio 与 `onClick` 契约，独立成批迁移。
+1. **浮层兼容层**：Tooltip 已在第十三批接入，DropdownMenu 已在第十四批接入；剩余浮层如 Popover/Sheet/Command 仍按独立契约评估。
 2. **表单控件剩余项**：Select 定位参数与滚动箭头仍受 Prism API 限制；Checkbox/Switch 已完成业务调用点迁移。
 3. **展示与布局**：Badge、Card、Separator、Progress、Spinner 已接入；ScrollArea、Table、InputGroup、Command、Sheet、Popover、Toast、Skeleton 等继续按真实消费点迁移。
 4. **独立页面**：登录、下载、隐私政策、Docs、Desktop Countdown、PPT Preview、`a2ui-test` 单独验收。
