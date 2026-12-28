@@ -626,3 +626,9 @@ label.prism-radio:has(.eth-radio-segmented) .prism-radio-label {
 .eth-progress-root[data-eth-complete="true"] .eth-progress-indicator.prism-progress-indicator {
   width: 100% !important;
 }
+
+/* Spinner 跟随 Ethan 文本颜色；保留 Prism 的旋转与 reduced-motion 处理。 */
+.eth-spinner.prism-spinner {
+  border-color: color-mix(in oklch, currentColor 25%, transparent);
+  border-block-start-color: currentColor;
+}
