@@ -618,12 +618,6 @@ export function AgendaView() {
                                 }`}>
                                   <div className="flex items-center justify-between gap-2">
                                     <div className="flex items-center gap-2 min-w-0">
-                                      <Checkbox
-                                        aria-label={`勾选日程 ${ev.title}`}
-                                        checked={selectedIds.includes(ev.id)}
-                                        onCheckedChange={checked => setSelectedIds(ids => checked ? [...ids, ev.id] : ids.filter(id => id !== ev.id))}
-                                      />
-                                      <CompletionToggle event={ev} onChange={(c) => void doSetCompletion(ev, c)} />
                                       <span className={`text-sm font-medium truncate ${
                                         ev.completion === "done" ? "line-through text-muted-foreground" :
                                         ev.completion === "abandoned" ? "line-through text-red-400/70" : ""
@@ -633,16 +627,25 @@ export function AgendaView() {
                                         <Badge variant="outline" className="text-[9px] px-1.5 py-0 h-4 shrink-0">{rep}</Badge>
                                       )}
                                     </div>
-                                    <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity shrink-0">
-                                      <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => startBreakdownChat(ev)} title="拆解该安排">
-                                        <MessageCircle className="h-3 w-3" />
-                                      </Button>
-                                      <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => setDialogState({ open: true, editing: ev })} title="编辑">
-                                        <Pencil className="h-3 w-3" />
-                                      </Button>
-                                      <Button variant="ghost" size="icon" className="h-6 w-6 text-destructive/70 hover:text-destructive" onClick={() => setConfirmState({ open: true, id: ev.id })} title="删除">
-                                        <Trash2 className="h-3 w-3" />
-                                      </Button>
+                                    <div className="flex items-center gap-1 shrink-0">
+                                      <Checkbox
+                                        aria-label={`勾选日程 ${ev.title}`}
+                                        checked={selectedIds.includes(ev.id)}
+                                        onCheckedChange={checked => setSelectedIds(ids => checked ? [...ids, ev.id] : ids.filter(id => id !== ev.id))}
+                                        className="shrink-0"
+                                      />
+                                      <CompletionToggle event={ev} onChange={(c) => void doSetCompletion(ev, c)} />
+                                      <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity">
+                                        <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => startBreakdownChat(ev)} title="拆解该安排">
+                                          <MessageCircle className="h-3 w-3" />
+                                        </Button>
+                                        <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => setDialogState({ open: true, editing: ev })} title="编辑">
+                                          <Pencil className="h-3 w-3" />
+                                        </Button>
+                                        <Button variant="ghost" size="icon" className="h-6 w-6 text-destructive/70 hover:text-destructive" onClick={() => setConfirmState({ open: true, id: ev.id })} title="删除">
+                                          <Trash2 className="h-3 w-3" />
+                                        </Button>
+                                      </div>
                                     </div>
                                   </div>
                                   <div className="mt-1 flex flex-wrap gap-1">{(ev.tags || []).map(tag => <Button key={tag} type="button" variant="ghost" size="xs" onClick={() => setFilter({ kind: "tag", tag })} className={`h-auto rounded px-1.5 py-0.5 text-[10px] font-normal hover:opacity-80 ${tagColorClass(tag)}`}>{tag}</Button>)}<span className="text-[10px] text-muted-foreground">{(ev.notification_channels || []).map(c => c === "desktop" ? "桌面" : "飞书").join(" · ") || "不通知"}</span></div>
