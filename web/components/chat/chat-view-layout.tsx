@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { stopGeneration, retryNowGeneration, updateSessionMode, pinSession, unpinSession } from "@/lib/api";
 import { fetchRecoveryRuns, cancelRecoveryRun, resumeRecoveryRun, dismissRecoveryRun } from "@/lib/api-chat";
+import { SupplementDraftRecovery } from "@ethan/shared/chat/supplement-draft-recovery";
 import { RunRecoveryPanel } from "@ethan/shared/chat/run-recovery-panel";
 
 import { isPersistedId } from "@ethan/shared/chat/history";
@@ -85,7 +86,7 @@ export function ChatViewLayout({ state, actions, send }: { state: ChatState; act
   const {
     fetchAnnotationsFor, handleConsentRespond, handleCleanupRespond, handleAskUserRespond, handleWaitForUserRespond,
     handleRead, handleAnnotationsChange, handleEditContent, handleShare, handleDelete,
-    pendingInjected, setPendingInjected, handleInject, handleRemoveInjected, handleQuote,
+    pendingInjected, setPendingInjected, handleInject, rejectedSupplement, dismissRejectedSupplement, handleRemoveInjected, handleQuote,
     handleSendRef, handleCardAction, handleCancelTool, handleActionConfirm, handleLoadOlder,
     handleRefreshSession, handleResume, inputRef, justFinishedRef, chatRootRef,
     historyReadyRef, fullHistorySessionRef, historyGenerationRef, find,
@@ -233,6 +234,13 @@ export function ChatViewLayout({ state, actions, send }: { state: ChatState; act
           <div className="max-w-3xl mx-auto px-4 pb-2">
             <WaitForUserCard request={waitforUserRequest} onRespond={handleWaitForUserRespond} />
           </div>
+        )}
+        {!streaming && !bgPolling && activeSession && rejectedSupplement && (
+          <SupplementDraftRecovery
+            key={activeSession}
+            supplement={rejectedSupplement}
+            onDiscard={() => dismissRejectedSupplement(activeSession)}
+          />
         )}
         <ChatInput
           streaming={streaming}

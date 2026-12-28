@@ -15,7 +15,7 @@ for (const renderer of ['web', 'desktop'] as const) {
     await page.route('**/*', async route => {
       const url = new URL(route.request().url());
       if (url.origin !== origin || url.pathname.startsWith('/api/')) return route.abort();
-      const requestPath = url.pathname === '/chat/synthetic/' ? '/chat/index.html' : url.pathname;
+      const requestPath = /^\/chat\/(synthetic|other)\/$/.test(url.pathname) ? '/chat/index.html' : url.pathname;
       const file = path.resolve(build, `.${requestPath.endsWith('/') ? `${requestPath}index.html` : requestPath}`);
       if (!file.startsWith(`${build}${path.sep}`)) return route.abort();
       const types: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
@@ -26,6 +26,7 @@ for (const renderer of ['web', 'desktop'] as const) {
       localStorage.setItem('ethan_token', 'synthetic-token');
       localStorage.setItem('ethan_api_url', origin);
       const fixture = window as Window & { requests: string[]; finish: (ok: boolean) => void; emit: (event: object) => void };
+      let ended = false;
       fixture.requests = [];
       // Hold only the idle autofocus timer so the focus race is reproducible.
       const schedule = window.setTimeout.bind(window);
@@ -45,15 +46,23 @@ for (const renderer of ['web', 'desktop'] as const) {
       window.fetch = async (input, options) => {
         const url = new URL(input instanceof Request ? input.url : input, location.origin);
         if (!url.pathname.startsWith('/api/')) return fetchAsset(input, options);
+        if (url.pathname.endsWith('/sessions/other')) return Response.json({
+          id: 'other', title: 'Other synthetic conversation', model: 'fake', active_run: false, has_more: false,
+          messages: [{ id: 3, role: 'user', content: 'Other synthetic question', created_at: 1 }],
+        });
         if (url.pathname.endsWith('/sessions/synthetic')) return Response.json({
-          id: 'synthetic', title: 'Synthetic fixture', model: 'fake', active_run: !location.search.includes("idle"), has_more: false,
+          id: 'synthetic', title: 'Synthetic fixture', model: 'fake', active_run: !ended && !location.search.includes("idle"), has_more: false,
           messages: [{ id: 1, role: 'user', content: 'Synthetic question', created_at: 1 }],
         });
         if (url.pathname.endsWith('/chat/synthetic/stream')) {
           const encoder = new TextEncoder();
           let event_id = 0;
           return new Response(new ReadableStream({ start(controller) {
-            fixture.emit = (event) => controller.enqueue(encoder.encode(`data: ${JSON.stringify({ ...event, event_id: ++event_id, run_id: 'synthetic-run' })}\n\n`));
+            fixture.emit = (event) => {
+              if ('done' in event) ended = true;
+              controller.enqueue(encoder.encode(`data: ${JSON.stringify({ ...event, event_id: ++event_id, run_id: 'synthetic-run' })}\n\n`));
+              if (ended) controller.close();
+            };
             fixture.emit({ content: 'Synthetic running answer' });
           } }), { headers: { 'Content-Type': 'text/event-stream' } });
         }
@@ -65,7 +74,7 @@ for (const renderer of ['web', 'desktop'] as const) {
         }
         if (url.pathname.endsWith('/health')) return Response.json({ status: 'ok', version: 'test' });
         if (url.pathname.endsWith('/poll')) {
-          const active = location.search.includes('idle') ? [] : ['synthetic'];
+          const active = ended || location.search.includes('idle') ? [] : ['synthetic'];
           return Response.json({ sessions: [], active_sessions: active, active_sessions_all: active });
         }
         if (url.pathname.endsWith('/models')) return Response.json({ models: [{ id: 'fake', provider: 'synthetic', description: 'Synthetic model', alias: [] }] });
@@ -155,9 +164,14 @@ for (const renderer of ['web', 'desktop'] as const) {
     await expect(supplement).toBeFocused();
     await expect(supplement).toHaveValue(draft);
 
+    const submit = page.getByRole('button', { name: '提交', exact: true });
+    await submit.focus();
     await page.keyboard.press('Enter');
     await expect.poll(requests).toEqual([draft]);
     await expect(supplement).toHaveJSProperty('readOnly', true);
+    await expect(submit).toBeFocused();
+    await expect(submit).toHaveAttribute('aria-disabled', 'true');
+    expect(await submit.evaluate(el => el.matches(':focus-visible'))).toBe(true);
     await page.keyboard.press('Enter');
     await page.keyboard.insertText('ignored while pending');
     expect(await requests()).toEqual([draft]);
@@ -165,21 +179,59 @@ for (const renderer of ['web', 'desktop'] as const) {
     await finish(false);
     await expect(page.getByRole('alert').filter({ hasText: 'Synthetic submission failed' })).toBeVisible();
     await expect(supplement).toHaveValue(draft);
-    await expect(supplement).toBeFocused();
+    await expect(submit).toBeFocused();
     await page.keyboard.press('Enter');
     await expect.poll(requests).toEqual([draft, draft]);
     await finish(true);
     await expect(supplement).toHaveValue('');
-    await expect(supplement).toBeFocused();
+    await expect(submit).toBeFocused();
+    await supplement.focus();
 
     const collapse = page.getByRole('button', { name: '收起', exact: true });
-    await page.keyboard.insertText('Keep this draft');
+    const closingDraft = '  Keep this draft\n  ';
+    await page.keyboard.insertText(closingDraft);
     await collapse.focus();
     await page.keyboard.press('Enter');
     await chip.focus();
     await page.keyboard.press('Enter');
-    await expect(supplement).toHaveValue('Keep this draft');
+    await expect(supplement).toHaveValue(closingDraft);
     await expect(supplement).toBeFocused();
+
+    await composer.focus();
+    await page.keyboard.insertText('Independent normal draft');
+    await supplement.focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(requests).toEqual([draft, draft, 'Keep this draft']);
+    await emit({ done: true, message_id: 2 });
+    await expect(page.getByTitle('排队发送', { exact: true })).toHaveCount(0);
+    await expect(supplement).toHaveCount(0);
+    await finish(false);
+    await expect(page.getByRole('alert').filter({ hasText: 'Synthetic submission failed' })).toBeVisible();
+    const recovered = page.getByRole('textbox', { name: '未发送的补充信息草稿' });
+    await expect(recovered).toHaveValue(closingDraft);
+    await expect(composer).toHaveValue('Independent normal draft');
+    await page.getByRole('button', { name: '选中草稿' }).press('Enter');
+    await expect(recovered).toBeFocused();
+    expect(await recovered.evaluate((el: HTMLTextAreaElement) => el.value.slice(el.selectionStart, el.selectionEnd))).toBe(closingDraft);
+    expect(await requests()).toEqual([draft, draft, 'Keep this draft']);
+
+    async function switchSession(id: 'synthetic' | 'other') {
+      await page.evaluate(({ renderer, id }) => {
+        if (renderer === 'desktop') location.hash = `/chat/${id}`;
+        else history.pushState(null, '', `/chat/${id}/`);
+      }, { renderer, id });
+    }
+    await switchSession('other');
+    await expect(page.getByText('Other synthetic question')).toBeVisible();
+    await expect(recovered).toHaveCount(0);
+    await expect(composer).toHaveValue('');
+    expect(await requests()).toHaveLength(3);
+    await switchSession('synthetic');
+    await expect(recovered).toHaveValue(closingDraft);
+    await expect(composer).toHaveValue('Independent normal draft');
+    await page.getByRole('button', { name: '丢弃草稿' }).press('Enter');
+    await expect(recovered).toHaveCount(0);
+    expect(await requests()).toHaveLength(3);
 
     await page.goto(renderer === 'web' ? `${origin}/chat/synthetic/?idle` : `${origin}/?idle#/chat/synthetic`);
     await expect(composer).toBeVisible();

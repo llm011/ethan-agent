@@ -34,7 +34,7 @@ interface MessageListProps {
   onRead?: (msg: Message) => void;
   onShare?: (msg: Message) => void;
   onDelete?: (msg: Message) => void;
-  onInject?: (content: string) => Promise<{ ok: boolean; error?: string }>;
+  onInject?: (content: string, draft: string) => Promise<{ ok: boolean; error?: string }>;
   pendingInjected?: { id: string; content: string }[];
   onRemoveInjected?: (injId: string) => void;
   onCancelTool?: (toolCallId: string) => void;

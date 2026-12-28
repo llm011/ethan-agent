@@ -98,7 +98,7 @@ function CardRenderer({ cards, sessionId }: { cards: CardData[]; sessionId?: str
 
 // 运行中「补充信息」输入框：点击按钮内联展开（非弹窗），提交后塞入当前 run 的 inbox，
 // agent loop 下一轮调模型前会 append 到 working 末尾（prompt 结尾）。
-function InjectBox({ onInject, onOpenChange }: { onInject: (content: string) => Promise<{ ok: boolean; error?: string }>; onOpenChange?: (open: boolean) => void }) {
+function InjectBox({ onInject, onOpenChange }: { onInject: (content: string, draft: string) => Promise<{ ok: boolean; error?: string }>; onOpenChange?: (open: boolean) => void }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -133,7 +133,7 @@ function InjectBox({ onInject, onOpenChange }: { onInject: (content: string) => 
     setSending(true);
     setStatus(null);
     try {
-      const res = await onInject(content);
+      const res = await onInject(content, text);
       if (res.ok) {
         setText("");
         setStatus({ kind: "ok", msg: "已加入上下文，下一轮调用模型时读取" });
@@ -201,8 +201,9 @@ function InjectBox({ onInject, onOpenChange }: { onInject: (content: string) => 
           <Button
             size="sm"
             onClick={handleSubmit}
-            className="h-auto gap-1 rounded px-2.5 py-0.5 text-xs transition-colors"
+            className="h-auto gap-1 rounded px-2.5 py-0.5 text-xs transition-colors aria-disabled:opacity-50"
             disabled={sending || !text.trim()}
+            focusableWhenDisabled
           >
             <SendIcon className="h-3 w-3" />
             提交
@@ -245,7 +246,7 @@ interface MessageBubbleProps {
   onRead?: (msg: Message) => void;
   onShare?: (msg: Message) => void;
   onDelete?: (msg: Message) => void;
-  onInject?: (content: string) => Promise<{ ok: boolean; error?: string }>;
+  onInject?: (content: string, draft: string) => Promise<{ ok: boolean; error?: string }>;
   pendingInjected?: { id: string; content: string }[];
   onRemoveInjected?: (injId: string) => void;
   onCancelTool?: (toolCallId: string) => void;
