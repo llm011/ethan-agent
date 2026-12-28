@@ -11,6 +11,7 @@
 import { useEffect, useState } from "react";
 import { RefreshCw, X, Download} from "lucide-react";
 import { useUpdater } from "@/lib/use-updater";
+import { Progress } from "@ethan/shared/ui/progress";
 
 export function UpdateToast() {
   const { state, update, progress, error, installNow, dismiss } = useUpdater();
@@ -36,12 +37,13 @@ export function UpdateToast() {
               正在下载{update?.version ? ` v${update.version}` : "新版本"}
               <span className="text-muted-foreground ml-1 tabular-nums">{progress}%</span>
             </div>
-            <div className="mt-1 w-40 h-1 bg-muted rounded-full overflow-hidden">
-              <div
-                className="h-full bg-primary transition-all duration-200"
-                style={{ width: `${progress}%` }}
-              />
-            </div>
+            <Progress
+              value={progress}
+              aria-label="正在下载桌面更新"
+              className="mt-1 w-40"
+              trackClassName="h-1"
+              indicatorClassName="transition-all duration-200"
+            />
           </div>
         </div>
       </div>
