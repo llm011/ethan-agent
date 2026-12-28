@@ -791,57 +791,70 @@ export function AllSessionsView({ onSelectSession }: AllSessionsViewProps) {
           </div>
         )}
 
-        {/* Pagination Controls */}
-        {sessions.length > 0 && (() => {
-          const totalPages = Math.max(1, Math.ceil(total / limit));
-          return (
-            <div className="flex items-center justify-center mt-8 gap-2 pb-4">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setPage(p => Math.max(1, p - 1))}
-                disabled={page === 1 || loading}
-              >
-                <ChevronLeft className="h-4 w-4 mr-1" /> 上一页
-              </Button>
-              <span className="text-sm text-muted-foreground px-3">
-                {page} / {totalPages}
-              </span>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-                disabled={page >= totalPages || loading}
-              >
-                下一页 <ChevronRight className="h-4 w-4 ml-1" />
-              </Button>
-            </div>
-          );
-        })()}
       </div>
 
-      <div className="flex flex-col items-center gap-1.5 pb-6 -mt-4">
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={loadMoreArchived}
-          disabled={archiveLoading || !!search.trim() || (archives !== null && archiveIdx >= archives.length)}
-        >
-          {archiveLoading ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : null}
-          加载已归档会话
-        </Button>
-        {archives !== null && archiveIdx < archives.length && archives.length > 0 && (
-          <span className="text-[11px] text-muted-foreground">
-            当前归档：{archives[archiveIdx].start_date} ~ {archives[archiveIdx].end_date}
-          </span>
-        )}
-        {archives !== null && archivedSessions.length === 0 && archiveLoading === false && archiveMsg && (
-          <span className="text-[11px] text-muted-foreground">{archiveMsg}</span>
-        )}
-        {archiveMsg && archivedSessions.length > 0 && (
-          <span className="text-[11px] text-muted-foreground">{archiveMsg}</span>
-        )}
-      </div>
+      {/* 底部栏：分页与「加载已归档会话」同行。
+          宽容器走三列网格（分页居中、按钮贴右）；窄容器退化为可换行的居中 flex。
+          分页从滚动区移到此处后与归档按钮一起常驻，长列表无需滚到底即可翻页/加载归档。 */}
+      <footer className="sessions-footer shrink-0 px-4 pb-5 pt-4">
+        <div className="sessions-footer__cq">
+          <div className={`sessions-footer__row${sessions.length > 0 ? "" : " sessions-footer__row--solo"}`}>
+            {sessions.length > 0 && (() => {
+              const totalPages = Math.max(1, Math.ceil(total / limit));
+              return (
+                <div className="sessions-footer__pager flex items-center gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setPage(p => Math.max(1, p - 1))}
+                    disabled={page === 1 || loading}
+                  >
+                    <ChevronLeft className="h-4 w-4 mr-1" /> 上一页
+                  </Button>
+                  <span className="text-sm text-muted-foreground px-3 whitespace-nowrap">
+                    {page} / {totalPages}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+                    disabled={page >= totalPages || loading}
+                  >
+                    下一页 <ChevronRight className="h-4 w-4 ml-1" />
+                  </Button>
+                </div>
+              );
+            })()}
+            <Button
+              variant="outline"
+              size="sm"
+              className="sessions-footer__archive"
+              onClick={loadMoreArchived}
+              disabled={archiveLoading || !!search.trim() || (archives !== null && archiveIdx >= archives.length)}
+            >
+              {archiveLoading ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : null}
+              加载已归档会话
+            </Button>
+          </div>
+        </div>
+        {(archives !== null && archiveIdx < archives.length && archives.length > 0) ||
+        (archives !== null && archivedSessions.length === 0 && archiveLoading === false && archiveMsg) ||
+        (archiveMsg && archivedSessions.length > 0) ? (
+          <div className="sessions-footer__messages mt-1.5 flex flex-col items-center gap-1.5">
+            {archives !== null && archiveIdx < archives.length && archives.length > 0 && (
+              <span className="text-[11px] text-muted-foreground">
+                当前归档：{archives[archiveIdx].start_date} ~ {archives[archiveIdx].end_date}
+              </span>
+            )}
+            {archives !== null && archivedSessions.length === 0 && archiveLoading === false && archiveMsg && (
+              <span className="text-[11px] text-muted-foreground">{archiveMsg}</span>
+            )}
+            {archiveMsg && archivedSessions.length > 0 && (
+              <span className="text-[11px] text-muted-foreground">{archiveMsg}</span>
+            )}
+          </div>
+        ) : null}
+      </footer>
 
       <Sheet open={previewSessionId != null} onOpenChange={(open) => {
         if (!open) { setPreviewSessionId(null); setPreviewMessages([]); setPreviewArchiveFile(null); }

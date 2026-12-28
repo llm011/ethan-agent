@@ -5,6 +5,7 @@
 @import "../../packages/shared/src/ui/prism-base.css";
 @import "../../packages/shared/src/ui/prism-theme.css";
 @import "../../packages/shared/src/ui/theme-scrollbars.css";
+@import "../../packages/shared/src/ui/sessions-footer.css";
 @plugin "@tailwindcss/typography";
 
 
