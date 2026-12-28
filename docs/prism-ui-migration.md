@@ -319,11 +319,22 @@ Select / Checkbox / Switch 的迁移情况见下方「第四批」。Ethan 其�
 
 真实浏览器验收使用隔离数据目录与临时本地预览路由（验收后删除，未提交）：AlertDialog 居中显示，标题/描述/取消/删除按钮正确，z-index 为 101/100，Footer 为 Ethan 旧确认框的 16px 内边距与分隔线；初始焦点落在“取消”而非危险确认按钮，真实浏览器中 Tab 仅在弹窗按钮间循环，Esc 关闭后焦点回到触发控件，Esc 与确认按钮分别回调 cancel/confirm 并卸载。jsdom 不执行浏览器默认 Tab 焦点移动，因此单测只断言初始焦点、关闭卸载与回调次数，Tab 循环由真实浏览器验收覆盖。另用受控 harness 覆盖“从已打开 Dialog 进入确认框”的嵌套场景，确认框关闭后外层 Dialog 仍保留。
 
+## 第十批：Progress 共享原语与真实进度条接入
+
+新增 `@ethan/shared/ui/progress`，底层使用 Prism 0.2.0 的 `Progress.Root/Track/Indicator`，保留 `value/min/max` 数值、`role="progressbar"`、`aria-valuenow/min/max`、`aria-label` 与 `aria-valuetext` 契约；`value=null` 表示不确定进度。
+
+真实消费点：
+
+- 历史对话导入：批量导入时展示 `done/total` 进度条，同时保留“正在导入 x/y 条”文本。
+- Desktop 更新下载：替换自绘 `h-1` 进度条，保留百分比文本、下载卡片布局与 `w-40` 宽度。
+
+桥接样式将 Prism 默认双列 grid 改为 Ethan 常用的块级轨道；`trackClassName/indicatorClassName/className` 可覆盖尺寸。共享层对 `min/max/value` 做有限数与范围归一化：`max===min` 的 0/0 按完成态 100% 处理，反转范围回退 0–100，超界值裁剪，非有限值保持不确定态，避免 `NaN%` 或 ARIA 不一致。新增 Progress 边界测试与 UpdateToast 测试；真实浏览器验证动态更新到 100%、3/10=30%、42%、0/0 完成态、null 三态、深色主题和 `prefers-reduced-motion` 下指示条 transition 为 0s（临时预览路由验收后删除，未提交）。
+
 ## 后续批次建议
 
 1. **浮层兼容层**：优先 Tooltip，再 DropdownMenu；在 Prism 未补齐 `className`、定位参数、Arrow、Submenu/Checkbox/Radio 前，保留 Ethan 实现，不做视觉降级。
 2. **表单控件剩余项**：Select 定位参数与滚动箭头仍受 Prism API 限制；Checkbox/Switch 已完成业务调用点迁移。
-3. **展示与布局**：Badge、Card、Separator、ScrollArea、Table、InputGroup、Command、Sheet、Popover、Toast、Skeleton 等。
+3. **展示与布局**：Badge、Card、Separator、Progress 已接入；ScrollArea、Table、InputGroup、Command、Sheet、Popover、Toast、Skeleton 等继续按真实消费点迁移。
 4. **独立页面**：登录、下载、隐私政策、Docs、Desktop Countdown、PPT Preview、`a2ui-test` 单独验收。
 5. **原生控件替换**：聊天/侧边栏/会话管理/知识库域的原生 `<button>` 已在第七批清理（158 替换 + 2 保留）；日程/议程/设置域的原生 `<button>` 与自绘 `role="radiogroup"` 已在第八批清理（新增共享 RadioGroup 原语）。`<input>/<textarea>/<select>/<details>/<table>/<form>` 与其余页面控件由后续批次按页面和交互风险逐批迁移，保留键盘、焦点、表单提交、ARIA 与移动布局。
 

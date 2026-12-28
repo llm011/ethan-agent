@@ -5,6 +5,7 @@ import { Loader2 } from "lucide-react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Checkbox } from "../ui/checkbox";
+import { Progress } from "../ui/progress";
 import { ScrollArea } from "../ui/scroll-area";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import type {
@@ -276,8 +277,17 @@ export function HistoryImportDialog({
         )}
 
         {progress && (
-          <div className="text-xs text-muted-foreground">
-            正在导入 {progress.done}/{progress.total} 条…
+          <div className="space-y-1.5">
+            <Progress
+              value={progress.done}
+              max={progress.total}
+              aria-label={`正在导入历史对话 ${progress.done}/${progress.total} 条`}
+              className="w-full"
+              trackClassName="h-1.5"
+            />
+            <div className="text-xs text-muted-foreground">
+              正在导入 {progress.done}/{progress.total} 条…
+            </div>
           </div>
         )}
 

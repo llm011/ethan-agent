@@ -600,3 +600,29 @@ label.prism-radio:has(.eth-radio-segmented) .prism-radio-label {
   width: 1.5rem;
   height: 1.5rem;
 }
+
+/* Progress：Ethan 导入/更新进度条使用普通块级轨道，覆盖 Prism 默认的双列 grid。 */
+.eth-progress-root.prism-progress-root {
+  display: block;
+  gap: 0;
+}
+
+.eth-progress-track.prism-progress-track {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: var(--muted);
+}
+
+.eth-progress-indicator.prism-progress-indicator {
+  background: var(--primary);
+}
+@media (prefers-reduced-motion: reduce) {
+  .eth-progress-indicator.prism-progress-indicator {
+    transition: none !important;
+  }
+}
+
+.eth-progress-root[data-eth-complete="true"] .eth-progress-indicator.prism-progress-indicator {
+  width: 100% !important;
+}
