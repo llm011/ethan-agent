@@ -144,6 +144,7 @@
     display: none;
   }
 
+
   /* Input / Textarea：保留 Ethan 的高度、自适应文本域、焦点环与错误态；
      Prism 的基础边框/内边距只作为默认值，Tailwind utilities 位于更后层。 */
   .prism-field__input[data-slot="input"],
@@ -564,4 +565,38 @@ label.prism-radio:has(.eth-radio-segmented) .prism-radio-label {
   font-size: inherit;
   line-height: inherit;
   color: inherit;
+}
+/* AlertDialog 的盒模型必须放在 @layer 外：Tailwind preflight 的 base 层会覆盖
+   prism-base 层中的 padding/margin（与 Switch input 透明度问题同源）。 */
+.eth-alert-dialog.prism-dialog-popup {
+  width: 100%;
+  max-width: min(calc(100vw - 2rem), 24rem);
+  border-radius: var(--radius-xl);
+}
+
+.eth-alert-dialog .prism-alert-dialog__header {
+  padding: 1rem 1rem 0;
+}
+
+.eth-alert-dialog .prism-dialog__description {
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.eth-alert-dialog .prism-dialog__footer {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin: 1rem -1rem -1rem;
+  padding: 1rem;
+  border-top: 1px solid var(--border);
+  background: color-mix(in oklch, var(--muted) 50%, transparent);
+}
+
+.eth-alert-dialog .prism-alert-dialog__icon {
+  width: 1.5rem;
+  height: 1.5rem;
 }
