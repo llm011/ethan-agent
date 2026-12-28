@@ -6,7 +6,8 @@ import path from 'node:path';
 // responses by interception; it never needs an Ethan server or Tauri bridge.
 test.use({ serviceWorkers: 'block', viewport: { width: 420, height: 630 } });
 const root = path.resolve(__dirname, '../..');
-const origin = 'http://supplement-text.test';
+// Chromium exposes Web Crypto on loopback; every request remains intercepted.
+const origin = 'http://127.0.0.1:8973';
 
 for (const renderer of ['web', 'desktop'] as const) {
   test(`${renderer}: supplement text focus and keyboard contract`, async ({ page }) => {
@@ -226,6 +227,7 @@ for (const renderer of ['web', 'desktop'] as const) {
     await expect(recovered).toHaveValue(closingDraft);
     const storedRecovery = await page.evaluate(() => Object.entries(sessionStorage).filter(([key]) => key.startsWith('ethan:rejected-supplements:')));
     expect(storedRecovery).toHaveLength(1);
+    expect(storedRecovery[0][0]).toMatch(/^ethan:rejected-supplements:v2:[a-f0-9]{64}$/);
     expect(storedRecovery[0][1]).not.toContain('test-response-credential');
     expect(JSON.parse(storedRecovery[0][1])).toEqual([{ id: expect.any(String), draft: closingDraft, failure: 'run-ended' }]);
     await expect(composer).toHaveValue('Independent normal draft');

@@ -4,7 +4,7 @@ On Web and Desktop, the sidebar list, the file preview panel and the conversatio
 
 On Web and Desktop, the expanded Markdown editor is capped at half the viewport height and scrolls internally. The sidebar's conversation list and navigation scroll independently of the server switcher and Settings at the bottom.
 
-On Web and Desktop, the chat composer has a single outer focus indicator. In a running task’s supplemental input, Enter submits, Shift+Enter inserts a newline, and a failed submission leaves the draft intact. If the run ends before accepting it, recover the unsent text in the same tab and conversation without replacing the normal composer draft. If tab storage is unavailable, copy the text before refreshing or leaving the page.
+On Web and Desktop, the chat composer has a single outer focus indicator. In a running task’s supplemental input, Enter submits, Shift+Enter inserts a newline, and a failed submission leaves the draft intact. If the run ends before accepting it, recover the unsent text in the same tab and conversation without replacing the normal composer draft. If a private recovery key cannot be derived or tab storage is unavailable, copy the text before refreshing or leaving the page.
 
 People KB gains a source-agnostic work-event write entry (`people_event_write`): it defaults to a small read-only preview, gates writes behind the explicit `team.yaml` roster or same-turn named consent, files events by event-time quarter, merges multi-source duplicates while keeping corrections separate, and is idempotent via stable event keys / content fingerprints. It does not depend on Feishu tasks or any monitor. See [people event rules](docs/knowledge.md#人物工作事件通用写入people_event_write).
 
