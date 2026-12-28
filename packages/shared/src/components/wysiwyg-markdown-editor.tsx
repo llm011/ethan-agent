@@ -222,7 +222,9 @@ export function WysiwygMarkdownEditor({
           }}
           style={maxHeight ? { height: minHeight, minHeight: 0 } : { minHeight }}
           className={`w-full bg-transparent p-3 font-mono text-[13px] leading-relaxed outline-none field-sizing-fixed ${
-            maxHeight ? "resize-none overflow-y-auto overscroll-contain" : "resize-y"
+            maxHeight
+              ? "resize-none overflow-y-auto overscroll-contain border-0 rounded-none"
+              : "resize-y"
           }`}
         />
       ) : (
