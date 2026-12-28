@@ -637,3 +637,14 @@ label.prism-radio:has(.eth-radio-segmented) .prism-radio-label {
 .field-sizing-fixed {
   field-sizing: fixed;
 }
+
+/* Tooltip：Prism 0.3.1 的箭头默认使用 surface token，Ethan 的气泡底色由
+   bg-foreground / 调用方 bg-popover 决定，箭头需要与当前气泡背景一致。 */
+.eth-prism-tooltip-positioner:has(.eth-prism-tooltip:not(.bg-popover)) .prism-arrow {
+  background: var(--foreground);
+  border: 0;
+}
+.eth-prism-tooltip-positioner:has(.eth-prism-tooltip.bg-popover) .prism-arrow {
+  background: var(--popover);
+  border: 0;
+}

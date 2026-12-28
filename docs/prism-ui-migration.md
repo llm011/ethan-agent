@@ -1,6 +1,6 @@
 # Prism UI 迁移盘点
 
-本文记录 Web / Desktop 共用界面向 `@llm011/prism-ui` 的正式迁移进度。当前包版本为 `0.2.0`（第六批起，见下），来源为公共 npm registry；不使用本地 tarball、模拟接口或私有数据。
+本文记录 Web / Desktop 共用界面向 `@llm011/prism-ui` 的正式迁移进度。当前包版本为 `0.3.1`（第十三批 Tooltip 起；0.2.0 历史批次见下），来源为公共 npm registry；不使用本地 tarball、模拟接口或私有数据。
 
 ## 基线与范围
 
@@ -349,9 +349,20 @@ Select / Checkbox / Switch 的迁移情况见下方「第四批」。Ethan 其�
 
 真实浏览器验收：聊天输入框多行值、查找输入框、设置数字输入和 390px 移动布局均正常，`data-slot` 已落到 Prism 根元素；双端构建与 72 个输入相关测试通过。
 
+## 第十三批：Tooltip 接入 Prism 0.3.1
+
+Prism 0.3.1 的 Tooltip 已开放 Ethan 所需的 `side/align/alignOffset/sideOffset/collisionPadding/className/positionerClassName/arrow`，并导出 Arrow。`@ethan/shared/ui/tooltip` 因此从 Base UI 骨架切换到 Prism Tooltip，同时：
+
+- 保留全部 Root/Provider/Trigger/Content 名称、`render` 透传、`delay`、键盘 focus 触发、Esc 关闭与 Portal 行为；
+- 默认启用 Arrow，Arrow 颜色通过桥接 CSS 跟随 Ethan 气泡背景（`bg-foreground` 或调用方 `bg-popover`）；
+- 保留长文本 `max-w-[min(80vw,500px)]`、`max-h-[200px] overflow-auto`、多行/居中/左对齐等调用点样式；
+- 将 Web/Desktop 与 Prism 的 `@base-ui/react` 统一到 1.10.0，避免两套 Tooltip/Menu Context 隔离。
+
+真实浏览器验收（隔离数据目录与临时预览路由，验收后删除）：长文本 500×114、限高 200px 可滚动；`side="bottom" align="start" sideOffset=8` 定位与 Arrow 正确；顶部/右侧/多行提示正常；键盘 focus 可显示、Esc 可关闭；390px 窄屏宽度 312px 不溢出；深色主题背景/文字/箭头对比正常。相关 Tooltip 测试与双端构建通过。
+
 ## 后续批次建议
 
-1. **浮层兼容层**：优先 Tooltip，再 DropdownMenu；在 Prism 未补齐 `className`、定位参数、Arrow、Submenu/Checkbox/Radio 前，保留 Ethan 实现，不做视觉降级。
+1. **浮层兼容层**：Tooltip 已在第十三批接入；DropdownMenu 仍需评估 0.3.1 新增的 Content 定位/className/Arrow、Group/Submenu/Checkbox/Radio 与 `onClick` 契约，独立成批迁移。
 2. **表单控件剩余项**：Select 定位参数与滚动箭头仍受 Prism API 限制；Checkbox/Switch 已完成业务调用点迁移。
 3. **展示与布局**：Badge、Card、Separator、Progress、Spinner 已接入；ScrollArea、Table、InputGroup、Command、Sheet、Popover、Toast、Skeleton 等继续按真实消费点迁移。
 4. **独立页面**：登录、下载、隐私政策、Docs、Desktop Countdown、PPT Preview、`a2ui-test` 单独验收。

@@ -15,7 +15,7 @@
     "@a2ui/markdown-it": "^0.1.0",
     "@a2ui/react": "^0.10.1",
     "@a2ui/web_core": "^0.10.4",
-    "@base-ui/react": "^1.6.0",
+    "@base-ui/react": "1.10.0",
     "@ethan/shared": "workspace:*",
     "@tauri-apps/api": "~2.11.1",
     "@tauri-apps/plugin-shell": "~2.3.5",
