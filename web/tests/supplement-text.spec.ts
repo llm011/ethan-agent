@@ -84,7 +84,7 @@ for (const renderer of ['web', 'desktop'] as const) {
         if (url.pathname.endsWith('/chat/synthetic/inject')) {
           fixture.requests.push(JSON.parse(String(options?.body)).content);
           return new Promise<Response>(resolve => {
-            fixture.finish = (ok) => resolve(Response.json(ok ? { ok: true, id: `inj_${fixture.requests.length}` } : { detail: 'Synthetic submission failed' }, { status: ok ? 200 : 409 }));
+            fixture.finish = (ok) => resolve(Response.json(ok ? { ok: true, id: `inj_${fixture.requests.length}` } : { detail: 'Synthetic response detail: test-response-credential' }, { status: ok ? 200 : 409 }));
           });
         }
         if (url.pathname.endsWith('/health')) return Response.json({ status: 'ok', version: 'test' });
@@ -192,7 +192,7 @@ for (const renderer of ['web', 'desktop'] as const) {
     expect(await requests()).toEqual([draft]);
     await expect(supplement).toHaveValue(draft);
     await finish(false);
-    await expect(page.getByRole('alert').filter({ hasText: 'Synthetic submission failed' })).toBeVisible();
+    await expect(page.getByRole('alert').filter({ hasText: '当前没有进行中的任务，无法补充信息' })).toBeVisible();
     await expect(supplement).toHaveValue(draft);
     await expect(submit).toBeFocused();
     await page.keyboard.press('Enter');
@@ -221,9 +221,13 @@ for (const renderer of ['web', 'desktop'] as const) {
     await expect(page.getByTitle('排队发送', { exact: true })).toHaveCount(0);
     await expect(supplement).toHaveCount(0);
     await finish(false);
-    await expect(page.getByRole('alert').filter({ hasText: 'Synthetic submission failed' })).toBeVisible();
+    await expect(page.getByRole('alert').filter({ hasText: '当前没有进行中的任务，无法补充信息' })).toBeVisible();
     const recovered = page.getByRole('textbox', { name: '未发送的补充信息草稿' });
     await expect(recovered).toHaveValue(closingDraft);
+    const storedRecovery = await page.evaluate(() => Object.entries(sessionStorage).filter(([key]) => key.startsWith('ethan:rejected-supplements:')));
+    expect(storedRecovery).toHaveLength(1);
+    expect(storedRecovery[0][1]).not.toContain('test-response-credential');
+    expect(JSON.parse(storedRecovery[0][1])).toEqual([{ id: expect.any(String), draft: closingDraft, failure: 'run-ended' }]);
     await expect(composer).toHaveValue('Independent normal draft');
     await page.getByRole('button', { name: '选中草稿' }).press('Enter');
     await expect(recovered).toBeFocused();
@@ -291,8 +295,35 @@ for (const renderer of ['web', 'desktop'] as const) {
     await expect(recovered).toHaveCount(0);
     expect(await requests()).toHaveLength(0);
 
+    // Fail only recovery writes so the mock SSE and other app storage still behave normally.
+    await page.goto(renderer === 'web' ? `${origin}/chat/synthetic/?next-run` : `${origin}/?next-run#/chat/synthetic`);
+    await expect(page.getByText('Synthetic running answer')).toBeVisible();
+    await page.evaluate(() => {
+      const write = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (this === sessionStorage && key.startsWith('ethan:rejected-supplements:')) {
+          throw new DOMException('Synthetic storage rejection', 'QuotaExceededError');
+        }
+        return write.call(this, key, value);
+      };
+    });
+    await chip.press('Enter');
+    await page.keyboard.insertText('Memory only draft');
+    await page.keyboard.press('Enter');
+    await expect.poll(requests).toEqual(['Memory only draft']);
+    await finish(false);
+    const warning = '草稿仅保留在当前页面，请在刷新或离开页面前复制。';
+    await expect(page.getByRole('status').filter({ hasText: warning })).toBeVisible();
+    await expect(recovered).toHaveValue('Memory only draft');
+    await emit({ done: true, message_id: 5 });
+    await expect(page.getByRole('status').filter({ hasText: warning })).toBeVisible();
+    await expect(recovered).toHaveValue('Memory only draft');
+    expect(await page.evaluate(() => Object.keys(sessionStorage).some(key => key.startsWith('ethan:rejected-supplements:')))).toBe(false);
+
     await page.goto(renderer === 'web' ? `${origin}/chat/synthetic/?idle` : `${origin}/?idle#/chat/synthetic`);
     await expect(composer).toBeVisible();
+    await expect(recovered).toHaveCount(0);
+    await expect(page.getByRole('status').filter({ hasText: warning })).toHaveCount(0);
     for (const isDark of [false, true]) {
       await dark(isDark);
       await composer.click();

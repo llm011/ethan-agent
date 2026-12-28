@@ -6,6 +6,7 @@ import { fetchSession, fetchSessionPage, deleteMessage, getServerUrl, resumeFrom
 import { updateSessionDetail } from "@/lib/session-db";
 import { MESSAGE_PAGE_SIZE, isPersistedId, prependOlderMessages, replaceTailKeepOlder } from "@ethan/shared/chat/history";
 
+import { SupplementHttpError, supplementFailureText } from "@ethan/shared/chat/supplement-error";
 import { useRejectedSupplements, type SubmitSupplement } from "@ethan/shared/chat/use-rejected-supplements";
 import type { Message } from "@ethan/shared/chat/types";
 
@@ -147,7 +148,7 @@ export function useChatActions(state: ChatState) {
   // 无活跃 run 时后端返回 409，这里返回 {ok:false, error} 由 InjectBox 提示。
   const pendingSupplementRequests = useRef(new Set<string>());
   const supplementSession = activeSession && sessionActiveChecker(activeSession)() ? activeSession : null;
-  const { rejectedSupplements, updateRejectedSupplement } = useRejectedSupplements(getServerUrl(), supplementSession);
+  const { rejectedSupplements, recoveryMemoryOnly, updateRejectedSupplement } = useRejectedSupplements(getServerUrl(), supplementSession);
   const handleInject = useCallback<SubmitSupplement>(async (content, draft, submissionId) => {
     if (!supplementSession || !sessionActiveChecker(supplementSession)()) return { ok: false, error: "无活跃会话" };
     const pending = pendingSupplementRequests.current;
@@ -165,9 +166,9 @@ export function useChatActions(state: ChatState) {
       return { ok: true };
     } catch (e) {
       // This state outlives the streamed message. Keep it under the originating conversation.
-      const error = e instanceof Error ? e.message : "提交失败";
-      updateRejectedSupplement(submissionId, { id: submissionId, draft, error });
-      return { ok: false, error };
+      const failure = e instanceof SupplementHttpError ? e.failure : "failed";
+      updateRejectedSupplement(submissionId, { id: submissionId, draft, failure });
+      return { ok: false, error: supplementFailureText(failure) };
     } finally {
       pending.delete(supplementSession);
     }
@@ -407,7 +408,7 @@ export function useChatActions(state: ChatState) {
     },
   });
 
-  return { fetchAnnotationsFor, handleConsentRespond, handleCleanupRespond, handleAskUserRespond, handleWaitForUserRespond, handleRead, handleAnnotationsChange, handleEditContent, handleShare, handleDelete, pendingInjected, setPendingInjected, handleInject, rejectedSupplements, updateRejectedSupplement, handleRemoveInjected, handleQuote, handleSendRef, handleCardAction, handleCancelTool, handleActionConfirm, handleLoadOlder, handleRefreshSession, handleResume, inputRef, justFinishedRef, chatRootRef, historyReadyRef, fullHistorySessionRef, historyGenerationRef, find };
+  return { fetchAnnotationsFor, handleConsentRespond, handleCleanupRespond, handleAskUserRespond, handleWaitForUserRespond, handleRead, handleAnnotationsChange, handleEditContent, handleShare, handleDelete, pendingInjected, setPendingInjected, handleInject, rejectedSupplements, recoveryMemoryOnly, updateRejectedSupplement, handleRemoveInjected, handleQuote, handleSendRef, handleCardAction, handleCancelTool, handleActionConfirm, handleLoadOlder, handleRefreshSession, handleResume, inputRef, justFinishedRef, chatRootRef, historyReadyRef, fullHistorySessionRef, historyGenerationRef, find };
 }
 
 export type ChatActions = ReturnType<typeof useChatActions>;

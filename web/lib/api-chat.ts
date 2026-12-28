@@ -1,6 +1,7 @@
 /** Chat streaming 相关类型和 API。 */
 
 import { API_URL, fetchWithTimeout, headers } from "./api-base";
+import { SupplementHttpError } from "@ethan/shared/chat/supplement-error";
 import type { RecoveryRun } from "@ethan/shared/chat/use-run-recovery";
 export type { RecoveryRun, RecoveryStatus } from "@ethan/shared/chat/use-run-recovery";
 
@@ -311,19 +312,7 @@ export async function injectMessage(sessionId: string, content: string): Promise
     headers: headers(),
     body: JSON.stringify({ content }),
   });
-  if (!res.ok) {
-    let detail = "";
-    try {
-      const body = await res.clone().json();
-      detail = typeof body?.detail === "string" ? body.detail : "";
-    } catch {}
-    if (!detail) {
-      if (res.status === 409) detail = "当前没有进行中的任务，无法补充信息";
-      else if (res.status === 401) detail = "登录已失效，请重新登录后重试";
-      else detail = `提交失败（${res.status}）`;
-    }
-    throw new Error(detail);
-  }
+  if (!res.ok) throw new SupplementHttpError(res.status);
   return res.json();
 }
 

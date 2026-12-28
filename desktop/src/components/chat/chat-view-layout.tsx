@@ -88,7 +88,7 @@ export function ChatViewLayout({ state, actions, send }: { state: ChatState; act
   const {
     fetchAnnotationsFor, handleConsentRespond, handleCleanupRespond, handleAskUserRespond, handleWaitForUserRespond,
     handleRead, handleAnnotationsChange, handleEditContent, handleShare, handleDelete,
-    pendingInjected, setPendingInjected, handleInject, rejectedSupplements, updateRejectedSupplement, handleRemoveInjected, handleCancelTool,
+    pendingInjected, setPendingInjected, handleInject, rejectedSupplements, recoveryMemoryOnly, updateRejectedSupplement, handleRemoveInjected, handleCancelTool,
     inputRef, handleQuote, handleSendRef, handleCardAction, handleActionConfirm,
     handleLoadOlder, handleRefreshSession, handleResume, justFinishedRef, chatRootRef,
     historyReadyRef, fullHistorySessionRef, historyGenerationRef, find,
@@ -273,8 +273,12 @@ export function ChatViewLayout({ state, actions, send }: { state: ChatState; act
             <WaitForUserCard request={waitforUserRequest} onRespond={handleWaitForUserRespond} />
           </div>
         )}
-        {!streaming && !bgPolling && rejectedSupplements.length > 0 && (
-          <SupplementDraftRecovery supplements={rejectedSupplements} onDiscard={updateRejectedSupplement} />
+        {rejectedSupplements.length > 0 && (recoveryMemoryOnly || (!streaming && !bgPolling)) && (
+          <SupplementDraftRecovery
+            supplements={rejectedSupplements}
+            memoryOnly={recoveryMemoryOnly}
+            onDiscard={updateRejectedSupplement}
+          />
         )}
         <ChatInput
           streaming={streaming}
