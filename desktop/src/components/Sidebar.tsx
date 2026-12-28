@@ -643,9 +643,9 @@ export function Sidebar() {
     />
     {/* border-r：与 Web 端一致，侧栏和对话区之间保留 1px 主题竖线，
         由 HeaderFillet 圆弧盘在转角对接、圆弧以下接续。 */}
-    <aside className="w-full h-full border-r border-border flex flex-col bg-sidebar text-sidebar-foreground">
+    <aside className="w-full h-full min-h-0 border-r border-border flex flex-col bg-sidebar text-sidebar-foreground">
       {/* 顶部标题行与对话区顶栏同高（h-16）；pt-[28px] 为 macOS 透明标题栏拖拽区，不可去掉 */}
-      <div className="@container pl-4 pr-3 pt-[28px] h-16 flex items-center justify-between gap-2" data-tauri-drag-region>
+      <div className="@container pl-4 pr-3 pt-[28px] h-16 shrink-0 flex items-center justify-between gap-2" data-tauri-drag-region>
         <h1
           className="text-lg font-semibold flex items-center gap-2 cursor-pointer hover:opacity-80 transition-opacity min-w-0 flex-1"
           role="button"
@@ -718,7 +718,7 @@ export function Sidebar() {
       <div
         ref={listScrollRef}
         data-scrollbar-autohide
-        className="flex-1 p-2 pt-0 flex flex-col gap-2 overflow-y-auto"
+        className="min-h-0 flex-1 p-2 pt-0 flex flex-col gap-2 overflow-y-auto overscroll-contain"
       >
         <div className="flex flex-col">
           {/* Session list */}
@@ -859,7 +859,7 @@ export function Sidebar() {
           </div>
         </div>
 
-        <Separator className="my-2 opacity-40" />
+        <Separator className="my-2 shrink-0 opacity-40" />
 
         {/* Other nav items */}
         <Button
@@ -938,7 +938,7 @@ export function Sidebar() {
       </div>
 
       {/* Bottom: Server Switcher + Settings */}
-      <div className="p-2 border-t border-border flex items-center justify-between gap-1">
+      <div className="shrink-0 p-2 border-t border-border flex items-center justify-between gap-1">
         <ServerSwitcher
           fallbackUrl={getServerUrl()}
           fallbackToken={getAuthToken()}

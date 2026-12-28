@@ -391,13 +391,16 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
               >
                 <Minimize2 className="h-3.5 w-3.5" />
               </Button>
-              <div className="[&>div]:min-h-[280px] [&>div]:border-0 [&>div]:rounded-none">
+              <div className="min-w-0">
                 <WysiwygMarkdownEditor
                   value={input}
                   onChange={setInput}
                   placeholder={`输入消息… (Enter 换行，${sendShortcutLabel()} 发送，可直接粘贴图片)`}
                   ariaLabel="编辑消息"
+                  className="rounded-none border-0"
                   minHeight={280}
+                  maxHeight="50vh"
+                  toolbarClassName="pr-10"
                 />
               </div>
             </div>

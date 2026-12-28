@@ -41,7 +41,21 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("ChatInput 展开态发送快捷键", () => {
+describe("ChatInput 展开态", () => {
+  it("富文本和源码模式共用 50vh 高度上限，并在内容区内滚动", async () => {
+    await renderExpanded({ draft: "Synthetic draft" });
+    const toolbar = screen.getByRole("toolbar", { name: "Markdown 格式" });
+    const editor = screen.getByRole("textbox", { name: "编辑消息" });
+    expect(toolbar.parentElement).toHaveStyle({ maxHeight: "50vh" });
+    expect(editor.closest(".overflow-y-auto")).not.toBeNull();
+    expect(toolbar.closest(".overflow-y-auto")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "源码" }));
+    const source = screen.getByRole("textbox", { name: "编辑消息（Markdown 源码）" });
+    expect(source).toHaveClass("resize-none", "overflow-y-auto");
+    expect(source).toHaveValue("Synthetic draft");
+  });
+
   it("macOS 占位提示显示 Cmd+Enter，单独回车不发送", async () => {
     const props = await renderExpanded();
     expect(screen.getByText(MAC_PLACEHOLDER)).toBeInTheDocument();

@@ -16,6 +16,8 @@ export interface WysiwygMarkdownEditorProps {
   disabled?: boolean;
   ariaLabel?: string;
   minHeight?: number;
+  maxHeight?: string;
+  toolbarClassName?: string;
 }
 
 /**
@@ -31,6 +33,8 @@ export function WysiwygMarkdownEditor({
   disabled = false,
   ariaLabel = "编辑 Markdown 内容",
   minHeight = 160,
+  maxHeight,
+  toolbarClassName = "",
 }: WysiwygMarkdownEditorProps) {
   const [linkOpen, setLinkOpen] = useState(false);
   const [link, setLink] = useState("");
@@ -125,11 +129,14 @@ export function WysiwygMarkdownEditor({
   );
 
   return (
-    <div className={`flex flex-col rounded-lg border border-border bg-background ${className}`}>
+    <div
+      className={`flex flex-col rounded-lg border border-border bg-background ${className}`}
+      style={{ maxHeight }}
+    >
       <div
         role="toolbar"
         aria-label="Markdown 格式"
-        className="flex flex-wrap items-center gap-0.5 border-b border-border bg-muted/40 p-1"
+        className={`flex shrink-0 flex-wrap items-center gap-0.5 border-b border-border bg-muted/40 p-1 ${toolbarClassName}`}
       >
         {action("粗体", <Bold className="h-3.5 w-3.5" />, () => editor?.chain().focus().toggleBold().run(), toolbar?.bold)}
         {action("斜体", <Italic className="h-3.5 w-3.5" />, () => editor?.chain().focus().toggleItalic().run(), toolbar?.italic)}
@@ -173,10 +180,10 @@ export function WysiwygMarkdownEditor({
           {sourceMode ? "所见即所得" : "源码"}
         </button>
       </div>
-      {reason && <p role="status" className="border-b border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">{reason}</p>}
+      {reason && <p role="status" className="shrink-0 border-b border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">{reason}</p>}
       {linkOpen && !sourceMode && (
         <form
-          className="flex items-center gap-2 border-b border-border bg-muted/20 px-2 py-1.5"
+          className="flex shrink-0 items-center gap-2 border-b border-border bg-muted/20 px-2 py-1.5"
           onSubmit={(event) => {
             event.preventDefault();
             if (disabled || !editor) return;
@@ -211,11 +218,13 @@ export function WysiwygMarkdownEditor({
             onChange(event.target.value);
             if (editor) setReason(markdownSourceReason(editor, event.target.value));
           }}
-          style={{ minHeight }}
-          className="w-full resize-y bg-transparent p-3 font-mono text-[13px] leading-relaxed outline-none"
+          style={maxHeight ? { height: minHeight, minHeight: 0 } : { minHeight }}
+          className={`w-full bg-transparent p-3 font-mono text-[13px] leading-relaxed outline-none ${
+            maxHeight ? "resize-none overflow-y-auto overscroll-contain" : "resize-y"
+          }`}
         />
       ) : (
-        <div className="relative">
+        <div className={`relative ${maxHeight ? "min-h-0 overflow-y-auto overscroll-contain" : ""}`}>
           {!value && (
             <span className="pointer-events-none absolute left-4 top-3 text-sm text-muted-foreground">{placeholder}</span>
           )}
