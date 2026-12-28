@@ -4,7 +4,7 @@
 
 ## 基线与范围
 
-- 代码基线：`origin/main` 的 `c5a312a3`（v1.0.42，包含 Button、Dialog、Input/Textarea 与 Dialog 热修）。
+- 代码基线：`origin/main` 的 `e660dceb`（v1.0.56，包含 0.2.0 升级、Checkbox/Switch/Select、Badge/Card/Separator/Alert 与 RadioGroup 批次）。
 - Web：Next.js App Router，约 87 个 `.tsx` 文件；路由包括 `/chat` catch-all、`/sessions`、`/memory`、`/knowledge`、`/documents`、`/skills`、`/schedule`、`/agenda`、`/background-tasks`、`/settings/[tab]`、`/tool-tiers`、`/docs`、`/download`、`/privacy-policy`、`/a2ui-test`。
 - Desktop：Vite + React + Tauri，约 117 个 `.tsx` 文件；`HashRouter` 覆盖聊天、全部对话、记忆、知识库、文档、技能、日程、后台任务、设置、渠道、日志、文档、PPT 预览与 Countdown 等入口。
 - Shared：`packages/shared/src` 约 64 个 `.tsx` 文件，承载双端共用聊天、卡片、日程、计划、服务器切换、主题与 `ui/*` 原语。
@@ -59,7 +59,7 @@
 - 批量日程弹窗的 `overflow-y-auto` 与复杂定时任务弹窗的内部滚动结构均可正常渲染；Lightbox 无标题场景使用显式 `aria-label`。
 - Web/Desktop 生产构建通过；Desktop 相关测试 21/21 通过，全量串行测试失败集合与 `origin/main` 基线一致（既有 48 个失败）。
 
-**未迁移 AlertDialog**：Prism 0.0.1 未导出 AlertDialog；Ethan 的确认/授权类对话框继续使用现有 Dialog 语义，不降级为普通页面或 toast。
+**AlertDialog 已在第九批接入**：`ConfirmDialog` 底层切换到 Prism 0.2.0 的 AlertDialog，保留原 `open/title/description/confirmLabel/cancelLabel/destructive/onConfirm/onCancel` 契约、Esc 取消、遮罩点击取消、危险 tone 和 24 个双端调用点；详见第九批。
 
 ## 第三批：Input / Textarea
 
@@ -185,7 +185,7 @@ Select / Checkbox / Switch 的迁移情况见下方「第四批」。Ethan 其�
 
 ### 0.2.0 新增但 Ethan 暂未消费的组件
 
-`Popover`、`AlertDialog`、`PreviewCard`、`RadioGroup`、`Slider`、`Toggle`、`ToggleGroup`、`Spinner`、`Kbd` 在 0.2.0 中已可用，但 Ethan 业务里目前没有对应原语或复用面足够大的手写实现（ConfirmDialog 走的是共享 Dialog 兼容层，62 处调用点依赖它的 `open/title/description/confirmLabel/destructive` 契约）。本轮只落了 `Alert` 一个共享导出；这些组件待后续批次按页面需要启用，不在本轮强行替换。
+`Popover`、`PreviewCard`、`Slider`、`Toggle`、`ToggleGroup`、`Spinner`、`Kbd` 在 0.2.0 中已可用，但 Ethan 业务里目前没有对应原语或复用面足够大的手写实现。`AlertDialog` 已在第九批接入 `ConfirmDialog`，`RadioGroup` 已在第八批接入；其余组件待后续批次按页面需要启用，不在本轮强行替换。
 
 ### 测试与真实浏览器验收
 
@@ -307,10 +307,22 @@ Select / Checkbox / Switch 的迁移情况见下方「第四批」。Ethan 其�
   - `/settings/general`：5 个主题按钮全部带 `aria-pressed`，点击切换选中态并回切；侧栏「心跳任务」tab 按钮点击后 URL 变 `/settings/heartbeat` 且 `aria-current=page`。
   - 浅色与 `.dark` 两套主题各截图核对（mubu 分段、schedule 头部按钮组、agenda 筛选行/事件卡/月历、settings 主题按钮/侧栏）：按钮未因 padding/高度变化换行或错位，文字可读。
 
+## 第九批：ConfirmDialog 接入 Prism AlertDialog
+
+`packages/shared/src/components/confirm-dialog.tsx` 从共享 Dialog 兼容层切换到 `@llm011/prism-ui@0.2.0/react/alert-dialog`，但保持双端 `ConfirmDialog` 调用点依赖的 `ConfirmDialogProps` 不变（当前约 24 个 `<ConfirmDialog>` 调用）：
+
+- 保留 `open`、`title`、`description`、`confirmLabel`、`cancelLabel`、`destructive`、`onConfirm`、`onCancel`；`destructive=false` 使用 `tone="default"`，其余使用 `tone="danger"`。
+- Base UI AlertDialog 按设计禁用遮罩点击关闭；兼容层在独立 Portal 容器上补回 Ethan 旧 Dialog 的遮罩点击取消，Esc 仍走 `onOpenChange(false)`。
+- 保留按钮的 Ethan variant（取消 outline、确认 destructive/default），不把 Prism 默认 `Close` 按钮直接暴露为确认动作；`onConfirm` 仍由业务回调决定是否关闭。
+- 用 `MutationObserver` 给 Prism popup 补 `eth-alert-dialog`、`data-slot="dialog-content"` 与 Ethan 盒模型；CSS 修正放在 cascade layer 外，避免 Tailwind preflight 覆盖 padding/margin。
+- 新增 `desktop/src/__tests__/prism-confirm-dialog.spec.tsx`，覆盖 danger/default tone、按钮文案与回调、Esc、遮罩取消和卸载。
+
+真实浏览器验收使用隔离数据目录与临时本地预览路由（验收后删除，未提交）：AlertDialog 居中显示，标题/描述/取消/删除按钮正确，z-index 为 101/100，Footer 为 Ethan 旧确认框的 16px 内边距与分隔线；初始焦点落在“取消”而非危险确认按钮，真实浏览器中 Tab 仅在弹窗按钮间循环，Esc 关闭后焦点回到触发控件，Esc 与确认按钮分别回调 cancel/confirm 并卸载。jsdom 不执行浏览器默认 Tab 焦点移动，因此单测只断言初始焦点、关闭卸载与回调次数，Tab 循环由真实浏览器验收覆盖。另用受控 harness 覆盖“从已打开 Dialog 进入确认框”的嵌套场景，确认框关闭后外层 Dialog 仍保留。
+
 ## 后续批次建议
 
 1. **浮层兼容层**：优先 Tooltip，再 DropdownMenu；在 Prism 未补齐 `className`、定位参数、Arrow、Submenu/Checkbox/Radio 前，保留 Ethan 实现，不做视觉降级。
-2. **表单控件剩余项**：Select 需要兼容层保留 className、Group/Label/Separator、滚动按钮与定位，Checkbox/Switch 需要先补齐 Ethan 原生表单/reset 契约适配。AlertDialog 仍缺正式导出。
+2. **表单控件剩余项**：Select 定位参数与滚动箭头仍受 Prism API 限制；Checkbox/Switch 已完成业务调用点迁移。
 3. **展示与布局**：Badge、Card、Separator、ScrollArea、Table、InputGroup、Command、Sheet、Popover、Toast、Skeleton 等。
 4. **独立页面**：登录、下载、隐私政策、Docs、Desktop Countdown、PPT Preview、`a2ui-test` 单独验收。
 5. **原生控件替换**：聊天/侧边栏/会话管理/知识库域的原生 `<button>` 已在第七批清理（158 替换 + 2 保留）；日程/议程/设置域的原生 `<button>` 与自绘 `role="radiogroup"` 已在第八批清理（新增共享 RadioGroup 原语）。`<input>/<textarea>/<select>/<details>/<table>/<form>` 与其余页面控件由后续批次按页面和交互风险逐批迁移，保留键盘、焦点、表单提交、ARIA 与移动布局。
@@ -319,7 +331,7 @@ Select / Checkbox / Switch 的迁移情况见下方「第四批」。Ethan 其�
 
 以下 Ethan 现有组件/模式不能简单替换为正式包导出，需保留、自建适配或等待上游扩展：
 
-- Sheet / Drawer、Popover、AlertDialog、Toast / Sonner、Command / Combobox。
+- Sheet / Drawer、Popover、Toast / Sonner、Command / Combobox。
 - ScrollArea、Separator、Badge、Card、Table、InputGroup、Label、Radio Group、Slider。
 - DropdownMenu 的 Submenu、CheckboxItem、RadioItem 完整组合。
 - Tooltip Arrow 与更复杂的定位/受控行为。
