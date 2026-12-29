@@ -4,6 +4,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ModelSelect } from "@ethan/shared/ui/model-select";
 import { uploadFile, type ModeEntry } from "@/lib/api";
 import type { Quote, PendingFile } from "@ethan/shared/chat/types";
+import { ImageAttachmentStrip } from "@ethan/shared/chat/image-attachment-strip";
 import { WysiwygMarkdownEditor } from "@ethan/shared/components/wysiwyg-markdown-editor";
 import { QueuedMessages } from "./queued-messages";
 import type { QueuedMessage } from "./use-input-store";
@@ -234,14 +235,15 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
     onFilesChange(pendingFiles.filter((_, i) => i !== index));
   };
 
-  const images = pendingFiles.filter((f) => f.isImage);
+  const images = pendingFiles.flatMap((file, index) => file.isImage && file.dataUrl
+    ? [{ url: file.dataUrl, title: file.name, index }] : []);
   const nonImages = pendingFiles.filter((f) => !f.isImage);
 
   return (
-    <div className="px-4 pb-4 pt-1">
+    <div className="pointer-events-none px-4 pb-4 pt-1">
       <div className="max-w-3xl mx-auto">
         {quote && (
-          <div className="flex items-center gap-2 mb-2 px-3 py-1.5 rounded-md bg-muted/60 border border-border/60 text-xs">
+          <div className="pointer-events-auto flex items-center gap-2 mb-2 px-3 py-1.5 rounded-md bg-muted/60 border border-border/60 text-xs">
             <Reply className="h-3 w-3 shrink-0 text-muted-foreground" />
             <span className="text-muted-foreground shrink-0">
               {quote.role === "user" ? "我" : "Ethan"}:
@@ -263,7 +265,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
 
         {/* 旧会话存的纯 id 命中多个同名模型：列出候选让用户选择，选择前不能发送 */}
         {ambiguousLegacy && (
-          <div className="flex items-center gap-2 mb-2 px-3 py-1.5 rounded-md bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-700 dark:text-amber-300 flex-wrap">
+          <div className="pointer-events-auto flex items-center gap-2 mb-2 px-3 py-1.5 rounded-md bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-700 dark:text-amber-300 flex-wrap">
             <span className="shrink-0">模型「{selectedModel}」在多个 provider 下重名，请选择要使用的：</span>
             {models
               .filter((m) => m.id === selectedModel)
@@ -283,38 +285,19 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
 
         {/* 排队消息列表 — 展示在输入框上方，视觉上与输入框连为一体 */}
         {queue.length > 0 && onQueueRemove && onQueueEdit && onQueueReorder && (
-          <QueuedMessages
-            items={queue}
-            onRemove={onQueueRemove}
-            onEdit={onQueueEdit}
-            onReorder={onQueueReorder}
-          />
+          <div className="pointer-events-auto">
+            <QueuedMessages
+              items={queue}
+              onRemove={onQueueRemove}
+              onEdit={onQueueEdit}
+              onReorder={onQueueReorder}
+            />
+          </div>
         )}
 
-        {/* 图片缩略图预览 */}
         {images.length > 0 && (
-          <div className="flex gap-2 mb-2 flex-wrap">
-            {images.map((f, i) => {
-              const realIndex = pendingFiles.indexOf(f);
-              return (
-                <div key={i} className="relative group">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={f.dataUrl}
-                    alt={f.name}
-                    className="h-16 w-16 object-cover rounded-md border border-border"
-                  />
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    onClick={() => removeFile(realIndex)}
-                    className="absolute -top-1.5 -right-1.5 size-auto h-4 w-4 rounded-full border border-border bg-background p-0 text-muted-foreground hover:bg-background hover:text-foreground opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity"
-                  >
-                    <X className="h-2.5 w-2.5" />
-                  </Button>
-                </div>
-              );
-            })}
+          <div className="mb-2">
+            <ImageAttachmentStrip images={images} onRemove={(i) => removeFile(images[i].index)} />
           </div>
         )}
 
@@ -324,7 +307,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
             {nonImages.map((f, i) => {
               const realIndex = pendingFiles.indexOf(f);
               return (
-                <span key={i} className="text-xs bg-muted px-2 py-1 rounded-md flex items-center gap-1">
+                <span key={i} className="pointer-events-auto text-xs bg-muted px-2 py-1 rounded-md flex items-center gap-1">
                   📎 {f.name}
                   <Button
                     variant="ghost"
@@ -339,7 +322,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
         )}
 
         <div
-          className={`rounded-2xl border bg-muted/40 focus-within:border-ring/50 focus-within:bg-background has-[textarea[data-composer-field]:focus]:outline-2 has-[textarea[data-composer-field]:focus]:-outline-offset-1 has-[textarea[data-composer-field]:focus]:outline-ring transition-colors overflow-hidden ${dragging ? "border-ring/70 bg-primary/5" : "border-border"}`}
+          className={`pointer-events-auto rounded-2xl border bg-muted/40 focus-within:border-ring/50 focus-within:bg-background has-[textarea[data-composer-field]:focus]:outline-2 has-[textarea[data-composer-field]:focus]:-outline-offset-1 has-[textarea[data-composer-field]:focus]:outline-ring transition-colors overflow-hidden ${dragging ? "border-ring/70 bg-primary/5" : "border-border"}`}
           onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
           onDragLeave={() => setDragging(false)}
           onDrop={handleDrop}
