@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from contextlib import aclosing
 from contextvars import ContextVar
 from types import SimpleNamespace
 from typing import Any, AsyncIterator, Callable, Optional
@@ -10,6 +11,7 @@ from urllib.parse import urlparse
 import httpx
 
 from ethan.core.config import ProviderConfig
+from ethan.core.supplement_images import PRIVATE_IMAGE_ERROR, SupplementCompletion
 from ethan.providers import _responses, _transform
 from ethan.providers._text_toolcalls import (
     _MARKED_TOOL_RE,
@@ -192,6 +194,27 @@ def _is_first_request_timeout(e: Exception) -> bool:
     return "timed out" in msg
 
 
+def _observe_supplement_done(stream, completion: SupplementCompletion) -> None:
+    # The installed SDK stops iteration at [DONE] and otherwise also permits EOF.
+    # Observe the decoder event without altering ordinary stream parsing. If the
+    # decoder is unavailable, no evidence is recorded and supplements stay off.
+    decoder = getattr(stream, "_decoder", None)
+    if decoder is None or not callable(getattr(decoder, "aiter_bytes", None)):
+        return
+
+    class ObservedDecoder:
+        async def aiter_bytes(self, iterator):
+            async for event in decoder.aiter_bytes(iterator):
+                if event.data.strip() == "[DONE]":
+                    completion.done = True
+                yield event
+
+    try:
+        stream._decoder = ObservedDecoder()
+    except (AttributeError, TypeError):
+        pass  # A different SDK layout cannot establish terminal evidence.
+
+
 class OpenAICompatProvider(BaseProvider):
     def __init__(self, provider_cfg: ProviderConfig, model: str, proxy: Optional[str] = None,
                  vision: Optional[bool] = None):
@@ -217,6 +240,10 @@ class OpenAICompatProvider(BaseProvider):
             timeout=httpx.Timeout(120.0, connect=10.0),
             event_hooks={"request": [_inject_session_header]},
         )
+        self._http_client = http_client
+        self._supplement_unproxied = not proxy and not provider_cfg.proxy and not http_client.trust_env
+        self._supplement_endpoint = httpx.URL((provider_cfg.base_url or "https://api.openai.com/v1").rstrip("/"))
+        self._supplement_auth = provider_cfg.api_key or "none"
         self._client = AsyncOpenAI(
             api_key=provider_cfg.api_key or "none",
             base_url=provider_cfg.base_url,
@@ -228,6 +255,7 @@ class OpenAICompatProvider(BaseProvider):
             max_retries=0,
         )
         self._model = model
+        self._supplement_model = model
         self._base_url = (provider_cfg.base_url or "").lower()
         # 配置显式声明的图片能力（None = 未声明 → 照发图片，详见 _supports_vision）
         self._vision = vision
@@ -459,11 +487,62 @@ class OpenAICompatProvider(BaseProvider):
             raise RuntimeError("模型返回空 choices（可能触发内容过滤、配额用尽或服务异常）")
         return self._parse_choice(response.choices[0], response.usage)
 
-    async def stream_chat(
+    async def stream_private_supplement(self, messages, tools=None, system=None, *, completion: SupplementCompletion):
+        # Reuse the normal chunk parser. The private HTTP response is always
+        # closed by the inner context manager, including cancellation and errors.
+        if not self.can_accept_private_supplement():
+            raise RuntimeError(PRIVATE_IMAGE_ERROR)
+        async with aclosing(self._stream_chat(messages, tools, system, private=True, completion=completion)) as stream:
+            async for chunk in stream:
+                yield chunk
+
+    def can_accept_private_supplement(self) -> bool:
+        return (type(self) is OpenAICompatProvider and self._vision is True and self._supplement_unproxied
+                and self._supplement_endpoint.scheme == "https" and bool(self._supplement_endpoint.host)
+                and not self._supplement_endpoint.fragment
+                and not self._supplement_endpoint.userinfo and not self._supplement_endpoint.query
+                and self._supplement_endpoint == httpx.URL(str(self._client.base_url).rstrip("/"))
+                and self._supplement_auth == self._client.api_key and self._model == self._supplement_model)
+
+    def _matches_supplement_response(self, stream) -> bool:
+        response = getattr(stream, "response", None)
+        if not isinstance(response, httpx.Response) or response.history:
+            return False
+        try:
+            return response.url == httpx.URL(str(self._supplement_endpoint) + "/chat/completions")
+        except RuntimeError:
+            return False
+
+    async def _open_private_stream(self, kwargs):
+        from openai import AsyncStream
+        from openai.types.chat import ChatCompletionChunk
+
+        payload = {key: value for key, value in kwargs.items() if key != "extra_body"}
+        payload.update(kwargs.get("extra_body", {}))
+        request = self._http_client.build_request(
+            "POST", str(self._supplement_endpoint) + "/chat/completions",
+            headers={"Authorization": f"Bearer {self._supplement_auth}", "Accept": "text/event-stream"}, json=payload,
+        )
+        response = await self._http_client.send(request, stream=True, follow_redirects=False)
+        if not response.is_success:
+            await response.aclose()
+            raise RuntimeError(PRIVATE_IMAGE_ERROR)
+        return AsyncStream(cast_to=ChatCompletionChunk, response=response, client=self._client)
+
+    async def stream_chat(self, messages, tools=None, system=None):
+        async for chunk in self._stream_chat(messages, tools, system):
+            yield chunk
+
+    async def stream_chat_with_supplement_evidence(self, messages, tools=None, system=None, *, completion: SupplementCompletion):
+        async for chunk in self._stream_chat(messages, tools, system, completion=completion):
+            yield chunk
+
+    async def _stream_chat(
         self,
         messages: list[Message],
         tools: list[ToolDefinition] | None = None,
         system: str | None = None,
+        *, private: bool = False, completion: SupplementCompletion | None = None,
     ) -> AsyncIterator[StreamChunk]:
         reasoning = self._wants_reasoning()
         # 与 chat 共用官方/未知网关的历史回传门禁。
@@ -484,15 +563,25 @@ class OpenAICompatProvider(BaseProvider):
         if reasoning and not self._skip_thinking_field():
             kwargs["extra_body"] = {"thinking": {"type": "enabled"}}
 
+        resp_iter = await self._open_private_stream(kwargs) if private else await self._create_stream_with_retry(kwargs)
+
+        if completion is not None and self._matches_supplement_response(resp_iter):
+            _observe_supplement_done(resp_iter, completion)
+        if private:
+            async with resp_iter, aclosing(self._read_stream(resp_iter, kwargs, private, completion)) as stream:
+                async for chunk in stream:
+                    yield chunk
+        else:
+            async for chunk in self._read_stream(resp_iter, kwargs, private, completion):
+                yield chunk
+
+    async def _read_stream(self, resp_iter, kwargs, private=False, completion=None):
         tool_calls_acc: dict[int, dict] = {}
         final_tool_calls: list[ToolCall] = []
-        _bad_args_warned: set[str] = set()  # 参数 JSON 解析失败只 warn 一次（按 工具名+原始串 去重）
+        _bad_args_warned: set[str] = set()
         stream_usage = None
-        last_finish_reason: str | None = None  # 去内容化的上游结束原因（可观测性）
-        content_buf = ""  # 缓冲区：检测 DSML 标记
-
-        resp_iter = await self._create_stream_with_retry(kwargs)
-
+        last_finish_reason: str | None = None
+        content_buf = ""
         aiter = resp_iter.__aiter__()
         _break_retries = 0  # 中途断连（未产出内容时）已重试次数
         _salvaged = False  # 标记是否因中途断连而 salvage 退出
@@ -507,7 +596,7 @@ class OpenAICompatProvider(BaseProvider):
             except asyncio.TimeoutError:
                 # 关闭底层流，归还连接池，防止 socket 泄漏
                 try:
-                    await resp_iter.aclose()
+                    await (resp_iter.close() if private else resp_iter.aclose())
                 except Exception:
                     pass
                 raise TimeoutError(
@@ -520,12 +609,14 @@ class OpenAICompatProvider(BaseProvider):
                 # 已产出部分内容时直接当作正常结束，保留已生成内容避免整段丢失；
                 # 未产出任何内容时带退避重试。
                 # 关键词与 interface 层文案分类共用 MIDSTREAM_BREAK_KEYWORDS，防止漂移
+                if private:
+                    raise RuntimeError(PRIVATE_IMAGE_ERROR) from None
                 _msg = str(e).lower()
                 is_midstream_break = any(k in _msg for k in MIDSTREAM_BREAK_KEYWORDS)
                 if not is_midstream_break:
                     raise
                 try:
-                    await resp_iter.aclose()
+                    await (resp_iter.close() if private else resp_iter.aclose())
                 except Exception:
                     pass
                 # 已向调用方产出过内容或 tool_calls → 优雅收尾（标记 truncated，
@@ -558,12 +649,19 @@ class OpenAICompatProvider(BaseProvider):
                 )
                 await asyncio.sleep(0.6 * _break_retries)
                 resp_iter = await self._create_stream_with_retry(kwargs)
+                if completion is not None:
+                    completion.done = False
+                    completion.finish_reason = None
+                    if self._matches_supplement_response(resp_iter):
+                        _observe_supplement_done(resp_iter, completion)
                 aiter = resp_iter.__aiter__()
                 continue
             delta = chunk.choices[0].delta if chunk.choices else None
             finish_reason = chunk.choices[0].finish_reason if chunk.choices else None
             if finish_reason:
                 last_finish_reason = finish_reason
+                if completion is not None:
+                    completion.finish_reason = finish_reason
 
             # Usage comes in the final chunk (with empty choices or after finish)
             if chunk.usage:
@@ -704,7 +802,7 @@ class OpenAICompatProvider(BaseProvider):
                         # 记一条 warning 留痕（截断前 200 字符，同一工具同一串只 warn 一次）。
                         args = {}
                         _warn_key = f"{tc['name']}\x00{tc['args_raw']}"
-                        if _warn_key not in _bad_args_warned:
+                        if not private and _warn_key not in _bad_args_warned:
                             _bad_args_warned.add(_warn_key)
                             import logging as _log
                             _log.getLogger("ethan.providers.openai_compat").warning(

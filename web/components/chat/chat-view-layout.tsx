@@ -87,7 +87,7 @@ export function ChatViewLayout({ state, actions, send }: { state: ChatState; act
   const {
     fetchAnnotationsFor, handleConsentRespond, handleCleanupRespond, handleAskUserRespond, handleWaitForUserRespond,
     handleRead, handleAnnotationsChange, handleEditContent, handleShare, handleDelete,
-    pendingInjected, setPendingInjected, handleInject, rejectedSupplements, recoveryMemoryOnly, updateRejectedSupplement, handleRemoveInjected, handleQuote,
+    pendingInjected, setPendingInjected, handleInject, fetchPendingImage, rejectedSupplements, recoveryMemoryOnly, updateRejectedSupplement, handleRemoveInjected, handleQuote,
     handleSendRef, handleCardAction, handleCancelTool, handleActionConfirm, handleLoadOlder,
     handleRefreshSession, handleResume, inputRef, justFinishedRef, chatRootRef,
     historyReadyRef, fullHistorySessionRef, historyGenerationRef, find,
@@ -181,6 +181,7 @@ export function ChatViewLayout({ state, actions, send }: { state: ChatState; act
         loadingOlder={loadingOlder}
         annotationsByMessage={annotationsByMessage}
         pendingInjected={pendingInjected}
+        fetchPendingImage={fetchPendingImage}
         onRemoveInjected={handleRemoveInjected}
       />
       )}

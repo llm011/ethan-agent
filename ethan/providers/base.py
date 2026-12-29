@@ -119,6 +119,7 @@ class InjectEvent:
     挂到随后第一个 tool step 上，前端可在时间线中展示。
     """
     messages: list = field(default_factory=list)
+    ids: list[str] = field(default_factory=list)
 
 
 @dataclass

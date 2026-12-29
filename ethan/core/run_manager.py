@@ -21,7 +21,10 @@ import logging
 import secrets
 import time
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from ethan.core.supplement_images import SupplementImage
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +66,13 @@ class ChatRun:
     # asyncio 单线程下 list.append / clear 原子，无需 lock。
     # 元素为 {"id": str, "content": str}：id 供前端删除定位（与 sessions.pending_injected 落库结构一致）。
     injected_messages: list[dict] = field(default_factory=list)
+    supplement_recipient: object | None = field(default=None, repr=False)
+    supplement_capability: str | None = None
+    validating_supplement_images: bool = False
+    supplement_submissions: dict[str, tuple[bytes, str]] = field(default_factory=dict, repr=False)
+    supplement_image_count: int = 0
+    supplement_image_bytes: int = 0
+    supplement_image_assets: dict[str, list[SupplementImage]] = field(default_factory=dict, repr=False)
     # 当前正在执行的工具 task 引用（tool_call_id → asyncio.Task），由 ToolExecutor 注册/注销。
     # 用户可按 tool_call_id 取消单个工具而不影响整轮生成。
     tool_tasks: dict[str, asyncio.Task] = field(default_factory=dict)
@@ -127,6 +137,8 @@ class ChatRun:
         if self.done or self.cancel_reason is not None:
             return False
         self.cancel_reason = reason
+        if self.supplement_capability:
+            self.set_supplement_recipient(None)
         if stop_requested:
             self.stop_requested = True
         if self.task is not None:
@@ -143,6 +155,21 @@ class ChatRun:
         if self.cancel_reason is not None and not task.done():
             task.cancel()
 
+    def set_supplement_recipient(self, recipient) -> None:
+        if recipient is self.supplement_recipient and ((recipient is None) == (self.supplement_capability is None)):
+            return
+        self.discard_image_supplements()
+        self.supplement_recipient = recipient
+        self.supplement_capability = secrets.token_hex(16) if recipient is not None else None
+        self.emit({"supplement_images": self.supplement_capability})
+
+    def discard_image_supplements(self) -> None:
+        ids = list(self.supplement_image_assets)
+        for inj_id in ids:
+            self.remove_injected(inj_id)
+        if ids:
+            self.emit_transient({"injected_ids": ids, "injected": []})
+
     def inject(self, item: dict) -> None:
         """外部异步注入补充信息：等下一轮调模型前由 agent loop 消费。
 
@@ -152,18 +179,35 @@ class ChatRun:
 
     def remove_injected(self, inj_id: str) -> bool:
         """消费前删除一条补充信息（用户点 X）。返回是否真的删到了。"""
+        assets = self.supplement_image_assets.pop(inj_id, [])
+        self.supplement_image_count -= len(assets)
+        self.supplement_image_bytes -= sum(len(asset.raw) for asset in assets)
         before = len(self.injected_messages)
         self.injected_messages = [m for m in self.injected_messages if m.get("id") != inj_id]
         return len(self.injected_messages) < before
 
-    def drain_injected(self) -> list[str]:
+    def durable_pending_injected(self) -> list[dict]:
+        return [item for item in self.injected_messages if isinstance(item, dict) and not item.get("image_run_id")]
+
+    def drain_injected(self) -> list[str | dict]:
         """agent loop 每轮开头调一次：取走并清空待消费的补充信息。无则返回空列表。
 
-        返回纯文本列表（id 只用于删除定位，消费侧不需要），agent 侧拼 prompt 直接用。
+        文字照旧保留字符串；图片转交一次性内存批次，不在队列中编码。
         """
         if not self.injected_messages:
             return []
-        msgs = [m["content"] if isinstance(m, dict) else m for m in self.injected_messages]
+        msgs = []
+        for item in self.injected_messages:
+            if not isinstance(item, dict):
+                msgs.append(item)
+            elif (item.get("image_run_id") == self.run_id and self.supplement_capability
+                  and self.cancel_reason is None and not self.done and not self.finalizing):
+                assets = self.supplement_image_assets.pop(item["id"], [])
+                if assets:
+                    msgs.append({"id": item["id"], "content": item["content"],
+                                 "capability": self.supplement_capability, "assets": assets})
+            elif not item.get("image_run_id"):
+                msgs.append(item["content"])
         self.injected_messages.clear()
         return msgs
 
@@ -204,6 +248,10 @@ class ChatRun:
     def finish(self) -> None:
         """producer 结束时调用：标记完成并给所有订阅者推哨兵。"""
         self.done = True
+        self.supplement_image_assets.clear()
+        self.supplement_submissions.clear()
+        self.injected_messages = self.durable_pending_injected()
+        self.supplement_recipient = self.supplement_capability = None
         if self.watchdog_task is not None and not self.watchdog_task.done():
             self.watchdog_task.cancel()
         if self.title_task is not None and not self.title_task.done():

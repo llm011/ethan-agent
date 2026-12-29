@@ -1,3 +1,4 @@
+import type { PendingSupplement } from "@ethan/shared/chat/supplement-images";
 import { useRef, useEffect, useCallback, useState, type ReactNode } from "react";
 import { ConversationFindContext, useRenderedConversationFind, type ConversationFindState } from "@ethan/shared/chat/conversation-find";
 import { useScrollbarAutoHide } from "@ethan/shared/lib/scrollbar-autohide";
@@ -35,8 +36,9 @@ interface MessageListProps {
   onShare?: (msg: Message) => void;
   onDelete?: (msg: Message) => void;
   onInject?: SubmitSupplement;
-  pendingInjected?: { id: string; content: string }[];
-  onRemoveInjected?: (injId: string) => void;
+  pendingInjected?: PendingSupplement[];
+  onRemoveInjected?: (injId: string, runId?: string) => void;
+  fetchPendingImage?: (sessionId: string, runId: string, id: string, index: number, signal: AbortSignal) => Promise<Blob>;
   onCancelTool?: (toolCallId: string) => void;
   onActionConfirm?: (message: string) => void;
   onResume?: (msg: Message) => void;
@@ -53,7 +55,7 @@ interface MessageListProps {
   fetchToolRaw?: (sessionId: string, messageId: number, index: number, field?: "args" | "result" | "both", toolCallId?: string) => Promise<{ args?: string; result?: string }>;
 }
 
-export function MessageList({ find, messages, bottomOverlay, streaming, sessionId, onQuote, onCardAction, onRead, onShare, onDelete, onInject, pendingInjected, onRemoveInjected, onCancelTool, onActionConfirm, onResume, onRefresh, onLoadOlder, hasOlder, loadingOlder, annotationsByMessage, fetchIntermediate, fetchToolRaw: fetchToolRawProp }: MessageListProps) {
+export function MessageList({ find, messages, bottomOverlay, streaming, sessionId, onQuote, onCardAction, onRead, onShare, onDelete, onInject, pendingInjected, onRemoveInjected, fetchPendingImage, onCancelTool, onActionConfirm, onResume, onRefresh, onLoadOlder, hasOlder, loadingOlder, annotationsByMessage, fetchIntermediate, fetchToolRaw: fetchToolRawProp }: MessageListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   // 对话区滚动条自动隐藏：消息流本身 + 它内部横向溢出的代码块/表格
   // （delegate: 由本容器在捕获阶段统一驱动带 data-scrollbar-autohide 的后代，
@@ -398,6 +400,7 @@ export function MessageList({ find, messages, bottomOverlay, streaming, sessionI
             onDelete={onDelete}
             onInject={onInject}
             pendingInjected={pendingInjected}
+            fetchPendingImage={fetchPendingImage}
             onRemoveInjected={onRemoveInjected}
             onCancelTool={onCancelTool}
             onActionConfirm={onActionConfirm}

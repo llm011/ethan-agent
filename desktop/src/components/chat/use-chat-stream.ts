@@ -1,5 +1,8 @@
+import type { PendingSupplement } from "@ethan/shared/chat/supplement-images";
 import { keepFindPrefix } from "@ethan/shared/chat/find-history";
 import type { StreamChunk } from "@/lib/api";
+import { recordSupplementInteraction } from "@ethan/shared/chat/supplement-scope";
+import { isCurrentSupplementStream } from "@/lib/api-chat";
 import { updateStreamMessage } from "@ethan/shared/chat/stream-message";
 import { notifyDesktop } from "@/lib/notify";
 import { MESSAGE_PAGE_SIZE, isTempId, makeTempId, replaceTailKeepOlder } from "@ethan/shared/chat/history";
@@ -29,7 +32,7 @@ export interface ConsumeStreamActions {
   setSessionUsage: React.Dispatch<React.SetStateAction<Usage>>;
   setStopping: (v: boolean) => void;
   setStreaming: (v: boolean) => void;
-  setPendingInjected: React.Dispatch<React.SetStateAction<{ id: string; content: string }[]>>;
+  setPendingInjected: React.Dispatch<React.SetStateAction<PendingSupplement[]>>;
   activeSession: string | null;
   /**
    * 该流所属的会话是否仍是当前**正在显示**的会话。
@@ -128,7 +131,8 @@ export async function consumeStream(
   } = actions;
 
   const isCurrent = () => isSessionActive() && (isStreamOwner?.() ?? true);
-  const canConsume = () => (isStreamOwner?.() ?? true) && !signal?.aborted;
+  const canConsume = () => (isStreamOwner?.() ?? true) && !signal?.aborted &&
+    (!activeSession || isCurrentSupplementStream(activeSession, signal));
   const canWrite = () => isSessionActive() && canConsume();
   const writeActive = (write: () => void) => { if (canWrite()) write(); };
   // React can apply an already queued updater after a route/owner change.
@@ -138,6 +142,8 @@ export async function consumeStream(
   let failed = false;
   let lastEventId = 0;
   let runId: string | undefined;
+  let supplementImageRunId: string | undefined;
+  let supplementImageCapability: string | undefined;
   let hadBackgroundPolling = false;
   let assistantContent = "";
   let lastError: string | undefined;
@@ -186,6 +192,7 @@ export async function consumeStream(
     // 未收集到新卡片时不带 cards 字段，避免流式快照把已持久化消息的 cards 刷掉
     ...(cardsCollected.length > 0 ? { cards: [...cardsCollected] as unknown as Message["cards"] } : {}),
     id: placeholderId,
+    supplementImageRunId, supplementImageCapability,
     ...extra,
   });
   // 按本流身份更新，不假定末条是主回复；终态后迟到回调不再写入。
@@ -248,6 +255,15 @@ export async function consumeStream(
   // 首发与断线重连共用同一套 chunk 语义，避免重连漏掉终态、新工具或元数据。
   // 返回 true 表示本事件终结整条流（error/stopped），调用方应停止读取。
   const handleChunk = (chunk: StreamChunk): boolean => {
+    if (chunk.consent_request || chunk.confirm_browser_cleanup || chunk.ask_user_request || chunk.wait_for_user_request) {
+      recordSupplementInteraction(signal, chunk.request_id);
+    }
+    if (chunk.supplement_images !== undefined && chunk.run_id) {
+      supplementImageCapability = typeof chunk.supplement_images === "string" ? chunk.supplement_images : undefined;
+      supplementImageRunId = supplementImageCapability ? chunk.run_id : undefined;
+      flushAssistant();
+      return false;
+    }
     if (trackTtft && ttft === undefined) ttft = Date.now() - sendTime;
     // 标题事件是独立的（首条 query 发出后后端立即生成并推送），不随 done/usage 到达；
     // 统一在入口处理，前端收到即可刷新侧栏/标题栏，不等回复结束。
@@ -365,7 +381,8 @@ export async function consumeStream(
       // 被模型消费：从待处理区移除（drain 一次性取走全部，按内容匹配；
       // 注意 tool start 事件也带 injected 字段，需排除）
       const consumed = new Set(chunk.injected);
-      writeActive(() => setPendingInjected(prev => prev.filter(p => !consumed.has(p.content))));
+      const ids = new Set(chunk.injected_ids);
+      writeActive(() => setPendingInjected(prev => prev.filter(p => p.image_run_id ? !ids.has(p.id) : !consumed.has(p.content))));
       return false;
     }
     if (chunk.thinking && !assistantContent.trim() && !chunk.content && !chunk.tool) {
@@ -586,6 +603,7 @@ export async function consumeStream(
       // WebKit 网络中断 / SSE 静默断开 — 尝试重连活跃 run，失败再拉最终结果
       try {
         if (!canWrite()) return interrupt();
+        writeActive(() => setPendingInjected(prev => prev.filter(item => !item.image_run_id)));
         const { streamResume } = await import("@/lib/api-chat");
         if (!canWrite()) return interrupt();
         const resumed = await streamResume(activeSession, signal, lastEventId, runId);
@@ -674,7 +692,7 @@ export async function consumeStream(
   if (!canWrite()) return interrupt();
   // 先封闭调度；已排队的增量 updater 按快照执行，随后这次纯定稿 updater 归并身份。
   finishFlushes();
-  const finalSnapshot = buildMsg();
+  const finalSnapshot = buildMsg({ supplementImageRunId: undefined, supplementImageCapability: undefined });
   writeMsgs(prev => updateStreamMessage(prev, placeholderId, messageId, previous => ({
     ...previous,
     ...finalSnapshot,

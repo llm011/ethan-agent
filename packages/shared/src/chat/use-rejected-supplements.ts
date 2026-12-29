@@ -1,5 +1,7 @@
 "use client";
 
+import type { SupplementImagePayload } from "./supplement-images";
+
 import { useCallback, useEffect, useId, useMemo, useState, useSyncExternalStore } from "react";
 import { getActiveServerId, loadServerProfiles } from "../lib/server-profiles";
 import { normalizeSupplementFailure, type SupplementFailure } from "./supplement-error";
@@ -10,7 +12,7 @@ export interface RejectedSupplement {
   failure: SupplementFailure;
 }
 
-export type SubmitSupplement = (content: string, draft: string, submissionId: string) => Promise<{ ok: boolean; error?: string }>;
+export type SubmitSupplement = (content: string, draft: string, submissionId: string, imageSubmission?: { runId: string; capability: string; images: SupplementImagePayload[] }) => Promise<{ ok: boolean; error?: string; uncertain?: boolean }>;
 
 interface MemoryFallback {
   snapshot: string;

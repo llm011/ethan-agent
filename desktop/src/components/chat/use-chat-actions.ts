@@ -1,13 +1,16 @@
+import { invalidateSupplementStream, isStreamInteraction } from "@ethan/shared/chat/supplement-scope";
+import type { PendingSupplement } from "@ethan/shared/chat/supplement-images";
+import { deleteSupplementImages, fetchSupplementImage, hasCurrentSupplementStream, isCurrentSupplementStream } from "@/lib/api-chat";
 import { useState, useRef, useEffect, useCallback } from "react";
 
-import { fetchSession, fetchSessionPage, deleteMessage, getServerUrl, resumeFromMessage, injectMessage, deleteInjectedMessage, cancelToolCall, respondConsent, respondAskUser, respondWaitForUser, getAnnotationsBatch, type Annotation } from "@/lib/api";
+import { fetchSession, fetchSessionPage, deleteMessage, getServerUrl, resumeFromMessage, injectMessage, injectSupplementImages, deleteInjectedMessage, cancelToolCall, respondConsent, respondAskUser, respondWaitForUser, getAnnotationsBatch, type Annotation } from "@/lib/api";
 
 import { mergeSessionPageIntoCache } from "@/lib/session-cache";
 import { IDLE_SESSION_REFRESH_EVENT } from "@/components/chat/use-live-sessions";
 import { useZombieStreamGuard } from "@ethan/shared/chat/use-zombie-stream-guard";
 
 import { MESSAGE_PAGE_SIZE, isPersistedId, prependOlderMessages, replaceTailKeepOlder } from "@ethan/shared/chat/history";
-import { SupplementHttpError, supplementFailureText } from "@ethan/shared/chat/supplement-error";
+import { SupplementHttpError, supplementAckUnknown, supplementFailureText } from "@ethan/shared/chat/supplement-error";
 import { useRejectedSupplements, type SubmitSupplement } from "@ethan/shared/chat/use-rejected-supplements";
 import type { Message } from "@ethan/shared/chat/types";
 
@@ -51,6 +54,8 @@ export function useChatActions(state: ChatState) {
   };
 
   const handleConsentRespond = async (requestId: string, allowed: boolean, message?: string) => {
+    if (activeSession && (!isCurrentSupplementStream(activeSession, streamAbortRef.current?.signal) ||
+        !isStreamInteraction(streamAbortRef.current?.signal, requestId))) return;
     try {
       const res = await respondConsent(requestId, allowed, message);
       if (res.ok) {
@@ -67,6 +72,8 @@ export function useChatActions(state: ChatState) {
   };
 
   const handleCleanupRespond = async (requestId: string, action: "close" | "keep") => {
+    if (activeSession && (!isCurrentSupplementStream(activeSession, streamAbortRef.current?.signal) ||
+        !isStreamInteraction(streamAbortRef.current?.signal, requestId))) return;
     try {
       const { respondBrowserCleanup } = await import("@/lib/api-base");
       await respondBrowserCleanup(requestId, action);
@@ -77,6 +84,8 @@ export function useChatActions(state: ChatState) {
   };
 
   const handleAskUserRespond = async (requestId: string, value: string) => {
+    if (activeSession && (!isCurrentSupplementStream(activeSession, streamAbortRef.current?.signal) ||
+        !isStreamInteraction(streamAbortRef.current?.signal, requestId))) return;
     try {
       await respondAskUser(requestId, value);
       setAskUserRequest(null);
@@ -87,6 +96,8 @@ export function useChatActions(state: ChatState) {
   };
 
   const handleWaitForUserRespond = async (requestId: string, value: string) => {
+    if (activeSession && (!isCurrentSupplementStream(activeSession, streamAbortRef.current?.signal) ||
+        !isStreamInteraction(streamAbortRef.current?.signal, requestId))) return;
     try {
       await respondWaitForUser(requestId, value);
       setWaitForUserRequest(null);
@@ -133,21 +144,52 @@ export function useChatActions(state: ChatState) {
 
   // 运行中「补充信息」待处理列表：SSE injected_added/injected/injected_removed 事件驱动，
   // 刷新后从 session detail 的 pending_injected（DB 持久化镜像）恢复。
-  const [pendingInjected, setPendingInjected] = useState<{ id: string; content: string }[]>([]);
+  const [pendingInjected, setPendingInjected] = useState<PendingSupplement[]>([]);
 
   // 运行中「补充信息」：调 POST /chat/{id}/inject，把内容塞入 ChatRun inbox。
   // agent loop 下一轮调模型前会 append 到 working 末尾（prompt 结尾）。
   // 无活跃 run 时后端返回 409，这里返回 {ok:false, error} 由 InjectBox 提示。
   const pendingSupplementRequests = useRef(new Set<string>());
   const supplementSession = activeSession && sessionActiveChecker(activeSession)() ? activeSession : null;
-  const { rejectedSupplements, recoveryMemoryOnly, updateRejectedSupplement } = useRejectedSupplements(getServerUrl(), supplementSession);
-  const handleInject = useCallback<SubmitSupplement>(async (content, draft, submissionId) => {
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== null && !["ethan_active_server_id", "ethan_api_url", "ethan_token", "ethan_server_profiles"].includes(event.key)) return;
+      const owner = streamAbortRef.current;
+      if (!activeSession || !owner || isCurrentSupplementStream(activeSession, owner.signal)) return;
+      invalidateSupplementStream(owner.signal);
+      owner.abort();
+      setPendingInjected([]);
+      setConsentRequest(null);
+      setCleanupConfirm(null);
+      setAskUserRequest(null);
+      setWaitForUserRequest(null);
+      _setStreaming(false);
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [activeSession, streamAbortRef, setConsentRequest, setCleanupConfirm, setAskUserRequest, setWaitForUserRequest, _setStreaming]);
+  const supplementServer = getServerUrl();
+  const { rejectedSupplements, recoveryMemoryOnly, updateRejectedSupplement } = useRejectedSupplements(supplementServer, supplementSession);
+  const handleInject = useCallback<SubmitSupplement>(async (content, draft, submissionId, imageSubmission) => {
+    if (imageSubmission && (!supplementSession || !sessionActiveChecker(supplementSession)() ||
+        !hasCurrentSupplementStream(supplementSession, streamAbortRef.current?.signal) || !streamingRef.current ||
+        messagesRef.current.at(-1)?.supplementImageRunId !== imageSubmission.runId ||
+        messagesRef.current.at(-1)?.supplementImageCapability !== imageSubmission.capability)) {
+      return { ok: false, error: "任务已改变，图片未提交；请确认后重新选择" };
+    }
     if (!supplementSession || !sessionActiveChecker(supplementSession)()) return { ok: false, error: "无活跃会话" };
+    if (!isCurrentSupplementStream(supplementSession, streamAbortRef.current?.signal)) return { ok: false, error: "连接已改变，未提交补充信息" };
     const pending = pendingSupplementRequests.current;
     if (pending.has(supplementSession)) return { ok: false, error: "已有补充信息正在提交" };
     pending.add(supplementSession);
     const streamOwner = streamAbortRef.current;
     try {
+      if (imageSubmission) {
+        const result = await injectSupplementImages(supplementSession, imageSubmission.runId, imageSubmission.capability, submissionId, content, imageSubmission.images, streamOwner?.signal);
+        if (result.uncertain) return { ok: false, uncertain: true, error: supplementAckUnknown };
+        if (!result.ok) throw new Error("提交失败");
+        return { ok: true };
+      }
       const res = await injectMessage(supplementSession, content);
       if (!res.ok) throw new Error("提交失败");
       updateRejectedSupplement(submissionId);
@@ -159,20 +201,24 @@ export function useChatActions(state: ChatState) {
     } catch (e) {
       // This state outlives the streamed message. Keep it under the originating conversation.
       const failure = e instanceof SupplementHttpError ? e.failure : "failed";
-      updateRejectedSupplement(submissionId, { id: submissionId, draft, failure });
+      if (!imageSubmission) updateRejectedSupplement(submissionId, { id: submissionId, draft, failure });
       return { ok: false, error: supplementFailureText(failure) };
     } finally {
       pending.delete(supplementSession);
     }
-  }, [supplementSession, updateRejectedSupplement, sessionActiveChecker, streamAbortRef, streamingRef]);
+  }, [supplementSession, supplementServer, updateRejectedSupplement, sessionActiveChecker, streamAbortRef, streamingRef, messagesRef]);
 
   // 待处理区点 × 删除一条补充信息（处理前才可删）。
   // 等 DELETE 成功才本地移除：删除失败时后端不会 emit injected_removed，
   // 乐观移除会导致 UI 不显示、run 队列/DB 镜像里仍在，模型下一轮照样读到。
-  const handleRemoveInjected = useCallback(async (injId: string) => {
-    if (!activeSession) return;
+  const fetchPendingImage = useCallback((sessionId: string, runId: string, id: string, index: number, signal: AbortSignal) =>
+    fetchSupplementImage(sessionId, runId, id, index, streamAbortRef.current?.signal, signal), [streamAbortRef]);
+
+  const handleRemoveInjected = useCallback(async (injId: string, runId?: string) => {
+    if (!activeSession || !isCurrentSupplementStream(activeSession, streamAbortRef.current?.signal)) return;
     try {
-      await deleteInjectedMessage(activeSession, injId);
+      if (runId) await deleteSupplementImages(activeSession, runId, injId, streamAbortRef.current?.signal);
+      else await deleteInjectedMessage(activeSession, injId);
       setPendingInjected(prev => prev.filter(p => p.id !== injId));
     } catch (e) {
       alert(e instanceof Error && e.message ? e.message : "删除失败，请稍后重试");
@@ -406,7 +452,7 @@ export function useChatActions(state: ChatState) {
     },
   });
 
-  return { fetchAnnotationsFor, handleConsentRespond, handleCleanupRespond, handleAskUserRespond, handleWaitForUserRespond, handleRead, handleAnnotationsChange, handleEditContent, handleShare, handleDelete, pendingInjected, setPendingInjected, handleInject, rejectedSupplements, recoveryMemoryOnly, updateRejectedSupplement, handleRemoveInjected, handleCancelTool, inputRef, handleQuote, handleSendRef, handleCardAction, handleActionConfirm, handleLoadOlder, handleRefreshSession, handleResume, justFinishedRef, chatRootRef, historyReadyRef, fullHistorySessionRef, historyGenerationRef, find };
+  return { fetchPendingImage, fetchAnnotationsFor, handleConsentRespond, handleCleanupRespond, handleAskUserRespond, handleWaitForUserRespond, handleRead, handleAnnotationsChange, handleEditContent, handleShare, handleDelete, pendingInjected, setPendingInjected, handleInject, rejectedSupplements, recoveryMemoryOnly, updateRejectedSupplement, handleRemoveInjected, handleCancelTool, inputRef, handleQuote, handleSendRef, handleCardAction, handleActionConfirm, handleLoadOlder, handleRefreshSession, handleResume, justFinishedRef, chatRootRef, historyReadyRef, fullHistorySessionRef, historyGenerationRef, find };
 }
 
 export type ChatActions = ReturnType<typeof useChatActions>;
