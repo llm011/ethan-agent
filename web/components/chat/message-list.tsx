@@ -153,7 +153,12 @@ export function MessageList({ find, messages, bottomOverlay, streaming, sessionI
         // 记录加载前的滚动高度：DOM 提交后按差值把 scrollTop 推下去，视线不动。
         // 用户贴着底时则不需要补偿（他在最下面），照原样停在底部就是对的 ——
         // 那时下面这段 rAF 会因为「已被顶离底部」而把它重新贴回底部。
-        const prevScrollHeight = container.scrollHeight;
+        // 附件留白在消息之后，不能计入顶部新增的高度。
+        const messageHeight = () => {
+          const inset = parseFloat(getComputedStyle(container).getPropertyValue("--composer-image-inset")) || 0;
+          return container.scrollHeight - inset;
+        };
+        const prevScrollHeight = messageHeight();
         const pinned = stickRef.current;
 
         if (hasMore) {
@@ -177,7 +182,7 @@ export function MessageList({ find, messages, bottomOverlay, streaming, sessionI
           // 用户已经贴底（或刚刚滚走了）：贴底的人该继续贴底，不在这里补偿 ——
           // 跟随逻辑会把他按在底部。
           if (pinned) return;
-          const grew = container.scrollHeight - prevScrollHeight;
+          const grew = messageHeight() - prevScrollHeight;
           if (grew <= 0) return;
           programmaticRef.current = Date.now() + PROGRAMMATIC_IGNORE_MS;
           container.scrollTop += grew;

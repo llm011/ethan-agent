@@ -31,8 +31,13 @@ export function ComposerImageOverlay({ files, onFilesChange }: {
 
   if (!hasImages) return null;
   return (
-    <div ref={overlayRef} className="pointer-events-none absolute inset-x-0 bottom-0 z-10 px-4 pb-2">
-      <div className="mx-auto max-h-[25vh] max-w-3xl overflow-y-auto">
+    <div
+      ref={overlayRef}
+      // Percentages are relative to the conversation, not the whole window.
+      // Keep at least half of a short conversation readable, and 5rem where possible.
+      className="pointer-events-none absolute inset-x-0 bottom-0 z-10 mx-auto max-h-[min(25vh,50%,max(1.5rem,calc(100%_-_5rem)))] max-w-[50rem] overflow-y-auto px-4"
+    >
+      <div className="mx-auto max-w-3xl pb-2">
         <ImageAttachmentStrip images={images} onRemove={(i) => {
           const { url, index } = images[i];
           if (url.startsWith("blob:")) URL.revokeObjectURL(url);
