@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useEffect, useCallback, useState } from "react";
+import { useRef, useEffect, useCallback, useState, type ReactNode } from "react";
 import { ConversationFindContext, useRenderedConversationFind, type ConversationFindState } from "@ethan/shared/chat/conversation-find";
 import { useScrollbarAutoHide } from "@ethan/shared/lib/scrollbar-autohide";
 import { ArrowDown } from "lucide-react";
@@ -27,6 +27,7 @@ const PROGRAMMATIC_IGNORE_MS = 150;
 
 interface MessageListProps {
   messages: Message[];
+  bottomOverlay?: ReactNode;
   find?: ConversationFindState;
   streaming: boolean;
   sessionId?: string | null;
@@ -54,7 +55,7 @@ interface MessageListProps {
   fetchToolRaw?: (sessionId: string, messageId: number, index: number, field?: "args" | "result" | "both", toolCallId?: string) => Promise<{ args?: string; result?: string }>;
 }
 
-export function MessageList({ find, messages, streaming, sessionId, onQuote, onCardAction, onRead, onShare, onDelete, onInject, pendingInjected, onRemoveInjected, onCancelTool, onActionConfirm, onResume, onRefresh, onLoadOlder, hasOlder, loadingOlder, annotationsByMessage, fetchIntermediate, fetchToolRaw: fetchToolRawProp }: MessageListProps) {
+export function MessageList({ find, messages, bottomOverlay, streaming, sessionId, onQuote, onCardAction, onRead, onShare, onDelete, onInject, pendingInjected, onRemoveInjected, onCancelTool, onActionConfirm, onResume, onRefresh, onLoadOlder, hasOlder, loadingOlder, annotationsByMessage, fetchIntermediate, fetchToolRaw: fetchToolRawProp }: MessageListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   // 对话区滚动条自动隐藏：消息流本身 + 它内部横向溢出的代码块/表格
   // （delegate: 由本容器在捕获阶段统一驱动带 data-scrollbar-autohide 的后代，
@@ -152,7 +153,12 @@ export function MessageList({ find, messages, streaming, sessionId, onQuote, onC
         // 记录加载前的滚动高度：DOM 提交后按差值把 scrollTop 推下去，视线不动。
         // 用户贴着底时则不需要补偿（他在最下面），照原样停在底部就是对的 ——
         // 那时下面这段 rAF 会因为「已被顶离底部」而把它重新贴回底部。
-        const prevScrollHeight = container.scrollHeight;
+        // 附件留白在消息之后，不能计入顶部新增的高度。
+        const messageHeight = () => {
+          const inset = parseFloat(getComputedStyle(container).getPropertyValue("--composer-image-inset")) || 0;
+          return container.scrollHeight - inset;
+        };
+        const prevScrollHeight = messageHeight();
         const pinned = stickRef.current;
 
         if (hasMore) {
@@ -176,7 +182,7 @@ export function MessageList({ find, messages, streaming, sessionId, onQuote, onC
           // 用户已经贴底（或刚刚滚走了）：贴底的人该继续贴底，不在这里补偿 ——
           // 跟随逻辑会把他按在底部。
           if (pinned) return;
-          const grew = container.scrollHeight - prevScrollHeight;
+          const grew = messageHeight() - prevScrollHeight;
           if (grew <= 0) return;
           programmaticRef.current = Date.now() + PROGRAMMATIC_IGNORE_MS;
           container.scrollTop += grew;
@@ -358,7 +364,7 @@ export function MessageList({ find, messages, streaming, sessionId, onQuote, onC
     <style>{findStyle + '\n[data-conversation-finding] [class*="line-clamp"] { -webkit-line-clamp: unset; }'}</style>
     {/* pl-7 给左侧圆点导航让位——圆点栏是 absolute left-0 w-7 叠在容器上的，
         不留padding 会被消息内容压住。 */}
-    <div ref={setScrollNode} data-scrollbar-autohide data-conversation-finding={find?.open || undefined} className="flex-1 min-h-0 overflow-y-auto p-4 pl-7">
+    <div ref={setScrollNode} data-scrollbar-autohide data-conversation-finding={find?.open || undefined} className="flex-1 min-h-0 overflow-y-auto p-4 pl-7 pb-[calc(1rem+var(--composer-image-inset,0px))]">
       <div className="max-w-3xl mx-auto w-full flex flex-col gap-6">
         {/* 顶部加载更多指示器：
             本地还有未展开的消息、或服务端还有更早一页时都要挂哨兵。
@@ -408,6 +414,8 @@ export function MessageList({ find, messages, streaming, sessionId, onQuote, onC
       </div>
     </div>
 
+      {bottomOverlay}
+
       {/* 左侧圆点导航：只把「已渲染」的消息交给它——messages 是完整的，但 DOM 里
           只挂了 visibleMessages 这一段。若把完整 messages 传进去，靠前的圆点会指向
           data-msg-idx 不在 DOM 中的节点，点击后静默无反应（控制台也不报错）。
@@ -427,7 +435,7 @@ export function MessageList({ find, messages, streaming, sessionId, onQuote, onC
         <button
           type="button"
           onClick={handleScrollToBottom}
-          className="absolute bottom-4 right-4 z-10 flex items-center justify-center h-9 w-9 rounded-full border bg-background/95 backdrop-blur shadow-md hover:bg-accent transition-colors text-muted-foreground"
+          className="absolute bottom-[calc(1rem+var(--composer-image-inset,0px))] right-4 z-10 flex items-center justify-center h-9 w-9 rounded-full border bg-background/95 backdrop-blur shadow-md hover:bg-accent transition-colors text-muted-foreground"
           title="滚动到底部并跟随"
         >
           <ArrowDown className="h-4 w-4" />

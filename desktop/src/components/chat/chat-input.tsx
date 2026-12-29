@@ -4,7 +4,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ModelSelect } from "@ethan/shared/ui/model-select";
 import { uploadFile, type ModeEntry } from "@/lib/api";
 import type { Quote, PendingFile } from "@ethan/shared/chat/types";
-import { ImageAttachmentStrip } from "@ethan/shared/chat/image-attachment-strip";
 import { WysiwygMarkdownEditor } from "@ethan/shared/components/wysiwyg-markdown-editor";
 import { QueuedMessages } from "./queued-messages";
 import type { QueuedMessage } from "./use-input-store";
@@ -235,8 +234,6 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
     onFilesChange(pendingFiles.filter((_, i) => i !== index));
   };
 
-  const images = pendingFiles.flatMap((file, index) => file.isImage && file.dataUrl
-    ? [{ url: file.dataUrl, title: file.name, index }] : []);
   const nonImages = pendingFiles.filter((f) => !f.isImage);
 
   return (
@@ -292,12 +289,6 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
               onEdit={onQueueEdit}
               onReorder={onQueueReorder}
             />
-          </div>
-        )}
-
-        {images.length > 0 && (
-          <div className="mb-2">
-            <ImageAttachmentStrip images={images} onRemove={(i) => removeFile(images[i].index)} />
           </div>
         )}
 
