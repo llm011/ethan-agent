@@ -167,3 +167,58 @@ def test_ended_at_on_error(clock):
     assert step["state"] == "error"
     assert step["ended_at"] == clock.now
     assert step["duration_ms"] == 750
+
+
+def test_public_progress_requires_matching_server_call_identity(clock):
+    c = StreamCollector()
+    c.feed(_start("progress_note", call_id="model", progress_call_id="round-1"))
+    c.feed(_start("progress_note", call_id="other", progress_call_id="parallel"))
+    c.feed(_done("shell", call_id="model", result_preview="ordinary output"))
+    c.feed(_done("progress_note", call_id="model", result_preview="unmarked completion"))
+    assert [s["state"] for s in c.tool_steps] == ["running", "running"]
+    clock.advance(0.25)
+    c.feed(_done("progress_note", call_id="model", progress_call_id="round-1", public_progress="阶段一"))
+    c.feed(_done("progress_note", call_id="model", progress_call_id="round-1", public_progress="重复终态"))
+    c.feed(_start("progress_note", call_id="model", progress_call_id="round-1"))
+    c.feed(_start("progress_note", call_id="model", progress_call_id="round-2"))
+    c.feed(_done("progress_note", call_id="model", progress_call_id="round-1", public_progress="迟到终态"))
+    c.feed(_done("progress_note", call_id="model", progress_call_id="parallel", public_progress="错误归属"))
+    assert [s["state"] for s in c.tool_steps] == ["done", "running", "running"]
+    c.feed(_done("progress_note", call_id="model", progress_call_id="round-2", public_progress="阶段三"))
+    c.feed(_done("progress_note", call_id="other", progress_call_id="parallel", public_progress="阶段二"))
+    assert [s["public_progress"] for s in c.tool_steps] == ["阶段一", "阶段二", "阶段三"]
+    assert c.tool_steps[0]["duration_ms"] == 250
+
+
+def test_legacy_preview_and_non_success_are_not_public_progress(clock):
+    c = StreamCollector()
+    c.feed(_start("progress_note", call_id="legacy"))
+    c.feed(_done("progress_note", call_id="legacy", result_preview="unattested legacy value"))
+    c.feed(_start("progress_note", call_id="failed", progress_call_id="failure"))
+    c.feed(ToolEvent("progress_note", "", "error", tool_call_id="failed",
+                     progress_call_id="failure", public_progress="failed text"))
+    c.feed(_start("progress_note", call_id="unmarked", progress_call_id="unmarked"))
+    c.feed(_done("progress_note", call_id="unmarked", progress_call_id="unmarked", result_preview="generic preview"))
+    assert not any("public_progress" in s for s in c.tool_steps)
+
+
+@pytest.mark.parametrize("progress_call_id", ["", "current-call"])
+def test_progress_start_delimits_prose_without_hoisting_it(clock, progress_call_id):
+    c = StreamCollector()
+    c.feed("before the call")
+    start = _start("progress_note", call_id="model", progress_call_id=progress_call_id)
+    c.feed(start)
+    assert c.full == ""
+    assert c.tool_steps[0]["thought"] == ""
+
+    c.feed("first part of the answer")
+    if progress_call_id:
+        c.feed(start)  # A replayed marked start must not delimit prose again.
+        c.feed(_done("progress_note", call_id="model", progress_call_id=progress_call_id,
+                     public_progress="explicit report"))
+    else:
+        c.feed(_done("progress_note", call_id="model", result_preview="legacy generic result"))
+    c.feed(" and the second part")
+    assert c.full == "first part of the answer and the second part"
+    assert len(c.tool_steps) == 1
+    assert c.tool_steps[0].get("public_progress") == ("explicit report" if progress_call_id else None)

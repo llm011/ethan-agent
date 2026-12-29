@@ -1,7 +1,7 @@
 """progress_note — 长任务中途用一句话向用户汇报进展。
 
-工具结果就是那句话本身：前端时间线、飞书进度卡、微信、定时/后台任务的中途推送
-都从 done 事件的 result_preview 取文本，不去解析参数摘要（`text=…` 遇到逗号就不可靠）。
+工具结果就是那句话本身。原生 Web / Desktop 仅使用经调用配对的公开预览；
+飞书、微信及定时/后台任务的既有通知仍用 done 事件的 result_preview。
 """
 from ethan.tools.base import BaseTool
 
@@ -9,6 +9,7 @@ from ethan.tools.base import BaseTool
 class ProgressNoteTool(BaseTool):
     fast_path = True
     cacheable = False
+    no_compress = True  # The public preview must quote the report, not summarize it again.
     side_effect = False
     name = "progress_note"
     description = (

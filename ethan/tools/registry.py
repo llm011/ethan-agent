@@ -5,6 +5,7 @@ from contextvars import ContextVar
 
 from ethan.providers.base import ToolCall
 from ethan.tools.base import BaseTool, ToolResult
+from ethan.tools.builtin.progress_note import ProgressNoteTool
 
 _JSON_TYPES = {"string", "integer", "number", "boolean", "object", "array"}
 
@@ -230,6 +231,12 @@ class ToolExecutor:
                 if len(result.content) > COMPRESS_THRESHOLD:
                     result.content = await maybe_compress(tc.name, result.content)
 
+            # Only this registered built-in may designate its result as a public report.
+            # An empty invocation produces a status string, not a report.
+            note = run_args.get("text")
+            result.public_progress_report = (
+                type(tool) is ProgressNoteTool and isinstance(note, str) and bool(note.strip())
+            )
             return result
         except asyncio.CancelledError:
             # 区分「用户取消单个工具」与「整轮生成被取消」：

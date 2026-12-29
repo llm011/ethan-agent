@@ -136,6 +136,8 @@ export function mapDetailMessages(detail: { messages: any[] }): Message[] {
           gen_ms: s.gen_ms ?? undefined,
           ended_at: s.ended_at ?? undefined,
           result_preview: s.result_preview,
+          progress_call_id: s.progress_call_id,
+          public_progress: s.public_progress,
           result_detail: s.result_detail,
           thought: s.thought,
           entity_type: s.entity_type,

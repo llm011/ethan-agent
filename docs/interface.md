@@ -137,7 +137,7 @@ ETHAN_NO_WATCHDOG=1 .venv/bin/ethan serve --host 127.0.0.1 --port "$PORT"
 
 流式助手气泡的加载指示统一为共享 `ThinkingIndicator` 三点动画（Web/Desktop 同步）：还没有可见正文时在气泡正文起始处显示三点 +「思考中…」；已有正文仍在生成时显示纯三点，放在底部时间/元信息行上方，不再在文末显示单根脉冲竖光标。
 
-工具时间轴（`packages/shared/src/components/tool-timeline.tsx`）运行中标题显示「Running · 3/7 done」；running 的步骤按 start 事件到达的本地时刻显示已用时（刷新后拿不到起点就只显示转圈，done 后由 `duration_ms` 接手）。`progress_note` 单独成行、只显示那句话，不计入步数。`thinking` 只有标志没有增量，正文还空时显示「思考中…」；`bg_polling`（模型重试状态）与 `background_polling` 一样显示为横幅；重试倒计时横幅在文案匹配「第 x/y 次重试」时额外显示「立即重试」按钮（Web/Desktop 双端），点击调 `POST /chat/{id}/retry-now` 跳过当前退避。心跳文案带上当前步骤的意图。后台任务条与任务中心显示 `last_note`（最近一条中途进展）。
+工具时间轴（`packages/shared/src/components/tool-timeline.tsx`）运行中标题显示「Running · 3/7 done」；running 的步骤按 start 事件到达的本地时刻显示已用时（刷新后拿不到起点就只显示转圈，done 后由 `duration_ms` 接手）。原生运行成功发出的公开 `progress_note` 汇报保序显示在回复底部，不计入动作步数，也不出现在调用图里。`thinking` 只有标志没有增量，正文还空时显示「思考中…」；`bg_polling`（模型重试状态）与 `background_polling` 一样显示为横幅；重试倒计时横幅在文案匹配「第 x/y 次重试」时额外显示「立即重试」按钮（Web/Desktop 双端），点击调 `POST /chat/{id}/retry-now` 跳过当前退避。心跳文案带上当前步骤的意图。后台任务条与任务中心显示 `last_note`（最近一条中途进展）。
 
 非流式没有 SSE 授权弹窗消费端，普通 WebConsentProvider 下需授权操作会快速拒绝。`auto_consent` 仅本地/私有网段来源可生效，公网来源降级；破坏性操作仍需确认，不能把超级权限当成无条件全放行。
 
@@ -176,8 +176,9 @@ Web/Desktop 的 `/agenda` 同步提供多标签筛选、按首标签区分背景
 - [当前对话内查找](conversation-find.md)：开启后补全历史并扩大 DOM 搜索范围，不新增后端搜索接口。
 - [表格横滑](table-overscroll.md)：双端实际 CSS 一致；普通 Chromium 测试不等于 WKWebView 原生触控板验收。
 - 分享编辑只改分享副本，不写回聊天。Web 下载位置由浏览器决定；Desktop 的图片复制/保存等依赖 Tauri 原生命令，需要对应安装包。
-- Web / Desktop 共用工具时间线（`packages/shared/src/components/tool-timeline.tsx`）。步骤说明只取原有面向用户的 `intent`，正式进展汇报只取成功的 `progress_note` 的 `result_preview`，其余状态显示固定文案。原生通用预览超过 200 个字符会截断；展开只显示收到的预览，不补取正文。旧事件无截断标记，界面在预览末尾符合截断形态时提示后续内容可能被省略，不把用户自行输入的省略号断定为截断。不读取参数、工具详情中的「思考」、内部推理或 shell 输出作为说明；已有工具详情、输出和复制入口不变。
-- 说明跟随原有步骤顺序和对话滚动，只在对话原本跟随末尾时随流贴底。短说明没有展开按钮。超过两行时，可用鼠标或键盘操作省略号旁的独立按钮展开，且仍可拖选正文。时间线收起时，调用图只用原有公开 `intent` 区分同名工具；展开后仅在时间线里显示说明。时间线底部的收起按钮只影响显示，不取消工具。
+- Web / Desktop 共用工具时间线（`packages/shared/src/components/tool-timeline.tsx`）。动作的公开 `intent` 显示在工具名称旁，过长时截断，不另起说明块。时间线收起时，调用图用 `intent` 区分同名工具；时间线展开时，调用图不再重复显示。时间线底部的收起按钮只影响显示，不取消工具。
+- 回复底部的「进展」区（`packages/shared/src/components/tool-progress-note.tsx`）只按步骤原顺序渲染成功、调用身份明确且带非空 `public_progress` 的 `progress_note`，不依赖操作列表的展开状态或最终回答是否已生成。只接受内置汇报工具实际返回且配对通过的公开预览；缺少标记的历史记录不提升、不回填。同一条汇报不重复出现在操作列表或调用图。不会读取助手正文、参数、旧「思考」、内部推理或普通工具结果作为进展，已有工具详情、输出和复制入口不变。
+- 长进展默认两行，省略号旁的按钮支持鼠标、键盘展开和文本选择。原生结果预览超过 200 个字符会截断；展开只显示已收到的预览，不补取正文。旧事件没有截断标记，界面只在符合预览截断形态时提示后续内容可能被省略。只有阅读位置本来贴底时，才随新进展滚动。
 
 ## 飞书渠道
 

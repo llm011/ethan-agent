@@ -148,12 +148,24 @@ for (const renderer of ['web', 'desktop'] as const) {
     await supplement.press('Enter');
     const requestBodies = () => page.evaluate(() => (window as unknown as { requests: string[] }).requests);
     await expect.poll(requestBodies).toEqual([JSON.stringify({ content: '', images: [{ data: png, media_type: 'image/png' }] })]);
-    await expect(page.getByRole('button', { name: '预览 补充图片 1' })).toBeVisible();
+    const pendingImage = page.getByRole('button', { name: '预览 补充图片 1' });
+    await expect(pendingImage).toBeVisible();
+    await page.evaluate(() => {
+      const { emit } = window as unknown as { emit: (event: object) => void };
+      const identity = { tool: 'progress_note', id: 'model-note', progress_call_id: 'report-call' };
+      emit({ ...identity, state: 'start' });
+      emit({ ...identity, state: 'done', public_progress: '已核对合成样例' });
+    });
+    const report = page.getByRole('region', { name: '进展' }).getByText('已核对合成样例');
+    await expect(report).toBeVisible();
+    await expect(pendingImage).toBeVisible();
     await page.evaluate(() => (window as unknown as { emit: (event: object) => void }).emit({ injected: [], injected_ids: ['inj_1'] }));
-    await expect(page.getByRole('button', { name: '预览 补充图片 1' })).toHaveCount(0);
+    await expect(pendingImage).toHaveCount(0);
+    await expect(report).toHaveCount(1);
 
     await supplement.fill('synthetic caption');
     await choose([selected('caption.png')]);
+    await expect(page.getByRole('button', { name: '预览 caption.png' })).toBeVisible();
     await page.getByRole('button', { name: '提交', exact: true }).click();
     await expect.poll(requestBodies).toContain(JSON.stringify({ content: 'synthetic caption', images: [{ data: png, media_type: 'image/png' }] }));
     await expect(supplement).toHaveValue('');

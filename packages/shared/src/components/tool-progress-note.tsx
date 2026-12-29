@@ -2,6 +2,35 @@ import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { useConversationFindActive } from "../chat/conversation-find";
 import { Button } from "../ui/button";
+import type { ToolStep } from "./tool-timeline";
+
+/** Public reports belong to the reply, not to the expandable action list. */
+export function ReplyProgressNotes({ steps }: { steps?: readonly ToolStep[] }) {
+  const seen = new Set<string>();
+  const ambiguous = new Set<string>();
+  const reports = [];
+  // Keep original order even when an earlier report completes later.
+  for (const step of steps ?? []) {
+    const key = step.progress_call_id;
+    if (step.tool !== "progress_note" || typeof key !== "string" || !key || !step.id) continue;
+    if (seen.has(key)) ambiguous.add(key);
+    seen.add(key);
+    if (step.state !== "done" || typeof step.public_progress !== "string") continue;
+    const text = step.public_progress.trim();
+    if (text) reports.push({ key, text });
+  }
+  const visible = reports.filter(({ key }) => !ambiguous.has(key));
+  if (!visible.length) return null;
+
+  return (
+    <section aria-label="进展" className="not-prose mt-2 min-w-0">
+      <div aria-hidden="true" className="mb-1 text-xs font-medium text-muted-foreground">进展</div>
+      <div className="space-y-1.5">
+        {visible.map(({ key, text }) => <ToolProgressNote key={key} text={text} isResultPreview />)}
+      </div>
+    </section>
+  );
+}
 
 /** One plain-text description. Let the browser wrap and place the ellipsis
  * so the preview matches the actual font, language and available width. */
