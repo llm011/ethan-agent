@@ -435,14 +435,15 @@ export async function consumeStream(
     // - tool_output：增量，追加到对应 step
     // - tool_output_snapshot：重连时的完整快照，整体替换
     // - tool_output_end：本次调用的输出已结束
-    if (chunk.tool_output !== undefined || "tool_output_snapshot" in chunk) {
+    if (chunk.tool_output || chunk.tool_output_snapshot) {
       const idx = currentToolSteps.findIndex(s => s.id === chunk.id && s.state === "running");
       if (idx >= 0) {
         // 快照是「当前全部」→ 整体替换；tool_output 是增量 → 追加。
-        // 用 `in` 判断快照：空串也是合法快照（还没有输出）。
-        const isSnapshot = "tool_output_snapshot" in chunk;
+        // 后端把 tool_output / tool_output_snapshot 作为布尔事件标记，正文在 output 字段里。
+        const isSnapshot = Boolean(chunk.tool_output_snapshot);
+        const text = chunk.output ?? "";
         const prev = currentToolSteps[idx].liveOutput?.text ?? "";
-        const next = isSnapshot ? (chunk.tool_output_snapshot ?? "") : prev + (chunk.tool_output ?? "");
+        const next = isSnapshot ? text : prev + text;
         // 必须替换整个 step 对象，不能原地改 liveOutput：buildMsg 对 currentToolSteps
         // 只做浅拷贝，已排队的 React 更新与这里共享同一个 step，原地改会让旧快照跟着变。
         currentToolSteps[idx] = {
