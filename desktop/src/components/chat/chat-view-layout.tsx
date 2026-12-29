@@ -250,36 +250,39 @@ export function ChatViewLayout({ state, actions, send }: { state: ChatState; act
         onClose={() => setShareMessage(null)}
       />
 
-      <div>
-        {showOnboarding && (
-          <div className="max-w-3xl mx-auto px-4 pt-3">
-            <OnboardingBanner onDismiss={() => setShowOnboarding(false)} />
-          </div>
-        )}
-        <ConsentGate
-          request={consentRequest}
-          expired={consentExpired}
-          onRespond={handleConsentRespond}
-          onDismiss={() => setConsentRequest(null)}
-        />
-        <CleanupConfirmGate request={cleanupConfirm} onRespond={handleCleanupRespond} />
-        {askUserRequest && (
-          <div className="max-w-3xl mx-auto px-4 pb-2">
-            <AskUserCard request={askUserRequest} onRespond={handleAskUserRespond} />
-          </div>
-        )}
-        {waitforUserRequest && (
-          <div className="max-w-3xl mx-auto px-4 pb-2">
-            <WaitForUserCard request={waitforUserRequest} onRespond={handleWaitForUserRespond} />
-          </div>
-        )}
-        {rejectedSupplements.length > 0 && (recoveryMemoryOnly || (!streaming && !bgPolling)) && (
-          <SupplementDraftRecovery
-            supplements={rejectedSupplements}
-            memoryOnly={recoveryMemoryOnly}
-            onDiscard={updateRejectedSupplement}
+      {/* 空白输入栏区域不拦截点击；提示卡片和输入控件保留各自命中区。 */}
+      <div className="pointer-events-none">
+        <div className="contents pointer-events-auto">
+          {showOnboarding && (
+            <div className="max-w-3xl mx-auto px-4 pt-3">
+              <OnboardingBanner onDismiss={() => setShowOnboarding(false)} />
+            </div>
+          )}
+          <ConsentGate
+            request={consentRequest}
+            expired={consentExpired}
+            onRespond={handleConsentRespond}
+            onDismiss={() => setConsentRequest(null)}
           />
-        )}
+          <CleanupConfirmGate request={cleanupConfirm} onRespond={handleCleanupRespond} />
+          {askUserRequest && (
+            <div className="max-w-3xl mx-auto px-4 pb-2">
+              <AskUserCard request={askUserRequest} onRespond={handleAskUserRespond} />
+            </div>
+          )}
+          {waitforUserRequest && (
+            <div className="max-w-3xl mx-auto px-4 pb-2">
+              <WaitForUserCard request={waitforUserRequest} onRespond={handleWaitForUserRespond} />
+            </div>
+          )}
+          {rejectedSupplements.length > 0 && (recoveryMemoryOnly || (!streaming && !bgPolling)) && (
+            <SupplementDraftRecovery
+              supplements={rejectedSupplements}
+              memoryOnly={recoveryMemoryOnly}
+              onDiscard={updateRejectedSupplement}
+            />
+          )}
+        </div>
         <ChatInput
           streaming={streaming}
           serverRunning={!!activeSession && serverActiveSessions.has(activeSession)}
