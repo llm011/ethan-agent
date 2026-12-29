@@ -62,8 +62,8 @@ for (const [name, consume] of [["Desktop", consumeDesktop], ["Web", consumeWeb]]
       const gate = new Promise<void>(r => { release = r; });
       async function* events(): AsyncGenerator<StreamChunk> {
         yield start;
-        yield { tool_output: "downloading a\n", id: "call-1" };
-        yield { tool_output: "downloading b\n", id: "call-1" };
+        yield { tool_output: true, output: "downloading a\n", id: "call-1" };
+        yield { tool_output: true, output: "downloading b\n", id: "call-1" };
         await gate; // 命令还在跑：此时检查运行中的输出
         yield { tool_output_end: true, id: "call-1" };
         yield { tool: "shell", state: "done", id: "call-1", result_preview: "added 2 packages", result_detail: "added 2 packages" };
@@ -85,7 +85,7 @@ for (const [name, consume] of [["Desktop", consumeDesktop], ["Web", consumeWeb]]
       const h = harness();
       async function* events(): AsyncGenerator<StreamChunk> {
         yield start;
-        yield { tool_output: "half done\n", id: "call-1" };
+        yield { tool_output: true, output: "half done\n", id: "call-1" };
         yield { tool_output_end: true, id: "call-1" };
         yield { tool: "shell", state: "cancelled", id: "call-1", result_preview: "用户已取消此工具调用。" };
         yield doneEvent;
@@ -101,8 +101,8 @@ for (const [name, consume] of [["Desktop", consumeDesktop], ["Web", consumeWeb]]
       const h = harness();
       async function* events(): AsyncGenerator<StreamChunk> {
         yield start;
-        yield { tool_output: "old partial", id: "call-1" };
-        yield { tool_output_snapshot: "complete snapshot\nline 2\n", id: "call-1", dropped_chars: 500 };
+        yield { tool_output: true, output: "old partial", id: "call-1" };
+        yield { tool_output_snapshot: true, output: "complete snapshot\nline 2\n", id: "call-1", dropped_chars: 500 };
         yield doneEvent;
       }
       await consume(events(), [user], h.actions, false);
@@ -116,8 +116,8 @@ for (const [name, consume] of [["Desktop", consumeDesktop], ["Web", consumeWeb]]
       const h = harness();
       async function* events(): AsyncGenerator<StreamChunk> {
         yield start;
-        yield { tool_output: "stale", id: "call-1" };
-        yield { tool_output_snapshot: "", id: "call-1" };
+        yield { tool_output: true, output: "stale", id: "call-1" };
+        yield { tool_output_snapshot: true, output: "", id: "call-1" };
         yield doneEvent;
       }
       await consume(events(), [user], h.actions, false);
@@ -129,9 +129,9 @@ for (const [name, consume] of [["Desktop", consumeDesktop], ["Web", consumeWeb]]
       const h = harness();
       async function* events(): AsyncGenerator<StreamChunk> {
         yield start;
-        yield { tool_output: "stray", id: "other-call" };
+        yield { tool_output: true, output: "stray", id: "other-call" };
         yield { tool: "shell", state: "done", id: "call-1", result_preview: "ok" };
-        yield { tool_output: "too late", id: "call-1" };
+        yield { tool_output: true, output: "too late", id: "call-1" };
         yield doneEvent;
       }
       await consume(events(), [user], h.actions, false);
@@ -144,9 +144,9 @@ for (const [name, consume] of [["Desktop", consumeDesktop], ["Web", consumeWeb]]
       async function* events(): AsyncGenerator<StreamChunk> {
         yield { tool: "shell", state: "start", id: "A", args: "command=a" };
         yield { tool: "shell", state: "start", id: "B", args: "command=b" };
-        yield { tool_output: "from A\n", id: "A" };
-        yield { tool_output: "from B\n", id: "B" };
-        yield { tool_output: "more A\n", id: "A" };
+        yield { tool_output: true, output: "from A\n", id: "A" };
+        yield { tool_output: true, output: "from B\n", id: "B" };
+        yield { tool_output: true, output: "more A\n", id: "A" };
         yield doneEvent;
       }
       await consume(events(), [user], h.actions, false);
@@ -160,8 +160,8 @@ for (const [name, consume] of [["Desktop", consumeDesktop], ["Web", consumeWeb]]
       const big = "x".repeat(50_000);
       async function* events(): AsyncGenerator<StreamChunk> {
         yield start;
-        yield { tool_output: big, id: "call-1" };
-        yield { tool_output: big, id: "call-1" };
+        yield { tool_output: true, output: big, id: "call-1" };
+        yield { tool_output: true, output: big, id: "call-1" };
         yield doneEvent;
       }
       await consume(events(), [user], h.actions, false);
@@ -177,9 +177,9 @@ for (const [name, consume] of [["Desktop", consumeDesktop], ["Web", consumeWeb]]
       const gate = new Promise<void>(r => { release = r; });
       async function* events(): AsyncGenerator<StreamChunk> {
         yield start;
-        yield { tool_output: "first\n", id: "call-1" };
+        yield { tool_output: true, output: "first\n", id: "call-1" };
         await gate;
-        yield { tool_output: "second\n", id: "call-1" };
+        yield { tool_output: true, output: "second\n", id: "call-1" };
         yield doneEvent;
       }
       const run = consume(events(), [user], h.actions, false);

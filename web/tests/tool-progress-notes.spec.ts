@@ -141,7 +141,7 @@ for (const renderer of ['web', 'desktop'] as const) {
     await expect(shellIntent).toHaveCount(1);
     await expect(shellIntent.locator('..').getByText('shell', { exact: true })).toBeVisible();
     await expect(page.getByTitle('终止此工具')).toBeVisible();
-    await emit({ id: 'shell', tool_output: 'Live shell output' });
+    await emit({ id: 'shell', tool_output: true, output: 'Live shell output' });
     await expect(page.getByText('Live shell output', { exact: true })).toBeVisible();
 
     const noteEvent = (id: string, state: string, extra = {}, call = `call-${id}`) =>
