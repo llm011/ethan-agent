@@ -146,12 +146,14 @@ export async function consumeStream(
   let supplementImageCapability: string | undefined;
   let hadBackgroundPolling = false;
   let assistantContent = "";
+  let sawProgressBoundary = false;
   let lastError: string | undefined;
   const intermediateOutput = "";
   const assistantThought = "";
   // 前端为单个工具调用保留的实时输出上限（后端每批 ≤2000 字符、累计 ≤64K）。
   const LIVE_OUTPUT_CLIENT_LIMIT = 80_000;
   const currentToolSteps: ToolStep[] = [];
+  const progressCalls = new Map<string, { index: number; runId: string }>();
   let currentMatchedSkills: { name: string; is_default?: boolean }[] | undefined;
   const a2uiSurfaces: unknown[] = [];
   const mcpAppsCollected: Array<{ uri: string; data?: Record<string, unknown>; html?: string; csp?: Record<string, string[]> }> = [];
@@ -460,13 +462,29 @@ export async function consumeStream(
       return false;
     }
     if (chunk.tool && chunk.state === "start") {
-      const preToolThought = assistantContent.trim();
+      const isProgress = chunk.tool === "progress_note";
+      if (isProgress) {
+        const callId = chunk.progress_call_id;
+        if (callId && progressCalls.has(callId)) return false;
+        // The start delimits assistant prose even if the call cannot report publicly.
+        // Never store that prose as a progress step's thought or wait for a terminal.
+        assistantContent = "";
+        sawProgressBoundary = true;
+        if (!chunk.id || !chunk.run_id || !callId) {
+          cancelScheduledFlush();
+          flushAssistant();
+          return false;
+        }
+        progressCalls.set(callId, { index: currentToolSteps.length, runId: chunk.run_id });
+      }
+      const preToolThought = isProgress ? undefined : assistantContent.trim();
       // 不再往 intermediateOutput 累积工具调用前的文本：
       // 这些文本已作为 tool_step.thought 存在 ToolTimeline 里，重复记录会让"过程记录"臃肿。
       // 但保留 assistantContent 展示直到下一个动作完成，让用户能看到思考过程
       currentToolSteps.push({
         tool: chunk.tool, args: chunk.args || "", intent: chunk.intent || undefined, state: "running", id: chunk.id,
         thought: preToolThought || undefined,
+        progress_call_id: chunk.tool === "progress_note" ? chunk.progress_call_id : undefined,
         entity_type: chunk.entity_type || undefined,
         entity_id: chunk.entity_id || undefined,
         injected: chunk.injected || undefined,
@@ -480,17 +498,26 @@ export async function consumeStream(
     // cancelled 也要走终态：用户单独取消工具时后端下发 state="cancelled"，
     // 漏掉它会让这一步永远停在 running（转圈不停、实时输出卡住不消失）。
     if (chunk.tool && (chunk.state === "done" || chunk.state === "error" || chunk.state === "cancelled")) {
-      // 动作完成时清除之前的思考文本
-      assistantContent = "";
       let matchedIdx = -1;
-      if (chunk.id) {
+      const isProgress = chunk.tool === "progress_note";
+      if (isProgress) {
+        const call = chunk.progress_call_id && progressCalls.get(chunk.progress_call_id);
+        if (!call || call.runId !== chunk.run_id) return false;
+        const step = currentToolSteps[call.index];
+        if (step.id !== chunk.id || step.state !== "running") return false;
+        matchedIdx = call.index;
+      }
+      // Ordinary tools retain their existing UI behavior; a progress start already
+      // delimited the prose. Its terminal must not discard text received since then.
+      if (!isProgress) assistantContent = "";
+      if (!isProgress && chunk.id) {
         for (let i = currentToolSteps.length - 1; i >= 0; i--) {
-          if (currentToolSteps[i].id === chunk.id && currentToolSteps[i].state === "running") {
+          if (currentToolSteps[i].id === chunk.id && currentToolSteps[i].tool !== "progress_note" && currentToolSteps[i].state === "running") {
             matchedIdx = i; break;
           }
         }
       }
-      if (matchedIdx < 0) {
+      if (!isProgress && matchedIdx < 0) {
         for (let i = currentToolSteps.length - 1; i >= 0; i--) {
           if (currentToolSteps[i].tool === chunk.tool && currentToolSteps[i].state === "running") {
             matchedIdx = i; break;
@@ -508,6 +535,7 @@ export async function consumeStream(
           gen_ms: chunk.gen_ms ?? undefined,
           ended_at: chunk.ended_at ?? undefined,
           result_preview: chunk.result_preview,
+          public_progress: isProgress && chunk.state === "done" ? chunk.public_progress : undefined,
           result_detail: chunk.result_detail,
           cards: (chunk.cards as ToolStep["cards"]) || currentToolSteps[matchedIdx].cards,
           entity_type: chunk.entity_type || currentToolSteps[matchedIdx].entity_type,
@@ -585,13 +613,21 @@ export async function consumeStream(
     }
     return false;
   };
-
+  const consumeChunk = (chunk: StreamChunk) => {
+    // Reject foreign and replayed frames before updating the cursor or clearing prose.
+    // Unlabelled legacy/transient frames still belong to this owned subscription.
+    if (runId && chunk.run_id && chunk.run_id !== runId) return false;
+    if (chunk.event_id !== undefined) {
+      if (chunk.event_id <= lastEventId) return false;
+      lastEventId = chunk.event_id;
+    }
+    if (chunk.run_id) runId = chunk.run_id;
+    return handleChunk(chunk);
+  };
   try {
     for await (const chunk of stream) {
       if (!canConsume()) return interrupt();
-      if (chunk.event_id !== undefined) lastEventId = chunk.event_id;
-      if (chunk.run_id) runId = chunk.run_id;
-      if (handleChunk(chunk)) break;
+      if (consumeChunk(chunk)) break;
     }
   } catch (err) {
     if (!canWrite() || (err as { name?: string })?.name === "AbortError") return interrupt();
@@ -609,15 +645,9 @@ export async function consumeStream(
         const resumed = await streamResume(activeSession, signal, lastEventId, runId);
         if (!canWrite()) return interrupt();
         if (resumed) {
-          // 后端按游标只回放新事件；若服务端仍返回旧事件，再按 event_id 去重兜底。
           for await (const chunk of resumed) {
             if (!canWrite()) return interrupt();
-            if (chunk.event_id !== undefined) {
-              if (chunk.event_id <= lastEventId) continue;
-              lastEventId = chunk.event_id;
-            }
-            if (chunk.run_id) runId = chunk.run_id;
-            if (handleChunk(chunk)) break;
+            if (consumeChunk(chunk)) break;
           }
           // 重连成功，正常结束
         } else {
@@ -696,7 +726,8 @@ export async function consumeStream(
   writeMsgs(prev => updateStreamMessage(prev, placeholderId, messageId, previous => ({
     ...previous,
     ...finalSnapshot,
-    content: assistantContent || previous?.content || "",
+    // Once a progress start committed a new prose segment, do not restore the old one.
+    content: sawProgressBoundary ? assistantContent : (assistantContent || previous?.content || ""),
     created_at: previous?.created_at ?? finalSnapshot.created_at,
     toolSteps: finalSnapshot.toolSteps ?? previous?.toolSteps,
     intermediateOutput: finalSnapshot.intermediateOutput ?? previous?.intermediateOutput,

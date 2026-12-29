@@ -5,7 +5,10 @@ import type { Message } from "@ethan/shared/chat/types";
 import type { StreamChunk } from "../src/lib/api-chat";
 import { streamResume } from "@/lib/api-chat";
 
-vi.mock("@/lib/api-chat", () => ({ streamResume: vi.fn(async () => null) }));
+vi.mock("@/lib/api-chat", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/api-chat")>(),
+  streamResume: vi.fn(async () => null),
+}));
 vi.mock("@/lib/api-sessions", () => ({ fetchSessionPage: vi.fn(async () => ({ messages: [] })) }));
 vi.mock("@/components/chat/chat-helpers", () => ({ mapDetailMessages: (detail: { messages: Message[] }) => detail.messages }));
 

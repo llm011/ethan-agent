@@ -2,7 +2,9 @@
 import asyncio
 import logging
 import time
+from collections import Counter
 from dataclasses import asdict, replace
+from uuid import uuid4
 
 from ethan.core import agent as compat
 from ethan.core import loop_control as control
@@ -309,10 +311,21 @@ async def record_generation(agent, state):
 async def dispatch_tools(agent, state, transport):
     calls = state.response.tool_calls
     allowed = calls
+    # Model call IDs may repeat across rounds. The executor also coalesces IDs
+    # within a batch, so no report in a batch with a shared ID can be promoted.
+    progress_ids = {}
+    if transport.streaming and any(call.name == "progress_note" for call in calls):
+        counts = Counter(call.id for call in calls)
+        progress_ids = {
+            call.id: uuid4().hex for call in calls
+            if call.name == "progress_note" and call.id and counts[call.id] == 1
+        }
     await state.checkpoint(agent, "prepared", tool_calls=[asdict(c) for c in calls])
     if transport.streaming:
         phase = StreamToolPhase()
         async for event in phase.prepare(agent, calls, state.working, state.gen_ms):
+            if isinstance(event, ToolEvent) and event.tool_name == "progress_note":
+                event = replace(event, progress_call_id=progress_ids.get(event.tool_call_id, ""))
             yield event
         allowed = phase.allowed_calls
     else:
@@ -372,7 +385,7 @@ async def dispatch_tools(agent, state, transport):
                 result, call = item
                 if call.id not in emitted:
                     emitted.add(call.id)
-                    yield result_event(result, call)
+                    yield result_event(result, call, progress_ids.get(call.id, ""))
             results = await task
         else:
             results = await executor.execute(allowed)
@@ -391,7 +404,7 @@ async def dispatch_tools(agent, state, transport):
     for result, call in zip(results, allowed):
         if transport.streaming and call.id not in emitted:
             emitted.add(call.id)
-            yield result_event(result, call)
+            yield result_event(result, call, progress_ids.get(call.id, ""))
         message = finished.get(call.id) or tool_message(agent, call, result)
         state.working.append(message)
         if call.id not in finished:
@@ -422,12 +435,19 @@ def tool_message(agent, call, result):
     return Message("tool", content, tool_call_id=result.tool_call_id, images=result.images or [])
 
 
-def result_event(result, call):
+def result_event(result, call, progress_call_id=""):
     from ethan.core.services.secrets_store import mask_text
+    state = "cancelled" if getattr(result, "is_cancelled", False) else "error" if result.is_error else "done"
+    preview = mask_text(compat._preview(result.content)) if result.content else ""
+    is_public = (
+        bool(progress_call_id) and call.name == "progress_note" and state == "done"
+        and result.tool_call_id == call.id and getattr(result, "public_progress_report", False)
+    )
     return ToolEvent(
         tool_name=call.name, tool_call_id=call.id, args_summary="",
-        state="cancelled" if getattr(result, "is_cancelled", False) else "error" if result.is_error else "done",
-        result_preview=mask_text(compat._preview(result.content)) if result.content else "",
+        state=state, result_preview=preview,
+        progress_call_id=progress_call_id,
+        public_progress=preview if is_public else "",
         result_detail=mask_text(compat._detail(result.content)) if result.content else "",
         sub_steps=getattr(result, "sub_steps", []) or [], ui=getattr(result, "ui", None),
         mcp_app=getattr(result, "mcp_app", None), cards=getattr(result, "cards", None),

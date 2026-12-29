@@ -242,3 +242,38 @@ async def test_executor_without_hook_notifications_has_ordered_fallback(monkeypa
     assert (await asyncio.wait_for(pending, 2)).tool_call_id == "slow"
     assert [e.tool_call_id async for e in ctx.stream] == ["fast"]
     assert ctx.executor.checkpoint_hook is ctx.old_hook
+
+
+@async_test
+async def test_public_progress_is_attested_only_for_the_executed_builtin(monkeypatch):
+    from ethan.tools.builtin.progress_note import ProgressNoteTool
+
+    class SameNameTool(GatedTool):
+        name = "progress_note"
+        parameters = {"type": "object", "properties": {"text": {"type": "string"}}}
+
+        async def run(self, text):
+            return "synthetic ordinary response"
+
+    ctx = setup(monkeypatch, callback=False)
+    ctx.agent._executor._registry.register(ProgressNoteTool())
+
+    async def dispatch(calls):
+        ctx.state.response = Message("assistant", "", tool_calls=calls)
+        return [event async for event in agent_loop.dispatch_tools(ctx.agent, ctx.state, SimpleNamespace(streaming=True))]
+
+    note = ToolCall("model-id", "progress_note", {"text": "已核对样例"})
+    first, final = await dispatch([note])
+    assert first.progress_call_id and first.progress_call_id == final.progress_call_id
+    assert final.public_progress == "已核对样例"
+    second, second_final = await dispatch([note])
+    assert second.progress_call_id != first.progress_call_id
+    assert second.progress_call_id == second_final.progress_call_id
+    assert second_final.public_progress == final.public_progress
+
+    shell = ToolCall("model-id", "shell", {})
+    assert all(not event.public_progress and not event.progress_call_id for event in await dispatch([note, shell]))
+    assert all(not event.public_progress and not event.progress_call_id for event in await dispatch([note, note]))
+    assert all(not event.public_progress for event in await dispatch([ToolCall("empty", "progress_note", {"text": "  "})]))
+    ctx.agent._executor._registry.register(SameNameTool())
+    assert all(not event.public_progress for event in await dispatch([note]))

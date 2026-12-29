@@ -6,7 +6,10 @@ import type { StreamChunk } from "../src/lib/api-chat";
 import { updateStreamMessage } from "@ethan/shared/chat/stream-message";
 import { streamResume } from "@/lib/api-chat";
 
-vi.mock("@/lib/api-chat", () => ({ streamResume: vi.fn(async () => null) }));
+vi.mock("@/lib/api-chat", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/api-chat")>(),
+  streamResume: vi.fn(async () => null),
+}));
 vi.mock("@/lib/api-sessions", () => ({ fetchSessionPage: vi.fn(async () => ({ messages: [
   { id: 1, role: "user", content: "hi" }, { id: 42, role: "assistant", content: "main" },
 ] })) }));
@@ -389,6 +392,34 @@ for (const [name, consume] of [["Desktop", consumeDesktop], ["Web", consumeWeb]]
       await consume(dropped(), [user], h.actions);
       expect(streamResume).toHaveBeenCalledWith("fixture-session", undefined, 3, "run-old");
       expect(h.messages().find(m => m.id === 42)?.content).toBe("old new");
+    });
+    it("keeps post-start prose through a marked progress replay and its valid terminal", async () => {
+      const h = harness();
+      const progress = { run_id: "run-1", tool: "progress_note", id: "model-id", progress_call_id: "report-id" };
+      await consume(chunks([
+        { event_id: 1, run_id: "run-1", content: "before" },
+        { ...progress, event_id: 2, state: "start" },
+        { event_id: 3, run_id: "run-1", content: "final" },
+        { ...progress, event_id: 4, state: "start" }, // Same call, a new event sequence.
+        { ...progress, event_id: 5, state: "done", public_progress: "explicit report" },
+        { event_id: 6, run_id: "run-1", content: " answer", done: true, message_id: 42 },
+      ]), [user], h.actions);
+      const assistant = h.messages().find(m => m.id === 42);
+      expect(assistant?.content).toBe("final answer");
+      expect(assistant?.toolSteps).toHaveLength(1);
+      expect(assistant?.toolSteps?.[0].public_progress).toBe("explicit report");
+      expect(assistant?.toolSteps?.[0].thought).toBeUndefined();
+    });
+    it("does not restore the pre-tool prose if an unmarked progress run has no later text", async () => {
+      const h = harness();
+      await consume(chunks([
+        { event_id: 1, run_id: "run-1", content: "before" },
+        { event_id: 2, run_id: "run-1", tool: "progress_note", state: "start" },
+        { event_id: 3, run_id: "run-1", done: true, message_id: 42 },
+      ]), [user], h.actions);
+      const assistant = h.messages().find(m => m.id === 42);
+      expect(assistant?.content).toBe("");
+      expect(assistant?.toolSteps).toBeUndefined();
     });
     it("does not continue an old run when resume reports a run mismatch", async () => {
       const h = harness();

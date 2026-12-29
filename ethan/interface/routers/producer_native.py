@@ -750,15 +750,18 @@ async def _run_generation(
                     except Exception:
                         logger.debug("同步补充信息消费失败 session=%s", session_id, exc_info=True)
             elif isinstance(item, ToolEvent):
-                collector.feed(item)
+                recorded = collector.record_tool_event(item)
+                if item.tool_name == "progress_note" and not recorded:
+                    continue  # Replayed, unpaired, or ambiguous progress event.
                 if item.state == "start":
-                    step = collector.tool_steps[-1] if collector.tool_steps else {}
+                    step = recorded or {}
                     run.emit(
                         {
                             "tool": item.tool_name,
                             "args": item.args_summary,
                             "state": "start",
                             "id": item.tool_call_id,
+                            **({"progress_call_id": step["progress_call_id"]} if "progress_call_id" in step else {}),
                             "intent": item.intent or "",
                             "entity_type": item.entity_type or "",
                             "entity_id": item.entity_id or "",
@@ -769,7 +772,7 @@ async def _run_generation(
                 else:
                     # 按 tool_call_id 找对应 step 取时长：tool_steps[-1] 在同名工具
                     # 并发乱序完成时会把别人的 duration 带给错误的工具。
-                    step = next(
+                    step = recorded or next(
                         (s for s in reversed(collector.tool_steps) if s.get("id") == item.tool_call_id),
                         collector.tool_steps[-1] if collector.tool_steps else {},
                     )
@@ -790,6 +793,10 @@ async def _run_generation(
                         "entity_type": item.entity_type or "",
                         "entity_id": item.entity_id or "",
                     }
+                    if item.tool_name == "progress_note" and recorded:
+                        for field in ("progress_call_id", "public_progress"):
+                            if field in recorded:
+                                evt[field] = recorded[field]
                     if item.ui:
                         evt["ui"] = item.ui
                     if item.mcp_app:

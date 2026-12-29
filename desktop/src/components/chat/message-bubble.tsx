@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback, memo } from "react";
 import { Quote as QuoteIcon, BookOpen as BookOpenIcon, Share2 as ShareIcon, Trash2 as TrashIcon, X as XIcon, RefreshCw as RefreshCwIcon } from "lucide-react";
 import { ToolTimeline } from "@ethan/shared/components/tool-timeline";
+import { ReplyProgressNotes } from "@ethan/shared/components/tool-progress-note";
 import { ThinkingIndicator, hasVisibleText } from "@ethan/shared/components/thinking-indicator";
 import { SwimlaneDiagram } from "@ethan/shared/components/swimlane-diagram";
 import { isPersistedId } from "@ethan/shared/chat/history";
@@ -392,8 +393,8 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
               <ToolTimeline
                 steps={msg.toolSteps}
                 defaultExpanded={msg.toolsExpanded ?? false}
-                renderDiagram={(showIntents, openStep) => msg.toolSteps?.some(step => step.entity_type) && (
-                  <SwimlaneDiagram steps={msg.toolSteps} matchedSkills={msg.matchedSkills} onStepClick={openStep} showIntents={showIntents} />
+                renderDiagram={(showIntents, openStep, actions) => actions.some(step => step.entity_type) && (
+                  <SwimlaneDiagram steps={actions} matchedSkills={msg.matchedSkills} onStepClick={openStep} showIntents={showIntents} />
                 )}
                 messageCards={msg.cards?.filter((c): c is SearchResultCard => c.type === "search_result")}
                 onCancelTool={isStreaming && isLast ? onCancelTool : undefined}
@@ -546,6 +547,7 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
             {msg.cards && msg.cards.length > 0 && (
               <CardRenderer cards={msg.cards} sessionId={sessionId} />
             )}
+            <ReplyProgressNotes steps={msg.toolSteps} />
             <div className="flex items-center mt-2 gap-1.5 text-[10px] text-muted-foreground/40 tabular-nums flex-wrap">
               {/* 「补充信息」放在底部行最左侧；展开时编辑器占满整行 */}
               {isStreaming && isLast && onInject && (

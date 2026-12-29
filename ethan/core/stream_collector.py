@@ -51,7 +51,8 @@ class StreamCollector:
         self.mcp_apps: list = []  # 工具 UI 资源数据列表 [{uri, data}]，透传给前端 iframe 渲染
         self.cards: list = []  # 结构化卡片数据（web_search/image_search 产出），持久化后前端渲染横向滚动卡片
         self.matched_skills: list = []  # 本次对话命中的 Skill 列表 [{name, is_default}]
-        self._times: dict[str, float] = {}
+        self._times: dict[tuple[str, str], float] = {}
+        self._progress_calls: dict[str, dict] = {}
         self._agent = None  # 可选，用于取 usage
         self._started_at: float | None = None
         self._first_text_at: float | None = None
@@ -70,7 +71,7 @@ class StreamCollector:
     def feed(self, item: Any) -> str | None:
         """处理一个 stream_chat 产出项。返回文本块（str）或 None（ToolEvent / ThinkingEvent / SkillsMatchedEvent）。"""
         if isinstance(item, ToolEvent):
-            self._handle_tool_event(item)
+            self.record_tool_event(item)
             return None
         if isinstance(item, ThinkingEvent):
             self._reasoning += item.delta
@@ -105,15 +106,21 @@ class StreamCollector:
             self.full += text
         return text
 
-    def _handle_tool_event(self, item: ToolEvent) -> None:
-        # 计时/配对 key：tool_call_id 唯一，同名工具并发时不串（空 id 兜底回退 tool_name）。
-        key = item.tool_call_id or item.tool_name
+    def record_tool_event(self, item: ToolEvent) -> dict | None:
+        is_progress = item.tool_name == "progress_note"
+        progress_id = item.progress_call_id if is_progress else ""
+        if progress_id and progress_id in self._progress_calls and item.state == "start":
+            return None  # Duplicate start; never reopen a completed call.
+        if is_progress and item.state != "start":
+            matched = self._progress_calls.get(progress_id)
+            if not matched or matched["id"] != item.tool_call_id or matched["state"] != "running":
+                return None  # Never recover a report by name or by the model's call ID alone.
+        key = (item.tool_name, progress_id if is_progress else item.tool_call_id)
         if item.state == "start":
-            # 工具开始前累积的文本：作为这个工具的 thought（前端可折叠展示），不污染全局
-            pre_thought = ""
-            if self.full:
-                pre_thought = self.full
-                self.full = ""
+            # Every accepted start delimits the reply. Only ordinary tool rows
+            # retain the preceding prose in their existing details.
+            pre_thought = "" if is_progress else self.full
+            self.full = ""
             # 第一次工具调用开始 = 用户看到第一个东西，记为 TTFB 起点
             if self._first_visible_at is None:
                 self._first_visible_at = time.time()
@@ -136,6 +143,11 @@ class StreamCollector:
                 "injected": self._pending_injected.copy() if self._pending_injected else [],
             })
             self._pending_injected.clear()
+            step = self.tool_steps[-1]
+            if progress_id and item.tool_call_id:
+                step["progress_call_id"] = progress_id
+                self._progress_calls[progress_id] = step
+            return step
         else:  # done / error
             _ended_ts = time.time()
             duration_ms = int(
@@ -147,19 +159,13 @@ class StreamCollector:
                 self.mcp_apps.append(item.mcp_app)
             if getattr(item, "cards", None):
                 self.cards.extend(item.cards)
-            # 找对应的 running step 关闭：优先按 tool_call_id 精确匹配（同名并发不串），
-            # 找不到（如旧事件无 id）回退旧的「最近一个同名」匹配。
-            matched = None
-            if item.tool_call_id:
-                for step in reversed(self.tool_steps):
-                    if step["id"] == item.tool_call_id and step["state"] == "running":
-                        matched = step
-                        break
-            if matched is None:
-                for step in reversed(self.tool_steps):
-                    if step["tool"] == item.tool_name and step["state"] == "running":
-                        matched = step
-                        break
+            if not is_progress:
+                # Keep legacy recovery for ordinary tools, never select a report.
+                running = [s for s in reversed(self.tool_steps)
+                           if s["state"] == "running" and s["tool"] != "progress_note"]
+                matched = next((s for s in running if item.tool_call_id and s["id"] == item.tool_call_id), None)
+                if matched is None:
+                    matched = next((s for s in running if s["tool"] == item.tool_name), None)
             if matched is not None:
                 step = matched
                 step["state"] = item.state
@@ -168,6 +174,8 @@ class StreamCollector:
                 # 老消息没有这个字段，前端按 duration_ms 兜底（仅显示耗时）。
                 step["ended_at"] = getattr(item, "ended_at", None) or _ended_ts
                 step["result_preview"] = item.result_preview or ""
+                if is_progress and item.state == "done" and item.public_progress.strip():
+                    step["public_progress"] = item.public_progress
                 step["result_detail"] = item.result_detail or ""
                 step["sub_steps"] = item.sub_steps or []
                 # 结构化卡片（如 web_search 结果）挂到该 step，供前端时间线直接渲染。
@@ -185,6 +193,7 @@ class StreamCollector:
                     step["entity_type"] = item.entity_type
                 if not step.get("entity_id") and item.entity_id:
                     step["entity_id"] = item.entity_id
+            return matched
 
     def flush_pending_injected(self) -> None:
         """流结束时兜底：若仍有未挂载的补充信息（inject 之后模型只回文本、没再调工具，
