@@ -7,7 +7,10 @@ import path from 'node:path';
 test.use({ serviceWorkers: 'block', viewport: { width: 390, height: 680 } });
 const root = path.resolve(__dirname, '../..');
 const origin = 'http://127.0.0.1:8973';
-const longNote = '已检查样例中的所有项目并核对关键记录。'.repeat(6) + '接下来展示核对结果。';
+// Match the native formatter's 200-code-point preview plus ellipsis, including
+// an astral character so a JavaScript UTF-16 length check would be incorrect.
+const sourceNote = '已检查样例中的所有项目并核对关键记录🙂。'.repeat(12) + '仅来源正文可见的尾部';
+const longNote = Array.from(sourceNote).slice(0, 200).join('') + '…';
 
 for (const renderer of ['web', 'desktop'] as const) {
   test(`${renderer}: ordered public progress with two-line disclosure and scroll following`, async ({ page }) => {
@@ -25,6 +28,7 @@ for (const renderer of ['web', 'desktop'] as const) {
     });
     await page.addInitScript((origin) => {
       localStorage.setItem('ethan_token', 'fixture-token');
+      localStorage.setItem('ethan-theme', 'dark');
       localStorage.setItem('ethan_api_url', origin);
       localStorage.setItem('ethan_server_profiles', JSON.stringify([
         { id: 'default', url: origin, name: 'Fixture', token: 'fixture-token' },
@@ -44,6 +48,11 @@ for (const renderer of ['web', 'desktop'] as const) {
           ...session, active_run: true, has_more: false,
           messages: Array.from({ length: 24 }, (_, i) => ({
             id: i + 1, role: i % 2 ? 'user' : 'assistant', content: `Earlier fixture message ${i + 1}`, created_at: i + 1,
+            ...(i === 20 && { tool_steps: [
+              { tool: 'shell', state: 'done', id: 'historical-a', intent: '读取示例', entity_type: 'system', args: 'PRIVATE_HISTORY_ARGS' },
+              { tool: 'shell', state: 'error', id: 'historical-b', intent: '核对示例', entity_type: 'system', result_detail: 'PRIVATE_HISTORY_FAILURE' },
+              { tool: 'shell', state: 'done', id: 'historical-c', entity_type: 'system', args: 'PRIVATE_HISTORY_ARGS', thought: 'PRIVATE_HISTORY_THOUGHT', result_detail: 'PRIVATE_HISTORY_OUTPUT' },
+            ] }),
           })),
         });
         if (url.pathname === '/api/chat/fixture/stream') {
@@ -66,7 +75,9 @@ for (const renderer of ['web', 'desktop'] as const) {
     }, origin);
 
     await page.goto(`${origin}${renderer === 'web' ? '/chat/fixture/' : '/#/chat/fixture'}`);
+    await expect(page.locator('html')).toHaveClass(/\bdark\b/);
     await expect(page.getByTitle('停止生成')).toBeVisible();
+
     await page.waitForFunction(() => typeof (window as unknown as { emit: unknown }).emit === 'function');
     const emit = (event: object) => page.evaluate(value => (window as unknown as { emit: (event: object) => void }).emit(value), event);
     const notes = page.locator('[data-tool-progress-note]');
@@ -93,7 +104,7 @@ for (const renderer of ['web', 'desktop'] as const) {
     const readPosition = await scroll.evaluate(el => el.scrollTop);
     await emit({ tool: 'progress_note', state: 'start', id: 'note', args: 'text=PRIVATE_NOTE_INPUT' });
     await expect(noteTexts).toHaveText(['检查样例', '汇报进展…']);
-    await emit({ tool: 'progress_note', state: 'done', id: 'note', result_preview: longNote, result_detail: 'PRIVATE_NOTE_DETAIL' });
+    await emit({ tool: 'progress_note', state: 'done', id: 'note', result_preview: longNote, result_detail: sourceNote });
     await expect(noteTexts).toHaveText(['检查样例', longNote]);
     await expect.poll(() => scroll.evaluate(el => el.scrollTop)).toBe(readPosition);
     await expect.poll(bottomGap).toBeGreaterThan(250);
@@ -102,6 +113,9 @@ for (const renderer of ['web', 'desktop'] as const) {
     const long = notes.nth(1);
     const para = long.locator('p');
     const toggle = long.getByRole('button', { name: '展开进展说明' });
+    const truncationNotice = long.getByText('已到来源预览上限，后续内容可能已截断', { exact: true });
+    await expect(truncationNotice).toBeVisible();
+    await expect(toggle).toHaveAccessibleDescription('已到来源预览上限，后续内容可能已截断');
     const lines = () => para.evaluate(el => {
       const css = getComputedStyle(el);
       return { height: el.clientHeight, full: el.scrollHeight, line: parseFloat(css.lineHeight), clamp: css.webkitLineClamp, inline: el.scrollWidth - el.clientWidth };
@@ -115,15 +129,34 @@ for (const renderer of ['web', 'desktop'] as const) {
     const lineBox = (await para.boundingBox())!;
     const buttonBox = (await toggle.boundingBox())!;
     expect(buttonBox.y).toBeGreaterThanOrEqual(lineBox.y + compact.line - 1);
-    expect(buttonBox.x + buttonBox.width).toBeGreaterThanOrEqual(lineBox.x + lineBox.width - 1);
-    await toggle.click({ position: { x: buttonBox.width - 4, y: buttonBox.height / 2 } });
+    expect(buttonBox.x).toBeGreaterThanOrEqual(lineBox.x + lineBox.width);
+    expect(buttonBox.width).toBeLessThanOrEqual(24);
+    await toggle.hover();
+    await expect(toggle).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    const secondLineY = lineBox.y + compact.line * 1.5;
+    await page.mouse.move(lineBox.x + 5, secondLineY);
+    await page.mouse.down();
+    await page.mouse.move(lineBox.x + lineBox.width * 0.55, secondLineY, { steps: 5 });
+    await page.mouse.up();
+    const selection = await para.evaluate(el => {
+      const selected = window.getSelection();
+      return { text: selected?.toString() || '', inParagraph: el.contains(selected?.anchorNode ?? null) };
+    });
+    expect(selection.inParagraph).toBe(true);
+    expect(selection.text.length).toBeGreaterThan(1);
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.click();
     const collapse = long.getByRole('button', { name: '收起进展说明' });
     await expect(collapse).toHaveAttribute('aria-expanded', 'true');
-    expect((await lines()).height).toBe(compact.full);
+    expect((await lines()).height).toBeGreaterThan(compact.height);
+    await expect(truncationNotice).toBeVisible();
+    await expect(para).toHaveText(longNote);
+    await expect(page.getByText(/仅来源正文可见的尾部/)).toHaveCount(0);
     await expect(collapse).toBeFocused();
     await page.keyboard.press('Space');
     await expect(toggle).toBeFocused();
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(await toggle.evaluate(el => el.matches(':focus-visible') && getComputedStyle(el).boxShadow !== 'none')).toBe(true);
     await page.keyboard.press('Enter');
     await expect(collapse).toHaveAttribute('aria-expanded', 'true');
     await collapse.click();
@@ -134,13 +167,26 @@ for (const renderer of ['web', 'desktop'] as const) {
     await emit({ tool: 'progress_note', state: 'start', id: 'tail' });
     await expect(noteTexts).toHaveText(['检查样例', longNote, '汇报进展…']);
     await expect.poll(bottomGap).toBeLessThanOrEqual(1);
-    await emit({ tool: 'progress_note', state: 'done', id: 'tail', result_preview: '已完成核对' });
-    await expect(noteTexts).toHaveText(['检查样例', longNote, '已完成核对']);
-
+    // A legacy success only carries a preview. A literal ellipsis on a short
+    // report is not a source truncation marker; no preview gets a fixed status.
+    await emit({ tool: 'progress_note', state: 'done', id: 'tail', result_preview: '已完成核对…' });
+    await expect(noteTexts).toHaveText(['检查样例', longNote, '已完成核对…']);
+    // Under 201 code points despite exceeding 201 UTF-16 units.
+    const legacyPreview = '样例🙂'.repeat(60) + '接下来核对…';
+    await emit({ tool: 'progress_note', state: 'start', id: 'legacy' });
+    await emit({ tool: 'progress_note', state: 'done', id: 'legacy', result_preview: legacyPreview });
+    await expect(noteTexts).toHaveText(['检查样例', longNote, '已完成核对…', legacyPreview]);
+    const legacy = notes.filter({ hasText: legacyPreview });
+    await legacy.getByRole('button', { name: '展开进展说明' }).click();
+    await expect(legacy.getByText('仅显示来源提供的进展预览', { exact: true })).toBeVisible();
+    await legacy.getByRole('button', { name: '收起进展说明' }).click();
+    await emit({ tool: 'progress_note', state: 'start', id: 'missing' });
+    await emit({ tool: 'progress_note', state: 'done', id: 'missing', result_detail: 'PRIVATE_NOTE_DETAIL' });
     await emit({ tool: 'progress_note', state: 'start', id: 'failure', args: 'PRIVATE_FAILED_ARGS' });
-    await emit({ tool: 'progress_note', state: 'error', id: 'failure', result_preview: 'PRIVATE_ERROR' });
-    await emit({ tool: 'shell', state: 'done', id: 'shell', result_preview: 'Shell result', result_detail: 'Final shell output' });
-    await expect(noteTexts).toHaveText(['检查样例', longNote, '已完成核对', '进展汇报失败']);
+    await emit({ tool: 'progress_note', state: 'error', id: 'failure', result_preview: longNote + 'PRIVATE_ERROR' });
+    await emit({ tool: 'shell', state: 'done', id: 'shell', result_preview: longNote, result_detail: 'Final shell output' });
+    await expect(noteTexts).toHaveText(['检查样例', longNote, '已完成核对…', legacyPreview, '已汇报进展', '进展汇报失败']);
+    await expect(page.getByText('已到来源预览上限，后续内容可能已截断', { exact: true })).toHaveCount(1);
     await expect(notes.filter({ hasText: /PRIVATE_|[Ll]ive shell output|Final shell output/ })).toHaveCount(0);
     await expect(page.getByText(/PRIVATE_REASONING|PRIVATE_TRACE|PRIVATE_SYSTEM|PRIVATE_TOOL_THOUGHT|PRIVATE_NOTE_INPUT|PRIVATE_NOTE_DETAIL|PRIVATE_FAILED_ARGS|PRIVATE_ERROR/)).toHaveCount(0);
     await expect(page.getByText('Live shell output', { exact: true })).toHaveCount(0);
@@ -154,5 +200,30 @@ for (const renderer of ['web', 'desktop'] as const) {
     await expect(notes.filter({ hasText: 'PRIVATE_ASSOCIATED_THOUGHT' })).toHaveCount(0);
     await page.getByTitle('复制', { exact: true }).click();
     await expect.poll(() => page.evaluate(() => (window as unknown as { copied: string }).copied)).toBe('Final shell output');
+
+    const history = page.locator('[data-msg-idx]').filter({ hasText: 'Earlier fixture message 21' });
+    const historyHeader = history.getByRole('button', { name: /^3 actions/ });
+    const firstCall = history.getByRole('button', { name: /1.*shell/ });
+    const secondCall = history.getByRole('button', { name: /2.*shell/ });
+    await expect(historyHeader).toHaveAttribute('aria-expanded', 'false');
+    await expect(firstCall).toHaveAttribute('title', '#1 shell: 读取示例');
+    await expect(secondCall).toHaveAttribute('title', '#2 shell: 核对示例');
+    await expect(history.getByTitle('#3 shell', { exact: true })).toBeVisible();
+    await expect(history.locator('[title*="PRIVATE_HISTORY"]')).toHaveCount(0);
+    await expect(history.getByText(/PRIVATE_HISTORY/)).toHaveCount(0);
+    await historyHeader.click();
+    await expect(firstCall).toHaveAttribute('title', '#1 shell');
+    await expect(secondCall).toHaveAttribute('title', '#2 shell');
+    await expect(history.getByText('读取示例', { exact: true })).toHaveCount(1);
+    await expect(history.locator('[data-tool-progress-note] p')).toHaveText(['读取示例', '核对示例']);
+    await history.getByRole('button', { name: '收起操作列表' }).click();
+    await expect(firstCall).toHaveAttribute('title', '#1 shell: 读取示例');
+    for (const call of [firstCall, firstCall, secondCall]) {
+      await call.click();
+      await expect(historyHeader).toHaveAttribute('aria-expanded', 'true');
+      await historyHeader.click();
+      await expect(historyHeader).toHaveAttribute('aria-expanded', 'false');
+    }
+    await expect(secondCall).toHaveAttribute('title', '#2 shell: 核对示例');
   });
 }

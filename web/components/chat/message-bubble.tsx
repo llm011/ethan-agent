@@ -267,7 +267,6 @@ interface MessageBubbleProps {
 }
 
 export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuote, onCardAction, onRead, onShare, onDelete, onInject, pendingInjected, onRemoveInjected, onCancelTool, onActionConfirm, onResume, onRefresh, annotations, fetchIntermediate: fetchIntermediateProp, fetchToolRaw: fetchToolRawProp }: MessageBubbleProps) {
-  const [highlightedStep, setHighlightedStep] = useState<number | undefined>(undefined);
   const [injectOpen, setInjectOpen] = useState(false);
   // 思考过程（thought）默认展开，用户可手动折叠
   const [thoughtOpen, setThoughtOpen] = useState(true);
@@ -526,16 +525,15 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
               <ToolTimeline
                 steps={msg.toolSteps}
                 defaultExpanded={msg.toolsExpanded ?? false}
-                highlightIndex={highlightedStep}
+                renderDiagram={(showIntents, openStep) => msg.toolSteps?.some(step => step.entity_type) && (
+                  <SwimlaneDiagram steps={msg.toolSteps} matchedSkills={msg.matchedSkills} onStepClick={openStep} showIntents={showIntents} />
+                )}
                 messageCards={msg.cards?.filter((c): c is SearchResultCard => c.type === "search_result")}
                 onCancelTool={isStreaming && isLast ? onCancelTool : undefined}
                 sessionId={sessionId ?? undefined}
                 messageId={msg.id}
                 fetchToolRaw={fetchToolRawProp ?? fetchToolRaw}
               />
-            )}
-            {msg.toolSteps && msg.toolSteps.length > 0 && msg.toolSteps.some(s => s.entity_type) && (
-              <SwimlaneDiagram steps={msg.toolSteps} matchedSkills={msg.matchedSkills} onStepClick={setHighlightedStep} />
             )}
             {msg.intermediateOutput ? (
               isStreaming && isLast ? (
