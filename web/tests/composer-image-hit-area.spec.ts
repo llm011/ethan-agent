@@ -48,7 +48,13 @@ for (const renderer of ['web', 'desktop'] as const) {
       };
     }, origin);
     await page.goto(`${origin}${renderer === 'web' ? '/chat/synthetic/' : '/#/chat/synthetic'}`);
-    await expect(page.getByText('Synthetic answer')).toBeVisible();
+    const answer = page.getByText('Synthetic answer');
+    await expect(answer).toBeVisible();
+    const scrollport = answer.locator('xpath=ancestor::*[@data-scrollbar-autohide][1]');
+    const initialHeight = await scrollport.evaluate(el => {
+      el.style.background = 'repeating-linear-gradient(0deg, rgb(239, 23, 130) 0 4px, rgb(31, 207, 241) 4px 8px)';
+      return el.clientHeight;
+    });
     const input = page.getByPlaceholder(/^输入消息/);
     await input.click();
     await page.keyboard.insertText('Synthetic draft');
@@ -69,32 +75,58 @@ for (const renderer of ['web', 'desktop'] as const) {
     await expect(strip).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 
-    const positions = await strip.evaluate(el => {
-      const chatInput = el.closest('.px-4.pb-4.pt-1')!;
-      const composerRegion = chatInput.parentElement!;
+    // Inspect final screenshot pixels, not just the thumbnail strip's CSS:
+    // a transparent in-flow strip can still push the conversation out of view.
+    const scrollNode = (await scrollport.elementHandle())!;
+    const [clip, points, sampleXs] = await strip.evaluate((el, scroll) => {
       const stripBox = el.getBoundingClientRect();
-      const regionBox = composerRegion.getBoundingClientRect();
-      const y = stripBox.top + stripBox.height / 2;
+      const regionBox = scroll.getBoundingClientRect();
+      const y = Math.floor(stripBox.top + stripBox.height / 2);
       const [first, second] = Array.from(el.querySelectorAll('button:has(img)'), button => button.getBoundingClientRect());
       const points = [
-        { x: (first.right + second.left) / 2, y },
-        { x: stripBox.right - 12, y },
-        { x: regionBox.left + 5, y },
+        { x: Math.floor((first.right + second.left) / 2), y },
+        { x: Math.floor(stripBox.right - 12), y },
+        { x: Math.ceil(regionBox.left + 5), y },
       ];
-      // Put controls behind the entire composer region, outside its ancestor
-      // chain. A pass-through strip alone still leaves the parent swallowing clicks.
-      composerRegion.style.position = 'relative';
-      composerRegion.style.zIndex = '1';
+      const trailingStart = Math.ceil(second.right + 5);
+      const trailingEnd = Math.floor(regionBox.right - 6);
+      const sampleXs = [...points.map(point => point.x)];
+      for (let x = trailingStart; x < trailingEnd; x += 8) sampleXs.push(x);
+      return [{ x: Math.ceil(regionBox.left), y: y - 6, width: Math.floor(regionBox.width), height: 12 }, points, sampleXs] as const;
+    }, scrollNode);
+    const shot = await page.screenshot({ clip, scale: 'css' });
+    const visibleColors = await page.evaluate(async ({ png, xs }) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${png}`;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const ctx = canvas.getContext('2d')!;
+      ctx.drawImage(image, 0, 0);
+      return xs.map(x => new Set(Array.from({ length: image.height }, (_, y) =>
+        [...ctx.getImageData(x, y, 1, 1).data].join(',')))).map(colors => [...colors]);
+    }, { png: shot.toString('base64'), xs: sampleXs.map(x => x - clip.x) });
+    for (const colors of visibleColors) {
+      expect.soft(colors).toContain('239,23,130,255');
+      expect.soft(colors).toContain('31,207,241,255');
+    }
+    expect.soft(await scrollport.evaluate(el => el.clientHeight)).toBe(initialHeight);
+
+    // Place independent hit targets inside the real conversation with its normal
+    // clipping and stacking intact. Never put them above or beside the chat.
+    await scrollport.evaluate((el, points) => {
+      const rect = el.getBoundingClientRect();
+      el.style.position = 'relative';
       points.forEach(({ x, y }, i) => {
         const underlay = document.createElement('button');
         underlay.id = `underlay-${i}`;
-        underlay.style.cssText = `position:fixed;left:${x - 4}px;top:${y - 4}px;width:8px;height:8px;z-index:0`;
+        underlay.style.cssText = `position:absolute;left:${x - rect.left - 3}px;top:${y - rect.top + el.scrollTop - 3}px;width:6px;height:6px`;
         underlay.onclick = () => { underlay.dataset.clicked = 'true'; };
-        composerRegion.before(underlay);
+        el.append(underlay);
       });
-      return points;
-    });
-    for (const [i, point] of positions.entries()) {
+    }, points);
+    for (const [i, point] of points.entries()) {
       await page.mouse.click(point.x, point.y);
       await expect(page.locator(`#underlay-${i}`)).toHaveAttribute('data-clicked', 'true');
     }
@@ -134,5 +166,34 @@ for (const renderer of ['web', 'desktop'] as const) {
     await expect(input).toHaveValue(/Synthetic draft/);
     await expect(input).toHaveValue(/edited/);
     await expect(shell).toHaveCSS('outline-width', '2px');
+
+    // Clicking through is independent of scrolling through the same empty row.
+    await scrollport.evaluate(el => {
+      const spacer = document.createElement('div');
+      spacer.style.height = '1200px';
+      spacer.setAttribute('aria-hidden', 'true');
+      el.prepend(spacer);
+      el.scrollTop = 300;
+    });
+    await page.mouse.move(points[1].x, points[1].y);
+    await page.mouse.wheel(0, -120);
+    await expect.poll(() => scrollport.evaluate(el => el.scrollTop)).toBeLessThan(300);
+    await scrollport.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await strip.getByRole('button', { name: '移除 dropped.png' }).click();
+    await strip.getByRole('button', { name: '移除 second.png' }).click();
+    await expect(strip).toHaveCount(0);
+    await expect.poll(() => scrollport.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThanOrEqual(1);
+    const atEnd = await scrollport.evaluate(el => el.scrollTop);
+    await shell.evaluate((el, base64) => {
+      const dataTransfer = new DataTransfer();
+      const bytes = Uint8Array.from(atob(base64), ch => ch.charCodeAt(0));
+      dataTransfer.items.add(new File([bytes], 'last.png', { type: 'image/png' }));
+      el.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }));
+    }, png);
+    await expect(strip.getByRole('button', { name: '预览 last.png' })).toBeVisible();
+    await expect.poll(() => scrollport.evaluate(el => el.scrollTop)).toBe(atEnd);
+    // The added padding is still scrollable, so the final message can be moved
+    // out from behind the thumbnails if the user wants to read it unobstructed.
+    expect(await scrollport.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeGreaterThan(40);
   });
 }

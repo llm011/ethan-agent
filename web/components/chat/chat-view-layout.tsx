@@ -16,6 +16,7 @@ import { ConversationFindBox } from "@ethan/shared/chat/conversation-find";
 
 import { MessageList } from "@/components/chat/message-list";
 import { ChatInput } from "@/components/chat/chat-input";
+import { ComposerImageOverlay } from "@ethan/shared/chat/composer-image-overlay";
 import { OnboardingBanner } from "@/components/chat/onboarding-banner";
 
 import { ConsentGate } from "@ethan/shared/chat/consent-card";
@@ -162,6 +163,7 @@ export function ChatViewLayout({ state, actions, send }: { state: ChatState; act
         find={find}
         key={activeSession ?? "new"}
         messages={messages}
+        bottomOverlay={<ComposerImageOverlay files={pendingFiles} onFilesChange={setPendingFiles} />}
         streaming={streaming || !!bgPolling}
         sessionId={activeSession}
         onQuote={handleQuote}

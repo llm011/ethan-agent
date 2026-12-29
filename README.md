@@ -4,7 +4,7 @@ On Web and Desktop, the sidebar list, the file preview panel and the conversatio
 
 On Web and Desktop, the expanded Markdown editor is capped at half the viewport height and scrolls internally. The sidebar's conversation list and navigation scroll independently of the server switcher and Settings at the bottom.
 
-In the Web and Desktop chat composer, the blank space around draft image thumbnails stays transparent and lets clicks reach controls underneath. Select a thumbnail to preview it, or use its remove button.
+In the Web and Desktop chat composer, draft image thumbnails sit over the conversation without shrinking its visible area; the gaps show the conversation and let clicks reach controls underneath. Select a thumbnail to preview it, or use its remove button.
 
 On Web and Desktop, the chat composer has a single outer focus indicator. In a running task’s supplemental input, Enter submits, Shift+Enter inserts a newline, and a failed submission leaves the draft intact. If the run ends before accepting it, recover the unsent text in the same tab and conversation without replacing the normal composer draft. If a private recovery key cannot be derived or tab storage is unavailable, copy the text before refreshing or leaving the page.
 
