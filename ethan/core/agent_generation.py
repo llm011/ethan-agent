@@ -5,10 +5,13 @@ Fallback rounds intentionally use the primary stream provider, not the route.
 """
 import logging
 import time
+from contextlib import aclosing, nullcontext
 from dataclasses import replace
 from datetime import datetime
 
 from ethan.core import agent as compat
+from ethan.core.context import SUPPLEMENT_RUN
+from ethan.core.supplement_images import PRIVATE_IMAGE_ERROR, SupplementCompletion
 from ethan.providers.base import InjectEvent, Message, ThinkingEvent
 
 logger = logging.getLogger(__name__)
@@ -184,33 +187,79 @@ class StreamTransport:
         content, reasoning, final = "", "", None
         tool_calls_acc: list = []
         provider = state.provider if purpose == "main" else agent._provider
+        run = SUPPLEMENT_RUN.get()
+        batch, state.private_injections = state.private_injections, []
+        private_call = bool(batch)
+        if run and not batch and run.supplement_recipient is not provider:
+            run.set_supplement_recipient(None)
 
-        async def pump(source):
+        completion = SupplementCompletion()
+        provider_failed = False
+
+        async def pump(source, prepared=None):
+            from ethan.providers.openai_compat import OpenAICompatProvider
+
             nonlocal content, reasoning, final
-            async for chunk in source.stream_chat(state.working, tools=tools, system=system):
-                if chunk.reasoning:
-                    reasoning += chunk.reasoning
-                    # Legacy varied/stuck do not emit ThinkingEvent.
-                    if purpose not in {"varied", "stuck"}:
-                        yield ThinkingEvent(delta=chunk.reasoning)
-                if chunk.content:
-                    content += chunk.content
-                    yield chunk.content
-                # 工具调用按整条流累积，而不是只认最后那个 is_final chunk：
-                # 部分网关（codex 通道）finish/usage 帧的 delta 为空，不会重发
-                # tool_calls，只取 final 会把前面累积的工具调用整段丢掉。
-                # 这里拿到的 chunk.tool_calls 是**当前整条流的快照**（provider 在
-                # 结束帧/usage 帧重发同一批对象），所以按签名对齐去重，幂等追加。
-                if chunk.tool_calls:
-                    _reconcile_snapshot(tool_calls_acc, chunk.tool_calls)
-                if chunk.is_final:
-                    final = chunk
-                    agent.usage.add(chunk.usage)
+            if prepared is not None:
+                stream = source.stream_private_supplement(prepared, tools=tools, system=system, completion=completion)
+            elif (run and purpose == "main" and type(source) is OpenAICompatProvider
+                  and source.can_accept_private_supplement()):
+                stream = source.stream_chat_with_supplement_evidence(state.working, tools=tools, system=system, completion=completion)
+            else:
+                stream = source.stream_chat(state.working, tools=tools, system=system)
+            async with (aclosing(stream) if prepared is not None else nullcontext(stream)) as chunks:
+                async for chunk in chunks:
+                    if chunk.reasoning:
+                        reasoning += chunk.reasoning
+                        # Legacy varied/stuck do not emit ThinkingEvent.
+                        if purpose not in {"varied", "stuck"}:
+                            yield ThinkingEvent(delta=chunk.reasoning)
+                    if chunk.content:
+                        content += chunk.content
+                        yield chunk.content
+                    # 工具调用按整条流累积，而不是只认最后那个 is_final chunk：
+                    # 部分网关（codex 通道）finish/usage 帧的 delta 为空，不会重发
+                    # tool_calls，只取 final 会把前面累积的工具调用整段丢掉。
+                    # 这里拿到的 chunk.tool_calls 是**当前整条流的快照**（provider 在
+                    # 结束帧/usage 帧重发同一批对象），所以按签名对齐去重，幂等追加。
+                    if chunk.tool_calls:
+                        _reconcile_snapshot(tool_calls_acc, chunk.tool_calls)
+                    if chunk.is_final:
+                        final = chunk
+                        agent.usage.add(chunk.usage)
 
         try:
-            async for event in pump(provider):
-                yield event
+            if batch:
+                # Fail closed if a fallback, nudge, or cancellation has changed the verified recipient.
+                if (not run or purpose != "main" or provider is not run.supplement_recipient
+                        or run.done or run.finalizing or run.cancel_reason is not None
+                        or any(item["capability"] != run.supplement_capability for item in batch)):
+                    raise RuntimeError(PRIVATE_IMAGE_ERROR)
+                prepared = [*state.working, *[Message(
+                    "user", "[用户运行中补充]：" + (item["content"] or "（图片）"),
+                    images=[asset.model_payload() for asset in item["assets"]],
+                ) for item in batch]]
+                try:
+                    async with aclosing(pump(provider, prepared)) as events:
+                        async for event in events:
+                            yield event
+                finally:
+                    prepared.clear()
+                    batch.clear()
+                if not completion.verified or final is None or final.truncated or (not content.strip() and not tool_calls_acc):
+                    raise RuntimeError(PRIVATE_IMAGE_ERROR)
+            else:
+                async for event in pump(provider):
+                    yield event
         except Exception as error:
+            if private_call:
+                batch.clear()
+                if run:
+                    run.set_supplement_recipient(None)
+                raise RuntimeError(PRIVATE_IMAGE_ERROR) from None
+            provider_failed = True
+            if run:
+                run.set_supplement_recipient(None)
             if purpose != "main":
                 raise
             if compat._is_image_error(error) and not state.image_stripped and not content:
@@ -244,9 +293,19 @@ class StreamTransport:
             else:
                 raise
             content, reasoning, final = "", "", None
+            completion = SupplementCompletion()
             tool_calls_acc = []
             async for event in pump(provider):
                 yield event
+        if run:
+            from ethan.providers.openai_compat import OpenAICompatProvider
+            # Advertise only a concrete, proven provider. Wrappers, fallbacks and
+            # auxiliary rounds cannot attest the exact recipient of a later call.
+            verified = (not provider_failed and purpose == "main" and provider is state.provider and type(provider) is OpenAICompatProvider
+                        and provider.can_accept_private_supplement() and completion.verified and final is not None and not final.truncated
+                        and bool(content.strip() or tool_calls_acc) and not run.done
+                        and not run.finalizing and run.cancel_reason is None)
+            run.set_supplement_recipient(provider if verified else None)
         state.gen_ms = int((time.monotonic() - started) * 1000)
         # 本轮实际用到的 provider（可能因回退/超时 fallback 而不是 state.provider）。
         # purpose=main 的那几次 generate 才代表主回复，写入「实际生效模型」供

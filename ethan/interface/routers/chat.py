@@ -34,8 +34,10 @@ from .producers import _run_delegate_generation, _run_generation
 from .resume import ResumeConfirmation, prepare_resume  # noqa: F401
 from .schemas import ChatRequest, ChatResponse, InjectRequest
 from .sse import _sse_from_run
+from .supplement_images import router as supplement_images_router
 
 router = APIRouter()
+router.include_router(supplement_images_router)
 
 logger = logging.getLogger(__name__)
 
@@ -665,7 +667,7 @@ async def inject_message(session_id: str, req: InjectRequest, user_id: str = Dep
     # DB 持久化镜像：页面刷新 / 进程重启后仍能看到未消费的补充信息
     try:
         store = await get_session_store()
-        await retry_on_db_locked(store.save_pending_injected, session_id, list(run.injected_messages))
+        await retry_on_db_locked(store.save_pending_injected, session_id, run.durable_pending_injected())
     except Exception:
         logger.exception("持久化补充信息失败 session=%s inj=%s", session_id, inj_id)
     return {"ok": True, "queued": True, "id": inj_id}
@@ -682,12 +684,12 @@ async def delete_injected_message(session_id: str, inj_id: str, user_id: str = D
     run = RunManager.instance().get(session_id, user_id=user_id)
     if run is None or run.done:
         raise HTTPException(status_code=409, detail="当前没有进行中的任务")
-    if not run.remove_injected(inj_id):
+    if inj_id in run.supplement_image_assets or not run.remove_injected(inj_id):
         raise HTTPException(status_code=404, detail="该补充信息不存在或已被处理")
     run.emit({"injected_removed": inj_id})
     try:
         store = await get_session_store()
-        await retry_on_db_locked(store.save_pending_injected, session_id, list(run.injected_messages))
+        await retry_on_db_locked(store.save_pending_injected, session_id, run.durable_pending_injected())
     except Exception:
         logger.exception("同步补充信息删除失败 session=%s inj=%s", session_id, inj_id)
     return {"ok": True}

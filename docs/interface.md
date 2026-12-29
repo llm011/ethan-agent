@@ -141,6 +141,10 @@ ETHAN_NO_WATCHDOG=1 .venv/bin/ethan serve --host 127.0.0.1 --port "$PORT"
 
 非流式没有 SSE 授权弹窗消费端，普通 WebConsentProvider 下需授权操作会快速拒绝。`auto_consent` 仅本地/私有网段来源可生效，公网来源降级；破坏性操作仍需确认，不能把超级权限当成无条件全放行。
 
+原生 Web/Desktop 的未配置代理、明确声明视觉的 HTTPS OpenAI 兼容模型收到真实 choice 结束原因（`stop` 或 `tool_calls`）及完整 SSE `[DONE]` 后，SSE `supplement_images` 会携带确认该具体接收方的轮次能力（字符串）；`null` 表示撤销。客户端固定初始服务、认证与会话，使用当前 `run_id` 请求 `POST /api/chat/{session_id}/runs/{run_id}/inject-images`，携带 `X-Supplement-Capability`、稳定的 `X-Supplement-Submission` 标识及 `images: [{data, media_type}]`、可选 `content`。旧纯文本端点不变。GET / DELETE 预览或移除需要同一用户、会话与活跃轮次；预览禁缓存。图片校验真实格式、静态帧、每轮 4 张/10 MiB、每次 1600 万像素及单边 8000 像素。
+
+待处理 SSE 仅带 ID、轮次和图片数量，不含说明；待处理和消费事件只发实时流、不回放；断线重连不恢复先前的图片预览。图片和说明仅进入一次模型请求的临时参数，不写入会话输入历史、checkpoint、重放或失败草稿持久缓存，不传给辅助召回模型。模型接收方变化、无法确定、失败、空响应、只有 usage 就断流或重定向时不自动重发，不切换到备用服务商。已受理的提交标识在轮次内留下内存去重回执，消费或移除后也不会用同一标识再入队；确认未知不代表未送达。Ethan 不验证 HTTPS 服务商内部转发策略。服务端不在通用日志里写原始请求体或上游错误文本。正常可见的模型回复和工具输出依旧按原规则显示和保存，不提供内容级 DLP；已在浏览器加载的预览随轮次、连接失效通知或组件卸载清理。
+
 ## Web / Desktop 同步与缓存
 
 两端使用对应页面、hook 和 API 模块，共享 `packages/shared/` 的聊天历史、卡片、时间轴等业务组件。Web 文件需要 `"use client"`、`API_URL` 和 Next router；Desktop 用 `getApiUrl()` 与 React Router。**不是全部页面直接来自同一个源码文件**。

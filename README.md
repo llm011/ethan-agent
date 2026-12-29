@@ -8,6 +8,8 @@ In the Web and Desktop chat composer, draft image thumbnails sit over the conver
 
 On Web and Desktop, the chat composer has a single outer focus indicator. In a running task’s supplemental input, Enter submits, Shift+Enter inserts a newline, and a failed submission leaves the draft intact. If the run ends before accepting it, recover the unsent text in the same tab and conversation without replacing the normal composer draft. If a private recovery key cannot be derived or tab storage is unavailable, copy the text before refreshing or leaving the page.
 
+Web and Desktop can supplement a running native chat with static images and optional captions once its unproxied HTTPS OpenAI-compatible model with explicitly enabled vision returns a complete stream. The images and captions are sent once to that active model, are not restored or replayed; a missing acknowledgement is shown as unknown, not as a failed delivery. Normal model replies and tool output still use the conversation history.
+
 People KB gains a source-agnostic work-event write entry (`people_event_write`): it defaults to a small read-only preview, gates writes behind the explicit `team.yaml` roster or same-turn named consent, files events by event-time quarter, merges multi-source duplicates while keeping corrections separate, and is idempotent via stable event keys / content fingerprints. It does not depend on Feishu tasks or any monitor. See [people event rules](docs/knowledge.md#人物工作事件通用写入people_event_write).
 
 Saving a config field back to its default value now persists. Previously the change was dropped, so removing a config-based plugin (or reverting any setting) appeared to succeed while the old value stayed on disk. See [config save semantics](docs/config-save.md).

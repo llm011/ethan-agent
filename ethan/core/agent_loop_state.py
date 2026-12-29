@@ -24,6 +24,7 @@ class LoopState:
     enhanced_injected: bool = False
     need_enhanced: bool = False
     image_stripped: bool = False
+    private_injections: list[dict] = field(default_factory=list, repr=False)
     length_trimmed: bool = False
     ssl_continue_used: bool = False
     same_model_retried: bool = False
@@ -47,7 +48,11 @@ class LoopState:
                 or self.extra_rounds >= MAX_INJECT_EXTRA_ROUNDS)
 
     def append_injection(self, injected):
-        text = "\n\n".join(f"[用户运行中补充]：{m}" for m in injected)
+        self.private_injections.extend(item for item in injected if isinstance(item, dict))
+        plain = [item for item in injected if isinstance(item, str)]
+        if not plain:
+            return
+        text = "\n\n".join(f"[用户运行中补充]：{item}" for item in plain)
         self.wire_transcript.append(Message("user", text))
         if self.working and self.working[-1].role == "user":
             msg = self.working[-1]
@@ -71,8 +76,10 @@ class LoopState:
         return injected
 
     def late_injection(self, response=None, append_response=False):
+        if self.extra_rounds >= MAX_INJECT_EXTRA_ROUNDS:
+            return []
         injected = get_injected_messages()
-        if not injected or self.extra_rounds >= MAX_INJECT_EXTRA_ROUNDS:
+        if not injected:
             return []
         if append_response and response and response.content:
             self.working.append(Message("assistant", response.content))

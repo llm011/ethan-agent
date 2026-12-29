@@ -560,9 +560,11 @@ async def _run_generation(
     # consent provider 经 ContextVar 注入；本任务有独立 context，需在任务内设置。
     set_consent_provider(consent)
     # 「运行中补充信息」drainer 也经 ContextVar 注入：agent loop 每轮开头调它取走 inbox 内容。
-    from ethan.core.context import set_inject_drainer
+    from ethan.core.context import SUPPLEMENT_RUN, set_inject_drainer
 
     set_inject_drainer(run.drain_injected)
+    SUPPLEMENT_RUN.set(run if (getattr(runner, "kernel_kind", "ethan") == "ethan"
+                               and getattr(agent, "_channel", "") in {"web", "desktop"}) else None)
 
     # 模型在回复一开始就已确定（agent 创建时即绑定 provider.model），尽早 emit 给前端，
     # 让气泡底部「开始时间」旁立即显示所用模型，而不是等到 done 事件才出现。
@@ -577,6 +579,7 @@ async def _run_generation(
     if session_id:
         try:
             leftover = await retry_on_db_locked(store.load_pending_injected, session_id)
+            leftover = [item for item in leftover if isinstance(item, dict) and not (item.get("images") or item.get("image_run_id"))]
             if leftover:
                 run.injected_messages.extend(leftover)
                 logger.info("恢复 %d 条遗留补充信息进新 run session=%s", len(leftover), session_id)
@@ -733,13 +736,16 @@ async def _run_generation(
                 run.emit({"thinking": True})
             elif isinstance(item, InjectEvent):
                 collector.feed(item)
-                run.emit({"injected": item.messages})
+                if item.ids:
+                    run.emit_transient({"injected": [], "injected_ids": item.ids})
+                if item.messages or not item.ids:
+                    run.emit({"injected": item.messages})
                 # 已被模型消费：同步 DB 镜像（run.injected_messages 此刻为消费后剩余，
                 # 通常是空；消费期间新注入的会保留）。
                 if session_id:
                     try:
                         await retry_on_db_locked(
-                            store.save_pending_injected, session_id, list(run.injected_messages)
+                            store.save_pending_injected, session_id, run.durable_pending_injected()
                         )
                     except Exception:
                         logger.debug("同步补充信息消费失败 session=%s", session_id, exc_info=True)
@@ -861,6 +867,7 @@ async def _run_generation(
     # reply from title/browser/polling failures and from late watchdog cancels.
     finalizing_state = {"saved": False, "row_terminal": False, "msg_id": progress_msg_id}
     run.finalizing = True
+    run.set_supplement_recipient(None)
     try:
         await _finalize_generation(
             run, agent, collector, runner, store, session_id, progress_msg_id,

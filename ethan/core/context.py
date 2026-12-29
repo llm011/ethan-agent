@@ -94,7 +94,7 @@ def set_inject_drainer(drainer) -> None:
     INJECT_DRAINER.set(drainer)
 
 
-def get_injected_messages() -> list[str]:
+def get_injected_messages() -> list[str | dict]:
     """取走当前 run 待消费的「运行中补充信息」。无 run 或空时返回空列表。"""
     drainer = INJECT_DRAINER.get()
     if drainer is None:
@@ -103,3 +103,7 @@ def get_injected_messages() -> list[str]:
         return drainer()
     except Exception:
         return []
+
+
+# Only the native HTTP producer binds this context; CLI and other channels never advertise images.
+SUPPLEMENT_RUN: ContextVar = ContextVar("SUPPLEMENT_RUN", default=None)

@@ -24,3 +24,6 @@ export class SupplementHttpError extends Error {
     this.failure = failure;
   }
 }
+
+
+export const supplementAckUnknown = "无法确认服务是否已接收此补充；没有重发。";

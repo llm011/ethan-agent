@@ -1,9 +1,9 @@
 import { useState, useEffect, useRef, useCallback, memo } from "react";
-import { Quote as QuoteIcon, BookOpen as BookOpenIcon, Share2 as ShareIcon, Plus as PlusIcon, Send as SendIcon, Trash2 as TrashIcon, X as XIcon, RefreshCw as RefreshCwIcon } from "lucide-react";
+import { Quote as QuoteIcon, BookOpen as BookOpenIcon, Share2 as ShareIcon, Trash2 as TrashIcon, X as XIcon, RefreshCw as RefreshCwIcon } from "lucide-react";
 import { ToolTimeline } from "@ethan/shared/components/tool-timeline";
 import { ThinkingIndicator, hasVisibleText } from "@ethan/shared/components/thinking-indicator";
 import { SwimlaneDiagram } from "@ethan/shared/components/swimlane-diagram";
-import { isPersistedId, makeTempId } from "@ethan/shared/chat/history";
+import { isPersistedId } from "@ethan/shared/chat/history";
 import { fmtTokens, formatEpochDateTime } from "@/lib/utils";
 import { A2uiCard } from "./a2ui-card";
 import { McpAppView } from "./mcp-app-view";
@@ -27,7 +27,9 @@ import type { CardData, Message } from "@ethan/shared/chat/types";
 import { assetUrl, fetchUserIdentity } from "@/lib/api";
 import type { Annotation } from "@/lib/api";
 import type { SubmitSupplement } from "@ethan/shared/chat/use-rejected-supplements";
-import { ComposerTextarea, isSupplementSubmitKey } from "@ethan/shared/chat/composer-textarea";
+import { InjectBox } from "@ethan/shared/chat/inject-box";
+import { PendingSupplementImages } from "@ethan/shared/chat/pending-supplement-images";
+import type { PendingSupplement } from "@ethan/shared/chat/supplement-images";
 
 const URL_RE = /https?:\/\/[^\s<>"')\]\u0000-\u001f\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+/g;
 
@@ -94,130 +96,6 @@ function CardRenderer({ cards, sessionId }: { cards: CardData[]; sessionId?: str
   );
 }
 
-// 运行中「补充信息」输入框：点击按钮内联展开（非弹窗），提交后塞入当前 run 的 inbox，
-// agent loop 下一轮调模型前会 append 到 working 末尾（prompt 结尾）。
-function InjectBox({ onInject, onOpenChange }: { onInject: SubmitSupplement; onOpenChange?: (open: boolean) => void }) {
-  const [open, setOpen] = useState(false);
-  const [text, setText] = useState("");
-  const [sending, setSending] = useState(false);
-  const sendingRef = useRef(false);
-  const submissionId = useRef<string | undefined>(undefined);
-  const [status, setStatus] = useState<{ kind: "ok" | "err"; msg: string } | null>(null);
-  const taRef = useRef<HTMLTextAreaElement>(null);
-
-  // 自动调整高度
-  useEffect(() => {
-    const ta = taRef.current;
-    if (!ta) return;
-    ta.style.height = "auto";
-    ta.style.height = `${Math.min(ta.scrollHeight, 160)}px`;
-  }, [text, open]);
-
-  // 状态提示自动消失
-  useEffect(() => {
-    if (!status) return;
-    const t = setTimeout(() => setStatus(null), status.kind === "ok" ? 2500 : 5000);
-    return () => clearTimeout(t);
-  }, [status]);
-
-  useEffect(() => {
-    onOpenChange?.(open);
-    if (open) taRef.current?.focus();
-  }, [open, onOpenChange]);
-
-  const handleSubmit = async () => {
-    const content = text.trim();
-    if (!content || sendingRef.current) return;
-    sendingRef.current = true;
-    setSending(true);
-    setStatus(null);
-    try {
-      const res = await onInject(content, text, submissionId.current ??= makeTempId());
-      if (res.ok) {
-        submissionId.current = undefined;
-        setText("");
-        setStatus({ kind: "ok", msg: "已加入上下文，下一轮调用模型时读取" });
-      } else {
-        setStatus({ kind: "err", msg: res.error || "提交失败" });
-      }
-    } catch (e) {
-      setStatus({ kind: "err", msg: e instanceof Error ? e.message : "提交失败" });
-    } finally {
-      sendingRef.current = false;
-      setSending(false);
-    }
-  };
-
-  if (!open) {
-    return (
-      <Button
-        variant="outline"
-        size="sm"
-        onClick={() => setOpen(true)}
-        title="给运行中的任务补充信息，下一轮调用模型时读取"
-        className="h-auto shrink-0 gap-1 rounded-full border-primary/25 bg-primary/[0.07] px-2 py-0.5 text-[11px] font-medium text-primary/80 hover:border-primary/40 hover:bg-primary/[0.14] hover:text-primary"
-      >
-        <PlusIcon className="h-3 w-3" /> 补充信息
-      </Button>
-    );
-  }
-
-  return (
-    <div className="my-1 w-full basis-full rounded-lg border border-primary/25 bg-primary/[0.04] px-2.5 py-1.5 has-[textarea:focus]:outline-2 has-[textarea:focus]:-outline-offset-1 has-[textarea:focus]:outline-ring">
-      <ComposerTextarea
-        ref={taRef}
-        aria-label="补充信息"
-        readOnly={sending}
-        className="text-sm resize-none leading-relaxed field-sizing-fixed"
-        style={{ minHeight: "2.2em" }}
-        rows={2}
-        placeholder="补充一些信息给运行中的任务…（Enter 提交，Shift+Enter 换行）"
-        value={text}
-        onChange={(e) => {
-          // Editing creates a new submission; only an unchanged retry may clear its failed entry.
-          submissionId.current = undefined;
-          setText(e.target.value);
-        }}
-        onKeyDown={(e) => {
-          if (!isSupplementSubmitKey(e)) return;
-          e.preventDefault();
-          if (!e.repeat) void handleSubmit();
-        }}
-      />
-      <div className="flex justify-between items-center mt-1 gap-1.5">
-        <div className="text-xs min-h-[1em]">
-          {status && (
-            <span role={status.kind === "err" ? "alert" : "status"} className={status.kind === "ok" ? "text-green-600/70 dark:text-green-400/70" : "text-red-600/70 dark:text-red-400/70"}>
-              {status.kind === "ok" ? "✓ " : "⚠ "}{status.msg}
-            </span>
-          )}
-        </div>
-        <div className="flex gap-1.5">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => { setOpen(false); setStatus(null); }}
-            className="h-auto rounded px-2 py-0.5 text-xs font-normal text-muted-foreground hover:bg-muted transition-colors"
-            disabled={sending}
-          >
-            收起
-          </Button>
-          <Button
-            size="sm"
-            onClick={handleSubmit}
-            className="h-auto gap-1 rounded px-2.5 py-0.5 text-xs transition-colors aria-disabled:opacity-50"
-            disabled={sending || !text.trim()}
-            focusableWhenDisabled
-          >
-            <SendIcon className="h-3 w-3" />
-            提交
-          </Button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 // 统一走共享防御格式化：后端契约是 epoch 秒；缺失/非法值返回空串，不渲染 NaN。
 function formatTime(ts?: number | string | null) {
   return formatEpochDateTime(ts);
@@ -251,8 +129,9 @@ interface MessageBubbleProps {
   onShare?: (msg: Message) => void;
   onDelete?: (msg: Message) => void;
   onInject?: SubmitSupplement;
-  pendingInjected?: { id: string; content: string }[];
-  onRemoveInjected?: (injId: string) => void;
+  pendingInjected?: PendingSupplement[];
+  onRemoveInjected?: (injId: string, runId?: string) => void;
+  fetchPendingImage?: (sessionId: string, runId: string, id: string, index: number, signal: AbortSignal) => Promise<Blob>;
   onCancelTool?: (toolCallId: string) => void;
   onActionConfirm?: (message: string) => void;
   onResume?: (msg: Message) => void;
@@ -263,7 +142,7 @@ interface MessageBubbleProps {
   fetchToolRaw?: (sessionId: string, messageId: number, index: number, field?: "args" | "result" | "both", toolCallId?: string) => Promise<{ args?: string; result?: string }>;
 }
 
-export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuote, onCardAction, onRead, onShare, onDelete, onInject, pendingInjected, onRemoveInjected, onCancelTool, onActionConfirm, onResume, onRefresh, annotations, fetchIntermediate: fetchIntermediateProp, fetchToolRaw: fetchToolRawProp }: MessageBubbleProps) {
+export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuote, onCardAction, onRead, onShare, onDelete, onInject, pendingInjected, onRemoveInjected, fetchPendingImage, onCancelTool, onActionConfirm, onResume, onRefresh, annotations, fetchIntermediate: fetchIntermediateProp, fetchToolRaw: fetchToolRawProp }: MessageBubbleProps) {
   const [injectOpen, setInjectOpen] = useState(false);
   // 思考过程（thought）默认展开，用户可手动折叠
   const [thoughtOpen, setThoughtOpen] = useState(true);
@@ -597,12 +476,17 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
                 <div className="text-xs font-medium text-muted-foreground">📨 待处理的补充信息</div>
                 {pendingInjected.map((pi) => (
                   <div key={pi.id} className="flex items-start gap-2 text-xs text-muted-foreground bg-background/60 rounded-md px-2 py-1.5">
-                    <span className="whitespace-pre-wrap break-words flex-1 leading-relaxed">{pi.content}</span>
+                    <div className="min-w-0 flex-1 whitespace-pre-wrap break-words leading-relaxed">
+                      {pi.content}
+                      {sessionId && fetchPendingImage && pi.image_run_id === msg.supplementImageRunId && !!pi.image_count && (
+                        <PendingSupplementImages sessionId={sessionId} item={pi} fetchImage={fetchPendingImage} />
+                      )}
+                    </div>
                     {onRemoveInjected && (
                       <Button
                         variant="ghost"
                         size="icon-xs"
-                        onClick={() => onRemoveInjected(pi.id)}
+                        onClick={() => onRemoveInjected(pi.id, pi.image_run_id)}
                         className="mt-0.5 size-auto h-4 w-4 shrink-0 rounded p-0 text-inherit opacity-40 hover:bg-transparent hover:opacity-100 transition-opacity"
                         title="删除（模型下一轮就读不到了）"
                       >
@@ -666,7 +550,7 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
               {/* 「补充信息」放在底部行最左侧；展开时编辑器占满整行 */}
               {isStreaming && isLast && onInject && (
                 <div className={injectOpen ? "w-full basis-full min-w-0" : "flex min-w-0 items-center"}>
-                  <InjectBox onInject={onInject} onOpenChange={setInjectOpen} />
+                  <InjectBox onInject={onInject} onOpenChange={setInjectOpen} imageRunId={msg.supplementImageRunId} imageCapability={msg.supplementImageCapability} />
                 </div>
               )}
               <div className="ml-auto flex items-center gap-1.5 flex-wrap justify-end">

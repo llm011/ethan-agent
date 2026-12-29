@@ -84,6 +84,9 @@ export interface FileCard {
 export type CardData = SearchResultCard | ImageCard | FileCard;
 
 export interface Message {
+  /** Present only on a live native stream that accepts supplemental images. */
+  supplementImageRunId?: string;
+  supplementImageCapability?: string;
   role: "user" | "assistant";
   // 后端消息行 id（落库后才有），标注按此持久化。
   // 流式期间占位消息会先用 `tmp:xxx` 形式的临时 id（见 @ethan/shared/chat/history），

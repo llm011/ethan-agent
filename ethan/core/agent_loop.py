@@ -100,7 +100,7 @@ async def run_loop(agent, messages, transport):
         await state.checkpoint(agent, "iteration")
         injected = state.begin_round()
         if injected and transport.streaming:
-            yield InjectEvent(messages=list(injected))
+            yield _injection_event(injected)
         finalize = state.finalize
         tools = None if finalize else agent._broadcast_tools(tools_list)
         system_round = system + (control.finalize_system_suffix("max_iters") if finalize else state.pending_suffix)
@@ -144,7 +144,7 @@ async def run_loop(agent, messages, transport):
                     injected = state.late_injection()
                     if injected:
                         if transport.streaming:
-                            yield InjectEvent(messages=list(injected))
+                            yield _injection_event(injected)
                         continue
                     if not transport.streaming:
                         yield response
@@ -168,7 +168,7 @@ async def run_loop(agent, messages, transport):
                 injected = state.late_injection(state.response, append_response=True)
                 if injected:
                     if transport.streaming:
-                        yield InjectEvent(messages=list(injected))
+                        yield _injection_event(injected)
                     continue
                 if not transport.streaming:
                     yield state.response
@@ -221,7 +221,7 @@ async def run_loop(agent, messages, transport):
             injected = state.late_injection()
             if injected:
                 if transport.streaming:
-                    yield InjectEvent(messages=list(injected))
+                    yield _injection_event(injected)
                 continue
             if not transport.streaming:
                 async for event in transport.ensure_nonempty(agent, state, "finalize"):
@@ -233,7 +233,7 @@ async def run_loop(agent, messages, transport):
                 yield event
             injected = state.late_injection()
             if injected:
-                yield InjectEvent(messages=list(injected))
+                yield _injection_event(injected)
                 continue
             return
 
@@ -273,7 +273,7 @@ async def run_loop(agent, messages, transport):
                 injected = state.late_injection(state.response, append_response=True)
                 if injected:
                     if transport.streaming:
-                        yield InjectEvent(messages=list(injected))
+                        yield _injection_event(injected)
                     continue
                 if not transport.streaming:
                     yield state.response
@@ -285,6 +285,13 @@ async def run_loop(agent, messages, transport):
         logger.warning("Agent reached the iteration limit with unprocessed injected messages")
     if not transport.streaming:
         yield Message("assistant", "[max tool iterations reached]")
+
+
+def _injection_event(items):
+    return InjectEvent(
+        messages=[item for item in items if isinstance(item, str)],
+        ids=[item["id"] for item in items if isinstance(item, dict)],
+    )
 
 
 async def record_generation(agent, state):

@@ -1,6 +1,8 @@
 /** Chat streaming 相关类型和 API。 */
 
 import { fetchWithTimeout, getApiUrl, headers } from "./api-base";
+import { activeSupplementIdentity, bindSupplementStream, getSupplementScope, hasSupplementBinding } from "@ethan/shared/chat/supplement-scope";
+import { supplementImagePath, type PendingSupplement, type SupplementImagePayload } from "@ethan/shared/chat/supplement-images";
 import { SupplementHttpError } from "@ethan/shared/chat/supplement-error";
 import type { RecoveryRun } from "@ethan/shared/chat/use-run-recovery";
 export type { RecoveryRun, RecoveryStatus } from "@ethan/shared/chat/use-run-recovery";
@@ -45,7 +47,7 @@ export interface ChatMessage {
   files?: { name: string; path: string; rel_path?: string; size?: number; media_type?: string }[];
 }
 
-export type StreamChunk = { event_id?: number; run_id?: string; content?: string; done?: boolean; stopped?: boolean; incomplete?: boolean; reason_code?: string; message?: string; finish_reason?: string | null; error?: string; model?: string; usage?: Record<string, number>; ttfb_ms?: number; total_ms?: number; message_id?: number; title?: string; tool?: string; args?: string; intent?: string; state?: string; id?: string; duration_ms?: number; gen_ms?: number | null; ended_at?: number | null; result_preview?: string; result_detail?: string; entity_type?: string; entity_id?: string; injected?: string[]; injected_added?: { id: string; content: string }; injected_removed?: string; sub_steps?: Array<{ tool: string; args: string; state: string; duration_ms?: number | null; result_preview?: string }>; ui?: unknown[]; mcp_app?: { uri: string; data?: Record<string, unknown>; html?: string; csp?: Record<string, string[]> }; cards?: Array<{ type: string; [key: string]: unknown }>; consent_request?: boolean; request_id?: string; description?: string; detail?: string; thinking?: boolean; heartbeat?: boolean; elapsed?: number; skills_matched?: Array<{ name: string; is_default?: boolean }>; kernel?: string; kernel_name?: string; kernel_session_id?: string; kernel_kind?: string; background_polling?: boolean; bg_polling?: boolean; polling_message?: string; new_message?: boolean; tool_output?: string; tool_output_snapshot?: string; tool_output_end?: boolean; dropped_chars?: number; confirm_browser_cleanup?: boolean; sessions?: Array<{ sessionId: string; title: string; tabCount: number }>; ask_user_request?: boolean; question?: string; options?: Array<{ label: string; value: string }>; default?: string; timeout?: number; wait_for_user_request?: boolean; prompt?: string; input_type?: string; placeholder?: string; confirm_label?: string; cancel_label?: string };
+export type StreamChunk = { event_id?: number; run_id?: string; content?: string; done?: boolean; stopped?: boolean; incomplete?: boolean; reason_code?: string; message?: string; finish_reason?: string | null; error?: string; model?: string; usage?: Record<string, number>; ttfb_ms?: number; total_ms?: number; message_id?: number; title?: string; tool?: string; args?: string; intent?: string; state?: string; id?: string; duration_ms?: number; gen_ms?: number | null; ended_at?: number | null; result_preview?: string; result_detail?: string; entity_type?: string; entity_id?: string; injected?: string[]; injected_added?: PendingSupplement; injected_ids?: string[]; supplement_images?: string | null; injected_removed?: string; sub_steps?: Array<{ tool: string; args: string; state: string; duration_ms?: number | null; result_preview?: string }>; ui?: unknown[]; mcp_app?: { uri: string; data?: Record<string, unknown>; html?: string; csp?: Record<string, string[]> }; cards?: Array<{ type: string; [key: string]: unknown }>; consent_request?: boolean; request_id?: string; description?: string; detail?: string; thinking?: boolean; heartbeat?: boolean; elapsed?: number; skills_matched?: Array<{ name: string; is_default?: boolean }>; kernel?: string; kernel_name?: string; kernel_session_id?: string; kernel_kind?: string; background_polling?: boolean; bg_polling?: boolean; polling_message?: string; new_message?: boolean; tool_output?: string; tool_output_snapshot?: string; tool_output_end?: boolean; dropped_chars?: number; confirm_browser_cleanup?: boolean; sessions?: Array<{ sessionId: string; title: string; tabCount: number }>; ask_user_request?: boolean; question?: string; options?: Array<{ label: string; value: string }>; default?: string; timeout?: number; wait_for_user_request?: boolean; prompt?: string; input_type?: string; placeholder?: string; confirm_label?: string; cancel_label?: string };
 
 /** SSE 读空闲超时：后端 _sse_from_run 每 15s 必发一行 `: keepalive` 注释，
  *  所以正常连接最多 15s 就有字节。取 45s（3 个 keepalive 周期）作为「连接半死」
@@ -80,6 +82,21 @@ async function readSSEChunk(
  *  SSE 的 `id:` 行是恢复游标的权威来源，覆盖 JSON 数据里的同名字段。
  *  如果连接被静默断开（未收到 done 事件就 EOF），或长时间无任何字节（半死连接），
  *  抛错让调用方触发重连。 */
+const currentIdentity = () => activeSupplementIdentity(getApiUrl(), headers());
+export const isCurrentSupplementStream = (sessionId: string, signal?: AbortSignal) =>
+  !hasSupplementBinding(signal) || !!getSupplementScope(signal, sessionId, currentIdentity());
+export const hasCurrentSupplementStream = (sessionId: string, signal?: AbortSignal) =>
+  !!getSupplementScope(signal, sessionId, currentIdentity());
+
+function requireBoundStream(sessionId: string, signal?: AbortSignal) {
+  const identity = currentIdentity();
+  const scope = signal && bindSupplementStream(signal, sessionId, identity);
+  if (signal && hasSupplementBinding(signal) && !scope) {
+    throw new DOMException("Stream identity changed", "AbortError");
+  }
+  return scope;
+}
+
 export async function* parseSSE(
   res: Response,
   idleTimeoutMs: number = SSE_READ_IDLE_TIMEOUT_MS,
@@ -137,6 +154,7 @@ export async function* resumeFromMessage(
   autoConsent = false,
 ): AsyncGenerator<StreamChunk> {
   let res: Response;
+  if (sessionId) requireBoundStream(sessionId, signal);
   // 沿用当前窗口选中的模型，避免 resume 回退到默认模型；
   // auto_consent 让手动续跑沿用当前「超级权限」开关（仅本机生效，后端复核来源）。
   const params = new URLSearchParams();
@@ -175,6 +193,7 @@ export async function* streamChat(
 ): AsyncGenerator<StreamChunk> {
   const { quote = null, mode = "", btw = false, review = false, autoConsent = false, signal } = options ?? {};
   let res: Response;
+  if (sessionId) requireBoundStream(sessionId, signal);
   try {
     res = await fetchWithTimeout(`${getApiUrl()}/chat`, {
       method: "POST",
@@ -228,6 +247,7 @@ export async function streamResume(
   runId?: string,
 ): Promise<AsyncGenerator<StreamChunk> | null> {
   let res: Response;
+  if (sessionId) requireBoundStream(sessionId, signal);
   const requestHeaders = new Headers(headers());
   if (lastEventId !== undefined) {
     requestHeaders.set("Last-Event-ID", String(lastEventId));
@@ -314,6 +334,52 @@ export async function injectMessage(sessionId: string, content: string): Promise
   });
   if (!res.ok) throw new SupplementHttpError(res.status);
   return res.json();
+}
+
+function boundImageRequest(sessionId: string, signal?: AbortSignal) {
+  const scope = getSupplementScope(signal, sessionId, currentIdentity());
+  if (!scope || scope.api !== scope.configuredApi || (scope.profileApi && scope.api !== scope.profileApi) ||
+      (scope.profileToken !== null && scope.authorization !== `Bearer ${scope.profileToken}`) || (scope.storedToken !== null && scope.authorization !== `Bearer ${scope.storedToken}`))
+    throw new SupplementHttpError(409);
+  return scope;
+}
+
+export async function injectSupplementImages(sessionId: string, runId: string, capability: string, submissionId: string, content: string, images: SupplementImagePayload[], signal?: AbortSignal): Promise<{ ok: boolean; uncertain?: boolean }> {
+  const scope = boundImageRequest(sessionId, signal);
+  try {
+    const res = await fetchWithTimeout(`${scope.api}${supplementImagePath(sessionId, runId)}`, {
+      method: "POST", headers: { "Content-Type": "application/json", Authorization: scope.authorization,
+        "X-Supplement-Capability": capability, "X-Supplement-Submission": submissionId },
+      body: JSON.stringify({ content, images }), signal, redirect: "error", credentials: "omit",
+    });
+    if (res.status >= 500 || res.status === 429) return { ok: false, uncertain: true };
+    if (!res.ok) throw new SupplementHttpError(res.status);
+    const ack = await res.json();
+    return ack?.ok === true && typeof ack.id === "string"
+      ? { ok: true } : { ok: false, uncertain: true };
+  } catch (error) {
+    if (error instanceof SupplementHttpError) throw error;
+    return { ok: false, uncertain: true };
+  }
+}
+
+export async function fetchSupplementImage(sessionId: string, runId: string, id: string, index: number, streamSignal: AbortSignal | undefined, signal: AbortSignal): Promise<Blob> {
+  const scope = boundImageRequest(sessionId, streamSignal);
+  const res = await fetchWithTimeout(`${scope.api}${supplementImagePath(sessionId, runId)}/${encodeURIComponent(id)}/${index}`, {
+    headers: { Authorization: scope.authorization }, signal, redirect: "error", credentials: "omit",
+  });
+  if (!res.ok) throw new Error("补充图片不可用");
+  const blob = await res.blob();
+  boundImageRequest(sessionId, streamSignal);
+  return blob;
+}
+
+export async function deleteSupplementImages(sessionId: string, runId: string, id: string, signal?: AbortSignal) {
+  const scope = boundImageRequest(sessionId, signal);
+  const res = await fetchWithTimeout(`${scope.api}${supplementImagePath(sessionId, runId)}/${encodeURIComponent(id)}`, {
+    method: "DELETE", headers: { Authorization: scope.authorization }, signal, redirect: "error", credentials: "omit",
+  });
+  if (!res.ok) throw new SupplementHttpError(res.status);
 }
 
 /** 删除一条尚未被消费的「补充信息」（待处理区点 ×）。
