@@ -349,6 +349,8 @@ Select / Checkbox / Switch 的迁移情况见下方「第四批」。Ethan 其�
 
 真实浏览器验收：聊天输入框多行值、查找输入框、设置数字输入和 390px 移动布局均正常，`data-slot` 已落到 Prism 根元素；双端构建与 72 个输入相关测试通过。
 
+普通聊天输入框和运行中「补充信息」仍使用 Prism Textarea，但通过聊天专用的嵌入式适配器取消独立字段默认描边，统一由外壳显示焦点；正文和占位使用不带额外透明度的主题色。补充框的提交快捷键由聊天业务处理，不改变共享 Textarea 的原生键盘行为。
+
 ## 第十三批：Tooltip 接入 Prism 0.3.1
 
 Prism 0.3.1 的 Tooltip 已开放 Ethan 所需的 `side/align/alignOffset/sideOffset/collisionPadding/className/positionerClassName/arrow`，并导出 Arrow。`@ethan/shared/ui/tooltip` 因此从 Base UI 骨架切换到 Prism Tooltip，同时：
