@@ -387,7 +387,7 @@ export async function consumeStream(
       // 心跳只说「还在跑」很容易被当成卡死；带上当前步骤，用户能判断它是在推进还是在等。
       const running = [...currentToolSteps].reverse().find(s => s.state === "running")
         ?? currentToolSteps[currentToolSteps.length - 1];
-      const stepText = running ? `，当前步骤：${running.intent || running.tool}` : "";
+      const stepText = running ? `，当前工具：${running.tool}` : "";
       const statusNote = `_⏳ 任务仍在运行中，已用时 ${timeStr}${stepText}，请稍候…_`;
       flushAssistant({ content: assistantContent || statusNote });
       return false;

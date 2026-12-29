@@ -52,9 +52,10 @@ interface SwimlaneDiagramProps {
   steps: ToolStep[];
   matchedSkills?: { name: string; is_default?: boolean; category?: string }[];
   onStepClick?: (index: number) => void;
+  showIntents?: boolean;
 }
 
-export function SwimlaneDiagram({ steps, matchedSkills, onStepClick }: SwimlaneDiagramProps) {
+export function SwimlaneDiagram({ steps, matchedSkills, onStepClick, showIntents = false }: SwimlaneDiagramProps) {
   const [expanded, setExpanded] = useState(false);
   const doneCount = steps.filter((s) => s.state !== "running").length;
   const runCount = steps.filter((s) => s.state === "running").length;
@@ -137,6 +138,7 @@ export function SwimlaneDiagram({ steps, matchedSkills, onStepClick }: SwimlaneD
                 const globalIdx = ri * ROW_SIZE + si;
                 const color = getColor(step.entity_type);
                 const isRunning = step.state === "running";
+                const intent = showIntents && step.tool !== "progress_note" ? step.intent?.trim() : undefined;
                 return (
                   <div key={si} className="flex items-center gap-1.5">
                     <button
@@ -149,7 +151,7 @@ export function SwimlaneDiagram({ steps, matchedSkills, onStepClick }: SwimlaneD
                         minWidth: 110,
                         maxWidth: 180,
                       }}
-                      title={`#${globalIdx + 1} ${step.tool}: ${step.intent || step.args}`}
+                      title={`#${globalIdx + 1} ${step.tool}${intent ? `: ${intent}` : ""}`}
                       onClick={() => onStepClick?.(globalIdx)}
                     >
                       <div className="flex items-center gap-1">
@@ -162,9 +164,7 @@ export function SwimlaneDiagram({ steps, matchedSkills, onStepClick }: SwimlaneD
                         <StateIcon state={step.state} />
                         <span className="font-mono font-medium truncate" style={{ color }}>{step.tool}</span>
                       </div>
-                      {step.intent && (
-                        <div className="text-[10px] opacity-60 mt-0.5 truncate leading-tight">{step.intent}</div>
-                      )}
+                      {intent && <div className="mt-0.5 truncate text-[10px] leading-tight opacity-60">{intent}</div>}
                       {step.duration_ms !== undefined && step.state !== "running" && (
                         <div className="text-[10px] opacity-40 mt-0.5">{formatDuration(step.duration_ms)}</div>
                       )}

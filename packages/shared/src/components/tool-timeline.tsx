@@ -9,6 +9,7 @@ import {
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { Button } from "../ui/button";
 import { registerPrismLanguages } from "./prism-languages";
+import { ToolProgressNote } from "./tool-progress-note";
 
 // 必须走共享的 PrismLight 实例：只要这里还 import 全量 `Prism`，
 // 那 300 种语言就会顺着这个 import 重新进包，code-block 的瘦身就白做了。
@@ -68,6 +69,8 @@ interface ToolTimelineProps {
   defaultExpanded?: boolean;
   highlightIndex?: number;
   onHighlightDone?: () => void;
+  /** Keep the sibling call diagram in sync with timeline visibility and navigation. */
+  renderDiagram?: (showIntents: boolean, openStep: (index: number) => void) => React.ReactNode;
   /** 老会话回退：step 上没有 cards 时，用消息级 cards 兜底（避免历史数据丢失） */
   messageCards?: SearchResultCard[];
   /** 取消正在运行的工具调用（tool_call_id）。仅在工具 running 状态可用。 */
@@ -565,12 +568,12 @@ function StepRow({ step, isLast, highlight, fallbackCards, onCancelTool, session
     : null;
 
   useEffect(() => {
-    if (highlight) {
-      setDetailOpen(true);
-      setTimeout(() => {
-        rowRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-      }, 100);
-    }
+    if (!highlight) return;
+    setDetailOpen(true);
+    const timer = setTimeout(() => {
+      rowRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 100);
+    return () => clearTimeout(timer);
   }, [highlight]);
 
   return (
@@ -615,11 +618,6 @@ function StepRow({ step, isLast, highlight, fallbackCards, onCancelTool, session
               : "bg-gray-400/15 text-gray-500"
             }`}>
               {step.skill_category === "default" ? "常驻" : step.skill_category === "discoverable" ? "按需" : "插件"}
-            </span>
-          )}
-          {step.intent && (
-            <span className="text-sm text-foreground/60 truncate max-w-[360px]">
-              · {step.intent}
             </span>
           )}
           {step.args && (
@@ -702,6 +700,10 @@ function StepRow({ step, isLast, highlight, fallbackCards, onCancelTool, session
             <CancelButton onClick={(e) => { e.stopPropagation(); onCancelTool(step.id!); }} />
           )}
         </div>
+
+        {step.intent?.trim() && (
+          <div className="mt-1"><ToolProgressNote text={step.intent.trim()} /></div>
+        )}
 
         {step.liveOutput && step.state === "running" && (
           <LiveOutputPane live={step.liveOutput} state={step.state} />
@@ -787,29 +789,26 @@ function StepRow({ step, isLast, highlight, fallbackCards, onCancelTool, session
   );
 }
 
-/** 进展汇报（progress_note）单独成行：只显示那句话，不显示工具名/参数/取消按钮。 */
-function noteText(step: ToolStep): string {
-  if (step.state !== "running" && step.result_preview) return step.result_preview;
-  // running 态只有参数摘要 `text=…`（工具结果还没回来），粗取一段即可。
-  const match = /^text=(.*)$/.exec(step.args || "");
-  return match ? match[1] : (step.args || "");
-}
-
+/** Only use the successful public report, never its input or an error/result detail. */
 function NoteRow({ step }: { step: ToolStep }) {
-  const text = noteText(step);
+  const text = step.state === "done" ? step.result_preview?.trim() : undefined;
+  const status = {
+    running: "汇报进展…", done: "已汇报进展", error: "进展汇报失败",
+    cancelled: "进展汇报已取消", interrupted: "进展汇报状态未知",
+  }[step.state];
   return (
     <div className="flex gap-2 pt-2">
-      <div className="flex flex-col items-center mt-0.5">
+      <div className="mt-0.5 shrink-0">
         <StateIcon state={step.state} />
       </div>
-      <div className="flex-1 min-w-0 pb-1 text-sm text-foreground/75 break-words">
-        {text || "汇报进展…"}
+      <div className="min-w-0 flex-1 pb-1">
+        <ToolProgressNote text={text || status} isResultPreview={!!text} />
       </div>
     </div>
   );
 }
 
-export function ToolTimeline({ steps: rawSteps, defaultExpanded = false, highlightIndex, messageCards, onCancelTool, sessionId, messageId, fetchToolRaw }: ToolTimelineProps) {
+export function ToolTimeline({ steps: rawSteps, defaultExpanded = false, highlightIndex, renderDiagram, messageCards, onCancelTool, sessionId, messageId, fetchToolRaw }: ToolTimelineProps) {
   const steps = useMemo(() => {
     if (onCancelTool || !rawSteps.some(s => s.state === "running")) return rawSteps;
     // 只读场景（无 onCancelTool，如分享/历史回放）残留的 running：真实取消会由后端
@@ -820,7 +819,16 @@ export function ToolTimeline({ steps: rawSteps, defaultExpanded = false, highlig
   const hasHighlight = highlightIndex !== undefined;
   const finding = useConversationFindActive();
   const [expandedState, setExpanded] = useState(defaultExpanded || hasHighlight);
+  const [diagramStep, setDiagramStep] = useState<number>();
   const expanded = finding || expandedState;
+  const closeTimeline = () => {
+    setExpanded(false);
+    setDiagramStep(undefined);
+  };
+  const openDiagramStep = (index: number) => {
+    setDiagramStep(index);
+    setExpanded(true);
+  };
   // 进展汇报不是「动作」，不计入步数。
   const actionSteps = steps.filter(s => s.tool !== "progress_note");
   const hasRunning = actionSteps.some(s => s.state === "running");
@@ -844,6 +852,7 @@ export function ToolTimeline({ steps: rawSteps, defaultExpanded = false, highlig
       setExpanded(true);
     } else if (!defaultExpanded) {
       setExpanded(false);
+      setDiagramStep(undefined);
     }
   }, [hasHighlight, defaultExpanded]);
 
@@ -856,7 +865,7 @@ export function ToolTimeline({ steps: rawSteps, defaultExpanded = false, highlig
                    hover:bg-muted/50 hover:text-foreground transition-colors text-left"
         type="button"
         aria-expanded={expanded}
-        onClick={() => setExpanded(e => !e)}
+        onClick={() => expandedState ? closeTimeline() : setExpanded(true)}
       >
         {expanded
           ? <ChevronDown className="h-3 w-3 shrink-0" />
@@ -873,7 +882,7 @@ export function ToolTimeline({ steps: rawSteps, defaultExpanded = false, highlig
           {steps.map((step, i) => (
             step.tool === "progress_note"
               ? <NoteRow key={i} step={step} />
-              : <StepRow key={i} step={step} isLast={i === steps.length - 1} highlight={i === highlightIndex} fallbackCards={fallbackCards} onCancelTool={onCancelTool} sessionId={sessionId} messageId={messageId} stepIndex={i} fetchToolRaw={fetchToolRaw} now={now} />
+              : <StepRow key={i} step={step} isLast={i === steps.length - 1} highlight={i === (diagramStep ?? highlightIndex)} fallbackCards={fallbackCards} onCancelTool={onCancelTool} sessionId={sessionId} messageId={messageId} stepIndex={i} fetchToolRaw={fetchToolRaw} now={now} />
           ))}
           {/* 收起入口弱化：不占整行、无背景，悬停才略微加深 */}
           <div className="flex justify-center">
@@ -881,7 +890,7 @@ export function ToolTimeline({ steps: rawSteps, defaultExpanded = false, highlig
               variant="ghost"
               size="sm"
               aria-label="收起操作列表"
-              onClick={() => setExpanded(false)}
+              onClick={closeTimeline}
               className="mt-0.5 h-auto rounded px-2 py-0.5 text-[11px] leading-4 font-normal text-muted-foreground/60 hover:bg-transparent hover:text-muted-foreground transition-colors"
             >
               收起 ↑
@@ -890,6 +899,7 @@ export function ToolTimeline({ steps: rawSteps, defaultExpanded = false, highlig
         </div>
       )}
     </div>
+    {renderDiagram?.(!expanded, openDiagramStep)}
     </TooltipProvider>
   );
 }
