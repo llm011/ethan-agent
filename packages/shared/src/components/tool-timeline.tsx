@@ -9,6 +9,7 @@ import {
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { Button } from "../ui/button";
 import { registerPrismLanguages } from "./prism-languages";
+import { ToolProgressNote } from "./tool-progress-note";
 
 // 必须走共享的 PrismLight 实例：只要这里还 import 全量 `Prism`，
 // 那 300 种语言就会顺着这个 import 重新进包，code-block 的瘦身就白做了。
@@ -617,11 +618,6 @@ function StepRow({ step, isLast, highlight, fallbackCards, onCancelTool, session
               {step.skill_category === "default" ? "常驻" : step.skill_category === "discoverable" ? "按需" : "插件"}
             </span>
           )}
-          {step.intent && (
-            <span className="text-sm text-foreground/60 truncate max-w-[360px]">
-              · {step.intent}
-            </span>
-          )}
           {step.args && (
             <ArgsPopover text={step.args} onFetchFull={fetchArgs} />
           )}
@@ -702,6 +698,10 @@ function StepRow({ step, isLast, highlight, fallbackCards, onCancelTool, session
             <CancelButton onClick={(e) => { e.stopPropagation(); onCancelTool(step.id!); }} />
           )}
         </div>
+
+        {step.intent?.trim() && (
+          <div className="mt-1"><ToolProgressNote text={step.intent.trim()} /></div>
+        )}
 
         {step.liveOutput && step.state === "running" && (
           <LiveOutputPane live={step.liveOutput} state={step.state} />
@@ -787,23 +787,20 @@ function StepRow({ step, isLast, highlight, fallbackCards, onCancelTool, session
   );
 }
 
-/** 进展汇报（progress_note）单独成行：只显示那句话，不显示工具名/参数/取消按钮。 */
-function noteText(step: ToolStep): string {
-  if (step.state !== "running" && step.result_preview) return step.result_preview;
-  // running 态只有参数摘要 `text=…`（工具结果还没回来），粗取一段即可。
-  const match = /^text=(.*)$/.exec(step.args || "");
-  return match ? match[1] : (step.args || "");
-}
-
+/** Only use the successful public report, never its input or an error/result detail. */
 function NoteRow({ step }: { step: ToolStep }) {
-  const text = noteText(step);
+  const text = step.state === "done" ? step.result_preview?.trim() : undefined;
+  const status = {
+    running: "汇报进展…", done: "已汇报进展", error: "进展汇报失败",
+    cancelled: "进展汇报已取消", interrupted: "进展汇报状态未知",
+  }[step.state];
   return (
     <div className="flex gap-2 pt-2">
-      <div className="flex flex-col items-center mt-0.5">
+      <div className="mt-0.5 shrink-0">
         <StateIcon state={step.state} />
       </div>
-      <div className="flex-1 min-w-0 pb-1 text-sm text-foreground/75 break-words">
-        {text || "汇报进展…"}
+      <div className="min-w-0 flex-1 pb-1">
+        <ToolProgressNote text={text || status} />
       </div>
     </div>
   );

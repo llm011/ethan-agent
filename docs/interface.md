@@ -172,7 +172,8 @@ Web/Desktop 的 `/agenda` 同步提供多标签筛选、按首标签区分背景
 - [当前对话内查找](conversation-find.md)：开启后补全历史并扩大 DOM 搜索范围，不新增后端搜索接口。
 - [表格横滑](table-overscroll.md)：双端实际 CSS 一致；普通 Chromium 测试不等于 WKWebView 原生触控板验收。
 - 分享编辑只改分享副本，不写回聊天。Web 下载位置由浏览器决定；Desktop 的图片复制/保存等依赖 Tauri 原生命令，需要对应安装包。
-- 工具时间轴来自 `packages/shared/src/components/tool-timeline.tsx`，底部收起只影响显示，不取消工具。
+- Web / Desktop 共用工具时间线（`packages/shared/src/components/tool-timeline.tsx`）。步骤说明只取原有面向用户的 `intent`，正式进展汇报只取成功的 `progress_note` 的 `result_preview`，其余状态显示固定文案。不读取参数、工具详情中的「思考」、内部推理或 shell 输出作为说明；已有工具详情、输出和复制入口不变。
+- 说明跟随原有步骤顺序和对话滚动，只在对话原本跟随末尾时随流贴底。短说明没有展开按钮，超过两行可用鼠标或键盘操作省略号展开，之后可收起。时间线底部的收起按钮只影响显示，不取消工具。
 
 ## 飞书渠道
 

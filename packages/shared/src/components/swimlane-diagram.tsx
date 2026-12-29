@@ -149,7 +149,7 @@ export function SwimlaneDiagram({ steps, matchedSkills, onStepClick }: SwimlaneD
                         minWidth: 110,
                         maxWidth: 180,
                       }}
-                      title={`#${globalIdx + 1} ${step.tool}: ${step.intent || step.args}`}
+                      title={`#${globalIdx + 1} ${step.tool}`}
                       onClick={() => onStepClick?.(globalIdx)}
                     >
                       <div className="flex items-center gap-1">
@@ -162,9 +162,6 @@ export function SwimlaneDiagram({ steps, matchedSkills, onStepClick }: SwimlaneD
                         <StateIcon state={step.state} />
                         <span className="font-mono font-medium truncate" style={{ color }}>{step.tool}</span>
                       </div>
-                      {step.intent && (
-                        <div className="text-[10px] opacity-60 mt-0.5 truncate leading-tight">{step.intent}</div>
-                      )}
                       {step.duration_ms !== undefined && step.state !== "running" && (
                         <div className="text-[10px] opacity-40 mt-0.5">{formatDuration(step.duration_ms)}</div>
                       )}
