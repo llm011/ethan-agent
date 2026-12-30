@@ -16,7 +16,7 @@ _EXECUTOR_LOCK = threading.Lock()
 _LARK_HTTP_EXECUTOR: ThreadPoolExecutor | None = None
 
 _CLIENT_LOCK = threading.Lock()
-_CLIENT_CACHE: dict[tuple[str, str], object] = {}
+_CLIENT_CACHE: dict[tuple[str, str, str], object] = {}
 
 _TRANSPORT_PATCH_LOCK = threading.Lock()
 _TRANSPORT_PATCHED = False
@@ -134,26 +134,35 @@ async def run_lark_io(fn, *args, **kwargs):
     return await loop.run_in_executor(_get_lark_executor(), call)
 
 
-def _lark_client():
-    """构建（或复用）lark_oapi client，未配置返回 None。"""
+def _build_lark_client(app_id: str, app_secret: str, domain: str = ""):
+    """构建（或复用）lark_oapi client，并确保 Transport 补丁已安装。"""
     import lark_oapi as lark
 
-    from ethan.core.config import get_config
-    lark_cfg = getattr(get_config(), "lark", None)
-    if not lark_cfg or not lark_cfg.app_id:
-        return None
     _install_lark_transport_patch()
-    domain = (getattr(lark_cfg, "domain", "") or "").strip()
-    key = (lark_cfg.app_id, getattr(lark_cfg, "app_secret", "") or "", domain)
+    clean_domain = (domain or "").strip()
+    key = (app_id, app_secret or "", clean_domain)
     with _CLIENT_LOCK:
         client = _CLIENT_CACHE.get(key)
         if client is None:
             builder = lark.Client.builder().app_id(key[0]).app_secret(key[1])
-            if domain:
-                builder = builder.domain(domain)
+            if clean_domain:
+                builder = builder.domain(clean_domain)
             client = builder.build()
             _CLIENT_CACHE[key] = client
         return client
+
+
+def _lark_client():
+    """构建（或复用）lark_oapi client，未配置返回 None。"""
+    from ethan.core.config import get_config
+    lark_cfg = getattr(get_config(), "lark", None)
+    if not lark_cfg or not lark_cfg.app_id:
+        return None
+    return _build_lark_client(
+        lark_cfg.app_id,
+        getattr(lark_cfg, "app_secret", "") or "",
+        getattr(lark_cfg, "domain", "") or "",
+    )
 
 
 # ── bot 身份解析（open_id + 显示名）──────────────────────────────────────────
@@ -190,15 +199,13 @@ async def _resolve_bot_identity(lark_cfg) -> tuple[str, str]:
     def _fetch() -> tuple[str, str]:
         import json
 
-        import lark_oapi as lark
         from lark_oapi.core.enum import AccessTokenType, HttpMethod
         from lark_oapi.core.model.base_request import BaseRequest
 
-        client = (
-            lark.Client.builder()
-            .app_id(app_id)
-            .app_secret(lark_cfg.app_secret)
-            .build()
+        client = _build_lark_client(
+            app_id,
+            getattr(lark_cfg, "app_secret", "") or "",
+            getattr(lark_cfg, "domain", "") or "",
         )
         req = BaseRequest()
         req.http_method = HttpMethod.GET

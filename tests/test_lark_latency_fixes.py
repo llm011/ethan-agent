@@ -307,3 +307,74 @@ def test_progress_finish_handles_start_exception_cleanly(monkeypatch):
         assert card._start_task is None
 
     asyncio.run(_run())
+
+
+def test_resolve_bot_identity_cold_start_patches_transport_and_bypasses_proxy(monkeypatch):
+    from types import SimpleNamespace
+
+    class _BotInfoHandler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_POST(self):  # noqa: N802
+            length = int(self.headers.get("Content-Length", "0") or "0")
+            if length > 0:
+                self.rfile.read(length)
+            body = json.dumps({"code": 0, "tenant_access_token": "t-fake", "expire": 7200}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):  # noqa: N802
+            body = json.dumps({"code": 0, "bot": {"open_id": "ou_cold_bot", "app_name": "ColdBot"}}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format, *args):  # noqa: A002
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _BotInfoHandler)
+    srv_thread = threading.Thread(target=server.serve_forever, daemon=True)
+    srv_thread.start()
+
+    blackhole = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    blackhole.bind(("127.0.0.1", 0))
+    blackhole.listen(4)
+    bh_port = blackhole.getsockname()[1]
+
+    from lark_oapi.core.http.transport import Transport
+
+    orig_execute = Transport.execute
+    try:
+        proxy_url = f"http://127.0.0.1:{bh_port}"
+        monkeypatch.setenv("HTTP_PROXY", proxy_url)
+        monkeypatch.setenv("HTTPS_PROXY", proxy_url)
+        monkeypatch.delenv("ETHAN_LARK_USE_SYSTEM_PROXY", raising=False)
+        monkeypatch.setattr(lark_client_mod, "_is_feishu_url", lambda _u: True)
+        monkeypatch.setattr(lark_client_mod, "_TRANSPORT_PATCHED", False)
+        lark_client_mod._bot_identity_cache.clear()
+        lark_client_mod._bot_identity_failed_at.clear()
+
+        cfg = SimpleNamespace(
+            app_id="cli_cold_start",
+            app_secret="sec_cold_start",
+            domain=f"http://127.0.0.1:{server.server_port}",
+            bot_open_id="",
+            bot_name="",
+        )
+        open_id, name = asyncio.run(lark_client_mod._resolve_bot_identity(cfg))
+        assert lark_client_mod._TRANSPORT_PATCHED is True
+        assert open_id == "ou_cold_bot"
+        assert name == "ColdBot"
+    finally:
+        Transport.execute = orig_execute
+        lark_client_mod._TRANSPORT_PATCHED = False
+        lark_client_mod._bot_identity_cache.clear()
+        lark_client_mod._bot_identity_failed_at.clear()
+        server.shutdown()
+        server.server_close()
+        blackhole.close()
