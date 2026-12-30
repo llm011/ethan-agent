@@ -42,6 +42,7 @@ from ethan.interface.channels.lark.state import (
     _mark_lark_welcomed,  # noqa: F401
     _pop_debounce_queue,
     _pop_forwarded,  # noqa: F401
+    _pop_forwarded_with_ids,  # noqa: F401
     _save_lark_map,  # noqa: F401
     _schedule_debounce_flush,
     _should_respond_to_group_message,
@@ -61,6 +62,7 @@ async def _run_debounce_flush(chat_id: str, sender_open_id: str) -> None:
         return
     merged_text = "\n".join(q["texts"])
     first_msg_id = q["message_ids"][0] if q["message_ids"] else ""
+    merged_items = list(q.get("items") or [])
     logger.info("[Lark] stage=debounce_flush msg=%s merged=%d", first_msg_id, len(q["texts"]))
     ts = q["ts"]
     try:
@@ -76,6 +78,7 @@ async def _run_debounce_flush(chat_id: str, sender_open_id: str) -> None:
                 owner_claimed=q["owner_claimed"],
                 btw_mode=q["btw_mode"],
                 ts=ts,
+                merged_items=merged_items,
             )
     except Exception:
         # 锁本身或 _handle_agent_message 意外抛出时兜底清理表情，避免残留
@@ -389,7 +392,13 @@ async def _handle_message(event_data: dict) -> None:
     existing_q = _get_debounce_queue(chat_id, sender_open_id)
     if existing_q is not None:
         # 已有队列：追加文本，重置定时器
-        _append_debounce_queue(chat_id, sender_open_id, text=text, message_id=message_id)
+        _append_debounce_queue(
+            chat_id,
+            sender_open_id,
+            text=text,
+            message_id=message_id,
+            message_type=msg_type,
+        )
         _schedule_debounce_flush(existing_q, chat_id, sender_open_id)
         logger.debug(
             "[Lark] buffered msg chat=%s sender=%s queue_size=%d",

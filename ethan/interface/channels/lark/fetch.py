@@ -2,12 +2,167 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
+import mimetypes
+import re
+import tempfile
+import time
+from pathlib import Path
 
 from ethan.interface.channels.lark.auth import _is_lark_auth_error, _send_auth_guidance_card
 
 logger = logging.getLogger(__name__)
+
+_LARK_MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 单张入站图片上限 10MB
+_LARK_MAX_IMAGES_PER_TURN = 6            # 单轮最多注入 6 张图片
+_LARK_IMAGE_DOWNLOAD_TIMEOUT = 15.0      # 单张图片下载超时（秒）
+_SAFE_FILE_KEY_RE = re.compile(r"^[A-Za-z0-9_\-]+$")
+_LARK_IMAGE_TEMP_DIR = Path(tempfile.gettempdir()) / "ethan_lark_images"
+
+
+def _detect_image_mime(data: bytes, file_name: str | None = None) -> str:
+    """优先用 magic bytes 识别图片 MIME，其次回退文件名扩展名，默认 image/png。"""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if file_name:
+        guessed, _ = mimetypes.guess_type(file_name)
+        if guessed and guessed.startswith("image/"):
+            return "image/jpeg" if guessed == "image/jpg" else guessed
+    return "image/png"
+
+
+def _mime_to_ext(mime: str) -> str:
+    return {
+        "image/png": ".png",
+        "image/jpeg": ".jpg",
+        "image/gif": ".gif",
+        "image/webp": ".webp",
+    }.get(mime, ".png")
+
+
+async def download_lark_image(
+    message_id: str,
+    file_key: str,
+    *,
+    max_bytes: int = _LARK_MAX_IMAGE_BYTES,
+    timeout: float = _LARK_IMAGE_DOWNLOAD_TIMEOUT,
+    save_to_temp: bool = False,
+) -> dict:
+    """通过 lark_oapi (run_lark_io) 下载飞书消息中的图片资源并转为可入模的 base64。
+
+    返回:
+        成功: {"ok": True, "data": b64, "media_type": mime, "size_bytes": int, "local_path": str | None}
+        失败: {"ok": False, "error": str}
+    """
+    if not message_id or not file_key or not _SAFE_FILE_KEY_RE.match(file_key):
+        return {"ok": False, "error": "invalid_key"}
+
+    from ethan.interface.channels.lark.client import _lark_client, run_lark_io
+
+    client = _lark_client()
+    if client is None:
+        return {"ok": False, "error": "client_not_configured"}
+
+    from lark_oapi.api.im.v1 import GetMessageResourceRequest
+
+    req = (
+        GetMessageResourceRequest.builder()
+        .message_id(message_id)
+        .file_key(file_key)
+        .type("image")
+        .build()
+    )
+    key_prefix = file_key[:8]
+    start = time.monotonic()
+    try:
+        resp = await asyncio.wait_for(
+            run_lark_io(client.im.v1.message_resource.get, req),
+            timeout=timeout,
+        )
+    except asyncio.TimeoutError:
+        elapsed_ms = int((time.monotonic() - start) * 1000)
+        logger.warning(
+            "[Lark] image download timeout msg=%s key=%s.. len=%d elapsed_ms=%d",
+            message_id, key_prefix, len(file_key), elapsed_ms,
+        )
+        return {"ok": False, "error": "timeout"}
+    except Exception as exc:
+        elapsed_ms = int((time.monotonic() - start) * 1000)
+        logger.warning(
+            "[Lark] image download exception msg=%s key=%s.. len=%d elapsed_ms=%d err=%s",
+            message_id, key_prefix, len(file_key), elapsed_ms, type(exc).__name__,
+        )
+        return {"ok": False, "error": f"exception_{type(exc).__name__}"}
+
+    elapsed_ms = int((time.monotonic() - start) * 1000)
+    if resp is None or not resp.success():
+        code = getattr(resp, "code", "unknown")
+        logger.warning(
+            "[Lark] image download failed msg=%s key=%s.. len=%d code=%s elapsed_ms=%d",
+            message_id, key_prefix, len(file_key), code, elapsed_ms,
+        )
+        return {"ok": False, "error": f"api_error_{code}"}
+
+    raw = b""
+    file_obj = getattr(resp, "file", None)
+    if file_obj is not None and hasattr(file_obj, "read"):
+        try:
+            raw = file_obj.read(max_bytes + 1)
+        finally:
+            if hasattr(file_obj, "close"):
+                try:
+                    file_obj.close()
+                except Exception:
+                    pass
+    elif isinstance(file_obj, (bytes, bytearray)):
+        raw = bytes(file_obj)
+
+    if not raw:
+        logger.warning(
+            "[Lark] image download empty msg=%s key=%s.. len=%d elapsed_ms=%d",
+            message_id, key_prefix, len(file_key), elapsed_ms,
+        )
+        return {"ok": False, "error": "empty_response"}
+
+    if len(raw) > max_bytes:
+        logger.warning(
+            "[Lark] image too large msg=%s key=%s.. len=%d bytes>%d elapsed_ms=%d",
+            message_id, key_prefix, len(file_key), max_bytes, elapsed_ms,
+        )
+        return {"ok": False, "error": "image_too_large"}
+
+    media_type = _detect_image_mime(raw, getattr(resp, "file_name", None))
+    from ethan.core.assets import VISION_MAX_DIM, downscale_image_b64
+
+    b64 = base64.b64encode(raw).decode("ascii")
+    b64, _did_resize, media_type = downscale_image_b64(b64, media_type, max_dim=VISION_MAX_DIM)
+
+    local_path: str | None = None
+    if save_to_temp:
+        _LARK_IMAGE_TEMP_DIR.mkdir(parents=True, exist_ok=True)
+        out_path = _LARK_IMAGE_TEMP_DIR / f"{file_key}{_mime_to_ext(media_type)}"
+        out_path.write_bytes(raw)
+        local_path = str(out_path)
+
+    logger.info(
+        "[Lark] image downloaded msg=%s key=%s.. len=%d bytes=%d mime=%s elapsed_ms=%d",
+        message_id, key_prefix, len(file_key), len(raw), media_type, elapsed_ms,
+    )
+    return {
+        "ok": True,
+        "data": b64,
+        "media_type": media_type,
+        "size_bytes": len(raw),
+        "local_path": local_path,
+    }
 
 
 async def _send_reply(chat_id: str, text: str) -> str | None:

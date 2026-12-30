@@ -146,18 +146,23 @@ def _cache_forwarded(chat_id: str, message_id: str, content: str) -> None:
     logger.debug("[Lark] cached forwarded msg chat=%s msg=%s len=%d", chat_id, message_id, len(content))
 
 
-def _pop_forwarded(chat_id: str) -> str:
+def _pop_forwarded_with_ids(chat_id: str) -> list[tuple[str, str]]:
+    """取出并清空转发缓存，返回未过期的 [(message_id, content), ...] 列表。"""
     import time as _t
     entries = _forwarded_cache.pop(chat_id, None)
     if not entries:
-        return ""
+        return []
     now = _t.time()
-    fresh = [c for (_mid, c, ts) in entries if now - ts <= _FORWARDED_TTL]
-    if not fresh:
+    return [(mid, c) for (mid, c, ts) in entries if now - ts <= _FORWARDED_TTL]
+
+
+def _pop_forwarded(chat_id: str) -> str:
+    entries = _pop_forwarded_with_ids(chat_id)
+    if not entries:
         return ""
-    if len(fresh) == 1:
-        return fresh[0]
-    return "\n\n".join(f"--- 转发消息 {i + 1} ---\n{c}" for i, c in enumerate(fresh))
+    if len(entries) == 1:
+        return entries[0][1]
+    return "\n\n".join(f"--- 转发消息 {i + 1} ---\n{c}" for i, (_mid, c) in enumerate(entries))
 
 
 # ── 持久化辅助 ────────────────────────────────────────────────────────────────
@@ -333,6 +338,11 @@ def _init_debounce_queue(
         "event_data": event_data,
         "texts": [text],
         "message_ids": [message_id],
+        "items": [{
+            "message_id": message_id,
+            "message_type": event_data.get("message_type", "text"),
+            "text": text,
+        }],
         "first_ts": _time.time(),
         "timer": None,
         "ts": ts,
@@ -351,11 +361,17 @@ def _append_debounce_queue(
     *,
     text: str,
     message_id: str,
+    message_type: str = "text",
 ) -> dict:
-    """后续消息追加到已有队列。event_data 不更新——flush 时用第 1 条的（message_id 锚定也用第 1 条）。"""
+    """后续消息追加到已有队列。保留每条消息的 (message_id, message_type, text) 供资源下载。"""
     q = _debounce_queue[(chat_id, sender_open_id)]
     q["texts"].append(text)
     q["message_ids"].append(message_id)
+    q.setdefault("items", []).append({
+        "message_id": message_id,
+        "message_type": message_type,
+        "text": text,
+    })
     return q
 
 
