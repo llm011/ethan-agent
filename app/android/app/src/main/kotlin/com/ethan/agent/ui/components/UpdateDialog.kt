@@ -10,6 +10,7 @@ import com.ethan.agent.shared.viewmodel.UpdateViewModel
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -23,6 +24,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -62,17 +66,39 @@ fun UpdateDialog(viewModel: UpdateViewModel) {
 
     when (val s = state) {
         is UpdateViewModel.UpdateState.Available -> {
+            val formattedNotes = remember(s.info.releaseNotes) {
+                UpdateNotesFormatter.format(s.info.releaseNotes)
+            }
+            var showFullNotes by remember(s.info.version, s.info.releaseNotes) {
+                mutableStateOf(false)
+            }
             AlertDialog(
                 onDismissRequest = viewModel::dismiss,
                 title = {
                     Text("发现新版本 v${s.info.version}")
                 },
                 text = {
-                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                        Text(
-                            text = s.info.releaseNotes,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 360.dp)
+                                .verticalScroll(rememberScrollState()),
+                        ) {
+                            SimpleMarkdown(
+                                text = if (showFullNotes) formattedNotes.full else formattedNotes.summary,
+                                modifier = Modifier.fillMaxWidth(),
+                                textColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (formattedNotes.hasExtraDetails) {
+                            TextButton(
+                                onClick = { showFullNotes = !showFullNotes },
+                                modifier = Modifier.align(Alignment.End),
+                            ) {
+                                Text(if (showFullNotes) "收起完整说明" else "查看完整说明")
+                            }
+                        }
                     }
                 },
                 confirmButton = {
