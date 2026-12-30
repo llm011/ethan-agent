@@ -213,7 +213,7 @@ Provider 可通过 `ethan setup` 或 provider/model 命令配置。不要把真�
 
 ### API
 
-应用 API 通常带 `/api` 前缀；`/v1/chat/completions`、`/v1/models`、`/v1/task-review`、`/mcp`、`/kernel-tools` 与浏览器 WebSocket 是独立集成入口。OpenAI 兼容客户端可用 `/v1/chat/completions` 的同一把 API Key 调用 `GET /v1/models`，查看已配置的模型 ID。`/v1/task-review` 是只读、无工具、无状态的盘点推理入口，使用自己的 key scope（`network.task_review_keys`），与 completions key 互不通用。见 [task review](docs/quickstart.md#task-reviewpost-v1task-review)。
+应用 API 通常带 `/api` 前缀；`/v1/chat/completions`、`/v1/models`、`/v1/task-review`、`/mcp`、`/kernel-tools` 与浏览器 WebSocket 是独立集成入口。OpenAI 兼容客户端可用 `/v1/chat/completions` 的同一把 API Key 调用 `GET /v1/models`，查看能被 completions 解析回对应配置项的模型标识。该列表不是完整调用白名单，也不保证上游可达。`/v1/task-review` 是只读、无工具、无状态的盘点推理入口，使用自己的 key scope（`network.task_review_keys`），与 completions key 互不通用。见 [task review](docs/quickstart.md#task-reviewpost-v1task-review)。
 
 ```text
 GET  /api/health

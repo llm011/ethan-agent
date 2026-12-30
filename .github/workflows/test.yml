@@ -47,4 +47,5 @@ jobs:
           tests/test_event_records.py
           tests/test_people_event_rules_wiring.py
           tests/test_people_event_write_entry.py
+          tests/test_v1_models.py
           -q
