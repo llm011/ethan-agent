@@ -25,58 +25,80 @@ from ethan.interface.channels.lark.tool_trace import sanitize_result_preview
 logger = logging.getLogger(__name__)
 
 _IMG_KEY_RE = _re.compile(r"\bimg_[A-Za-z0-9_\-]+")
+_IMG_PLACEHOLDER_RE = _re.compile(r"!\[Image\]\((img_[A-Za-z0-9_\-]+)\)")
 _FILE_KEY_RE = _re.compile(r"\bfile_[A-Za-z0-9_\-]+")
-_LARK_IMAGE_DOWNLOAD_CONCURRENCY = 3
+_IMAGE_MSG_TYPES = {"image", "post", "merge_forward"}
+_LARK_IMAGE_DOWNLOAD_CONCURRENCY = 2
 
 
-def _build_resource_hints(content: str, src_msg_id: str, *, include_images: bool = True) -> list[str]:
+def _build_resource_hints(
+    content: str,
+    src_msg_id: str,
+    *,
+    include_images: bool = True,
+    image_keys: list[str] | None = None,
+    include_files: bool = True,
+) -> list[str]:
     """从 lark-cli 预渲染的 content 里提取 img_/file_ key，生成带 --as bot 与 --output 的兜底下载命令。"""
     hints: list[str] = []
     if include_images:
-        for k in _IMG_KEY_RE.findall(content or ""):
+        keys = image_keys if image_keys is not None else _IMG_KEY_RE.findall(content or "")
+        for k in keys:
             hints.append(
                 f"  # 下载图片 {k}（来自消息 {src_msg_id}）：\n"
                 f"  lark-cli im +messages-resources-download --as bot "
                 f"--message-id {src_msg_id} --file-key {k} --type image "
                 f"--output /tmp/ethan_lark_images/{k}"
             )
-    for k in _FILE_KEY_RE.findall(content or ""):
-        hints.append(
-            f"  # 下载文件 {k}（来自消息 {src_msg_id}）：\n"
-            f"  lark-cli im +messages-resources-download --as bot "
-            f"--message-id {src_msg_id} --file-key {k} --type file "
-            f"--output /tmp/ethan_lark_images/{k}"
-        )
+    if include_files:
+        for k in _FILE_KEY_RE.findall(content or ""):
+            hints.append(
+                f"  # 下载文件 {k}（来自消息 {src_msg_id}）：\n"
+                f"  lark-cli im +messages-resources-download --as bot "
+                f"--message-id {src_msg_id} --file-key {k} --type file "
+                f"--output /tmp/ethan_lark_images/{k}"
+            )
     return hints
 
 
-def _collect_image_pairs(sources: list[tuple[str, str]]) -> tuple[list[tuple[str, str]], int]:
-    """从 [(src_msg_id, src_text), ...] 中提取去重后的 (src_msg_id, img_key) 列表与被截断数。"""
+def _extract_image_keys_for_source(src_msg_type: str, src_text: str) -> list[str]:
+    """仅对已知图片/富文本/转发类型扫描 img_xxx，引用/转发仅匹配 ![Image](img_...) 占位符，避免误扫普通 text 中的字面量。"""
+    if not src_text:
+        return []
+    if src_msg_type in _IMAGE_MSG_TYPES:
+        return _IMG_KEY_RE.findall(src_text)
+    if src_msg_type in {"quoted", "forwarded"}:
+        return _IMG_PLACEHOLDER_RE.findall(src_text)
+    return []
+
+
+def _collect_image_pairs(sources: list[tuple[str, str, str]]) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """从 [(src_msg_id, src_msg_type, src_text), ...] 提取去重后的 (src_msg_id, img_key) 及超限被跳过的列表。"""
     seen: set[tuple[str, str]] = set()
     pairs: list[tuple[str, str]] = []
-    skipped = 0
-    for src_msg_id, src_text in sources:
+    skipped: list[tuple[str, str]] = []
+    for src_msg_id, src_msg_type, src_text in sources:
         if not src_msg_id or not src_text:
             continue
-        for k in _IMG_KEY_RE.findall(src_text):
+        for k in _extract_image_keys_for_source(src_msg_type, src_text):
             pair = (src_msg_id, k)
             if pair in seen:
                 continue
             seen.add(pair)
             if len(pairs) >= _LARK_MAX_IMAGES_PER_TURN:
-                skipped += 1
+                skipped.append(pair)
                 continue
             pairs.append(pair)
     return pairs, skipped
 
 
 async def _download_inbound_images(
-    sources: list[tuple[str, str]],
-) -> tuple[list[dict], list[str]]:
-    """并发下载入站飞书图片，返回 (Message.images 列表, 脱敏失败/截断提示列表)。"""
+    sources: list[tuple[str, str, str]],
+) -> tuple[list[dict], list[str], set[tuple[str, str]]]:
+    """并发下载入站飞书图片，返回 (Message.images 列表, 脱敏失败/截断提示列表, 失败或超限未下载的 (msg_id, img_key) 集合)。"""
     pairs, skipped = _collect_image_pairs(sources)
-    if not pairs:
-        return [], []
+    if not pairs and not skipped:
+        return [], [], set()
 
     sem = asyncio.Semaphore(_LARK_IMAGE_DOWNLOAD_CONCURRENCY)
 
@@ -90,18 +112,21 @@ async def _download_inbound_images(
     )
     images: list[dict] = []
     notes: list[str] = []
-    for res in results:
+    failed_pairs: set[tuple[str, str]] = set(skipped)
+    for (mid, key), res in zip(pairs, results):
         if isinstance(res, Exception):
             notes.append(f"[图片下载失败: exception_{type(res).__name__}]")
+            failed_pairs.add((mid, key))
         elif isinstance(res, dict) and res.get("ok"):
             images.append({"data": res["data"], "media_type": res["media_type"]})
         else:
             err = res.get("error", "unknown") if isinstance(res, dict) else "unknown"
             notes.append(f"[图片下载失败: {err}]")
+            failed_pairs.add((mid, key))
 
-    if skipped > 0:
-        notes.append(f"[本轮图片超过上限 {_LARK_MAX_IMAGES_PER_TURN} 张，已省略 {skipped} 张]")
-    return images, notes
+    if skipped:
+        notes.append(f"[本轮图片超过上限 {_LARK_MAX_IMAGES_PER_TURN} 张，已省略 {len(skipped)} 张]")
+    return images, notes, failed_pairs
 
 async def _handle_agent_message(
     event_data: dict,
@@ -257,30 +282,38 @@ async def _handle_agent_message(
             agent_user_text = "\n".join(tail_feedback) + "\n\n---\n" + agent_user_text
 
         # 入站图片自动通过 lark_oapi 下载并注入多模态 Message.images；
-        # 文件/音频/视频仍保留带 --as bot 与 --output 的下载命令提示。
+        # 仅对下载失败/超限的图片与非文本消息里的文件保留带 --as bot 与 --output 的兜底命令提示。
         msg_type = event_data.get("message_type", "text")
-        msg_sources: list[tuple[str, str]] = []
+        msg_sources: list[tuple[str, str, str]] = []
         if merged_items:
             for item in merged_items:
                 mid = item.get("message_id") or ""
+                mtype = item.get("message_type") or "text"
                 mtext = item.get("text") or ""
                 if mid and mtext:
-                    msg_sources.append((mid, mtext))
+                    msg_sources.append((mid, mtype, mtext))
         elif message_id and text:
-            msg_sources.append((message_id, text))
+            msg_sources.append((message_id, msg_type, text))
         if quoted_msg_id and quoted:
-            msg_sources.append((quoted_msg_id, quoted))
+            msg_sources.append((quoted_msg_id, "quoted", quoted))
         for fwd_mid, fwd_text in forwarded_entries:
             if fwd_mid and fwd_text:
-                msg_sources.append((fwd_mid, fwd_text))
+                msg_sources.append((fwd_mid, "forwarded", fwd_text))
 
-        downloaded_images, img_notes = await _download_inbound_images(msg_sources)
+        downloaded_images, img_notes, failed_img_pairs = await _download_inbound_images(msg_sources)
         if img_notes:
             agent_user_text = agent_user_text + "\n\n" + "\n".join(img_notes)
 
         resource_hints: list[str] = []
-        for src_mid, src_text in msg_sources:
-            resource_hints += _build_resource_hints(src_text, src_mid, include_images=False)
+        for src_mid, src_mtype, src_text in msg_sources:
+            failed_keys_for_msg = [k for mid, k in failed_img_pairs if mid == src_mid]
+            resource_hints += _build_resource_hints(
+                src_text,
+                src_mid,
+                include_images=bool(failed_keys_for_msg),
+                image_keys=failed_keys_for_msg,
+                include_files=(src_mtype != "text"),
+            )
 
         if resource_hints:
             hint = (

@@ -6,6 +6,7 @@ import base64
 import json
 import logging
 import mimetypes
+import os
 import re
 import tempfile
 import time
@@ -147,9 +148,20 @@ async def download_lark_image(
 
     local_path: str | None = None
     if save_to_temp:
-        _LARK_IMAGE_TEMP_DIR.mkdir(parents=True, exist_ok=True)
+        _LARK_IMAGE_TEMP_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if _LARK_IMAGE_TEMP_DIR.is_symlink():
+            return {"ok": False, "error": "unsafe_temp_dir"}
+        os.chmod(_LARK_IMAGE_TEMP_DIR, 0o700)
         out_path = _LARK_IMAGE_TEMP_DIR / f"{file_key}{_mime_to_ext(media_type)}"
-        out_path.write_bytes(raw)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(out_path, flags, 0o600)
+        try:
+            f = os.fdopen(fd, "wb")
+        except Exception:
+            os.close(fd)
+            raise
+        with f:
+            f.write(raw)
         local_path = str(out_path)
 
     logger.info(

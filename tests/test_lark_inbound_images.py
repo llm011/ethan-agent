@@ -172,9 +172,9 @@ def test_debounce_preserves_per_message_ids_for_text_then_image_and_multi_image(
     ]
 
     pairs, skipped = lark_agent_mod._collect_image_pairs(
-        [(it["message_id"], it["text"]) for it in kw["merged_items"]]
+        [(it["message_id"], it["message_type"], it["text"]) for it in kw["merged_items"]]
     )
-    assert skipped == 0
+    assert skipped == []
     assert pairs == [("om_img_2", "img_v3_second")]
 
 
@@ -317,7 +317,7 @@ def test_agent_message_image_post_quoted_debounce_and_non_owner(monkeypatch):
     assert calls3 == [("om_i1", "img_v3_d1"), ("om_i2", "img_v3_d2")]
     assert len(ctx3[0].images) == 2
 
-    # 4. Quoted message containing image + download failure graceful degradation
+    # 4. Quoted message containing image + download failure graceful degradation + fallback hint preserved
     ctx4, calls4 = _run_handle_agent_message_scenario(
         monkeypatch,
         event_data={"message_type": "text"},
@@ -331,3 +331,17 @@ def test_agent_message_image_post_quoted_debounce_and_non_owner(monkeypatch):
     assert calls4 == [("om_quoted_1", "img_v3_q1")]
     assert ctx4[0].images == []
     assert "[图片下载失败: api_error_230001]" in ctx4[0].content
+    assert "--as bot --message-id om_quoted_1 --file-key img_v3_q1 --type image --output" in ctx4[0].content
+
+    # 5. msg_type == "text" with bare img_xxx literal must NOT trigger download or failure noise
+    ctx5, calls5 = _run_handle_agent_message_scenario(
+        monkeypatch,
+        event_data={"message_type": "text"},
+        message_id="om_text_literal",
+        text="日志里出现了 img_v3_literal_log 和 file_v3_literal_log",
+        quoted=("引用普通文本 img_v3_quoted_literal", "om_quoted_text"),
+    )
+    assert calls5 == []
+    assert ctx5[0].images == []
+    assert "[图片下载失败" not in ctx5[0].content
+    assert "+messages-resources-download" not in ctx5[0].content
