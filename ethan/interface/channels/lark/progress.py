@@ -38,7 +38,10 @@ _OVERFLOW_ID = "overflow"
 # 步骤行按「工具名 120 + 明细 100 + 标记开销」估算，80 行约 20KB，
 # 给骨架、计划面板和明细折叠区留出余量。
 _MAX_STEP_ROWS = 80
-_STEP_DETAIL_LIMIT = 100
+_STEP_INTENT_LIMIT = 60
+_STEP_ARGS_LIMIT = 80
+_STEP_RESULT_LIMIT = 120
+_STEP_ERROR_LIMIT = 180
 _STEP_COLOR = {"running": "blue", "done": "green", "error": "red", "cancelled": "grey", "interrupted": "orange"}
 
 
@@ -103,21 +106,62 @@ def _panel(title: str, elements: list[dict]) -> dict:
     }
 
 
-def _step_row(call: "_Call", element_id: str = "") -> dict:
-    """一条步骤一行：图标 + 工具名 + 意图/参数摘要，状态用颜色区分。
+def _single_line_preview(value: str) -> str:
+    """把多行结果折叠为单行预览，换行符统一转为 ⏎。"""
+    if not value:
+        return ""
+    lines = [ln.strip() for ln in value.splitlines() if ln.strip()]
+    return " ⏎ ".join(lines)
 
-    与 `_call_element`（展开明细用的两行格式）不同，这里只给「扫一眼知道在做什么」，
-    参数和结果摘要仍走同一套脱敏与截断。行内预算刻意收紧：步骤行数量多，
-    单行过长会让整卡体积超出飞书 30KB 限制。
-    """
+
+def _thinking_row(element_id: str = "") -> dict:
+    """模型思考状态行（不展示思考正文）。"""
+    row = {"tag": "markdown", "content": "<font color='grey'>*🤔 thinking...*</font>"}
+    if element_id:
+        row["element_id"] = element_id
+    return row
+
+
+def _step_row(call: "_Call", element_id: str = "") -> dict:
+    """一条步骤含工具行与结果/耗时行，保持与旧版一致的信息密度与脱敏边界。"""
     display = TOOL_DISPLAY.get(call.name, f"🔧 {call.name}")
     color = _STEP_COLOR.get(call.state, "grey")
-    detail = call.intent or call.args
-    body = f"**{_markdown(display, limit=120)}**"
-    if detail:
-        body += f" {_markdown(detail, limit=_STEP_DETAIL_LIMIT)}"
     mark = {"running": "◉", "done": "✓", "error": "✗", "cancelled": "■", "interrupted": "⚠"}.get(call.state, "○")
-    row = {"tag": "markdown", "content": f"<font color='{color}'>{mark}</font> {body}"}
+    line1 = f"<font color='{color}'>{mark}</font> **{_markdown(display, limit=120)}**"
+    intent = " ".join((call.intent or "").splitlines()).strip()
+    args = " ".join((call.args or "").splitlines()).strip()
+    if intent:
+        line1 += f" · *{_markdown(intent, limit=_STEP_INTENT_LIMIT)}*"
+        if args:
+            line1 += f" \\({_markdown(args, limit=_STEP_ARGS_LIMIT)}\\)"
+    elif args:
+        line1 += f" · {_markdown(args, limit=_STEP_ARGS_LIMIT)}"
+
+    if call.state == "running":
+        content = line1
+    else:
+        elapsed = max(0.0, (call.ended if call.ended is not None else time.monotonic()) - call.started)
+        duration_ms = round(elapsed * 1000)
+        dur_str = f"{duration_ms}ms" if duration_ms < 1000 else f"{duration_ms / 1000:.1f}s"
+        status_label = {
+            "done": "✓",
+            "error": "✗",
+            "cancelled": "■ 已取消",
+            "interrupted": "⚠ 已中断",
+        }.get(call.state, "○")
+        preview = _single_line_preview(call.result)
+        limit = _STEP_ERROR_LIMIT if call.state == "error" else _STEP_RESULT_LIMIT
+        if preview:
+            detail_text = _markdown(f"{status_label} {dur_str} · ") + _markdown(preview, limit=limit)
+        else:
+            detail_text = _markdown(f"{status_label} {dur_str}")
+        if call.state == "error":
+            line2 = f"<font color='red'>{detail_text}</font>"
+        else:
+            line2 = f"*{detail_text}*"
+        content = f"{line1}  \n{line2}"
+
+    row = {"tag": "markdown", "content": content}
     if element_id:
         row["element_id"] = element_id
     return row
@@ -155,6 +199,9 @@ class ProgressCard:
         self._start_task: asyncio.Task | None = None
         self._heartbeat_task: asyncio.Task | None = None
         self._calls: dict[str, _Call] = {}
+        self._timeline: list[tuple[str, str]] = []
+        self._thinking_seq = 0
+        self._thinking_shown = False
         self._anonymous = 0
         self._plan: list[dict] = []
         self._answer_ready = False
@@ -199,6 +246,19 @@ class ProgressCard:
                 if self._dirty:
                     self._schedule_flush()
 
+    async def thinking(self):
+        """在步骤流中记录一次思考状态行（同一思考阶段内去重，不展示思考正文）。"""
+        async with self._lock:
+            if self._finished or self._thinking_shown:
+                return
+            self._thinking_seq += 1
+            key = f"_thinking:{self._thinking_seq}"
+            self._timeline.append(("thinking", key))
+            self._pending_rows.add(key)
+            self._thinking_shown = True
+            self._dirty = True
+            self._schedule_flush()
+
     async def tool_event(self, event: ToolEvent):
         if not isinstance(event, ToolEvent) or event.state not in {"start", "done", "error", "cancelled"}:
             return
@@ -216,17 +276,21 @@ class ProgressCard:
                 return  # 进展汇报只在完成时上屏一次，行内容就是那句话
             call = self._calls.get(key)
             if event.state == "start":
+                self._thinking_shown = False
                 if call is None:
                     self._calls[key] = _Call(
                         _safe(event.tool_name, limit=80), _safe(event.args_summary),
                         _safe(event.intent), now,
                     )
+                    self._timeline.append(("call", key))
                     self._pending_rows.add(key)
             else:
                 if call is None:
+                    self._thinking_shown = False
                     call = _Call(_safe(event.tool_name, limit=80), _safe(event.args_summary),
                                  _safe(event.result_preview) if is_note else _safe(event.intent), now)
                     self._calls[key] = call
+                    self._timeline.append(("call", key))
                     self._pending_rows.add(key)
                 # Late duplicate start/done cannot resurrect or change a terminal call.
                 if call.state == "running":
@@ -457,14 +521,17 @@ class ProgressCard:
             ok = await self._entity.delete("placeholder") and ok
         # 同一批待追加的行合并成一次请求：慢网络下每个请求可达数秒，逐行发送会严重滞后。
         batch = []
-        for key, call in self._calls.items():
+        for kind, key in self._timeline:
             if key not in rows or key in self._row_ids:
                 continue
             if self._rows_sent + len(batch) >= _MAX_STEP_ROWS:
                 break
             row_id = f"{_STEP_ID_PREFIX}{self._rows_sent + len(batch)}"
             self._row_ids[key] = row_id
-            batch.append(_step_row(call, row_id))
+            if kind == "thinking":
+                batch.append(_thinking_row(row_id))
+            else:
+                batch.append(_step_row(self._calls[key], row_id))
         if batch:
             self._rows_sent += len(batch)
             # 到达上限时补一行溢出提示：局部模式下整卡的「另有 N 个步骤」不会渲染，
@@ -516,7 +583,7 @@ class ProgressCard:
         return f"<font color='{color}'>{footer}</font>"
 
     def _overflow_text(self) -> str:
-        return f"另有 {len(self._calls) - _MAX_STEP_ROWS} 个步骤未逐条展示"
+        return f"另有 {len(self._timeline) - _MAX_STEP_ROWS} 个步骤未逐条展示"
 
     def _running_suffix(self) -> str:
         running = sum(1 for c in self._calls.values() if c.state == "running")
@@ -564,10 +631,15 @@ class ProgressCard:
         ]
         # 步骤面板：默认展开，逐条追加。超过上限的旧步骤不再上屏，明细仍在下方折叠区。
         # 骨架位置固定（head / steps），CardKit 按 element_id 追加，不依赖下标。
-        placeholder = "" if calls else ("正在处理请求" if not self._finished else "没有工具调用")
+        placeholder = "" if (calls or self._timeline) else ("正在处理请求" if not self._finished else "没有工具调用")
         placeholder_row = {"tag": "markdown", "element_id": "placeholder", "content": _markdown(placeholder)}
-        step_rows = [_step_row(c, self._row_ids.get(k, "")) for k, c in list(self._calls.items())[:_MAX_STEP_ROWS]]
-        if len(calls) > _MAX_STEP_ROWS:
+        step_rows = [
+            _thinking_row(self._row_ids.get(k, ""))
+            if kind == "thinking"
+            else _step_row(self._calls[k], self._row_ids.get(k, ""))
+            for kind, k in self._timeline[:_MAX_STEP_ROWS]
+        ]
+        if len(self._timeline) > _MAX_STEP_ROWS:
             step_rows.append({"tag": "markdown", "element_id": _OVERFLOW_ID, "content": _markdown(self._overflow_text())})
         elements.append({
             "tag": "collapsible_panel", "element_id": "steps", "expanded": True,

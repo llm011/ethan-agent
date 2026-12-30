@@ -244,11 +244,13 @@ def test_redaction_and_no_markdown_injection(transport):
         assert "<at" not in raw
         assert "[click](https://evil)" not in raw
         assert "❌" in raw
-        # 错误明细不进折叠面板：步骤面板只放一行摘要，带错误详情的明细直接可见。
+        # 错误明细也会在步骤面板展示（已脱敏、已转义），同时在面板外直接可见。
         step_panel, *rest = panels(p._card())
         assert step_panel["element_id"] == "steps"
         assert not rest  # errors are visible outside collapsible panels
-        assert "Authorization" not in serialized(step_panel)
+        assert "RESULTSECRET" not in serialized(step_panel)
+        assert "Authorization: Bearer" in serialized(step_panel)
+        assert "redacted" in serialized(step_panel)
         await p.finish()
     run(check())
 
@@ -394,7 +396,9 @@ def test_bounds_recent_success_running_errors_and_plan(transport):
         assert "15 个并行进行中" in raw
         assert "省略 4 个失败" in raw
         assert "省略 70 个计划步骤" in raw
-        assert "recent64" in raw and "recent0 " not in raw
+        details_panel = next(panel for panel in panels(card) if panel.get("element_id") != "steps")
+        details_raw = serialized(details_panel)
+        assert "recent64" in details_raw and "recent0 " not in details_raw
         def count(value):
             if isinstance(value, dict):
                 return int("tag" in value) + sum(count(v) for v in value.values())
@@ -757,4 +761,114 @@ def test_heartbeat_does_not_patch_footer_every_frame(live):
         after = sum(1 for eid, _ in entity.patches if eid == "footer")
         assert after == before, "纯心跳不应 patch footer"
         await p.finish()
+    run(check())
+
+
+def test_step_rows_preserve_legacy_detail_and_thinking(live, monkeypatch):
+    """步骤行保留旧版详细程度：thinking 行、意图+括号参数、耗时与单行 ⏎ 预览。"""
+    now = [10.0]
+    monkeypatch.setattr(progress.time, "monotonic", lambda: now[0])
+
+    async def check():
+        p = ProgressCard("chat", "reply", "session")
+        await p.start()
+        entity = live[0]
+
+        # 思考阶段去重：连续多次 thinking 只追加一行
+        await p.thinking()
+        await p.thinking()
+        await settled(p)
+        assert len(entity.appends) == 1
+        assert entity.appends[0][1][0]["content"] == "<font color='grey'>*🤔 thinking...*</font>"
+
+        # 1) skill_read: 有 intent + args + 多行结果 -> 换行转 ⏎ + ms 耗时
+        await p.tool_event(event(
+            name="skill_read", id="t1", intent="读取技能文档", args_summary="name=demo",
+        ))
+        await settled(p)
+        s1 = entity.appends[1][1][0]
+        assert "**📖 skill\\_read** · *读取技能文档* \\(name=demo\\)" in s1["content"]
+
+        now[0] = 10.774
+        await p.tool_event(event(
+            name="skill_read", id="t1", state="done",
+            result_preview="# doc/SKILL.md\n---\nname: demo",
+        ))
+        await settled(p)
+        s1_done = [pe for eid, pe in entity.patches if eid == s1["element_id"]][-1]["content"]
+        assert "774ms" in s1_done
+        assert "\\# doc/SKILL.md ⏎ --- ⏎ name: demo" in s1_done
+
+        # 2) browser_tab: JSON 结果转义花括号/方括号，无多余未转义结构
+        now[0] = 11.0
+        await p.tool_event(event(
+            name="browser_tab", id="t2", intent="列出标签页", args_summary="action=list",
+        ))
+        now[0] = 12.25
+        await p.tool_event(event(
+            name="browser_tab", id="t2", state="done",
+            result_preview='{"tabs": [{"id": "tab_1", "url": "https://example.com"}]}',
+        ))
+        await settled(p)
+        s2_row = next(e for _, batch in entity.appends for e in batch if "browser\\_tab" in e["content"])
+        assert "**🔧 browser\\_tab** · *列出标签页* \\(action=list\\)" in s2_row["content"]
+        assert "1.2s" in s2_row["content"]
+        assert "\\{" in s2_row["content"] and "\\}" in s2_row["content"]
+
+        # 3) browser_session / browser_page + 报错结果：无 intent 且无 args 时不出现多余分隔符或空括号
+        now[0] = 13.0
+        await p.tool_event(event(name="browser_session", id="t3"))
+        now[0] = 13.15
+        await p.tool_event(event(
+            name="browser_session", id="t3", state="error",
+            result_preview="session error\npermission denied",
+        ))
+        await settled(p)
+        s3_row = next(e for _, batch in entity.appends for e in batch if "browser\\_session" in e["content"])
+        assert "**🔧 browser\\_session**  \n" in s3_row["content"]
+        assert "()" not in s3_row["content"]
+        assert "color='red'" in s3_row["content"]
+        assert "150ms" in s3_row["content"]
+        assert "session error ⏎ permission denied" in s3_row["content"]
+
+        await p.finish("done", answer_ready=True)
+
+    run(check())
+
+
+def test_step_row_edge_cases_and_omission(transport):
+    """无参数/仅参数/仅意图/超长含特殊字符均安全渲染，不制造假 thinking 行。"""
+    async def check():
+        p = ProgressCard("chat")
+        await p.start()
+        await p.tool_event(event(name="browser_page", id="p1", args_summary="action=snapshot"))
+        await p.tool_event(event(name="browser_page", id="p1", state="done", result_preview="ok"))
+        await p.tool_event(event(name="shell", id="p2", intent="仅意图无参数"))
+        await p.tool_event(event(
+            name="shell", id="p3",
+            intent="超长意图 " + "**[evil](https://example.com)** " * 10,
+            args_summary="token=SECRET " + "<at id=all></at> " * 10,
+        ))
+        await p.tool_event(event(
+            name="shell", id="p3", state="done",
+            result_preview="Authorization: Bearer TOKEN123\n" + "{key: 'val'}\n" * 30,
+        ))
+        card = p._card()
+        steps_panel = next(panel for panel in panels(card) if panel.get("element_id") == "steps")
+        steps_contents = "\n".join(
+            elem["content"] for elem in steps_panel["elements"] if elem.get("tag") == "markdown"
+        )
+        assert "thinking..." not in steps_contents
+        assert "**🔧 browser\\_page** · action=snapshot" in steps_contents
+        assert "**💻 terminal** · *仅意图无参数*" in steps_contents
+        assert "()" not in steps_contents
+        assert "SECRET" not in steps_contents
+        assert "TOKEN123" not in steps_contents
+        assert "<at" not in steps_contents
+        assert "[evil](https://example.com)" not in steps_contents
+        for elem in steps_panel["elements"]:
+            if elem.get("tag") == "markdown":
+                assert len(elem["content"]) <= 901
+        await p.finish()
+
     run(check())

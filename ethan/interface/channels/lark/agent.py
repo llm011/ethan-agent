@@ -369,7 +369,10 @@ async def _handle_agent_message(
                 logger.debug("[Lark] matched skills: %s", [s.get("name") for s in chunk.skills])
                 continue
             if isinstance(chunk, ThinkingEvent):
-                # 不展示思考正文；执行卡片的总耗时持续更新。
+                # 不展示思考正文，仅在执行卡片记录「thinking...」状态行；执行卡片的总耗时持续更新。
+                thinking_fn = getattr(progress, "thinking", None)
+                if callable(thinking_fn):
+                    await thinking_fn()
                 continue
             if isinstance(chunk, ToolEvent):
                 if chunk.state == "start":
