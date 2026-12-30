@@ -96,7 +96,7 @@ ETHAN_NO_WATCHDOG=1 .venv/bin/ethan serve --host 127.0.0.1 --port "$PORT"
 | GET | `/api/sessions/search` | 跨库搜索：主库 + 全部归档库合并（主库优先去重、`updated_at` 降序） |
 | GET | `/api/releases/android/{tag}/app-release.apk` | 公开 APK 下载；可返回 CDN 重定向 |
 
-独立入口：`/ws/browser`、`/ws/desktop` 为 WebSocket，无 `/api` 前缀；`/mcp` 和可用时的 `/kernel-tools` 为挂载的 MCP 应用；OpenAI 兼容接口在 `/v1` 下。
+独立入口：`/ws/browser`、`/ws/desktop` 为 WebSocket，无 `/api` 前缀；`/mcp` 和可用时的 `/kernel-tools` 为挂载的 MCP 应用；OpenAI 兼容接口为 `POST /v1/chat/completions` 和 `GET /v1/models`，两者共用 completions 的 Bearer API Key。`GET /v1/models` 按配置顺序返回 `{"object":"list","data":[...]}`。响应中的 `data[].id` 可直接作为 completions 的 `model`：裸 ID 无法解析回该配置项时尝试现有的 `provider/id`，两者都无法命中或 provider 未配置则略过，不额外列出别名。接口不查询上游；列表不是完整调用白名单，也不保证上游可达。
 
 文件下载除了 home / tmp jail 与扩展名限制，还要求传入 `session_id`，且该会话消息里的 file 卡片已交付此路径；跨会话凭路径读取会被拒绝。文档库属于 profile，走独立根目录 jail，不依赖某条会话的 deliver_file grant。详见 [文档库](documents.md)。
 

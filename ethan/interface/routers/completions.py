@@ -71,7 +71,30 @@ async def delete_api_key(key_id: str, request: Request):
     return {"ok": True}
 
 
-# ── /v1/chat/completions ──────────────────────────────────────────
+# ── OpenAI 兼容接口 ────────────────────────────────────────────────
+
+
+@router.get("/v1/models", dependencies=[Depends(_verify_api_key)])
+async def list_models_openai():
+    """按配置顺序列出 completions 能解析回同一配置项的标识。"""
+    config = get_config()
+    data = []
+    seen = set()
+    for entry in config.models:
+        if not entry.id or config.get_provider_config(entry.provider) is None:
+            continue
+        for selector in (entry.id, f"{entry.provider}/{entry.id}"):
+            if selector in seen:
+                continue
+            try:
+                resolved = config.get_model(selector)
+            except ValueError:  # Some digit-only strings cannot be parsed as an index.
+                continue
+            if resolved is entry:
+                data.append({"id": selector, "object": "model", "created": 0, "owned_by": entry.provider})
+                seen.add(selector)
+                break
+    return {"object": "list", "data": data}
 
 
 class CompletionMessage(BaseModel):

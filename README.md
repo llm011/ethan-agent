@@ -212,7 +212,7 @@ For provider setup, use `ethan setup` or the provider/model commands. Do not put
 
 ### API
 
-Application API routes generally have the `/api` prefix; `/v1/chat/completions`, `/v1/task-review`, `/mcp`, `/kernel-tools` and browser WebSocket paths are separate integration surfaces. `/v1/task-review` is a read-only, tool-less, stateless review endpoint with its own key scope (`network.task_review_keys`), separate from completions keys. See [task review](docs/quickstart.md#task-reviewpost-v1task-review).
+Application API routes generally have the `/api` prefix; `/v1/chat/completions`, `/v1/models`, `/v1/task-review`, `/mcp`, `/kernel-tools` and browser WebSocket paths are separate integration surfaces. OpenAI-compatible clients can use the same API key as `/v1/chat/completions` to discover configured model selectors that resolve back to the intended model with `GET /v1/models`. This list is neither a complete allowlist nor a guarantee of upstream availability. `/v1/task-review` is a read-only, tool-less, stateless review endpoint with its own key scope (`network.task_review_keys`), separate from completions keys. See [task review](docs/quickstart.md#task-reviewpost-v1task-review).
 
 ```text
 GET  /api/health
