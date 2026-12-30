@@ -13,7 +13,7 @@ import json
 import logging
 from uuid import uuid4
 
-from ethan.interface.channels.lark.client import _lark_client
+from ethan.interface.channels.lark.client import _lark_client, run_lark_io
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +49,7 @@ class CardEntity:
 
     async def _call(self, method, request):
         """在锁内执行一次 SDK 调用；取消时等线程收尾后再交还锁，避免旧状态盖掉终态。"""
-        task = asyncio.create_task(asyncio.to_thread(method, request))
+        task = asyncio.create_task(run_lark_io(method, request))
         cancelled = False
         while not task.done():
             try:

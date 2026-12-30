@@ -61,6 +61,7 @@ async def _run_debounce_flush(chat_id: str, sender_open_id: str) -> None:
         return
     merged_text = "\n".join(q["texts"])
     first_msg_id = q["message_ids"][0] if q["message_ids"] else ""
+    logger.info("[Lark] stage=debounce_flush msg=%s merged=%d", first_msg_id, len(q["texts"]))
     ts = q["ts"]
     try:
         async with _get_chat_lock(chat_id):
@@ -177,6 +178,11 @@ async def _handle_message(event_data: dict) -> None:
     if _create_ms and (_t.time() * 1000 - _create_ms) > 60_000:
         logger.info("[Lark] stale event dropped: message_id=%s age=%ds", message_id, int((_t.time() * 1000 - _create_ms) / 1000))
         return
+    if _create_ms:
+        logger.info(
+            "[Lark] stage=inbound msg=%s age_ms=%d",
+            message_id, max(0, int(_t.time() * 1000 - _create_ms)),
+        )
 
     # 发消息者 open_id（飞书按 open_id 认主人）。lark-cli 展平后字段名是 sender_id
     # （对应飞书原始 event.sender.sender_id.open_id）。

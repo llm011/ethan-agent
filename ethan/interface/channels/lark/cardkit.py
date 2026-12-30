@@ -14,7 +14,7 @@ import logging
 import time
 from uuid import uuid4
 
-from ethan.interface.channels.lark.client import _lark_client
+from ethan.interface.channels.lark.client import _lark_client, run_lark_io
 from ethan.interface.channels.lark.render import (
     _hard_wrap_outside_tables,
     _optimize_markdown_style,
@@ -102,7 +102,7 @@ class StreamingCard:
         return result
 
     async def _call(self, method, request, commit=None):
-        response = await self._settle(asyncio.to_thread(method, request), commit)
+        response = await self._settle(run_lark_io(method, request), commit)
         if response is not None and not response.success():
             logger.warning("CardKit API failed: code=%s msg=%s", response.code, response.msg)
         return response

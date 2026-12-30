@@ -152,6 +152,7 @@ class ProgressCard:
         self._ended: float | None = None
         self._state = "running"
         self._finished = False
+        self._start_task: asyncio.Task | None = None
         self._heartbeat_task: asyncio.Task | None = None
         self._calls: dict[str, _Call] = {}
         self._anonymous = 0
@@ -170,15 +171,33 @@ class ProgressCard:
         self._pending_updates: set[str] = set()  # 状态变了、需要改写的已上屏行
         self._overflow_sent = False  # 溢出提示行是否已上屏
 
-    async def start(self):
+    async def start(self, *, wait: bool = True):
         async with self._lock:
             if self._started is not None or self._finished:
                 return
             self._started = time.monotonic()
-            # Send immediately, before any tools or plan disk IO.
-            await self._publish(allow_send=True)
-            if self._message_id:
-                self._heartbeat_task = asyncio.create_task(self._heartbeat())
+            if wait:
+                # Send immediately, before any tools or plan disk IO.
+                await self._publish(allow_send=True)
+                if self._message_id:
+                    self._heartbeat_task = asyncio.create_task(self._heartbeat())
+            else:
+                initial_card = self._card()
+                self._start_task = asyncio.create_task(self._start_bg(initial_card))
+
+    async def _start_bg(self, initial_card: dict) -> None:
+        try:
+            await self._publish(allow_send=True, initial_card=initial_card)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.warning("Could not publish Lark progress card", exc_info=True)
+        async with self._lock:
+            if self._message_id and not self._finished:
+                if self._heartbeat_task is None:
+                    self._heartbeat_task = asyncio.create_task(self._heartbeat())
+                if self._dirty:
+                    self._schedule_flush()
 
     async def tool_event(self, event: ToolEvent):
         if not isinstance(event, ToolEvent) or event.state not in {"start", "done", "error", "cancelled"}:
@@ -238,7 +257,9 @@ class ProgressCard:
         """
         while True:
             async with self._lock:
-                if not self._dirty or self._message_id is None:
+                if self._message_id is None:
+                    return
+                if not self._dirty:
                     self._dirty = False
                     return
                 self._dirty = False
@@ -280,12 +301,25 @@ class ProgressCard:
                     if call.state == "running":
                         call.state, call.ended = terminal, self._ended
                         self._pending_updates.add(key)
+            start_task = self._start_task
             task = self._heartbeat_task
             if task:
                 task.cancel()
             # 终态必须上屏：标记脏数据并确保刷新任务在跑，然后等它把终态写出去。
             self._dirty = True
-            self._schedule_flush()
+            if start_task is None or start_task.done():
+                self._schedule_flush()
+        if start_task is not None and not start_task.done():
+            try:
+                await start_task
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.warning("Could not finish Lark progress start", exc_info=True)
+            async with self._lock:
+                if self._message_id:
+                    self._dirty = True
+                    self._schedule_flush()
         if task:
             try:
                 await task
@@ -309,6 +343,7 @@ class ProgressCard:
             if not pending:
                 break
         async with self._lock:
+            self._start_task = None
             self._heartbeat_task = None
             self._flush_task = None
             live = self._live
@@ -351,20 +386,20 @@ class ProgressCard:
         except Exception:
             logger.warning("Could not load session-local progress plan", exc_info=True)
 
-    async def _publish(self, *, allow_send: bool = False):
+    async def _publish(self, *, allow_send: bool = False, initial_card: dict | None = None):
         """首次发送（start 调用）。之后的状态变化走后台刷新 _flush_loop。"""
         if self._message_id is None and allow_send:
             try:
-                await self._send_initial()
+                await self._send_initial(initial_card=initial_card)
             except asyncio.CancelledError:
                 raise
             except Exception:
                 # Progress is best-effort and must never abort the answer stream.
                 logger.warning("Could not publish Lark progress card", exc_info=True)
 
-    async def _send_initial(self):
+    async def _send_initial(self, initial_card: dict | None = None):
         """首次发送：优先建 CardKit 实体（之后可逐条追加），失败回退普通卡片。"""
-        card = self._card()
+        card = initial_card if initial_card is not None else self._card()
         task = asyncio.create_task(self._entity.create(card, self.chat_id, self.reply_to_msg_id))
         try:
             self._message_id = await asyncio.shield(task)

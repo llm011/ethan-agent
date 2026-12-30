@@ -62,6 +62,8 @@ async def _handle_agent_message(
     pending = ""
 
     try:
+        import time as _lark_time
+        pre_llm_start = _lark_time.monotonic()
         from ethan.core.config import get_config
         cfg = get_config()
         # Fast lookup: in-memory cache first, then persistent file
@@ -314,7 +316,7 @@ async def _handle_agent_message(
         ttfb_time: float | None = None
         progress_msg_id: int | None = None
 
-        await progress.start()
+        await progress.start(wait=False)
 
         async def _flush_answer(force: bool = False) -> None:
             """把分片正文并入最终答案；不再创建/更新答案卡片。"""
@@ -355,6 +357,11 @@ async def _handle_agent_message(
         _cur = _aio.current_task()
         if _cur is not None:
             _lark_running_tasks.setdefault(chat_id, set()).add(_cur)
+
+        logger.info(
+            "[Lark] stage=pre_llm msg=%s elapsed_ms=%d",
+            message_id, int((_lark_time.monotonic() - pre_llm_start) * 1000),
+        )
 
         async for chunk in agent.stream_chat(context_messages):
             if isinstance(chunk, SkillsMatchedEvent):
@@ -500,6 +507,10 @@ async def _handle_agent_message(
         }
         total_ms = int((_lark_time.time() - stream_start_time) * 1000)
         ttfb_ms = int((ttfb_time - stream_start_time) * 1000) if ttfb_time else None
+        logger.info(
+            "[Lark] stage=turn_done msg=%s ttfb_ms=%s total_ms=%d",
+            message_id, ttfb_ms, total_ms,
+        )
         response = Message(
             role="assistant", content=stored_content, usage=usage_dict,
             tool_steps=collected_tool_steps or [],
