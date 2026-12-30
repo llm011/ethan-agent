@@ -21,7 +21,7 @@ from ethan.interface.channels.lark.render import (
 logger = logging.getLogger(__name__)
 
 # ── re-exports：保持原有 import 路径可用 ──────────────────────────────────────
-from ethan.interface.channels.lark.client import _lark_client  # noqa: E402
+from ethan.interface.channels.lark.client import _lark_client, run_lark_io  # noqa: E402
 from ethan.interface.channels.lark.fetch import (  # noqa: E402
     _fetch_recent_chat_messages,
     _resolve_quoted_text,
@@ -52,21 +52,11 @@ async def send_lark_notification(chat_id: str, text: str) -> bool:
     """
     import json as _json
 
-    import lark_oapi as lark
     from lark_oapi.api.im.v1 import CreateMessageRequest, CreateMessageRequestBody
 
-    from ethan.core.config import get_config
-
-    cfg = get_config()
-    lark_cfg = getattr(cfg, "lark", None)
-    if not lark_cfg or not lark_cfg.app_id:
+    client = _lark_client()
+    if client is None:
         return False
-    client = (
-        lark.Client.builder()
-        .app_id(lark_cfg.app_id)
-        .app_secret(lark_cfg.app_secret)
-        .build()
-    )
     content = _json.dumps({
         "zh_cn": {"title": "", "content": _markdown_to_post_elements(text)}
     }, ensure_ascii=False)
@@ -83,7 +73,7 @@ async def send_lark_notification(chat_id: str, text: str) -> bool:
         .build()
     )
     try:
-        resp = await asyncio.to_thread(client.im.v1.message.create, req)
+        resp = await run_lark_io(client.im.v1.message.create, req)
         if not resp.success():
             logger.warning("Lark notification failed: code=%s msg=%s", resp.code, resp.msg)
         return resp.success()
@@ -102,7 +92,6 @@ async def send_lark_image(chat_id: str, image_path: str, caption: str = "") -> b
     import json as _json
     import os as _os
 
-    import lark_oapi as lark
     from lark_oapi.api.im.v1 import (
         CreateImageRequest,
         CreateImageRequestBody,
@@ -110,18 +99,9 @@ async def send_lark_image(chat_id: str, image_path: str, caption: str = "") -> b
         CreateMessageRequestBody,
     )
 
-    from ethan.core.config import get_config
-
-    cfg = get_config()
-    lark_cfg = getattr(cfg, "lark", None)
-    if not lark_cfg or not lark_cfg.app_id:
+    client = _lark_client()
+    if client is None:
         return False
-    client = (
-        lark.Client.builder()
-        .app_id(lark_cfg.app_id)
-        .app_secret(lark_cfg.app_secret)
-        .build()
-    )
 
     path = _os.path.expanduser(image_path)
     if not _os.path.isfile(path):
@@ -140,7 +120,7 @@ async def send_lark_image(chat_id: str, image_path: str, caption: str = "") -> b
                 )
                 .build()
             )
-            upload_resp = await asyncio.to_thread(client.im.v1.image.create, upload_req)
+            upload_resp = await run_lark_io(client.im.v1.image.create, upload_req)
         if not upload_resp.success() or not upload_resp.data:
             logger.warning("Lark image upload failed: %s %s", upload_resp.code, upload_resp.msg)
             return False
@@ -158,7 +138,7 @@ async def send_lark_image(chat_id: str, image_path: str, caption: str = "") -> b
             )
             .build()
         )
-        send_resp = await asyncio.to_thread(client.im.v1.message.create, send_req)
+        send_resp = await run_lark_io(client.im.v1.message.create, send_req)
         if not send_resp.success():
             logger.warning("Lark image send failed: %s %s", send_resp.code, send_resp.msg)
             return False
@@ -200,7 +180,7 @@ async def _send_message(chat_id: str, text: str, use_card: bool, reply_to_msg_id
                 )
                 .build()
             )
-            resp = await asyncio.to_thread(client.im.v1.message.reply, req)
+            resp = await run_lark_io(client.im.v1.message.reply, req)
         else:
             req = (
                 CreateMessageRequest.builder()
@@ -214,7 +194,7 @@ async def _send_message(chat_id: str, text: str, use_card: bool, reply_to_msg_id
                 )
                 .build()
             )
-            resp = await asyncio.to_thread(client.im.v1.message.create, req)
+            resp = await run_lark_io(client.im.v1.message.create, req)
         if resp.success() and resp.data:
             return resp.data.message_id, msg_type
         logger.warning("Lark send(%s) failed: code=%s msg=%s", msg_type, resp.code, resp.msg)
@@ -253,7 +233,7 @@ async def _send_interactive_card(chat_id: str, card: dict, reply_to_msg_id: str 
                 )
                 .build()
             )
-            resp = await asyncio.to_thread(client.im.v1.message.reply, req)
+            resp = await run_lark_io(client.im.v1.message.reply, req)
         else:
             req = (
                 CreateMessageRequest.builder()
@@ -264,7 +244,7 @@ async def _send_interactive_card(chat_id: str, card: dict, reply_to_msg_id: str 
                 )
                 .build()
             )
-            resp = await asyncio.to_thread(client.im.v1.message.create, req)
+            resp = await run_lark_io(client.im.v1.message.create, req)
         if resp.success() and resp.data:
             return resp.data.message_id
         logger.warning("Lark interactive card send failed: code=%s msg=%s", resp.code, resp.msg)
@@ -299,7 +279,7 @@ async def _edit_message(message_id: str, text: str, use_card: bool, actions: lis
                 .request_body(PatchMessageRequestBody.builder().content(_render_card_content(text, actions=actions)).build())
                 .build()
             )
-            resp = await asyncio.to_thread(client.im.v1.message.patch, req)
+            resp = await run_lark_io(client.im.v1.message.patch, req)
         else:
             req = (
                 UpdateMessageRequest.builder()
@@ -312,7 +292,7 @@ async def _edit_message(message_id: str, text: str, use_card: bool, actions: lis
                 )
                 .build()
             )
-            resp = await asyncio.to_thread(client.im.v1.message.update, req)
+            resp = await run_lark_io(client.im.v1.message.update, req)
         if not resp.success():
             logger.debug("Lark edit(%s) failed: code=%s msg=%s", "card" if use_card else "post", resp.code, resp.msg)
         return resp.success()
@@ -329,7 +309,7 @@ async def _delete_message(message_id: str) -> bool:
         return False
     try:
         req = DeleteMessageRequest.builder().message_id(message_id).build()
-        resp = await asyncio.to_thread(client.im.v1.message.delete, req)
+        resp = await run_lark_io(client.im.v1.message.delete, req)
         if not resp.success():
             logger.debug("Lark delete failed: code=%s msg=%s", resp.code, resp.msg)
         return resp.success()
@@ -359,7 +339,7 @@ async def _edit_interactive_card(message_id: str, card: dict) -> bool:
             )
             .build()
         )
-        task = asyncio.create_task(asyncio.to_thread(client.im.v1.message.patch, req))
+        task = asyncio.create_task(run_lark_io(client.im.v1.message.patch, req))
         try:
             resp = await asyncio.shield(task)
         except asyncio.CancelledError:
