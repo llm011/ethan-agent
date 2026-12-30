@@ -392,7 +392,9 @@ def test_bounds_recent_success_running_errors_and_plan(transport):
         p._plan = [{"desc": "p" * 360, "status": "pending"} for _ in range(100)]
         card = p._card()
         raw = serialized(card)
-        assert "省略 35 个成功项" in raw
+        import re
+        omitted_match = re.search(r"省略 (\d+) 个成功项", raw)
+        assert omitted_match and int(omitted_match.group(1)) >= 35
         assert "15 个并行进行中" in raw
         assert "省略 4 个失败" in raw
         assert "省略 70 个计划步骤" in raw
@@ -406,11 +408,11 @@ def test_bounds_recent_success_running_errors_and_plan(transport):
                 return sum(count(v) for v in value)
             return 0
         assert count(card) <= 200
-        assert len(raw) < 100_000
+        assert len(raw.encode("utf-8")) <= 30_720
         for call in p._calls.values():
             call.args = call.intent = call.result = "<" * 360
         hostile = p._card()
-        assert len(serialized(hostile)) < 100_000
+        assert len(serialized(hostile).encode("utf-8")) <= 30_720
         def texts(value):
             if isinstance(value, dict):
                 if value.get("tag") == "markdown":
@@ -869,6 +871,91 @@ def test_step_row_edge_cases_and_omission(transport):
         for elem in steps_panel["elements"]:
             if elem.get("tag") == "markdown":
                 assert len(elem["content"]) <= 901
+        await p.finish()
+
+    run(check())
+
+
+@pytest.mark.parametrize("case_name,intent_ch,args_ch,res_ch", [
+    ("ascii_full", "i", "a", "r"),
+    ("cjk_emoji_full", "测", "参", "结"),
+    ("hostile_special_full", "<", "{", "&"),
+])
+def test_80_row_full_load_utf8_budget_and_newest_detail(transport, case_name, intent_ch, args_ch, res_ch):
+    """80 行满载（3 种最坏 case）+ 30 计划 + 8 失败 + 30 明细，整卡严格 <= 30,720 bytes 且保留最新详情。"""
+    async def check():
+        p = ProgressCard("chat")
+        await p.start()
+        for i in range(72):
+            await p.tool_event(event(
+                name="skill_read", id=f"ok{i}",
+                intent=f"意图{i} " + intent_ch * 60,
+                args_summary=f"arg={i} " + args_ch * 80,
+            ))
+            await p.tool_event(event(
+                name="skill_read", id=f"ok{i}", state="done",
+                result_preview=f"res{i} " + res_ch * 120,
+            ))
+        for i in range(8):
+            await p.tool_event(event(
+                name="shell", id=f"err{i}",
+                intent=f"失败{i} " + intent_ch * 60,
+                args_summary=f"cmd={i} " + args_ch * 80,
+            ))
+            await p.tool_event(event(
+                name="shell", id=f"err{i}", state="error",
+                result_preview=f"err{i} " + res_ch * 180,
+            ))
+        p._plan = [{"desc": f"步骤{i} " + intent_ch * 20, "status": "done" if i < 20 else "pending"} for i in range(30)]
+        card = p._card()
+        utf8_bytes = len(serialized(card).encode("utf-8"))
+        assert utf8_bytes <= 30_720, f"{case_name} exceeded 30KB: {utf8_bytes}"
+        steps_panel = next(panel for panel in panels(card) if panel.get("element_id") == "steps")
+        last_step_text = "\n".join(e["content"] for e in steps_panel["elements"])
+        assert "err7" in last_step_text
+        await p.finish()
+
+    run(check())
+
+
+def test_exact_max_steps_has_no_zero_overflow_in_live_mode(live):
+    """恰好等于 _MAX_STEP_ROWS 时不应出现「另有 0 个步骤未逐条展示」。"""
+    async def check():
+        p = ProgressCard("chat")
+        await p.start()
+        entity = live[0]
+        for i in range(_MAX):
+            await p.tool_event(event(id=f"exact{i}"))
+        await settled(p)
+        rows = [e for batch in entity.appends for e in batch[1]]
+        assert len(rows) == _MAX
+        assert all(r.get("element_id") != "overflow" for r in rows)
+        assert "另有 0 个" not in serialized(p._card())
+        await p.finish()
+
+    run(check())
+
+
+def test_live_large_batch_append_splits_under_byte_budget(live):
+    """单批待追加步骤超过字节预算时自动拆批，避免单次 append 触发 30KB 限制。"""
+    async def check():
+        p = ProgressCard("chat")
+        await p.start()
+        entity = live[0]
+        for i in range(80):
+            await p.tool_event(event(
+                name="skill_read", id=f"b{i}",
+                intent="意图 " + "x" * 60,
+                args_summary="arg=" + "y" * 80,
+            ))
+            await p.tool_event(event(
+                name="skill_read", id=f"b{i}", state="done",
+                result_preview="结果 " + "z" * 120,
+            ))
+        await settled(p)
+        assert len(entity.appends) >= 2
+        for _, batch in entity.appends:
+            assert len(json.dumps(batch, ensure_ascii=False).encode("utf-8")) <= progress._BATCH_BYTE_BUDGET
         await p.finish()
 
     run(check())
