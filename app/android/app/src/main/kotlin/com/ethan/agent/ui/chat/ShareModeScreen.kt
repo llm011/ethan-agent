@@ -4,16 +4,9 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.RectF
-import android.graphics.Typeface
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
-import android.text.Layout
-import android.text.StaticLayout
-import android.text.TextPaint
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -58,6 +51,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -76,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.ethan.agent.shared.UiMessage
+import com.ethan.agent.ui.components.SimpleMarkdown
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -105,10 +100,21 @@ private fun formatShareDuration(ms: Long): String {
     }
 }
 
-private fun snippetText(text: String, maxLen: Int = 60): String {
-    val oneLine = text.replace(Regex("\\s+"), " ").trim()
-    return if (oneLine.length > maxLen) oneLine.take(maxLen) + "…" else oneLine
-}
+private fun snippetText(text: String, maxLen: Int = 60): String =
+    stripMarkdownForSnippet(text, maxLen)
+
+private val ShareCardLightScheme = lightColorScheme(
+    primary = Color(0xFF0969DA),
+    onPrimary = Color.White,
+    background = Color.White,
+    onBackground = Color(0xFF1F2328),
+    surface = Color.White,
+    onSurface = Color(0xFF1F2328),
+    surfaceVariant = Color(0xFFF6F8FA),
+    onSurfaceVariant = Color(0xFF57606A),
+    outline = Color(0xFFD0D7DE),
+    outlineVariant = Color(0xFFE5E7EB),
+)
 
 /**
  * 默认选中「最新一轮问答」：种子是 defaultSelectedIndex（无效则取最后一条 valid），
@@ -325,23 +331,30 @@ fun ShareModeScreen(
             ) {
                 FilterChip(
                     selected = includeMeta,
+                    enabled = !cardsOnly,
                     onClick = { includeMeta = !includeMeta },
                     label = { Text("角色与时间") },
                 )
                 FilterChip(
                     selected = includeStats,
+                    enabled = !cardsOnly,
                     onClick = { includeStats = !includeStats },
                     label = { Text("统计信息") },
                 )
                 if (hasCards) {
                     FilterChip(
                         selected = includeCards,
+                        enabled = !cardsOnly,
                         onClick = { includeCards = !includeCards },
                         label = { Text("附件卡片") },
                     )
                     FilterChip(
                         selected = cardsOnly,
-                        onClick = { cardsOnly = !cardsOnly },
+                        onClick = {
+                            val next = !cardsOnly
+                            cardsOnly = next
+                            if (next) editingIndex = null
+                        },
                         label = { Text("仅导出卡片") },
                     )
                 }
@@ -372,6 +385,7 @@ fun ShareModeScreen(
                         modifier = Modifier.padding(top = 48.dp),
                     )
                 } else {
+                    MaterialTheme(colorScheme = ShareCardLightScheme) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -449,12 +463,22 @@ fun ShareModeScreen(
                                             textStyle = MaterialTheme.typography.bodyMedium,
                                         )
                                     } else if (displayContent.isNotBlank()) {
-                                        Text(
-                                            text = displayContent,
-                                            fontSize = 14.sp,
-                                            lineHeight = 22.sp,
-                                            color = Color(0xFF1F2328),
-                                        )
+                                        if (msg.role == "user") {
+                                            Text(
+                                                text = displayContent,
+                                                fontSize = 14.sp,
+                                                lineHeight = 22.sp,
+                                                color = Color(0xFF1F2328),
+                                            )
+                                        } else {
+                                            SimpleMarkdown(
+                                                text = displayContent,
+                                                textColor = Color(0xFF1F2328),
+                                                linkColor = Color(0xFF0969DA),
+                                                relaxedLeading = true,
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                        }
                                     }
                                 }
 
@@ -543,6 +567,7 @@ fun ShareModeScreen(
                             )
                         }
                     }
+                    }
                 }
             }
 
@@ -560,7 +585,7 @@ fun ShareModeScreen(
                         exporting = true
                         scope.launch {
                             val ok = withContext(Dispatchers.IO) {
-                                val bmp = renderShareBitmap(
+                                val bmp = renderMarkdownShareBitmap(
                                     messages = selectedMessages.map { (idx, m) ->
                                         m.copy(content = editedContents[idx] ?: m.content)
                                     },
@@ -594,7 +619,7 @@ fun ShareModeScreen(
                         exporting = true
                         scope.launch {
                             val file = withContext(Dispatchers.IO) {
-                                val bmp = renderShareBitmap(
+                                val bmp = renderMarkdownShareBitmap(
                                     messages = selectedMessages.map { (idx, m) ->
                                         m.copy(content = editedContents[idx] ?: m.content)
                                     },
@@ -642,150 +667,6 @@ fun ShareModeScreen(
             }
         }
     }
-}
-
-private fun renderShareBitmap(
-    messages: List<UiMessage>,
-    widthPx: Int,
-    includeMeta: Boolean,
-    includeStats: Boolean,
-    includeCards: Boolean,
-    cardsOnly: Boolean,
-): Bitmap {
-    val paddingH = (widthPx * 0.055f).toInt().coerceAtLeast(36)
-    val paddingV = 44
-    val contentWidth = widthPx - paddingH * 2
-
-    val rolePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 24f
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-    }
-    val timePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 22f
-        color = android.graphics.Color.parseColor("#8B949E")
-    }
-    val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 28f
-        color = android.graphics.Color.parseColor("#1F2328")
-    }
-    val statPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 20f
-        color = android.graphics.Color.parseColor("#57606A")
-    }
-    val logoPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 30f
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        color = android.graphics.Color.parseColor("#1F2328")
-    }
-    val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = android.graphics.Color.parseColor("#EAEEF2")
-        strokeWidth = 2f
-    }
-    val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-
-    data class Block(
-        val msg: UiMessage,
-        val bodyLayout: StaticLayout?,
-        val statsText: String?,
-    )
-
-    val blocks = messages.map { msg ->
-        val layout = if (!cardsOnly && msg.content.isNotBlank()) {
-            StaticLayout.Builder.obtain(msg.content, 0, msg.content.length, bodyPaint, contentWidth)
-                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                .setLineSpacing(8f, 1f)
-                .build()
-        } else null
-
-        val stats = if (includeStats && msg.role == "assistant" && !cardsOnly) {
-            buildList {
-                // UiMessage 没有模型字段；不要从仅含 token 计数的 Usage 推断模型。
-                val totalTokens = (msg.usage?.input ?: 0) + (msg.usage?.output ?: 0)
-                if (totalTokens > 0) add("$totalTokens tokens")
-                msg.ttfbMs?.let { add("首字 ${formatShareDuration(it)}") }
-                msg.totalDurationMs?.let { add("总计 ${formatShareDuration(it)}") }
-            }.takeIf { it.isNotEmpty() }?.joinToString("  ·  ")
-        } else null
-
-        Block(msg, layout, stats)
-    }
-
-    var totalHeight = paddingV
-    blocks.forEachIndexed { idx, block ->
-        if (includeMeta) totalHeight += 42
-        block.bodyLayout?.let { totalHeight += it.height + 14 }
-        if (includeCards && block.msg.cards.isNotEmpty()) {
-            totalHeight += block.msg.cards.size * 52 + 12
-        }
-        block.statsText?.let { totalHeight += 36 }
-        if (idx < blocks.lastIndex) totalHeight += 32
-    }
-    totalHeight += 68 + paddingV
-
-    val bitmap = Bitmap.createBitmap(widthPx, totalHeight.coerceAtLeast(200), Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bitmap)
-    canvas.drawColor(android.graphics.Color.WHITE)
-
-    var y = paddingV.toFloat()
-    blocks.forEachIndexed { idx, block ->
-        val msg = block.msg
-        if (includeMeta) {
-            val isUser = msg.role == "user"
-            val label = if (isUser) "你" else "Ethan"
-            badgeBgPaint.color = android.graphics.Color.parseColor(if (isUser) "#DDF4FF" else "#EAEEF2")
-            rolePaint.color = android.graphics.Color.parseColor(if (isUser) "#0969DA" else "#1F2328")
-            val textW = rolePaint.measureText(label)
-            val badgeRect = RectF(paddingH.toFloat(), y, paddingH + textW + 28f, y + 34f)
-            canvas.drawRoundRect(badgeRect, 10f, 10f, badgeBgPaint)
-            canvas.drawText(label, paddingH + 14f, y + 25f, rolePaint)
-
-            val timeStr = formatShareTime(msg.createdAt)
-            if (timeStr.isNotEmpty()) {
-                canvas.drawText(timeStr, badgeRect.right + 16f, y + 25f, timePaint)
-            }
-            y += 42f
-        }
-
-        block.bodyLayout?.let { layout ->
-            canvas.save()
-            canvas.translate(paddingH.toFloat(), y)
-            layout.draw(canvas)
-            canvas.restore()
-            y += layout.height + 14f
-        }
-
-        if (includeCards && msg.cards.isNotEmpty()) {
-            badgeBgPaint.color = android.graphics.Color.parseColor("#F6F8FA")
-            msg.cards.forEach { card ->
-                val rect = RectF(paddingH.toFloat(), y, (widthPx - paddingH).toFloat(), y + 44f)
-                canvas.drawRoundRect(rect, 10f, 10f, badgeBgPaint)
-                canvas.drawText(card.title?.takeIf { it.isNotBlank() } ?: card.filename.ifBlank { card.path.ifBlank { "附件" } }, paddingH + 16f, y + 29f, statPaint)
-                y += 52f
-            }
-            y += 12f
-        }
-
-        block.statsText?.let { stats ->
-            canvas.drawText(stats, paddingH.toFloat(), y + 22f, statPaint)
-            y += 36f
-        }
-
-        if (idx < blocks.lastIndex) {
-            y += 14f
-            canvas.drawLine(paddingH.toFloat(), y, (widthPx - paddingH).toFloat(), y, dividerPaint)
-            y += 18f
-        }
-    }
-
-    y += 16f
-    canvas.drawLine(paddingH.toFloat(), y, (widthPx - paddingH).toFloat(), y, dividerPaint)
-    y += 40f
-    canvas.drawText("Ethan", paddingH.toFloat(), y, logoPaint)
-    val dateStr = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date())
-    val dateW = timePaint.measureText(dateStr)
-    canvas.drawText(dateStr, widthPx - paddingH - dateW, y, timePaint)
-
-    return bitmap
 }
 
 private fun saveBitmapToCache(context: Context, bitmap: Bitmap): File? {

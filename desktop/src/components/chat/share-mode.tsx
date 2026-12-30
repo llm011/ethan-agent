@@ -24,8 +24,17 @@ function fmtDur(ms: number): string {
 }
 
 function snippet(text: string, n = 80): string {
-  const oneLine = text.replace(/\s+/g, " ").trim();
-  return oneLine.length > n ? oneLine.slice(0, n) + "…" : oneLine;
+  const cleaned = text
+    .replace(/```[\s\S]*?```/g, " [代码] ")
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
+    .replace(/^\s{0,3}>\s?/gm, "")
+    .replace(/(\*\*|__|~~|\*|_)/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned.length > n ? cleaned.slice(0, n) + "…" : cleaned;
 }
 
 function keyOf(m: Message, i: number): string {
@@ -65,6 +74,7 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
   const [editedContent, setEditedContent] = useState<Record<string, string>>({});
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [cardWidth, setCardWidth] = useState<number>(0);
+  const [mobileSelectorOpen, setMobileSelectorOpen] = useState(false);
   const previewRef = useRef<HTMLDivElement>(null);
   const imageRevision = useRef(0);
 
@@ -198,20 +208,20 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-0 sm:p-4"
       onClick={onClose}
     >
       <div
-        className="flex h-[90dvh] w-full min-w-0 max-w-[1600px] flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl"
+        className="flex h-[100dvh] w-full min-w-0 max-w-[1600px] flex-col overflow-hidden rounded-none border-0 border-border bg-background shadow-2xl sm:h-[90dvh] sm:rounded-xl sm:border"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 头部 */}
-        <div className="flex items-center justify-between border-b border-border px-5 py-3">
+        <div className="flex items-center justify-between border-b border-border px-4 py-2.5 sm:px-5 sm:py-3">
           <div>
             <h2 className="flex items-center gap-2 text-sm font-semibold">
               <Share2 className="h-4 w-4" /> 分享对话
             </h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">
+            <p className="mt-0.5 hidden text-xs text-muted-foreground sm:block">
               勾选要分享的消息，生成一张图片（可下载 / 复制到剪贴板）
             </p>
           </div>
@@ -228,9 +238,29 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
 
         {/* 主体：左选右预览 */}
         <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
-          {/* 左侧：消息勾选列表 */}
-          <div className="max-h-32 w-full shrink-0 overflow-y-auto border-b border-border p-3 sm:max-h-none sm:w-56 sm:border-b-0 sm:border-r lg:w-64">
-            <div className="mb-2 text-xs font-medium text-muted-foreground">
+          {/* 移动端可折叠的消息选择条 */}
+          <div className="flex items-center justify-between border-b border-border bg-muted/20 px-4 py-2 sm:hidden">
+            <span className="text-xs text-muted-foreground">
+              已选 <strong className="font-medium text-foreground">{selectedMessages.length}</strong> / {messages.length} 条消息
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-xs text-primary"
+              onClick={() => setMobileSelectorOpen((v) => !v)}
+            >
+              {mobileSelectorOpen ? "收起选择" : "选择消息"}
+            </Button>
+          </div>
+
+          {/* 左侧：消息勾选列表（移动端默认折叠，桌面端常驻） */}
+          <div
+            className={`${
+              mobileSelectorOpen ? "block max-h-48" : "hidden"
+            } w-full shrink-0 overflow-y-auto border-b border-border p-3 sm:block sm:max-h-none sm:w-56 sm:border-b-0 sm:border-r lg:w-64`}
+          >
+            <div className="mb-2 hidden text-xs font-medium text-muted-foreground sm:block">
               本会话 {messages.length} 条消息
             </div>
             <div className="space-y-1.5">
@@ -303,7 +333,7 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
                   </>
                 )}
               </div>
-              <div className="flex flex-wrap items-center gap-3">
+              <div className="hidden flex-wrap items-center gap-3 sm:flex">
                 <span className="text-xs text-muted-foreground">已选 {selectedMessages.length} 条</span>
                 <div className="inline-flex overflow-hidden rounded-md border border-border">
                   {SHARE_WIDTHS.map((w, i) => (
@@ -454,7 +484,7 @@ export function ShareMode({ open, messages, defaultSelectedKey, onClose }: Share
         </div>
 
         {/* 底部操作条 */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-5 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:gap-3 sm:px-5 sm:py-3">
           <div className="min-w-0 flex-1 text-xs">
             {saveInfo ? (
               <div className="flex items-center gap-2">
