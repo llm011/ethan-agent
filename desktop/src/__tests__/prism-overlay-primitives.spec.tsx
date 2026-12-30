@@ -332,4 +332,25 @@ describe("Tooltip 兼容层（Prism 0.2.0 样式桥接）", () => {
     );
     expect(directArrowSiblings).toHaveLength(0);
   });
+
+  it("传入 arrow={false} 时不渲染 .prism-arrow", async () => {
+    render(
+      <TooltipProvider delay={0}>
+        <Tooltip>
+          <TooltipTrigger>无箭头</TooltipTrigger>
+          <TooltipContent arrow={false}>纯气泡提示</TooltipContent>
+        </Tooltip>
+      </TooltipProvider>,
+    );
+
+    const trigger = screen.getByRole("button", { name: "无箭头" });
+    fireEvent.pointerEnter(trigger);
+    fireEvent.mouseEnter(trigger);
+
+    const content = await screen.findByText("纯气泡提示");
+    const popup = content.closest("[data-slot='tooltip-content']") as HTMLElement | null;
+    expect(popup).toBeTruthy();
+    expect(popup?.querySelector(".prism-arrow")).toBeNull();
+    expect(popup?.parentElement?.querySelector(".prism-arrow")).toBeNull();
+  });
 });

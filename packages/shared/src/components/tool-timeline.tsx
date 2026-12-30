@@ -456,9 +456,9 @@ function ArgsPopover({ text, maxW = "max-w-[800px]", onFetchFull }: { text: stri
         side="bottom"
         align="start"
         sideOffset={4}
-        className="max-w-[min(80vw,500px)]! max-h-[200px] overflow-auto bg-popover text-popover-foreground shadow-md font-mono text-xs whitespace-pre-wrap break-words px-3 py-2 rounded-md border"
+        className="max-w-[min(80vw,500px)]! p-0 bg-popover text-popover-foreground shadow-md font-mono text-xs whitespace-pre-wrap break-words rounded-md border"
       >
-        {text}
+        <div className="max-h-[200px] overflow-auto px-3 py-2">{text}</div>
       </TooltipContent>
     </Tooltip>
   );
