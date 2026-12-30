@@ -181,7 +181,7 @@ Ethan 提供兼容的 HTTP API，可以用任何 HTTP 客户端或脚本调用�
 
 ### 前提：鉴权
 
-下方 `/api/chat` 示例使用 Web 登录 Token（`network.auth_token`，可在自己的终端用 `ethan web token` 查看）。**Settings → API Keys** 生成的是 `/v1/chat/completions` 的 API Key；OpenAI 客户端应使用该接口与相应 Key，不能混淆这两套接口。
+下方 `/api/chat` 示例使用 Web 登录 Token（`network.auth_token`，可在自己的终端用 `ethan web token` 查看）。**Settings → API Keys** 生成的是 OpenAI 兼容接口用的 API Key：提交对话用 `POST /v1/chat/completions`，查看已配置的模型 ID 用 `GET /v1/models`。两者都通过 `Authorization: Bearer <API Key>` 鉴权，不能使用 Web 登录 Token。
 
 ### 发起对话请求
 

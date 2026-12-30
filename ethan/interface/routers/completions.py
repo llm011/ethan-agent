@@ -71,7 +71,19 @@ async def delete_api_key(key_id: str, request: Request):
     return {"ok": True}
 
 
-# ── /v1/chat/completions ──────────────────────────────────────────
+# ── OpenAI 兼容接口 ────────────────────────────────────────────────
+
+
+@router.get("/v1/models", dependencies=[Depends(_verify_api_key)])
+async def list_models_openai():
+    """按配置顺序列出模型 ID，不查询上游或额外列出别名。"""
+    return {
+        "object": "list",
+        "data": [
+            {"id": m.id, "object": "model", "created": 0, "owned_by": m.provider}
+            for m in get_config().models
+        ],
+    }
 
 
 class CompletionMessage(BaseModel):
