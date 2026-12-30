@@ -1,5 +1,5 @@
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, Copy, WrapText } from "lucide-react";
 
 interface PlainCodeBlockProps {
@@ -10,6 +10,17 @@ interface PlainCodeBlockProps {
 export function PlainCodeBlock({ code, className = "" }: PlainCodeBlockProps) {
   const [copied, setCopied] = useState(false);
   const [wrap, setWrap] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const pre = containerRef.current?.querySelector("pre");
+    if (!pre) return;
+    const inShare = Boolean(containerRef.current?.closest(".share-prose"));
+    const shouldWrap = wrap || inShare;
+    pre.style.whiteSpace = shouldWrap ? "pre-wrap" : "pre";
+    pre.style.overflowWrap = shouldWrap ? "anywhere" : "normal";
+    pre.style.overflowX = shouldWrap ? "hidden" : "auto";
+  }, [wrap]);
 
   const handleCopy = async () => {
     await navigator.clipboard.writeText(code);
@@ -20,7 +31,7 @@ export function PlainCodeBlock({ code, className = "" }: PlainCodeBlockProps) {
   // data-scrollbar-autohide：横向滚动条自动隐藏（由对话容器的事件委托驱动，
   // 见 shared/lib/scrollbar-autohide.ts 的 delegate 选项）。
   return (
-    <div className={`relative group my-3 ${className}`}>
+    <div ref={containerRef} className={`relative group my-3 ${className}`}>
       <div className="absolute right-2 top-2 z-10 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
         <button
           onClick={() => setWrap((v) => !v)}

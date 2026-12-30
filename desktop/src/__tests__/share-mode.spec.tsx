@@ -128,6 +128,23 @@ for (const [name, Component] of [["Web", WebShare], ["Desktop", DesktopShare]] a
       fireEvent.click(screen.getByText("显示模型与耗时"));
       await waitFor(() => expect(screen.queryByText("复制图片")).toBeNull());
     });
+    it("toggles mobile message selector and strips markdown markers in snippets", () => {
+      const mdProps = {
+        ...props,
+        messages: [
+          { role: "user", content: "## 问题\n请看 **详情**", created_at: 1700000000 },
+          { role: "assistant", content: "# 结论\n使用 `code()` 和 [文档](https://example.com)", created_at: 1700000005 },
+        ],
+      } as React.ComponentProps<typeof Component>;
+      render(<Component {...mdProps} />);
+      const toggle = screen.getByText("选择消息");
+      fireEvent.click(toggle);
+      expect(screen.getByText("收起选择")).toBeTruthy();
+      expect(screen.getByText("问题 请看 详情")).toBeTruthy();
+      expect(screen.getByText("结论 使用 code() 和 文档")).toBeTruthy();
+      fireEvent.click(screen.getByText("收起选择"));
+      expect(screen.getByText("选择消息")).toBeTruthy();
+    });
   });
 }
 

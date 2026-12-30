@@ -775,6 +775,8 @@
   background: rgba(175, 184, 195, 0.2);
   padding: 0.15em 0.4em;
   border-radius: 5px;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .share-prose pre {
   background: #f6f8fa;
