@@ -54,6 +54,22 @@ private val FENCE_CLOSE_RE = Regex("""^\s*```\s*$""")
 private val TABLE_SEP_CELL_RE = Regex(""":?-{1,}:?""")
 private val BOLD_INNER_SPACE_RE = Regex("""\*\*[ \t]*((?:[^*\n]|\*(?!\*))+?)[ \t]*\*\*""")
 
+internal const val MAX_SHARE_BITMAP_HEIGHT_PX = 16_384
+internal const val MAX_SHARE_BITMAP_PIXELS = 24_000_000L
+
+internal fun capShareBitmapHeight(
+    requestedHeight: Int,
+    widthPx: Int,
+    maxHeightPx: Int = MAX_SHARE_BITMAP_HEIGHT_PX,
+    maxPixels: Long = MAX_SHARE_BITMAP_PIXELS,
+): Pair<Int, Boolean> {
+    val safeWidth = widthPx.coerceAtLeast(1)
+    val byPixels = (maxPixels / safeWidth).toInt().coerceAtLeast(400)
+    val maxAllowed = minOf(maxHeightPx, byPixels)
+    val clamped = requestedHeight.coerceAtLeast(200).coerceAtMost(maxAllowed)
+    return clamped to (requestedHeight > maxAllowed)
+}
+
 internal fun stripMarkdownForSnippet(text: String, maxLen: Int = 60): String {
     val cleaned = text
         .replace(Regex("""```[\s\S]*?```"""), " [代码] ")
@@ -62,7 +78,11 @@ internal fun stripMarkdownForSnippet(text: String, maxLen: Int = 60): String {
         .replace(Regex("""`([^`]+)`"""), "$1")
         .replace(Regex("""^\s{0,3}#{1,6}\s+""", RegexOption.MULTILINE), "")
         .replace(Regex("""^\s{0,3}>\s?""", RegexOption.MULTILINE), "")
-        .replace(Regex("""(\*\*|__|~~|\*|_)"""), "")
+        .replace(Regex("""\*\*([^\n*]+?)\*\*"""), "$1")
+        .replace(Regex("""~~([^\n~]+?)~~"""), "$1")
+        .replace(Regex("""(^|[^\p{L}\p{N}_])__([^\n_]+?)__(?=[^\p{L}\p{N}_]|$)"""), "$1$2")
+        .replace(Regex("""(^|[^\p{L}\p{N}_])_([^\n_]+?)_(?=[^\p{L}\p{N}_]|$)"""), "$1$2")
+        .replace(Regex("""(?<!\*)\*(\S[^\n*]*?\S|\S)\*(?!\*)"""), "$1")
         .replace(Regex("""\s+"""), " ")
         .trim()
     return if (cleaned.length > maxLen) cleaned.take(maxLen) + "…" else cleaned
@@ -194,6 +214,8 @@ internal fun parseShareMarkdownBlocks(markdown: String): List<ShareMdBlock> {
     return blocks
 }
 
+private fun isWordChar(c: Char): Boolean = c.isLetterOrDigit() || c == '_'
+
 internal fun parseShareInlineRuns(rawText: String): List<ShareMdRun> {
     val text = BOLD_INNER_SPACE_RE.replace(rawText) { m ->
         val inner = m.groupValues[1].trim()
@@ -237,11 +259,13 @@ internal fun parseShareInlineRuns(rawText: String): List<ShareMdRun> {
             }
         }
 
-        // Bold: **...** or __...__
+        // Bold: **...** or __...__ (word-boundary guarded for __)
         if (i + 1 < text.length && ((text[i] == '*' && text[i + 1] == '*') || (text[i] == '_' && text[i + 1] == '_'))) {
             val delim = text.substring(i, i + 2)
-            val end = text.indexOf(delim, i + 2)
-            if (end > i + 2) {
+            val boundaryOk = delim != "__" || (i == 0 || !isWordChar(text[i - 1]))
+            val end = if (boundaryOk) text.indexOf(delim, i + 2) else -1
+            val endBoundaryOk = end > i + 2 && (delim != "__" || (end + 2 >= text.length || !isWordChar(text[end + 2])))
+            if (endBoundaryOk) {
                 flushPlain()
                 runs += ShareMdRun(text.substring(i + 2, end), bold = true)
                 i = end + 2
@@ -260,11 +284,16 @@ internal fun parseShareInlineRuns(rawText: String): List<ShareMdRun> {
             }
         }
 
-        // Italic: *...* or _..._
+        // Italic: *...* or _..._ (CommonMark intraword underscore guard)
         if ((text[i] == '*' || text[i] == '_') && (i + 1 >= text.length || text[i + 1] != text[i])) {
             val ch = text[i]
-            val end = text.indexOf(ch, i + 1)
-            if (end > i + 1 && text[i + 1] != ' ' && text[end - 1] != ' ') {
+            val startBoundaryOk = ch != '_' || (i == 0 || !isWordChar(text[i - 1]))
+            val end = if (startBoundaryOk) text.indexOf(ch, i + 1) else -1
+            val endBoundaryOk = end > i + 1 &&
+                text[i + 1] != ' ' &&
+                text[end - 1] != ' ' &&
+                (ch != '_' || (end + 1 >= text.length || !isWordChar(text[end + 1])))
+            if (endBoundaryOk) {
                 flushPlain()
                 runs += ShareMdRun(text.substring(i + 1, end), italic = true)
                 i = end + 1
@@ -624,73 +653,123 @@ internal fun renderMarkdownShareBitmap(
         Block(msg, elements, stats)
     }
 
-    var totalHeight = paddingV
+    val footerReserve = 68 + paddingV
+    val truncationReserve = 42
+    var rawHeight = paddingV
     blocks.forEachIndexed { idx, block ->
-        if (includeMeta) totalHeight += 42
-        totalHeight += block.elements.sumOf { it.height }
+        if (includeMeta) rawHeight += 42
+        rawHeight += block.elements.sumOf { it.height }
         if (includeCards && block.msg.cards.isNotEmpty()) {
-            totalHeight += block.msg.cards.size * 52 + 12
+            rawHeight += block.msg.cards.size * 52 + 12
         }
-        block.statsText?.let { totalHeight += 36 }
-        if (idx < blocks.lastIndex) totalHeight += 32
+        block.statsText?.let { rawHeight += 36 }
+        if (idx < blocks.lastIndex) rawHeight += 32
     }
-    totalHeight += 68 + paddingV
+    rawHeight += footerReserve
 
-    val bitmap = Bitmap.createBitmap(widthPx, totalHeight.coerceAtLeast(200), Bitmap.Config.ARGB_8888)
+    val (cappedHeight, needsTruncation) = capShareBitmapHeight(rawHeight, widthPx)
+    val contentLimitY = (cappedHeight - footerReserve - (if (needsTruncation) truncationReserve else 0))
+        .coerceAtLeast(paddingV + 60)
+
+    // Pre-walk to compute exact final height when truncated cleanly at element boundaries
+    var actualEndY = paddingV
+    var truncated = false
+    run layoutMeasure@{
+        blocks.forEachIndexed { idx, block ->
+            if (includeMeta) {
+                if (actualEndY + 42 > contentLimitY) { truncated = true; return@layoutMeasure }
+                actualEndY += 42
+            }
+            block.elements.forEach { el ->
+                if (actualEndY + el.height > contentLimitY) { truncated = true; return@layoutMeasure }
+                actualEndY += el.height
+            }
+            if (includeCards && block.msg.cards.isNotEmpty()) {
+                val h = block.msg.cards.size * 52 + 12
+                if (actualEndY + h > contentLimitY) { truncated = true; return@layoutMeasure }
+                actualEndY += h
+            }
+            block.statsText?.let {
+                if (actualEndY + 36 > contentLimitY) { truncated = true; return@layoutMeasure }
+                actualEndY += 36
+            }
+            if (idx < blocks.lastIndex) {
+                if (actualEndY + 32 > contentLimitY) { truncated = true; return@layoutMeasure }
+                actualEndY += 32
+            }
+        }
+    }
+    val finalHeight = (actualEndY + (if (truncated) truncationReserve else 0) + footerReserve)
+        .coerceIn(200, cappedHeight)
+
+    val bitmap = Bitmap.createBitmap(widthPx, finalHeight, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     canvas.drawColor(android.graphics.Color.WHITE)
 
     var y = paddingV.toFloat()
-    blocks.forEachIndexed { idx, block ->
-        val msg = block.msg
-        if (includeMeta) {
-            val isUser = msg.role == "user"
-            val label = if (isUser) "你" else "Ethan"
-            badgeBgPaint.color = android.graphics.Color.parseColor(if (isUser) "#DDF4FF" else "#EAEEF2")
-            rolePaint.color = android.graphics.Color.parseColor(if (isUser) "#0969DA" else "#1F2328")
-            val textW = rolePaint.measureText(label)
-            val badgeRect = RectF(paddingH.toFloat(), y, paddingH + textW + 28f, y + 34f)
-            canvas.drawRoundRect(badgeRect, 10f, 10f, badgeBgPaint)
-            canvas.drawText(label, paddingH + 14f, y + 25f, rolePaint)
+    run drawLoop@{
+        blocks.forEachIndexed { idx, block ->
+            val msg = block.msg
+            if (includeMeta) {
+                if (y + 42 > contentLimitY) return@drawLoop
+                val isUser = msg.role == "user"
+                val label = if (isUser) "你" else "Ethan"
+                badgeBgPaint.color = android.graphics.Color.parseColor(if (isUser) "#DDF4FF" else "#EAEEF2")
+                rolePaint.color = android.graphics.Color.parseColor(if (isUser) "#0969DA" else "#1F2328")
+                val textW = rolePaint.measureText(label)
+                val badgeRect = RectF(paddingH.toFloat(), y, paddingH + textW + 28f, y + 34f)
+                canvas.drawRoundRect(badgeRect, 10f, 10f, badgeBgPaint)
+                canvas.drawText(label, paddingH + 14f, y + 25f, rolePaint)
 
-            val timeStr = formatBitmapTime(msg.createdAt)
-            if (timeStr.isNotEmpty()) {
-                canvas.drawText(timeStr, badgeRect.right + 16f, y + 25f, timePaint)
+                val timeStr = formatBitmapTime(msg.createdAt)
+                if (timeStr.isNotEmpty()) {
+                    canvas.drawText(timeStr, badgeRect.right + 16f, y + 25f, timePaint)
+                }
+                y += 42f
             }
-            y += 42f
-        }
 
-        block.elements.forEach { el ->
-            el.draw(canvas, paddingH.toFloat(), y)
-            y += el.height
-        }
-
-        if (includeCards && msg.cards.isNotEmpty()) {
-            badgeBgPaint.color = android.graphics.Color.parseColor("#F6F8FA")
-            msg.cards.forEach { card ->
-                val rect = RectF(paddingH.toFloat(), y, (widthPx - paddingH).toFloat(), y + 44f)
-                canvas.drawRoundRect(rect, 10f, 10f, badgeBgPaint)
-                canvas.drawText(
-                    card.title?.takeIf { it.isNotBlank() } ?: card.filename.ifBlank { card.path.ifBlank { "附件" } },
-                    paddingH + 16f,
-                    y + 29f,
-                    statPaint,
-                )
-                y += 52f
+            block.elements.forEach { el ->
+                if (y + el.height > contentLimitY) return@drawLoop
+                el.draw(canvas, paddingH.toFloat(), y)
+                y += el.height
             }
-            y += 12f
-        }
 
-        block.statsText?.let { stats ->
-            canvas.drawText(stats, paddingH.toFloat(), y + 22f, statPaint)
-            y += 36f
-        }
+            if (includeCards && msg.cards.isNotEmpty()) {
+                val cardsH = msg.cards.size * 52 + 12
+                if (y + cardsH > contentLimitY) return@drawLoop
+                badgeBgPaint.color = android.graphics.Color.parseColor("#F6F8FA")
+                msg.cards.forEach { card ->
+                    val rect = RectF(paddingH.toFloat(), y, (widthPx - paddingH).toFloat(), y + 44f)
+                    canvas.drawRoundRect(rect, 10f, 10f, badgeBgPaint)
+                    canvas.drawText(
+                        card.title?.takeIf { it.isNotBlank() } ?: card.filename.ifBlank { card.path.ifBlank { "附件" } },
+                        paddingH + 16f,
+                        y + 29f,
+                        statPaint,
+                    )
+                    y += 52f
+                }
+                y += 12f
+            }
 
-        if (idx < blocks.lastIndex) {
-            y += 14f
-            canvas.drawLine(paddingH.toFloat(), y, (widthPx - paddingH).toFloat(), y, dividerPaint)
-            y += 18f
+            block.statsText?.let { stats ->
+                if (y + 36 > contentLimitY) return@drawLoop
+                canvas.drawText(stats, paddingH.toFloat(), y + 22f, statPaint)
+                y += 36f
+            }
+
+            if (idx < blocks.lastIndex) {
+                if (y + 32 > contentLimitY) return@drawLoop
+                y += 14f
+                canvas.drawLine(paddingH.toFloat(), y, (widthPx - paddingH).toFloat(), y, dividerPaint)
+                y += 18f
+            }
         }
+    }
+
+    if (truncated) {
+        canvas.drawText("内容过长，已截断部分内容", paddingH.toFloat(), y + 24f, timePaint)
+        y += truncationReserve
     }
 
     y += 16f

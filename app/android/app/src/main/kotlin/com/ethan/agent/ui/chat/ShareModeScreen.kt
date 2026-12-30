@@ -585,17 +585,27 @@ fun ShareModeScreen(
                         exporting = true
                         scope.launch {
                             val ok = withContext(Dispatchers.IO) {
-                                val bmp = renderMarkdownShareBitmap(
-                                    messages = selectedMessages.map { (idx, m) ->
-                                        m.copy(content = editedContents[idx] ?: m.content)
-                                    },
-                                    widthPx = widthPreset.pxWidth,
-                                    includeMeta = includeMeta,
-                                    includeStats = includeStats,
-                                    includeCards = includeCards,
-                                    cardsOnly = cardsOnly,
-                                )
-                                saveBitmapToGallery(context, bmp)
+                                try {
+                                    val bmp = renderMarkdownShareBitmap(
+                                        messages = selectedMessages.map { (idx, m) ->
+                                            m.copy(content = editedContents[idx] ?: m.content)
+                                        },
+                                        widthPx = widthPreset.pxWidth,
+                                        includeMeta = includeMeta,
+                                        includeStats = includeStats,
+                                        includeCards = includeCards,
+                                        cardsOnly = cardsOnly,
+                                    )
+                                    try {
+                                        saveBitmapToGallery(context, bmp)
+                                    } finally {
+                                        bmp.recycle()
+                                    }
+                                } catch (_: OutOfMemoryError) {
+                                    false
+                                } catch (_: IllegalArgumentException) {
+                                    false
+                                }
                             }
                             exporting = false
                             Toast.makeText(
@@ -619,17 +629,27 @@ fun ShareModeScreen(
                         exporting = true
                         scope.launch {
                             val file = withContext(Dispatchers.IO) {
-                                val bmp = renderMarkdownShareBitmap(
-                                    messages = selectedMessages.map { (idx, m) ->
-                                        m.copy(content = editedContents[idx] ?: m.content)
-                                    },
-                                    widthPx = widthPreset.pxWidth,
-                                    includeMeta = includeMeta,
-                                    includeStats = includeStats,
-                                    includeCards = includeCards,
-                                    cardsOnly = cardsOnly,
-                                )
-                                saveBitmapToCache(context, bmp)
+                                try {
+                                    val bmp = renderMarkdownShareBitmap(
+                                        messages = selectedMessages.map { (idx, m) ->
+                                            m.copy(content = editedContents[idx] ?: m.content)
+                                        },
+                                        widthPx = widthPreset.pxWidth,
+                                        includeMeta = includeMeta,
+                                        includeStats = includeStats,
+                                        includeCards = includeCards,
+                                        cardsOnly = cardsOnly,
+                                    )
+                                    try {
+                                        saveBitmapToCache(context, bmp)
+                                    } finally {
+                                        bmp.recycle()
+                                    }
+                                } catch (_: OutOfMemoryError) {
+                                    null
+                                } catch (_: IllegalArgumentException) {
+                                    null
+                                }
                             }
                             exporting = false
                             if (file != null) {

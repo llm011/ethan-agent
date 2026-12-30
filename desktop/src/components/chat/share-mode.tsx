@@ -31,7 +31,11 @@ function snippet(text: string, n = 80): string {
     .replace(/`([^`]+)`/g, "$1")
     .replace(/^\s{0,3}#{1,6}\s+/gm, "")
     .replace(/^\s{0,3}>\s?/gm, "")
-    .replace(/(\*\*|__|~~|\*|_)/g, "")
+    .replace(/\*\*([^\n*]+?)\*\*/g, "$1")
+    .replace(/~~([^\n~]+?)~~/g, "$1")
+    .replace(/(^|[^\p{L}\p{N}_])__([^\n_]+?)__(?=[^\p{L}\p{N}_]|$)/gu, "$1$2")
+    .replace(/(^|[^\p{L}\p{N}_])_([^\n_]+?)_(?=[^\p{L}\p{N}_]|$)/gu, "$1$2")
+    .replace(/(?<!\*)\*(\S[^\n*]*?\S|\S)\*(?!\*)/g, "$1")
     .replace(/\s+/g, " ")
     .trim();
   return cleaned.length > n ? cleaned.slice(0, n) + "…" : cleaned;
