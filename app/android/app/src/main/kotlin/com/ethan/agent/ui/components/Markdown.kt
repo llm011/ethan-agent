@@ -48,7 +48,7 @@ import dev.jeziellago.compose.markdowntext.MarkdownText
  * Parsed token from a Markdown string.
  * Inline Markdown is rendered by [MarkdownText]; fenced code blocks are handled natively.
  */
-private sealed interface MdToken {
+internal sealed interface MdToken {
     data class Text(val value: String) : MdToken
     data class FencedCode(val lang: String, val code: String) : MdToken
     data class Table(val headers: List<String>, val rows: List<List<String>>) : MdToken
@@ -70,7 +70,7 @@ private fun parseTableRow(line: String): List<String> =
 private fun isSeparatorLine(line: String): Boolean =
     line.trim().removePrefix("|").removeSuffix("|").split("|").all { it.trim().matches(Regex(""":?-{1,}:?""")) }
 
-private val HEADING_RE = Regex("""^(#{1,6})\\s+(.*)$""")
+private val HEADING_RE = Regex("""^(#{1,6})\s+(.*)$""")
 
 /*
  * Second pass: pull `# 标题` 行出来。标题行必须独占一行，且不在代码块里
@@ -160,7 +160,7 @@ private fun normalizeDocLink(url: String): String =
         .removeSuffix(".md")
         .removeSuffix(".MD")
 
-private fun tokenize(text: String): List<MdToken> {
+internal fun tokenizeMarkdown(text: String): List<MdToken> {
     val tokens = mutableListOf<MdToken>()
     var cursor = 0
     for (match in FENCE_RE.findAll(text)) {
@@ -285,7 +285,7 @@ fun SimpleMarkdown(
     }
 
     Column(modifier = modifier) {
-        val tokens = remember(normalized) { tokenize(normalized) }
+        val tokens = remember(normalized) { tokenizeMarkdown(normalized) }
 
         tokens.forEach { token ->
             when (token) {
