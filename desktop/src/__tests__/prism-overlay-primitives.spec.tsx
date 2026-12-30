@@ -305,4 +305,52 @@ describe("Tooltip 兼容层（Prism 0.2.0 样式桥接）", () => {
 
     await waitFor(() => expect(screen.getByText("聚焦提示")).toBeTruthy());
   });
+
+  it("默认箭头渲染在 tooltip-content 气泡内部，避免淡入初帧孤立棱形闪烁", async () => {
+    render(
+      <TooltipProvider delay={0}>
+        <Tooltip>
+          <TooltipTrigger>引用</TooltipTrigger>
+          <TooltipContent side="right">引用此消息</TooltipContent>
+        </Tooltip>
+      </TooltipProvider>,
+    );
+
+    const trigger = screen.getByRole("button", { name: "引用" });
+    fireEvent.pointerEnter(trigger);
+    fireEvent.mouseEnter(trigger);
+
+    const content = await screen.findByText("引用此消息");
+    const popup = content.closest("[data-slot='tooltip-content']") as HTMLElement | null;
+    expect(popup).toBeTruthy();
+    const arrowInsidePopup = popup?.querySelector(".prism-arrow");
+    expect(arrowInsidePopup).toBeTruthy();
+    const positioner = popup?.parentElement;
+    // 确保 Positioner 下不再有同级游离的 .prism-arrow 兄弟节点
+    const directArrowSiblings = Array.from(positioner?.children ?? []).filter((el) =>
+      el.classList.contains("prism-arrow"),
+    );
+    expect(directArrowSiblings).toHaveLength(0);
+  });
+
+  it("传入 arrow={false} 时不渲染 .prism-arrow", async () => {
+    render(
+      <TooltipProvider delay={0}>
+        <Tooltip>
+          <TooltipTrigger>无箭头</TooltipTrigger>
+          <TooltipContent arrow={false}>纯气泡提示</TooltipContent>
+        </Tooltip>
+      </TooltipProvider>,
+    );
+
+    const trigger = screen.getByRole("button", { name: "无箭头" });
+    fireEvent.pointerEnter(trigger);
+    fireEvent.mouseEnter(trigger);
+
+    const content = await screen.findByText("纯气泡提示");
+    const popup = content.closest("[data-slot='tooltip-content']") as HTMLElement | null;
+    expect(popup).toBeTruthy();
+    expect(popup?.querySelector(".prism-arrow")).toBeNull();
+    expect(popup?.parentElement?.querySelector(".prism-arrow")).toBeNull();
+  });
 });
