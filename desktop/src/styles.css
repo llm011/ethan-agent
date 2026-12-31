@@ -307,9 +307,8 @@
 
 /* ── 聊天气泡内 markdown 排版（紧凑版 typography）──
    typography 插件默认间距偏松，这里收敛成层级清晰但不松散的聊天气泡样式。
-   作用域限定在 .prose（气泡 assistant 内容），不影响 docs 等其它 prose 区域过多。 */
-@layer base {
-  .prose {
+   作用域限定在 .prose（聊天气泡内容），不放进 @layer base 避免被 typography 插件的 @layer components/utilities 覆盖。 */
+.prose {
     --tw-prose-body: var(--foreground);
     --tw-prose-headings: var(--foreground);
     --tw-prose-bold: var(--foreground);
@@ -374,7 +373,6 @@
   }
   .prose blockquote p { margin: 0.3em 0; }
   .prose a { color: var(--primary); text-decoration: underline; text-underline-offset: 2px; }
-}
 
 .prose .table-wrapper {
   margin-top: 0.25em;
