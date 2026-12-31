@@ -220,6 +220,58 @@ async def chat(req: ChatRequest, request: Request, user_id: str = Depends(verify
         ):
             raise HTTPException(status_code=403, detail="该会话正在由其他用户生成，不能接管")
 
+    # 定时任务运行中收到新消息时，复用既有会话串行语义排队等待当前任务完成，
+    # 不取消正在执行的定时任务（显式 /stop 仍可随时中止）。
+    if req.session_id and not req.direct and not req.btw:
+        manager = RunManager.instance()
+        active_same_user = manager.get(req.session_id, user_id=user_id)
+        lock = manager.session_lock(req.session_id)
+        if (
+            active_same_user is not None
+            and not active_same_user.done
+            and active_same_user.run_kind == "schedule"
+        ) or lock.locked():
+            if req.stream:
+                async def _queued_stream():
+                    async with lock:
+                        while True:
+                            cur = manager.get(req.session_id, user_id=user_id)
+                            if cur is None or cur.done:
+                                break
+                            if await request.is_disconnected():
+                                return
+                            try:
+                                await asyncio.wait_for(cur.wait_done(), timeout=5.0)
+                            except asyncio.TimeoutError:
+                                yield ": keepalive\n\n"
+                        if await request.is_disconnected():
+                            return
+                        resp = await _execute_chat_request(req, request, user_id)
+                    async for chunk in resp.body_iterator:
+                        yield chunk
+
+                return StreamingResponse(
+                    _queued_stream(),
+                    media_type="text/event-stream",
+                    headers={
+                        "Cache-Control": "no-cache",
+                        "X-Accel-Buffering": "no",
+                        "X-Session-Id": req.session_id,
+                    },
+                )
+            async with lock:
+                while True:
+                    cur = manager.get(req.session_id, user_id=user_id)
+                    if cur is None or cur.done:
+                        break
+                    await cur.wait_done()
+                return await _execute_chat_request(req, request, user_id)
+
+    return await _execute_chat_request(req, request, user_id)
+
+
+async def _execute_chat_request(req: ChatRequest, request: Request, user_id: str):
+
     # 用户消息「先落库，再建 agent」：落库必须早于任何可能失败的步骤。
     # 过去这件事放在下面 try 块里、且在 create_agent 之后，于是 provider 未配置
     # api_key / model 非法等「建 agent 失败」的场景下，用户消息根本没进库 ——

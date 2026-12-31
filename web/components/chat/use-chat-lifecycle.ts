@@ -34,7 +34,7 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
     annotationsByMessage, setAnnotationsByMessage, readingMessage, setReadingMessage, shareMessage,
     setShareMessage, shareDefaultKey, setShareDefaultKey, inputStore, pendingFiles,
     setPendingFiles, inputStoreRef, preview, previewOpen, panelWidthRef,
-    panelWidth, setPanelWidth, containerRef, handleResize, handleResizeEnd,
+    panelWidth, setPanelWidth, containerRef, handleResize, handleResizeEnd, serverActiveSessions,
   } = state;
   const {
     fetchAnnotationsFor, handleConsentRespond, handleCleanupRespond, handleAskUserRespond, handleWaitForUserRespond,
@@ -437,6 +437,67 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
       aborts.clear();
     };
   }, []);
+
+  const prevServerRunningRef = useRef(false);
+  const bgAttachAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    return () => {
+      bgAttachAbortRef.current?.abort();
+      bgAttachAbortRef.current = null;
+    };
+  }, [activeSession]);
+
+  useEffect(() => {
+    const sid = activeSession;
+    const serverRunning = !!sid && !!serverActiveSessions?.has(sid);
+    const becameRunning = serverRunning && !prevServerRunningRef.current;
+    prevServerRunningRef.current = serverRunning;
+    if (!becameRunning || !sid || streamingRef.current || loadingSession || sessionLoadRef.current === sid) {
+      return;
+    }
+    const ac = new AbortController();
+    bgAttachAbortRef.current = ac;
+    const isSessionActive = sessionActiveChecker(sid);
+    const isCurrent = () => !ac.signal.aborted && isSessionActive() && streamAbortRef.current === ac;
+    streamAbortRef.current = ac;
+    _setStreaming(true);
+
+    (async () => {
+      try {
+        const detail = await fetchSessionPage(sid, { limit: MESSAGE_PAGE_SIZE });
+        if (!isCurrent()) return;
+        await mergeSessionPageIntoCache(sid, detail).catch(() => {});
+        const loaded = mapDetailMessages(detail);
+        setMessages((prev) => isCurrent() ? replaceTailKeepOlder(prev, loaded) : prev);
+        if (!detail.active_run) {
+          _setStreaming(false);
+          return;
+        }
+        const stream = await streamResume(sid, ac.signal);
+        if (!isCurrent()) { ac.abort(); return; }
+        if (stream) {
+          const base = loaded.length > 0 && loaded[loaded.length - 1].role === "assistant"
+            ? loaded.slice(0, -1)
+            : loaded;
+          await consumeStream(stream, base, {
+            setMessages, setConsentRequest, setCleanupConfirm, setAskUserRequest, setWaitForUserRequest, setBgPolling,
+            setSessionTitle, setKernelSessionId, setKernelKind, setSessionUsage, setStopping, setStreaming: _setStreaming, setPendingInjected,
+            activeSession: sid,
+            isSessionActive,
+            isStreamOwner: () => !ac.signal.aborted && streamAbortRef.current === ac,
+          }, false, ac.signal);
+        } else {
+          _setStreaming(false);
+          void handleRefreshSession(true);
+        }
+      } catch {
+        if (isCurrent()) _setStreaming(false);
+      } finally {
+        if (bgAttachAbortRef.current === ac) bgAttachAbortRef.current = null;
+      }
+    })();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSession, serverActiveSessions]);
 
   useEffect(() => {
     if (streaming || find.open) return;

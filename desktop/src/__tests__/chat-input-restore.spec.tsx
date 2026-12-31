@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, act } from "@testing-library/react";
+import { render, screen, act, fireEvent } from "@testing-library/react";
 import { createRef } from "react";
 import { ChatInput, type ChatInputHandle } from "@/components/chat/chat-input";
 
@@ -77,5 +77,31 @@ describe("ChatInput 停止按钮（跨端任务）", () => {
     const ref = createRef<ChatInputHandle>();
     render(<ChatInput ref={ref} {...defaultProps()} streaming={false} serverRunning={false} />);
     expect(screen.queryByTitle("停止生成")).toBeNull();
+  });
+
+  it("服务端该会话在跑时发送消息走排队回调而非直接发送", () => {
+    const onSend = vi.fn();
+    const onQueueSend = vi.fn();
+    const ref = createRef<ChatInputHandle>();
+    render(
+      <ChatInput
+        ref={ref}
+        {...defaultProps()}
+        streaming={false}
+        serverRunning
+        onSend={onSend}
+        onQueueSend={onQueueSend}
+      />,
+    );
+    const textarea = screen.getByRole("textbox");
+    act(() => {
+      fireEvent.change(textarea, { target: { value: "queued message" } });
+    });
+    const sendBtn = screen.getByTitle("排队发送");
+    act(() => {
+      sendBtn.click();
+    });
+    expect(onQueueSend).toHaveBeenCalledWith("queued message", undefined);
+    expect(onSend).not.toHaveBeenCalled();
   });
 });
