@@ -92,6 +92,11 @@ class ChatRun:
     # 早标题任务：首条 query 发出后立即启动的智能标题生成，不等整轮生成结束。
     # finish() 时取消，避免已结束的 run 之后继续写库或 emit。
     title_task: asyncio.Task | None = None
+    # 运行类型：普通对话为 "chat"，定时任务为 "schedule"。
+    run_kind: str = "chat"
+    # run 结束通知事件：RunManager.create() 在运行中的事件循环里创建，finish() 时 set()，
+    # 供需要等待当前 run 结束再接续执行的请求（如定时任务运行中到达的对话消息）await。
+    done_event: asyncio.Event | None = field(default=None, repr=False)
 
     def emit(self, event: dict) -> None:
         """记录一个事件并扇出给所有当前订阅者（同步，无 await）。"""
@@ -248,6 +253,8 @@ class ChatRun:
     def finish(self) -> None:
         """producer 结束时调用：标记完成并给所有订阅者推哨兵。"""
         self.done = True
+        if self.done_event is not None:
+            self.done_event.set()
         self.supplement_image_assets.clear()
         self.supplement_submissions.clear()
         self.injected_messages = self.durable_pending_injected()
@@ -258,6 +265,16 @@ class ChatRun:
             self.title_task.cancel()
         for q in self.subscribers:
             q.put_nowait(_SENTINEL)
+
+    async def wait_done(self) -> None:
+        """等待本 run 进入终态（done=True）。"""
+        if self.done:
+            return
+        if self.done_event is None:
+            self.done_event = asyncio.Event()
+            if self.done:
+                self.done_event.set()
+        await self.done_event.wait()
 
 
 def _live_outputs(run: "ChatRun") -> list:
@@ -379,6 +396,20 @@ class RunManager:
 
     def __init__(self) -> None:
         self._runs: dict[str, ChatRun] = {}
+        self._session_locks: dict[str, asyncio.Lock] = {}
+
+    def is_session_locked(self, session_id: str) -> bool:
+        """检查某会话是否已有排队锁且当前被持有（不惰性创建锁）。"""
+        lock = self._session_locks.get(session_id)
+        return lock is not None and lock.locked()
+
+    def session_lock(self, session_id: str) -> asyncio.Lock:
+        """返回某会话的 FIFO 串行锁（用于定时任务运行中到达的新消息排队）。"""
+        lock = self._session_locks.get(session_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._session_locks[session_id] = lock
+        return lock
 
     @classmethod
     def instance(cls) -> "RunManager":
@@ -450,7 +481,14 @@ class RunManager:
         run.retry_skip_event.set()
         return True
 
-    def create(self, session_id: str, consent: Any = None, user_id: str = "") -> ChatRun:
+    def create(
+        self,
+        session_id: str,
+        consent: Any = None,
+        user_id: str = "",
+        *,
+        run_kind: str = "chat",
+    ) -> ChatRun:
         """为 session 创建新 run。若已有未完成的 run，先取消它，避免两个 writer。"""
         old = self._runs.get(session_id)
         if (
@@ -466,10 +504,11 @@ class RunManager:
         if old is not None and not old.done:
             logger.warning("session %s 已有活跃 run，取消旧任务", session_id)
             old.request_cancel("replaced")
-        run = ChatRun(session_id=session_id, user_id=user_id, consent=consent)
+        run = ChatRun(session_id=session_id, user_id=user_id, consent=consent, run_kind=run_kind)
         # create() 一定在运行中的事件循环里被调用（下面随即 create_task），
         # 这里建的 Event 与 producer/端点同循环，可直接跨协程 set/wait。
         run.retry_skip_event = asyncio.Event()
+        run.done_event = asyncio.Event()
         self._runs[session_id] = run
         run.watchdog_task = asyncio.create_task(_run_watchdog(run, self))
         # 一轮刚开始时就把会话行的 updated_at 推到现在。
@@ -535,6 +574,9 @@ class RunManager:
         # 绑定对象时只移除发起清理的那一轮；否则旧 timer 可能删掉同会话已完成的新 run。
         if run is not None and run.done and (expected_run is None or run is expected_run):
             self._runs.pop(session_id, None)
+            lock = self._session_locks.get(session_id)
+            if lock is not None and not lock.locked():
+                self._session_locks.pop(session_id, None)
 
 
 SENTINEL = _SENTINEL

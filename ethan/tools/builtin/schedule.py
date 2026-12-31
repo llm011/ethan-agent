@@ -230,10 +230,11 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
         from ethan.core.agent_factory import create_agent
         from ethan.core.consent import AutoConsentProvider, set_consent_provider
         from ethan.core.context import set_session_id
+        from ethan.core.run_manager import RunManager
         from ethan.core.stream_collector import StreamCollector
         from ethan.interface.routers.producers import _save_progress
         from ethan.memory.session import get_session_store
-        from ethan.providers.base import Message, ToolEvent
+        from ethan.providers.base import Message, SkillsMatchedEvent, ThinkingEvent, ToolEvent
 
         _logger = _log.getLogger("ethan.schedule")
         _logger.info("[Schedule] _run_schedule_task started: session=%s title=%r dedicated=%s",
@@ -242,9 +243,14 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
         collector = None
         agent = None
         consent = None
+        run = None
         progress_msg_id: int | None = None
         store = None
         execution_ready = False
+
+        def _emit(evt: dict) -> None:
+            if run is not None:
+                run.emit(evt)
 
         async def _open_store():
             """获取 store：dedicated 模式创建独立连接（绑当前 loop），否则用单例。"""
@@ -356,6 +362,14 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
                     _logger.info("[Schedule] session rotated to %s (today_runs=%d >= threshold %d)",
                                  session_id, _today_runs, _rotate_threshold)
 
+            # 仅在 server loop 上注册到 RunManager：fallback 线程有独立临时 loop，
+            # 绝不能把绑定临时 loop 的 done_event/watchdog 放进全局 RunManager 单例。
+            if not dedicated_store:
+                run = RunManager.instance().create(session_id, user_id=user_id, run_kind="schedule")
+                current_task = asyncio.current_task()
+                if current_task is not None:
+                    run.attach_task(current_task)
+
             # 保存 user message
             user_msg = Message(role="user", content=prompt)
             await store.save_message(session_id, user_msg)
@@ -366,6 +380,8 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
                 schedule_model = _gc().defaults.schedule_model or None
                 a = create_agent(schedule_model, channel="schedule", user_id=user_id)
                 a.session_id = session_id
+                if getattr(a, "_executor", None) is not None:
+                    a._executor.current_run = run
                 if a.runtime_context:
                     a.runtime_context = a.runtime_context + "\n\n" + schedule_ctx
                 else:
@@ -408,7 +424,11 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
 
             # 定时任务无人值守，自动批准所有工具
             consent = AutoConsentProvider(session_id=session_id)
+            if run is not None:
+                run.consent = consent
             set_consent_provider(consent)
+
+            _emit({"model": agent.model})
 
             # 流式执行 + 实时落库。网络类故障且零产出时延迟重跑（见 _NET_RETRY_DELAYS）
             net_retries = 0
@@ -416,9 +436,47 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
                 collector = StreamCollector().bind(agent)
                 try:
                     async for item in agent.stream_chat(messages):
-                        if isinstance(item, ToolEvent):
+                        if isinstance(item, SkillsMatchedEvent):
                             collector.feed(item)
-                            if item.state != "start":
+                            _emit({"skills_matched": item.skills})
+                        elif isinstance(item, ThinkingEvent):
+                            collector.feed(item)
+                            _emit({"thinking": True})
+                        elif isinstance(item, ToolEvent):
+                            recorded = collector.record_tool_event(item)
+                            if item.state == "start":
+                                step = recorded or {}
+                                _emit({
+                                    "tool": item.tool_name,
+                                    "args": item.args_summary,
+                                    "state": "start",
+                                    "id": item.tool_call_id,
+                                    "intent": item.intent or "",
+                                    "entity_type": item.entity_type or "",
+                                    "entity_id": item.entity_id or "",
+                                    "injected": step.get("injected", []),
+                                    "gen_ms": item.gen_ms,
+                                })
+                            else:
+                                step = recorded or next(
+                                    (s for s in reversed(collector.tool_steps) if s.get("id") == item.tool_call_id),
+                                    collector.tool_steps[-1] if collector.tool_steps else {},
+                                )
+                                _emit({
+                                    "tool": item.tool_name,
+                                    "args": item.args_summary,
+                                    "state": item.state,
+                                    "id": item.tool_call_id,
+                                    "duration_ms": step.get("duration_ms"),
+                                    "gen_ms": step.get("gen_ms"),
+                                    "ended_at": step.get("ended_at")
+                                    or (time.time() - (step.get("duration_ms") or 0) / 1000),
+                                    "result_preview": item.result_preview or "",
+                                    "result_detail": item.result_detail or "",
+                                    "sub_steps": item.sub_steps or [],
+                                    "entity_type": item.entity_type or "",
+                                    "entity_id": item.entity_id or "",
+                                })
                                 try:
                                     progress_msg_id = await _save_progress(
                                         store, session_id, progress_msg_id,
@@ -426,6 +484,8 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
                                         collector.mcp_apps or None,
                                         collector.cards or None,
                                     )
+                                    if run is not None:
+                                        run.progress_msg_id = progress_msg_id
                                 except Exception:
                                     _logger.exception("定时任务实时保存工具进度失败 session=%s", session_id)
                                 finished_tools += 1
@@ -437,7 +497,9 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
                                         f"已完成 {finished_tools} 步，最近：{item.intent or last.get('intent') or item.tool_name}"
                                     )
                         else:
-                            collector.feed(item)
+                            text = collector.feed(item)
+                            if text:
+                                _emit({"content": text})
                     break
                 except Exception as e:
                     # 已产出正文或跑过工具（可能有副作用）→ 不重跑，交给外层记失败
@@ -486,6 +548,15 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
                 from ethan.scheduler.cost import save_attributed_message
                 await save_attributed_message(store, session_id, asst_msg, progress_msg_id, job_id, user_id)
 
+            _emit({
+                "done": True,
+                "usage": collector.usage_dict,
+                "ttfb_ms": collector.ttfb_ms,
+                "total_ms": collector.total_ms,
+                "message_id": progress_msg_id,
+                "model": agent._provider.model,
+            })
+
             # 触发记忆沉淀：仅在 server loop 上 fire（_maybe_consolidate 内部用单例
             # store，fallback 临时 loop 上单例连接绑主 loop 会崩；且 asyncio.run()
             # 退出即关 loop → create_task 被取消，记忆沉淀静默丢失）。
@@ -495,6 +566,43 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
             else:
                 _logger.warning("[Schedule] fallback thread: skip memory consolidation (cross-loop)")
 
+        except asyncio.CancelledError:
+            _logger.info("[Schedule] _run_schedule_task cancelled: session=%s reason=%s",
+                         session_id, getattr(run, "cancel_reason", None))
+            if run is not None and (run.cancel_reason == "user" or run.stop_requested):
+                for step in (collector.tool_steps if collector else []) or []:
+                    if step.get("state") == "running":
+                        step["state"] = "cancelled"
+                stopped_content = ((collector.full if collector else "") or "") + "\n\n_（已停止）_"
+                if execution_ready and (
+                    progress_msg_id
+                    or (collector and (collector.full or collector.thought or collector.tool_steps))
+                ):
+                    try:
+                        stop_store = store if (store and dedicated_store) else await get_session_store()
+                        stopped_msg = Message(
+                            role="assistant",
+                            content=stopped_content,
+                            thought=collector.thought if collector else "",
+                            usage=collector.usage_dict if collector else None,
+                            tool_steps=collector.tool_steps if collector else [],
+                            status="stopped",
+                            model=agent._provider.model if agent else None,
+                        )
+                        from ethan.scheduler.cost import save_attributed_message
+                        await asyncio.shield(
+                            save_attributed_message(
+                                stop_store, session_id, stopped_msg, progress_msg_id, job_id, user_id
+                            )
+                        )
+                    except Exception:
+                        _logger.exception("保存已停止定时任务的部分内容失败 session=%s", session_id)
+                run.emit({
+                    "stopped": True,
+                    "usage": collector.usage_dict if collector else None,
+                    "message_id": progress_msg_id,
+                })
+            raise
         except Exception as e:
             import traceback
             _logger.error("Schedule fire error: %s\n%s", e, traceback.format_exc())
@@ -519,9 +627,15 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
                 await save_attributed_message(err_store, session_id, err_msg, progress_msg_id, job_id, user_id)
             except Exception as e2:
                 _logger.error("Failed to log schedule error to session: %s", e2)
+            if run is not None:
+                run.emit({"error": str(e), "usage": collector.usage_dict if collector else None})
+                run.emit({"done": True, "usage": collector.usage_dict if collector else None})
         finally:
             if consent:
                 consent.cancel_all()
+            if run is not None:
+                run.finish()
+                RunManager.instance().schedule_removal(session_id, expected_run=run)
             if store and dedicated_store:
                 try:
                     await store.close()
@@ -545,6 +659,9 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
         _entry_logger.info("[Schedule] dispatching to server loop (loop=%s)", loop)
         fut = asyncio.run_coroutine_threadsafe(_run_schedule_task(), loop)
         def _on_done(f):
+            if f.cancelled():
+                _entry_logger.info("[Schedule] _run_schedule_task cancelled for session=%s", session_id)
+                return
             exc = f.exception()
             if exc:
                 _entry_logger.error("[Schedule] _run_schedule_task failed: %s", exc, exc_info=exc)

@@ -50,4 +50,5 @@ jobs:
           tests/test_v1_models.py
           tests/test_lark_latency_fixes.py
           tests/test_lark_inbound_images.py
+          tests/test_schedule_message_queue.py
           -q

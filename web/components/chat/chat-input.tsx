@@ -183,14 +183,14 @@ export function ChatInput({
   const handleSend = () => {
     if (ambiguousLegacy) return; // 同名模型歧义未解决，先让用户选 provider
     if (!input.trim() && pendingFiles.length === 0) return;
-    // streaming 中发送 → 进入排队队列（连同附图一起入队）
-    if (streaming && onQueueSend) {
+    // streaming 或服务端有活跃 run（如后台触发的定时任务）时发送 → 进入排队队列（连同附图一起入队）
+    if ((streaming || serverRunning) && onQueueSend) {
       onQueueSend(input, pendingFiles.length > 0 ? pendingFiles : undefined);
       setInput("");
       if (pendingFiles.length > 0) onFilesChange([]);
       return;
     }
-    if (streaming) return;
+    if (streaming || serverRunning) return;
     onSend(input);
     setInput("");
   };
@@ -482,7 +482,7 @@ export function ChatInput({
               onClick={handleSend}
               disabled={ambiguousLegacy || (!input.trim() && pendingFiles.length === 0)}
               className="size-7 rounded-lg transition-opacity hover:opacity-90"
-              title={ambiguousLegacy ? "请先选择要使用的 provider" : streaming ? "排队发送" : "发送"}
+              title={ambiguousLegacy ? "请先选择要使用的 provider" : (streaming || serverRunning) ? "排队发送" : "发送"}
             >
               <Send className="h-3.5 w-3.5" />
             </Button>
