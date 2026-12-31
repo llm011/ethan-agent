@@ -307,8 +307,10 @@
 
 /* ── 聊天气泡内 markdown 排版（紧凑版 typography）──
    typography 插件默认间距偏松，这里收敛成层级清晰但不松散的聊天气泡样式。
-   作用域限定在 .prose（聊天气泡内容），不放进 @layer base 避免被 typography 插件的 @layer components/utilities 覆盖。 */
-.prose {
+   放在 @layer components 中：既能覆盖 @tailwindcss/typography 的 .prose-sm 默认间距，
+   又不会压过 @layer utilities（如 text-sm、text-foreground/80、leading-relaxed、my-0、no-underline）。 */
+@layer components {
+  .prose {
     --tw-prose-body: var(--foreground);
     --tw-prose-headings: var(--foreground);
     --tw-prose-bold: var(--foreground);
@@ -373,6 +375,22 @@
   }
   .prose blockquote p { margin: 0.3em 0; }
   .prose a { color: var(--primary); text-decoration: underline; text-underline-offset: 2px; }
+}
+
+/* 聊天气泡（MarkdownContent variant="bubble"）专用紧凑间距：
+   在 @layer utilities 中以 .bubble-prose 覆盖 @tailwindcss/typography 的 .prose-sm 默认段落/列表边距，
+   同时不波及 tool-timeline / a2ui-catalog / privacy-policy 等处的 .prose 与 utility 类。 */
+@layer utilities {
+  .bubble-prose { font-size: 0.9rem; }
+  .bubble-prose p { line-height: 1.7; margin-top: 0.5em; margin-bottom: 0.5em; }
+  .bubble-prose > :first-child { margin-top: 0; }
+  .bubble-prose > :last-child { margin-bottom: 0; }
+  .bubble-prose ul, .bubble-prose ol { margin-top: 0.5em; margin-bottom: 0.5em; padding-left: 1.4em; }
+  .bubble-prose li { line-height: 1.7; margin-top: 0.2em; margin-bottom: 0.2em; padding-left: 0.2em; }
+  .bubble-prose li > p { margin: 0.2em 0; }
+  .bubble-prose li > ul, .bubble-prose li > ol { margin-top: 0.2em; margin-bottom: 0.2em; }
+  .bubble-prose blockquote p { margin: 0.3em 0; }
+}
 
 .prose .table-wrapper {
   margin-top: 0.25em;

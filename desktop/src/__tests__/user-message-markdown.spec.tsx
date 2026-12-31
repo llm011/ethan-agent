@@ -102,6 +102,8 @@ for (const [name, Bubble] of [["Web", WebBubble], ["Desktop", DesktopBubble]] as
       expect(container.textContent).toContain('"completed_at"');
       const link = container.querySelector('a[href="https://example.com/docs"]');
       expect(link).not.toBeNull();
+      expect(link!.className).toContain("break-all");
+      expect(container.querySelector(".prose")?.className).toContain("min-w-0");
     });
   });
 }

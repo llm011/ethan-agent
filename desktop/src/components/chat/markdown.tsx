@@ -157,7 +157,7 @@ export const markdownComponents: Components = {
   a: ({ href, children }) => (
     <a
       href={href}
-      className="text-primary underline underline-offset-2 hover:opacity-80 cursor-pointer"
+      className="text-primary underline underline-offset-2 hover:opacity-80 cursor-pointer break-all"
       onClick={(e) => {
         if (!href || href.startsWith("#")) return;
         e.preventDefault();
@@ -345,7 +345,7 @@ export const MarkdownContent = forwardRef<
       className={
         variant === "share"
           ? `share-prose ${className ?? ""}`
-          : `prose prose-sm dark:prose-invert max-w-none ${className ?? ""}`
+          : `prose prose-sm dark:prose-invert max-w-none bubble-prose ${className ?? ""}`
       }
     >
       {parsed}

@@ -129,7 +129,7 @@ export const markdownComponents: Components = {
       return <a href={href}>{children}</a>;
     }
     return (
-      <a href={href} target="_blank" rel="noopener noreferrer">
+      <a href={href} target="_blank" rel="noopener noreferrer" className="break-all">
         {children}
       </a>
     );
@@ -360,7 +360,7 @@ export const MarkdownContent = forwardRef<
       className={
         variant === "share"
           ? `share-prose ${className ?? ""}`
-          : `prose prose-sm dark:prose-invert max-w-none ${className ?? ""}`
+          : `prose prose-sm dark:prose-invert max-w-none bubble-prose ${className ?? ""}`
       }
     >
       {parsed}

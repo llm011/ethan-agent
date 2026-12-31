@@ -185,7 +185,7 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
           />
         </div>
       )}
-      <div className="relative max-w-[90%] md:max-w-[85%]">
+      <div className="relative min-w-0 max-w-[90%] md:max-w-[85%]">
         {/* 悬浮引用按钮 */}
         {onQuote && !isStreaming && (
           <Tooltip>
@@ -335,7 +335,7 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
                   ))}
                 </div>
               )}
-              <MarkdownContent content={msg.content.replace(/^(\[Uploaded file: [^\]]+\]\n)+\n?/, '')} breaks />
+              <MarkdownContent content={msg.content.replace(/^(\[Uploaded file: [^\]]+\]\n)+\n?/, '')} className="min-w-0" breaks />
               {timeLabel && (
                 <div className="text-[10px] opacity-40 mt-1 text-right">
                   {timeLabel}
