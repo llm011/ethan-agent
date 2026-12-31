@@ -289,12 +289,13 @@ object ScheduleFormat {
 
     /**
      * 从定时任务会话里取出最近刚完成的 N 条记录（按 `updatedAt` 倒序）。
-     * 过滤掉无有效时间戳（`<= 0`）的记录，避免出现 1970-01-01。
+     * 过滤掉空 id 或无有效时间戳（`<= 0`）的记录并按 id 去重，避免 LazyColumn 重复 key 崩溃或出现 1970-01-01。
      */
     fun recentCompletedSessions(sessions: List<SessionInfo>, limit: Int = 5): List<SessionInfo> =
         sessions
-            .filter { it.updatedAt > 0L }
+            .filter { it.id.isNotBlank() && it.updatedAt > 0L }
             .sortedByDescending { it.updatedAt }
+            .distinctBy { it.id }
             .take(limit.coerceAtLeast(0))
 
     /** 定时任务执行会话标题去掉 `[定时]` 前缀，空标题兜底「未命名任务」。 */

@@ -84,9 +84,11 @@ class ScheduleFormatTest {
     @Test
     fun `recentCompletedSessions 按完成时间倒序取前五条并忽略无效时间戳`() {
         val sessions = listOf(
+            SessionInfo(id = "", title = "[定时] 空id", model = "m", updatedAt = 999L),
             SessionInfo(id = "bad", title = "[定时] 无效", model = "m", updatedAt = 0L),
             SessionInfo(id = "s1", title = "[定时] 1", model = "m", updatedAt = 100L),
             SessionInfo(id = "s6", title = "[定时] 6", model = "m", updatedAt = 600L),
+            SessionInfo(id = "s6", title = "[定时] 6旧副本", model = "m", updatedAt = 550L),
             SessionInfo(id = "s3", title = "[定时] 3", model = "m", updatedAt = 300L),
             SessionInfo(id = "s5", title = "[定时] 5", model = "m", updatedAt = 500L),
             SessionInfo(id = "s2", title = "[定时] 2", model = "m", updatedAt = 200L),
@@ -94,6 +96,7 @@ class ScheduleFormatTest {
         )
         val result = ScheduleFormat.recentCompletedSessions(sessions)
         assertEquals(listOf("s6", "s5", "s4", "s3", "s2"), result.map { it.id })
+        assertEquals("[定时] 6", result.first().title)
     }
 
     @Test

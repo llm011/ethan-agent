@@ -910,9 +910,9 @@ private fun CompletedTimelineRow(
                 .weight(1f)
                 .padding(bottom = CARD_BOTTOM_GAP)
                 .alpha(0.78f),
-            onClick = onClick,
+            onClick = if (session.id.isNotBlank()) onClick else null,
         ) {
-            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
