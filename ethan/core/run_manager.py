@@ -398,6 +398,11 @@ class RunManager:
         self._runs: dict[str, ChatRun] = {}
         self._session_locks: dict[str, asyncio.Lock] = {}
 
+    def is_session_locked(self, session_id: str) -> bool:
+        """检查某会话是否已有排队锁且当前被持有（不惰性创建锁）。"""
+        lock = self._session_locks.get(session_id)
+        return lock is not None and lock.locked()
+
     def session_lock(self, session_id: str) -> asyncio.Lock:
         """返回某会话的 FIFO 串行锁（用于定时任务运行中到达的新消息排队）。"""
         lock = self._session_locks.get(session_id)
@@ -569,6 +574,9 @@ class RunManager:
         # 绑定对象时只移除发起清理的那一轮；否则旧 timer 可能删掉同会话已完成的新 run。
         if run is not None and run.done and (expected_run is None or run is expected_run):
             self._runs.pop(session_id, None)
+            lock = self._session_locks.get(session_id)
+            if lock is not None and not lock.locked():
+                self._session_locks.pop(session_id, None)
 
 
 SENTINEL = _SENTINEL

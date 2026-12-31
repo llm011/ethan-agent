@@ -462,7 +462,7 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
     };
   }, []);
 
-  const prevServerRunningRef = useRef(false);
+  const prevServerRunningRef = useRef<{ sid: string | null; running: boolean }>({ sid: null, running: false });
   const bgAttachAbortRef = useRef<AbortController | null>(null);
   useEffect(() => {
     return () => {
@@ -473,10 +473,16 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
 
   useEffect(() => {
     const sid = activeSession;
-    const serverRunning = !!sid && !!serverActiveSessions?.has(sid);
-    const becameRunning = serverRunning && !prevServerRunningRef.current;
-    prevServerRunningRef.current = serverRunning;
-    if (!becameRunning || !sid || streamingRef.current || loadingSession || sessionLoadRef.current === sid) {
+    if (prevServerRunningRef.current.sid !== sid) {
+      prevServerRunningRef.current = { sid, running: false };
+    }
+    const isServerRunning = !!sid && !!serverActiveSessions?.has(sid);
+    if (!sid || streamingRef.current || loadingSession) {
+      return;
+    }
+    const becameRunning = isServerRunning && !prevServerRunningRef.current.running;
+    prevServerRunningRef.current = { sid, running: isServerRunning };
+    if (!becameRunning) {
       return;
     }
     const ac = new AbortController();
@@ -521,7 +527,7 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
       }
     })();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeSession, serverActiveSessions]);
+  }, [activeSession, serverActiveSessions, loadingSession]);
 
   useEffect(() => {
     if (streaming || find.open) return;
@@ -533,12 +539,15 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
     return () => clearTimeout(timer);
   }, [initialSessionId, streaming, find.open, inputRef]);
 
+  const prevStreamingRef = useRef(streaming);
+  const serverRunning = !!activeSession && !!serverActiveSessions?.has(activeSession);
   useEffect(() => {
-    // 仅 streaming 从 true→false 时 drain 队列；切会话（initialSessionId 变化）不触发
+    // streaming 结束或服务端运行态归零时 drain 队列；切会话（initialSessionId 变化）不触发
     const sessionChanged = prevSessionRef.current !== initialSessionId;
     const oldSession = prevSessionRef.current;
     prevSessionRef.current = initialSessionId;
     if (sessionChanged) {
+      prevStreamingRef.current = streaming;
       // 切换会话时取消尚未执行的排队消息发送（前台 timer），防止它发到新会话
       if (queueDrainTimerRef.current !== undefined) {
         clearTimeout(queueDrainTimerRef.current);
@@ -561,14 +570,24 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
       return;
     }
 
-    if (!streaming) {
+    const justStoppedStreaming = prevStreamingRef.current && !streaming;
+    prevStreamingRef.current = streaming;
+    if (justStoppedStreaming && initialSessionId) {
       // streaming 结束 → 后台刷新缓存（新消息已产生）
-      if (initialSessionId) {
-        fetchSession(initialSessionId)
-          .then((detail) => writeSessionCache(initialSessionId, detail))
-          .catch(() => {});
-      }
-      // streaming 结束后，如果有排队消息，自动发送第一条（附带其图片）
+      fetchSession(initialSessionId)
+        .then((detail) => writeSessionCache(initialSessionId, detail))
+        .catch(() => {});
+    }
+
+    if (
+      !streaming
+      && !serverRunning
+      && !loadingSession
+      && !stopping
+      && sessionLoadRef.current !== initialSessionId
+      && queueDrainTimerRef.current === undefined
+    ) {
+      // 运行结束后，如果有排队消息，自动发送第一条（附带其图片）
       const store = inputStoreRef.current;
       if (store.queue.length > 0) {
         const first = store.queue[0];
@@ -586,6 +605,6 @@ export function useChatLifecycle(state: ChatState, actions: ChatActions) {
       }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialSessionId, streaming]);
+  }, [initialSessionId, streaming, serverRunning, loadingSession, stopping]);
 
 }

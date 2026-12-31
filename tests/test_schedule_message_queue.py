@@ -299,3 +299,139 @@ def test_failed_schedule_task_does_not_deadlock_queued_message(tmp_path, monkeyp
             await store.close()
 
     asyncio.run(scenario())
+
+
+def test_fallback_thread_does_not_register_in_run_manager(tmp_path, monkeypatch):
+    import threading
+
+    import ethan.core.paths as paths
+
+    monkeypatch.setenv("ETHAN_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(paths, "user_sessions_db_path", lambda: tmp_path / "sessions.db")
+    monkeypatch.setattr(paths, "user_procedures_path", lambda: tmp_path / "procedures.json")
+
+    manager = RunManager()
+    monkeypatch.setattr(RunManager, "_instance", manager)
+    monkeypatch.setattr(schedule_mod, "_server_loop", None)
+
+    done_evt = threading.Event()
+    tracker = []
+    created_agents = []
+
+    def fake_create_agent(model=None, channel="web", user_id="", mode=""):
+        agent = FakeSlowAgent(mode="schedule", tracker=tracker)
+        created_agents.append(agent)
+        return agent
+
+    monkeypatch.setattr("ethan.core.agent_factory.create_agent", fake_create_agent)
+
+    # Seed session in isolated DB
+    async def seed_db():
+        store = SessionStore(db_path=tmp_path / "sessions.db")
+        await store.init()
+        await store.create_with_id("sched-fallback", "fake-model", source="schedule", title="[定时] 兜底线程")
+        await store.close()
+
+    asyncio.run(seed_db())
+
+    # Spy on RunManager.create to prove fallback thread never touches RunManager
+    orig_create = manager.create
+    create_calls = []
+
+    def spy_create(*args, **kwargs):
+        create_calls.append((args, kwargs))
+        return orig_create(*args, **kwargs)
+
+    monkeypatch.setattr(manager, "create", spy_create)
+
+    # Run _thread_run via fire_schedule_job and wait for DB persistence
+    orig_thread = threading.Thread
+
+    def joined_thread(*args, **kwargs):
+        target = kwargs.get("target")
+
+        def wrapped():
+            try:
+                target()
+            finally:
+                done_evt.set()
+
+        t = orig_thread(target=wrapped, daemon=True)
+        return t
+
+    monkeypatch.setattr(schedule_mod.threading, "Thread", joined_thread)
+
+    schedule_mod.fire_schedule_job(
+        session_id="sched-fallback",
+        prompt="fallback check",
+        channel="web",
+        user_id="test-user",
+        title="兜底线程",
+    )
+    assert done_evt.wait(timeout=5.0)
+    assert create_calls == []
+    assert manager._runs == {}
+    assert tracker == [("sched_start", "fallback check"), ("sched_end", "fallback check")]
+
+    async def verify_db():
+        store = SessionStore(db_path=tmp_path / "sessions.db")
+        await store.init()
+        loaded = await store.load("sched-fallback")
+        await store.close()
+        return [(m.role, m.content) for m in loaded.messages]
+
+    msgs = asyncio.run(verify_db())
+    assert ("user", "fallback check") in msgs
+    assert ("assistant", "sched part 1 sched part 2") in msgs
+
+
+def test_session_lock_created_lazily_and_cleaned_up(tmp_path, monkeypatch):
+    async def scenario():
+        manager, tracker, started_evt, release_evt = _setup_env(tmp_path, monkeypatch)
+        store = SessionStore(db_path=tmp_path / "sessions.db")
+        await store.init()
+
+        async def get_store():
+            return store
+
+        monkeypatch.setattr("ethan.memory.session.get_session_store", get_store)
+        monkeypatch.setattr(chat, "get_session_store", get_store)
+        monkeypatch.setattr(sessions, "get_session_store", get_store)
+
+        await store.create_with_id("normal-s1", "fake-model", source="web", title="普通会话")
+
+        app = FastAPI()
+        app.include_router(sessions.router)
+        app.include_router(chat.router)
+        app.dependency_overrides[verify_token] = lambda: "test-user"
+
+        try:
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                res = await client.post(
+                    "/chat",
+                    json={
+                        "session_id": "normal-s1",
+                        "messages": [{"role": "user", "content": "hello"}],
+                        "stream": True,
+                    },
+                )
+                assert res.status_code == 200
+
+            # Normal chat without active schedule run must not allocate a session lock
+            assert "normal-s1" not in manager._session_locks
+
+            # An idle lock created for queuing is cleaned up by _delayed_remove
+            run = manager.create("sched-cleanup", user_id="test-user", run_kind="schedule")
+            manager.session_lock("sched-cleanup")
+            assert "sched-cleanup" in manager._session_locks
+            run.finish()
+
+            monkeypatch.setattr("ethan.core.run_manager._GRACE_SECONDS", 0)
+            await manager._delayed_remove("sched-cleanup", expected_run=run)
+            assert "sched-cleanup" not in manager._session_locks
+        finally:
+            await store.close()
+
+    asyncio.run(scenario())
+

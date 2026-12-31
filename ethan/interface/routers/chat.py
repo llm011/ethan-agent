@@ -225,12 +225,12 @@ async def chat(req: ChatRequest, request: Request, user_id: str = Depends(verify
     if req.session_id and not req.direct and not req.btw:
         manager = RunManager.instance()
         active_same_user = manager.get(req.session_id, user_id=user_id)
-        lock = manager.session_lock(req.session_id)
         if (
             active_same_user is not None
             and not active_same_user.done
             and active_same_user.run_kind == "schedule"
-        ) or lock.locked():
+        ) or manager.is_session_locked(req.session_id):
+            lock = manager.session_lock(req.session_id)
             if req.stream:
                 async def _queued_stream():
                     async with lock:
@@ -264,7 +264,16 @@ async def chat(req: ChatRequest, request: Request, user_id: str = Depends(verify
                     cur = manager.get(req.session_id, user_id=user_id)
                     if cur is None or cur.done:
                         break
-                    await cur.wait_done()
+                    if await request.is_disconnected():
+                        from fastapi import Response
+                        return Response(status_code=499)
+                    try:
+                        await asyncio.wait_for(cur.wait_done(), timeout=5.0)
+                    except asyncio.TimeoutError:
+                        continue
+                if await request.is_disconnected():
+                    from fastapi import Response
+                    return Response(status_code=499)
                 return await _execute_chat_request(req, request, user_id)
 
     return await _execute_chat_request(req, request, user_id)

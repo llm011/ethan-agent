@@ -115,5 +115,97 @@ for (const [platform, useLifecycle] of [["Desktop", useDesktopLifecycle], ["Web"
       expect(historyReadyRef.current).toBe(true);
       expect(sessionLoadRef.current).toBeNull();
     });
+
+    it("attaches streamResume after loadingSession settles and drains queue when serverRunning drops", async () => {
+      vi.useFakeTimers();
+      try {
+        fetchSessionPage.mockResolvedValue({ ...cache, active_run: false, messages: cache.messages });
+        const streamAbortRef = ref<AbortController | null>(null);
+        const streamingRef = ref(false);
+        const historyReadyRef = ref(false);
+        const sessionLoadRef = ref<string | null>(null);
+        const handleSend = vi.fn();
+        const handleSendRef = ref(handleSend);
+        const queue = [{ id: "q1", text: "queued follow-up" }];
+        const inputStore = {
+          switchTo: noop,
+          getQueueForSession: () => [],
+          queue,
+          removeFromQueue: (id: string) => {
+            const idx = queue.findIndex((m) => m.id === id);
+            if (idx >= 0) queue.splice(idx, 1);
+          },
+        };
+        const inputStoreRef = ref(inputStore);
+        const sharedState = {
+          initialSessionId: sessionId, streamAbortRef, sessionLoadRef, streamingRef,
+          olderReqSessionRef: ref(null), lastLoadedSessionRef: ref(null),
+          displayedSessionRef: ref(sessionId), activeSessionRef: ref(sessionId),
+          sessionActiveChecker: (id: string) => () => id === sessionId,
+          inputStore, inputStoreRef, models: [],
+          setHasOlder: noop, setLoadingOlder: noop, setStopping: noop, setBgPolling: noop,
+          setConsentRequest: noop, setCleanupConfirm: noop, setAskUserRequest: noop, setWaitForUserRequest: noop,
+          setSessionSource: noop, setSessionIsScheduled: noop, setSessionPinnedAt: noop,
+          setKernelSessionId: noop, setKernelKind: noop, setSelectedModel: noop, setMode: noop,
+          setSessionUsage: noop, setModels: noop, setModes: noop, setPendingFiles: noop,
+        };
+        const actions = {
+          justFinishedRef: ref(null), historyReadyRef, historyGenerationRef: ref(0), fullHistorySessionRef: ref(null),
+          inputRef: ref(null), find: { open: false }, fetchAnnotationsFor: noop, setPendingInjected: noop,
+          handleSendRef, handleRefreshSession: noop,
+        };
+        const useTestLifecycle = useLifecycle as (state: typeof sharedState & Record<string, unknown>, callbacks: typeof actions) => void;
+
+        const { result } = renderHook(() => {
+          const [messages, setMessages] = useState<Message[]>([]);
+          const [sessionTitle, setSessionTitle] = useState("");
+          const [activeSession, setActiveSession] = useState<string | null>(sessionId);
+          const [streaming, setStreaming] = useState(false);
+          const [loadingSession, setLoadingSession] = useState(false);
+          const [stopping] = useState(false);
+          const [serverActiveSessions, setServerActiveSessions] = useState<Set<string>>(() => new Set());
+          const _setStreaming = (value: boolean) => {
+            streamingRef.current = value;
+            setStreaming(value);
+          };
+          useTestLifecycle({
+            ...sharedState, messages, setMessages, sessionTitle, setSessionTitle,
+            activeSession, setActiveSession, setActiveSessionBoth: setActiveSession,
+            streaming, _setStreaming, loadingSession, setLoadingSession, stopping,
+            serverActiveSessions,
+          }, actions);
+          return { loadingSession, setLoadingSession, serverActiveSessions, setServerActiveSessions, streaming };
+        });
+
+        await act(async () => {});
+        expect(fetchSessionPage).toHaveBeenCalledTimes(1);
+
+        // Simulate loadingSession=true when poll first reports sid as active:
+        // bgAttach must NOT fire or mark prevServerRunningRef as handled yet.
+        await act(async () => {
+          result.current.setLoadingSession(true);
+          result.current.setServerActiveSessions(new Set([sessionId]));
+        });
+        expect(fetchSessionPage).toHaveBeenCalledTimes(1);
+
+        // Once loadingSession settles to false, bgAttach fires.
+        await act(async () => {
+          result.current.setLoadingSession(false);
+        });
+        expect(fetchSessionPage).toHaveBeenCalledTimes(2);
+
+        // Now serverActiveSessions clears (run finished) while streaming is false -> queue must drain!
+        await act(async () => {
+          result.current.setServerActiveSessions(new Set());
+        });
+        await act(async () => {
+          vi.advanceTimersByTime(150);
+        });
+        expect(handleSend).toHaveBeenCalledTimes(1);
+        expect(handleSend).toHaveBeenCalledWith("queued follow-up");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 }

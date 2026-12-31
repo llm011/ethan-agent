@@ -248,6 +248,10 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
         store = None
         execution_ready = False
 
+        def _emit(evt: dict) -> None:
+            if run is not None:
+                run.emit(evt)
+
         async def _open_store():
             """获取 store：dedicated 模式创建独立连接（绑当前 loop），否则用单例。"""
             if dedicated_store:
@@ -358,11 +362,13 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
                     _logger.info("[Schedule] session rotated to %s (today_runs=%d >= threshold %d)",
                                  session_id, _today_runs, _rotate_threshold)
 
-            # 注册运行态到 RunManager，使前端/poll/stream/stop 与普通对话完全一致
-            run = RunManager.instance().create(session_id, user_id=user_id, run_kind="schedule")
-            current_task = asyncio.current_task()
-            if current_task is not None:
-                run.attach_task(current_task)
+            # 仅在 server loop 上注册到 RunManager：fallback 线程有独立临时 loop，
+            # 绝不能把绑定临时 loop 的 done_event/watchdog 放进全局 RunManager 单例。
+            if not dedicated_store:
+                run = RunManager.instance().create(session_id, user_id=user_id, run_kind="schedule")
+                current_task = asyncio.current_task()
+                if current_task is not None:
+                    run.attach_task(current_task)
 
             # 保存 user message
             user_msg = Message(role="user", content=prompt)
@@ -418,10 +424,11 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
 
             # 定时任务无人值守，自动批准所有工具
             consent = AutoConsentProvider(session_id=session_id)
-            run.consent = consent
+            if run is not None:
+                run.consent = consent
             set_consent_provider(consent)
 
-            run.emit({"model": agent.model})
+            _emit({"model": agent.model})
 
             # 流式执行 + 实时落库。网络类故障且零产出时延迟重跑（见 _NET_RETRY_DELAYS）
             net_retries = 0
@@ -431,15 +438,15 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
                     async for item in agent.stream_chat(messages):
                         if isinstance(item, SkillsMatchedEvent):
                             collector.feed(item)
-                            run.emit({"skills_matched": item.skills})
+                            _emit({"skills_matched": item.skills})
                         elif isinstance(item, ThinkingEvent):
                             collector.feed(item)
-                            run.emit({"thinking": True})
+                            _emit({"thinking": True})
                         elif isinstance(item, ToolEvent):
                             recorded = collector.record_tool_event(item)
                             if item.state == "start":
                                 step = recorded or {}
-                                run.emit({
+                                _emit({
                                     "tool": item.tool_name,
                                     "args": item.args_summary,
                                     "state": "start",
@@ -455,7 +462,7 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
                                     (s for s in reversed(collector.tool_steps) if s.get("id") == item.tool_call_id),
                                     collector.tool_steps[-1] if collector.tool_steps else {},
                                 )
-                                run.emit({
+                                _emit({
                                     "tool": item.tool_name,
                                     "args": item.args_summary,
                                     "state": item.state,
@@ -477,7 +484,8 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
                                         collector.mcp_apps or None,
                                         collector.cards or None,
                                     )
-                                    run.progress_msg_id = progress_msg_id
+                                    if run is not None:
+                                        run.progress_msg_id = progress_msg_id
                                 except Exception:
                                     _logger.exception("定时任务实时保存工具进度失败 session=%s", session_id)
                                 finished_tools += 1
@@ -491,7 +499,7 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
                         else:
                             text = collector.feed(item)
                             if text:
-                                run.emit({"content": text})
+                                _emit({"content": text})
                     break
                 except Exception as e:
                     # 已产出正文或跑过工具（可能有副作用）→ 不重跑，交给外层记失败
@@ -540,7 +548,7 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
                 from ethan.scheduler.cost import save_attributed_message
                 await save_attributed_message(store, session_id, asst_msg, progress_msg_id, job_id, user_id)
 
-            run.emit({
+            _emit({
                 "done": True,
                 "usage": collector.usage_dict,
                 "ttfb_ms": collector.ttfb_ms,
@@ -627,11 +635,7 @@ def fire_schedule_job(session_id: str, prompt: str, channel: str = "web", channe
                 consent.cancel_all()
             if run is not None:
                 run.finish()
-                if dedicated_store:
-                    if RunManager.instance()._runs.get(session_id) is run:
-                        RunManager.instance()._runs.pop(session_id, None)
-                else:
-                    RunManager.instance().schedule_removal(session_id, expected_run=run)
+                RunManager.instance().schedule_removal(session_id, expected_run=run)
             if store and dedicated_store:
                 try:
                     await store.close()
