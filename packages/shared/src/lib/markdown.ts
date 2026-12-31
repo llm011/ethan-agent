@@ -1,4 +1,5 @@
 import remarkGfm from "remark-gfm";
+import remarkBreaks from "remark-breaks";
 import type { Options } from "react-markdown";
 
 // 中文文本里的区间/近似写法大量使用单波浪线（1~2、10~20），GFM 默认会把成对的
@@ -7,7 +8,14 @@ import type { Options } from "react-markdown";
 type RemarkPlugins = NonNullable<Options["remarkPlugins"]>;
 const remarkGfmNoSingleTilde = [[remarkGfm, { singleTilde: false }]] as unknown as RemarkPlugins;
 
-/** 供 ReactMarkdown 使用的统一 GFM 配置（支持额外追加插件）。 */
-export function markdownRemarkPlugins(extra: RemarkPlugins = []): RemarkPlugins {
-  return [...remarkGfmNoSingleTilde, ...extra];
+/** 供 ReactMarkdown 使用的统一 GFM 配置（支持额外追加插件与单换行断行）。 */
+export function markdownRemarkPlugins(
+  extra: RemarkPlugins = [],
+  options?: { breaks?: boolean },
+): RemarkPlugins {
+  return [
+    ...remarkGfmNoSingleTilde,
+    ...(options?.breaks ? [remarkBreaks] : []),
+    ...extra,
+  ];
 }

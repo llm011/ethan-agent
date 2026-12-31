@@ -34,53 +34,6 @@ import { InjectBox } from "@ethan/shared/chat/inject-box";
 import { PendingSupplementImages } from "@ethan/shared/chat/pending-supplement-images";
 import type { PendingSupplement } from "@ethan/shared/chat/supplement-images";
 
-const URL_RE = /https?:\/\/[^\s<>"')\]\u0000-\u001f\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+/g;
-
-function shortenUrl(url: string): string {
-  try {
-    const u = new URL(url);
-    const host = u.host;
-    const rest = url.slice(url.indexOf(host) + host.length);
-    if (rest.length <= 10) return host + rest;
-    return host + "..." + rest.slice(-10);
-  } catch {
-    return url.length > 40 ? url.slice(0, 20) + "..." + url.slice(-10) : url;
-  }
-}
-
-function LinkifiedText({ text }: { text: string }) {
-  const parts: (string | { url: string; key: number })[] = [];
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-  let key = 0;
-  URL_RE.lastIndex = 0;
-  while ((match = URL_RE.exec(text)) !== null) {
-    if (match.index > lastIndex) parts.push(text.slice(lastIndex, match.index));
-    parts.push({ url: match[0], key: key++ });
-    lastIndex = match.index + match[0].length;
-  }
-  if (lastIndex < text.length) parts.push(text.slice(lastIndex));
-  if (key === 0) return <>{text}</>;
-  return (
-    <>
-      {parts.map((p) =>
-        typeof p === "string" ? p : (
-          <a
-            key={p.key}
-            href={p.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            title={p.url}
-            className="underline text-primary hover:opacity-80 break-all"
-          >
-            {shortenUrl(p.url)}
-          </a>
-        )
-      )}
-    </>
-  );
-}
-
 // 按 card.type 分发到 SearchCardCarousel / ImageGallery / FileCardView
 // 搜索结果卡片已移入工具时间线详情展示，这里只渲染图片 / 文件卡片
 function CardRenderer({ cards, sessionId }: { cards: CardData[]; sessionId?: string | null }) {
@@ -232,7 +185,7 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
           />
         </div>
       )}
-      <div className="relative max-w-[90%] md:max-w-[85%]">
+      <div className="relative min-w-0 max-w-[90%] md:max-w-[85%]">
         {/* 悬浮引用按钮 */}
         {onQuote && !isStreaming && (
           <Tooltip>
@@ -382,7 +335,7 @@ export function MessageBubbleInner({ msg, isStreaming, isLast, sessionId, onQuot
                   ))}
                 </div>
               )}
-              <p className="whitespace-pre-wrap"><LinkifiedText text={msg.content.replace(/^(\[Uploaded file: [^\]]+\]\n)+\n?/, '')} /></p>
+              <MarkdownContent content={msg.content.replace(/^(\[Uploaded file: [^\]]+\]\n)+\n?/, '')} className="min-w-0" breaks />
               {timeLabel && (
                 <div className="text-[10px] opacity-40 mt-1 text-right">
                   {timeLabel}

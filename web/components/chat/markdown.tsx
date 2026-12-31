@@ -129,7 +129,7 @@ export const markdownComponents: Components = {
       return <a href={href}>{children}</a>;
     }
     return (
-      <a href={href} target="_blank" rel="noopener noreferrer">
+      <a href={href} target="_blank" rel="noopener noreferrer" className="break-all">
         {children}
       </a>
     );
@@ -238,10 +238,11 @@ export const MarkdownContent = forwardRef<
     className?: string;
     variant?: "bubble" | "share";
     streaming?: boolean;
+    breaks?: boolean;
     /** 朗读跟读：高亮第几段（按句末标点切分），-1 = 不高亮 */
     speakSentence?: number;
   }
->(({ content, className, variant = "bubble", streaming = false, speakSentence = -1 }, ref) => {
+>(({ content, className, variant = "bubble", streaming = false, breaks = false, speakSentence = -1 }, ref) => {
   const [lightboxIndex, setLightboxIndex] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   // 流式期间用于「延后解析」的 content 快照：见下方 parsed 的说明
@@ -315,11 +316,11 @@ export const MarkdownContent = forwardRef<
   // 缓存 markdown 解析结果：解析用的 content 不变时不重新解析（react-markdown 解析是同步阻塞主线程的昂贵操作）
   const parsed = useMemo(
     () => (
-      <ReactMarkdown remarkPlugins={markdownRemarkPlugins([remarkMath as never])} components={components}>
+      <ReactMarkdown remarkPlugins={markdownRemarkPlugins([remarkMath as never], { breaks })} components={components}>
         {fixBold(deferredContent)}
       </ReactMarkdown>
     ),
-    [deferredContent, components],
+    [deferredContent, components, breaks],
   );
 
   // 朗读跟读高亮：解析完 DOM 后给第 N 段文本包一层 <mark>。
@@ -359,7 +360,7 @@ export const MarkdownContent = forwardRef<
       className={
         variant === "share"
           ? `share-prose ${className ?? ""}`
-          : `prose prose-sm dark:prose-invert max-w-none ${className ?? ""}`
+          : `prose prose-sm dark:prose-invert max-w-none bubble-prose ${className ?? ""}`
       }
     >
       {parsed}
