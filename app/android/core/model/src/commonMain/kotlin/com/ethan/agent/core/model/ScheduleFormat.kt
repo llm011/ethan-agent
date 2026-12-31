@@ -286,4 +286,39 @@ object ScheduleFormat {
         "life" -> "生活"
         else -> scene
     }
+
+    /**
+     * 从定时任务会话里取出最近刚完成的 N 条记录（按 `updatedAt` 倒序）。
+     * 过滤掉空 id 或无有效时间戳（`<= 0`）的记录并按 id 去重，避免 LazyColumn 重复 key 崩溃或出现 1970-01-01。
+     */
+    fun recentCompletedSessions(sessions: List<SessionInfo>, limit: Int = 5): List<SessionInfo> =
+        sessions
+            .filter { it.id.isNotBlank() && it.updatedAt > 0L }
+            .sortedByDescending { it.updatedAt }
+            .distinctBy { it.id }
+            .take(limit.coerceAtLeast(0))
+
+    /** 定时任务执行会话标题去掉 `[定时]` 前缀，空标题兜底「未命名任务」。 */
+    fun completedTitleOf(rawTitle: String): String =
+        rawTitle.removePrefix("[定时]").trim().ifBlank { "未命名任务" }
+
+    /**
+     * 格式化已完成任务的完成时间：当天显示 `HH:mm`，跨天显示 `M/D HH:mm`。
+     * 不把 `kotlinx.datetime.TimeZone` 暴露给页面层，保持 `:app` 无需直接依赖 kotlinx-datetime。
+     */
+    fun formatEpochShort(
+        epochSeconds: Long,
+        nowEpochSeconds: Long = nowEpochSeconds(),
+    ): String = formatEpochShort(epochSeconds, nowEpochSeconds, TimeZone.currentSystemDefault())
+
+    internal fun formatEpochShort(
+        epochSeconds: Long,
+        nowEpochSeconds: Long,
+        timeZone: TimeZone,
+    ): String {
+        val local = Instant.fromEpochSeconds(epochSeconds).toLocalDateTime(timeZone)
+        val nowLocal = Instant.fromEpochSeconds(nowEpochSeconds).toLocalDateTime(timeZone)
+        val timeStr = "${pad2(local.hour.toString())}:${pad2(local.minute.toString())}"
+        return if (local.date == nowLocal.date) timeStr else "${local.monthNumber}/${local.dayOfMonth} $timeStr"
+    }
 }

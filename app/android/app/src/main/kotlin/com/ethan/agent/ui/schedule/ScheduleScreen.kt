@@ -35,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.PauseCircleOutline
@@ -72,6 +73,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -192,6 +194,7 @@ fun ScheduleScreen(
                 ScheduleTab.Timelines -> TimelinesContent(
                     jobs = state.jobs,
                     timelines = state.timelines,
+                    scheduledSessions = state.scheduledSessions,
                     isSyncing = state.isSyncingTimelines,
                     onSync = onSyncTimelines,
                     onAction = onTimelineAction,
@@ -359,6 +362,10 @@ private fun JobsContent(
         }
     }
 
+    val completedSessions = remember(scheduledSessions) {
+        ScheduleFormat.recentCompletedSessions(scheduledSessions)
+    }
+
     Column(Modifier.fillMaxSize()) {
         // 任务页的对话列表（对齐 web schedule-view 右栏）：定时/心跳会话各一组，
         // 默认都折叠，展开后点击条目跳到对应会话。
@@ -433,16 +440,17 @@ private fun JobsContent(
         }
 
         when {
-            visibleJobs.isEmpty() -> EmptyScheduleText(
-                if (range == JobRange.Today) "今天和明天暂无定时任务" else "暂无定时任务",
-            )
-            layout == JobLayout.Timeline -> TimelineLayout(
+            layout == JobLayout.Timeline && (visibleJobs.isNotEmpty() || completedSessions.isNotEmpty()) -> TimelineLayout(
                 jobs = visibleJobs,
+                completedSessions = completedSessions,
                 triggeringIds = triggeringIds,
                 onTrigger = onTrigger,
                 onToggle = onToggle,
                 onDelete = onDelete,
                 onOpenSession = onOpenSession,
+            )
+            visibleJobs.isEmpty() -> EmptyScheduleText(
+                if (range == JobRange.Today) "今天和明天暂无定时任务" else "暂无定时任务",
             )
             else -> ListLayout(
                 jobs = visibleJobs,
@@ -589,7 +597,7 @@ private fun EmptyScheduleText(text: String) {
     }
 }
 
-/** ── 时间轴布局：真实轴线 + 日期分组 + 时间标签 + 紧凑卡片 ────────── */
+/** ── 时间轴布局：真实轴线 + 最近完成 + 日期分组 + 紧凑卡片 ────────── */
 @Composable
 private fun TimelineLayout(
     jobs: List<ScheduleJob>,
@@ -598,6 +606,7 @@ private fun TimelineLayout(
     onToggle: (ScheduleJob) -> Unit,
     onDelete: (String) -> Unit,
     onOpenSession: (String) -> Unit,
+    completedSessions: List<SessionInfo> = emptyList(),
     /** 按任务名索引的阶段流信息（timelines.yaml）；时间线 tab 下才传。 */
     phaseByJobId: Map<String, TimelineItem> = emptyMap(),
     onTimelineAction: (String, String) -> Unit = { _, _ -> },
@@ -615,6 +624,9 @@ private fun TimelineLayout(
     }
 
     val todayKey = remember { ScheduleFormat.todayPlusDaysKey(0) }
+    val hasCompleted = completedSessions.isNotEmpty()
+    val hasGroups = groups.isNotEmpty()
+    val nowEpoch = remember(completedSessions) { ScheduleFormat.nowEpochSeconds() }
 
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -622,74 +634,55 @@ private fun TimelineLayout(
     ) {
         item(key = "head") { Spacer(Modifier.height(10.dp)) }
 
+        // 最近完成的任务（放在时间轴顶部，方便一眼看到刚跑完了什么；与下方计划任务共用同一条连续轴线）
+        if (hasCompleted) {
+            item(key = "completed_header") {
+                TimelineSectionHeader(
+                    label = "最近完成",
+                    suffix = "近 ${completedSessions.size} 个",
+                    isFirstSection = true,
+                    emphasize = false,
+                )
+            }
+            itemsIndexed(completedSessions, key = { _, it -> "completed_${it.id}" }) { index, session ->
+                CompletedTimelineRow(
+                    session = session,
+                    timeLabel = ScheduleFormat.formatEpochShort(session.updatedAt, nowEpoch),
+                    isFirst = index == 0,
+                    isLast = !hasGroups && index == completedSessions.lastIndex,
+                    onClick = { onOpenSession(session.id) },
+                )
+            }
+        }
+
         groups.forEachIndexed { groupIndex, (dateKey, groupJobs) ->
+            val isFirstSection = !hasCompleted && groupIndex == 0
             item(key = "date_$dateKey") {
-                // 日期标题在轴线右侧起排；非首组通过文字 top padding 撑高留白，
-                // 轴列通长画满整行，保持时间线跨组不断。
-                Row(
-                    Modifier.fillMaxWidth().height(IntrinsicSize.Min),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    // 轴列：与任务行同一列，保证线在同一条竖线上；通长填满整行
-                    Box(Modifier.width(AXIS_COLUMN).fillMaxHeight()) {
-                        if (groupIndex == 0) {
-                            Column(Modifier.fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Spacer(Modifier.weight(0.5f))
-                                Box(
-                                    Modifier
-                                        .width(1.dp)
-                                        .weight(0.5f)
-                                        .background(MaterialTheme.colorScheme.outlineVariant),
-                                )
-                            }
-                        } else {
-                            Box(
-                                Modifier
-                                    .width(1.dp)
-                                    .fillMaxHeight()
-                                    .background(MaterialTheme.colorScheme.outlineVariant)
-                                    .align(Alignment.Center),
-                            )
-                        }
-                    }
-                    Spacer(Modifier.width(AXIS_TO_CONTENT))
-                    val label = if (dateKey.isNotBlank()) {
-                        val parts = dateKey.split("-")
-                        val month = parts.getOrNull(1)?.toIntOrNull() ?: 0
-                        val day = parts.getOrNull(2)?.toIntOrNull() ?: 0
-                        "${month}月${day}日"
-                    } else {
-                        "待定"
-                    }
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = if (dateKey == todayKey) MaterialTheme.colorScheme.onSurface
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        modifier = Modifier.padding(top = if (groupIndex == 0) 6.dp else 16.dp, bottom = 6.dp),
-                    )
-                    // 「今天」徽章会让人误以为是可切换的胶囊按钮（旁边正好有
-                    // 「今天/全部」切换），改成中性灰文字，纯标注、不可点。
-                    if (dateKey == todayKey) {
-                        Text(
-                            text = "今天",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(start = 6.dp),
-                        )
-                    }
+                val label = if (dateKey.isNotBlank()) {
+                    val parts = dateKey.split("-")
+                    val month = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                    val day = parts.getOrNull(2)?.toIntOrNull() ?: 0
+                    "${month}月${day}日"
+                } else {
+                    "待定"
                 }
+                TimelineSectionHeader(
+                    label = label,
+                    // 「今天」徽章会让人误以为是可切换的胶囊按钮（旁边正好有
+                    // 「今天/全部」切换），改成中性文字，纯标注、不可点。
+                    suffix = if (dateKey == todayKey) "今天" else null,
+                    isFirstSection = isFirstSection,
+                    emphasize = dateKey == todayKey,
+                    suffixPrimary = dateKey == todayKey,
+                )
             }
             itemsIndexed(groupJobs, key = { _, it -> "job_${it.id}" }) { index, job ->
                 TimelineRow(
                     job = job,
                     triggering = job.id in triggeringIds,
-                    // 轴线的「断头」判断要按**整个列表**算，不能按组内的 first/last ——
-                    // 否则每组第一行都不画上半段、最后一行都不画下半段，多个日期组
-                    // 排在一起时轴线被切成一根根短线，不成一条时间线。
-                    // 日期标题那一行也不画线，所以它的高度天然留出了组间空隙，不必再断线。
-                    isFirst = groupIndex == 0 && index == 0,
+                    // 轴线的「断头」判断按**整个列表**（含最近完成 + 所有日期组）算，
+                    // 保持从第一个圆点到最后一个圆点是一条严格居中、不断裂的竖线。
+                    isFirst = !hasCompleted && groupIndex == 0 && index == 0,
                     isLast = groupIndex == groups.lastIndex && index == groupJobs.lastIndex,
                     onTrigger = { onTrigger(job) },
                     onToggle = { onToggle(job) },
@@ -703,23 +696,72 @@ private fun TimelineLayout(
     }
 }
 
+/** 时间轴分组标题行：非首组画一条严格居中的通长竖线连接前后两组，首组不画线避免顶部悬空孤线。 */
+@Composable
+private fun TimelineSectionHeader(
+    label: String,
+    suffix: String?,
+    isFirstSection: Boolean,
+    emphasize: Boolean,
+    suffixPrimary: Boolean = false,
+) {
+    Row(
+        Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(AXIS_COLUMN).fillMaxHeight()) {
+            if (!isFirstSection) {
+                Box(
+                    Modifier
+                        .width(1.dp)
+                        .fillMaxHeight()
+                        .background(MaterialTheme.colorScheme.outlineVariant)
+                        .align(Alignment.Center),
+                )
+            }
+        }
+        Spacer(Modifier.width(AXIS_TO_CONTENT))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleSmall,
+            color = if (emphasize) MaterialTheme.colorScheme.onSurface
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            modifier = Modifier.padding(top = if (isFirstSection) 6.dp else 16.dp, bottom = 6.dp),
+        )
+        if (!suffix.isNullOrBlank()) {
+            Text(
+                text = suffix,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (suffixPrimary) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                modifier = Modifier.padding(
+                    start = 6.dp,
+                    top = if (isFirstSection) 6.dp else 16.dp,
+                    bottom = 6.dp,
+                ),
+            )
+        }
+    }
+}
+
 /** 圆点直径。 */
 private val DOT_SIZE = 8.dp
 
+/** 已完成节点直径（带勾选图标）。 */
+private val COMPLETED_DOT_SIZE = 16.dp
+
 /**
- * 轴列宽度 = 圆点直径 + 左右各 2dp 余量；轴线画在它正中。
- *
- * 轴线**贴在最左边**（不再给日期/时间留一条 68dp 的左侧标签列）。
- * 之前做成「标签列 | 轴线 | 卡片」三段式，轴线被推到屏幕中间偏右，
- * 左侧空出一大片 —— 手机上横向空间本来就紧张，这样排是纯浪费。
+ * 轴列宽度 = 最大圆点直径，所有竖线与圆点统一用 `Alignment.Center` / `Alignment.TopCenter`
+ * 对齐在轴列正中，保证跨卡片、跨分组严丝合缝在同一条竖线上。
  */
-private val AXIS_COLUMN = DOT_SIZE + 4.dp
+private val AXIS_COLUMN = COMPLETED_DOT_SIZE
 
 /** 轴线与右侧内容（日期标题 / 卡片）之间的间隙。 */
-private val AXIS_TO_CONTENT = 14.dp
+private val AXIS_TO_CONTENT = 12.dp
 
 /** 圆点中心距行顶的距离 —— 对齐卡片首行标题（titleSmall ≈ 20sp）的视觉中心。 */
-private val DOT_CENTER_Y = 26.dp
+private val DOT_CENTER_Y = 24.dp
 
 /**
  * 时间轴卡片下方的纵向间隙。
@@ -732,9 +774,10 @@ private val CARD_BOTTOM_GAP = 12.dp
  * 时间轴一行：轴线 + 卡片（时间在卡片内首行）。
  *
  * 布局要点：
- *   - 轴线贴左列，卡片紧跟其后；时间标签移到卡片内部首行。
- *   - 卡片底部有 CARD_BOTTOM_GAP 间距，轴列 fillMaxHeight 撑满整行，
- *     下半段线延伸至行底，相邻行之间连线严丝合缝接续成连续时间线。
+ *   - 上下两段竖线都直接用 `Box.align(Alignment.TopCenter)` 定位（禁止用未填宽度的
+ *     `Column` 包裹，否则会塌缩到轴列左侧边缘导致竖线与圆点错位、视觉断开）。
+ *   - 卡片底部有 CARD_BOTTOM_GAP 间距，下半段线通过 `padding(top = ...).fillMaxHeight()`
+ *     延伸至行底，相邻行之间连线严丝合缝接续成连续时间线。
  */
 @Composable
 private fun TimelineRow(
@@ -751,11 +794,10 @@ private fun TimelineRow(
     val active = job.status == "active"
 
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-        // 轴列：整行一条竖线，圆点压在线中间。
-        // Box 用 fillMaxHeight 撑满整行，下半段的线一直延伸到行底（穿过卡片底部的间距），
-        // 从而卡片间隙处也有线穿过，两行自然连通。
+        // 轴列：整行一条居中竖线，圆点压在线中间。
         Box(Modifier.width(AXIS_COLUMN).fillMaxHeight()) {
             val dotTop = DOT_CENTER_Y - DOT_SIZE / 2
+            val axisColor = MaterialTheme.colorScheme.outlineVariant
             // 上半段：第一行不画（时间轴上端不悬空）
             if (!isFirst) {
                 Box(
@@ -763,7 +805,7 @@ private fun TimelineRow(
                         .align(Alignment.TopCenter)
                         .width(1.dp)
                         .height(dotTop)
-                        .background(MaterialTheme.colorScheme.outlineVariant),
+                        .background(axisColor),
                 )
             }
             Box(
@@ -774,21 +816,20 @@ private fun TimelineRow(
                     .clip(CircleShape)
                     .background(
                         if (active) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.outlineVariant
+                        else axisColor,
                     ),
             )
             // 下半段：最后一行不画（时间轴下端不拖尾）。
-            // 延伸至行底穿过卡片间隙，接上下一行的上半段线。
+            // padding 先于 fillMaxHeight 生效，从圆点下沿严格延伸至行底穿过卡片间隙。
             if (!isLast) {
-                Column(Modifier.fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Spacer(Modifier.height(dotTop + DOT_SIZE))
-                    Box(
-                        Modifier
-                            .width(1.dp)
-                            .weight(1f)
-                            .background(MaterialTheme.colorScheme.outlineVariant),
-                    )
-                }
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = dotTop + DOT_SIZE)
+                        .width(1.dp)
+                        .fillMaxHeight()
+                        .background(axisColor),
+                )
             }
         }
 
@@ -807,6 +848,119 @@ private fun TimelineRow(
             timeBadge = ScheduleFormat.timeLabelOf(job.nextRunTime),
         )
     }
+}
+
+/**
+ * 时间轴「已完成」执行记录行：勾选圆点 + 弱化样式的紧凑卡片，点击直达对应会话。
+ */
+@Composable
+private fun CompletedTimelineRow(
+    session: SessionInfo,
+    timeLabel: String,
+    isFirst: Boolean,
+    isLast: Boolean,
+    onClick: () -> Unit,
+) {
+    val axisColor = MaterialTheme.colorScheme.outlineVariant
+    val dotTop = DOT_CENTER_Y - COMPLETED_DOT_SIZE / 2
+
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+        Box(Modifier.width(AXIS_COLUMN).fillMaxHeight()) {
+            if (!isFirst) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .width(1.dp)
+                        .height(dotTop)
+                        .background(axisColor),
+                )
+            }
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = dotTop)
+                    .size(COMPLETED_DOT_SIZE)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Default.Check,
+                    contentDescription = "已完成",
+                    modifier = Modifier.size(10.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
+            if (!isLast) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = dotTop + COMPLETED_DOT_SIZE)
+                        .width(1.dp)
+                        .fillMaxHeight()
+                        .background(axisColor),
+                )
+            }
+        }
+
+        Spacer(Modifier.width(AXIS_TO_CONTENT))
+
+        EthanCard(
+            modifier = Modifier
+                .weight(1f)
+                .padding(bottom = CARD_BOTTOM_GAP)
+                .alpha(0.78f),
+            onClick = if (session.id.isNotBlank()) onClick else null,
+        ) {
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = timeLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = ScheduleFormat.completedTitleOf(session.title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    CompletedBadge()
+                }
+                val snippet = session.snippet?.trim()
+                if (!snippet.isNullOrBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = snippet,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompletedBadge() {
+    Text(
+        text = "已完成",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+    )
 }
 
 /** ── 列表布局：一列宽卡片，信息比时间轴更完整 ─────────────────────── */
@@ -1051,6 +1205,7 @@ private fun StatusBadge(active: Boolean) {
 private fun TimelinesContent(
     jobs: List<ScheduleJob>,
     timelines: List<TimelineItem>,
+    scheduledSessions: List<SessionInfo> = emptyList(),
     isSyncing: Boolean,
     onSync: () -> Unit,
     onAction: (String, String) -> Unit,
@@ -1069,6 +1224,9 @@ private fun TimelinesContent(
             val key = ScheduleFormat.dateKeyOf(job.nextRunTime)
             key == null || key <= todayPlusDays(1)
         }
+    }
+    val completedSessions = remember(scheduledSessions) {
+        ScheduleFormat.recentCompletedSessions(scheduledSessions)
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -1095,13 +1253,14 @@ private fun TimelinesContent(
             }
         }
 
-        if (visibleJobs.isEmpty()) {
+        if (visibleJobs.isEmpty() && completedSessions.isEmpty()) {
             EmptyScheduleText(if (range == JobRange.Today) "今天和明天暂无定时任务" else "暂无定时任务")
             return@Column
         }
 
         TimelineLayout(
             jobs = visibleJobs,
+            completedSessions = completedSessions,
             triggeringIds = triggeringIds,
             onTrigger = onTrigger,
             onToggle = onToggle,

@@ -3,6 +3,7 @@ package com.ethan.agent.core.model
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlinx.datetime.TimeZone
 
 class ScheduleFormatTest {
 
@@ -78,5 +79,43 @@ class ScheduleFormatTest {
         val formatted = ScheduleFormat.formatTrigger(trigger)
         assertFalse(formatted.contains("*"))
         assertFalse(formatted.contains("cron["))
+    }
+
+    @Test
+    fun `recentCompletedSessions 按完成时间倒序取前五条并忽略无效时间戳`() {
+        val sessions = listOf(
+            SessionInfo(id = "", title = "[定时] 空id", model = "m", updatedAt = 999L),
+            SessionInfo(id = "bad", title = "[定时] 无效", model = "m", updatedAt = 0L),
+            SessionInfo(id = "s1", title = "[定时] 1", model = "m", updatedAt = 100L),
+            SessionInfo(id = "s6", title = "[定时] 6", model = "m", updatedAt = 600L),
+            SessionInfo(id = "s6", title = "[定时] 6旧副本", model = "m", updatedAt = 550L),
+            SessionInfo(id = "s3", title = "[定时] 3", model = "m", updatedAt = 300L),
+            SessionInfo(id = "s5", title = "[定时] 5", model = "m", updatedAt = 500L),
+            SessionInfo(id = "s2", title = "[定时] 2", model = "m", updatedAt = 200L),
+            SessionInfo(id = "s4", title = "[定时] 4", model = "m", updatedAt = 400L),
+        )
+        val result = ScheduleFormat.recentCompletedSessions(sessions)
+        assertEquals(listOf("s6", "s5", "s4", "s3", "s2"), result.map { it.id })
+        assertEquals("[定时] 6", result.first().title)
+    }
+
+    @Test
+    fun `completedTitleOf 去掉定时前缀并兜底空标题`() {
+        assertEquals("微信消息自动同步", ScheduleFormat.completedTitleOf("[定时] 微信消息自动同步"))
+        assertEquals("日报推送", ScheduleFormat.completedTitleOf("[定时]日报推送"))
+        assertEquals("未命名任务", ScheduleFormat.completedTitleOf("[定时]   "))
+    }
+
+    @Test
+    fun `formatEpochShort 当天显示时分跨天显示月日时分`() {
+        val tz = TimeZone.of("UTC+8")
+        // 2027-01-01 02:24:00+08:00
+        val now = 1798741440L
+        // 2027-01-01 01:05:00+08:00
+        val today = 1798736700L
+        // 2026-12-31 23:40:00+08:00
+        val yesterday = 1798731600L
+        assertEquals("01:05", ScheduleFormat.formatEpochShort(today, now, tz))
+        assertEquals("12/31 23:40", ScheduleFormat.formatEpochShort(yesterday, now, tz))
     }
 }
