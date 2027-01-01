@@ -19,6 +19,8 @@
 
     --prism-border-1: var(--border);
     --prism-border-2: var(--input);
+    --prism-glass-surface-strong: var(--popover);
+    --prism-glass-border: var(--border);
 
     --prism-accent: var(--primary);
     --prism-accent-hover: color-mix(in oklch, var(--primary) 88%, var(--foreground));
@@ -690,4 +692,57 @@ label.prism-radio:has(.eth-radio-segmented) .prism-radio-label {
 
 .eth-scroll-area.prism-scroll-area[data-has-overflow-x='']:not(.prism-scroll-area--x-off) > .prism-scroll-area__viewport {
   padding-block-end: var(--prism-scroll-area-bar-size, 10px);
+}
+
+/* Drawer / Sheet：边框放在 @layer 外避免被 Tailwind preflight 归零；
+   不设置 padding，保留调用方 p-0 / p-4 等 Tailwind utilities 优先级。 */
+.eth-prism-drawer.prism-drawer-popup {
+  border: 1px solid var(--border);
+}
+
+.eth-prism-drawer.prism-drawer-popup[data-side='right'] {
+  border-right: 0;
+}
+
+.eth-prism-drawer.prism-drawer-popup[data-side='left'] {
+  border-left: 0;
+}
+
+.eth-prism-drawer.prism-drawer-popup[data-side='bottom'] {
+  border-bottom: 0;
+}
+
+.eth-prism-drawer.prism-drawer-popup[data-side='top'] {
+  border-top: 0;
+}
+
+/* Toast：内边距、边框与 action/close 间距放在 @layer 外避免被 Tailwind preflight 覆盖。 */
+.eth-prism-toast-viewport .prism-toast {
+  padding: 0.75rem 0.875rem;
+  border: 1px solid var(--prism-glass-border, var(--prism-border-2));
+}
+
+.eth-prism-toast-viewport .prism-toast[data-variant='info'] {
+  border-color: var(--prism-info);
+}
+
+.eth-prism-toast-viewport .prism-toast[data-variant='success'] {
+  border-color: var(--prism-success);
+}
+
+.eth-prism-toast-viewport .prism-toast[data-variant='warning'] {
+  border-color: var(--prism-warning);
+}
+
+.eth-prism-toast-viewport .prism-toast[data-variant='danger'] {
+  border-color: var(--prism-danger);
+}
+
+.eth-prism-toast-viewport .prism-toast__action {
+  margin-top: 0.375rem;
+}
+
+.eth-prism-toast-viewport .prism-toast__close {
+  padding: 0 0.45rem;
+  min-height: 1.5rem;
 }

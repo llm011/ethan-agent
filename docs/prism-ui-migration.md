@@ -397,14 +397,38 @@ Prism 0.3.1 的 DropdownMenu 已补齐 Ethan 所需的 `className`、`side/align
 
 | 原语 / 能力 | `0.6.3` 状态 | 缺口 / 迁移说明 |
 | --- | --- | --- |
-| `Drawer` / `Sheet` | **已就绪**（0.5.0 新增 `/react/drawer`） | 支持 `side`、`sm..full` 预设、复合插槽、焦点锁定、Esc/遮罩关闭与 z-index 分层（`--prism-z-drawer: 90`）；可安排替换 `@ethan/shared/ui/sheet` |
-| `Toast` | **已就绪**（0.5.0 新增 `/react/toast`） | 提供 `ToastProvider`、`useToast`、`toast()` 命令式调用、自动消失与暂停；当前 Ethan 桌面端更新提示与部分页面仍用自定义 toast，可按需接入 |
+| `Drawer` / `Sheet` | **已于第十七批接入** | `@ethan/shared/ui/sheet` 底层切换至 `@llm011/prism-ui/react/drawer`（`Drawer`） |
+| `Toast` | **已于第十七批接入** | 新增 `@ethan/shared/ui/toast`，`@ethan/shared/components/toaster` 切换至 Prism `ToastProvider` / `toast()` |
 | `Pagination` | **已就绪**（0.5.0 新增 `/react/pagination`） | 支持页码与游标模式、省略号、ARIA 与 `zh-CN` i18n；Ethan 当前多为滚动加载，按需启用 |
 | `Panel` | **已就绪**（0.4.0 新增 + 0.5.0 增强） | 支持 `flush`、`divider`、`collapsible`、`loading`/`empty`、`stickyHeader` |
 | `Popover` | **已就绪**（0.2.0 新增 `/react/popover`） | 基础弹出层已可用，可按页面需要替换手写浮层 |
 | `Tabs` / `Accordion` / `Slider` / `Toggle` / `ToggleGroup` / `PreviewCard` / `Kbd` | **已就绪** | 0.0.1–0.2.0 已提供，当前 Ethan 无共享封装或仅有局部手写实现，按后续批次需要启用 |
 | `Select`（定位与滚动箭头） | **仍有缺口** | Prism `Select.Content` 仍固定 `align="start"` / `sideOffset={6}`，不开放定位覆盖与 `ScrollUpArrow`/`ScrollDownArrow`；当前兼容层继续屏蔽定位 props 差异 |
 | `Command` / `InputGroup` | **无对应导出** | `0.6.3` 未提供 `Command`（cmdk 封装）与 `InputGroup`，继续保留 Ethan 自有共享封装 |
+
+## 第十七批：Drawer/Sheet 与 Toast 迁移
+
+### 1. Sheet / Drawer 迁移
+
+- `@ethan/shared/ui/sheet.tsx` 底层从 `@base-ui/react/dialog` 切换到 `@llm011/prism-ui/react/drawer`（`Drawer`），完整保留 `Sheet`、`SheetTrigger`、`SheetClose`、`SheetContent`、`SheetHeader`、`SheetFooter`、`SheetTitle`、`SheetDescription`、`SheetPortal`、`SheetOverlay` 导出、`side`（`right`/`left`/`bottom`/`top`）、`className`、`showCloseButton` 与 `data-slot` 约定。
+- 使用独立 Portal 容器配合 `MutationObserver` 将 `.dark` 主题实时同步为 `data-prism-theme="dark" | "light"`，并透传 `className`、`style`、`onClick` 与 `data-*`/`aria-*`；移除旧版 `z-50`，恢复 Prism 默认层叠顺序（`--prism-z-drawer: 90` < `dialog: 100` < `float: 110` < `toast: 130`）。
+- 消费点核查：Web/Desktop `all-sessions-view.tsx`（`w-[520px] max-w-[80vw]` / `w-[820px] max-w-[90vw] p-0`）与 Shared `search-card-carousel.tsx`（`sm:max-w-md` + `overflow-y-auto`）均无需修改调用签名，390px 窄屏下无横向溢出。
+
+### 2. Toast 迁移与保留例外
+
+- 新增共享封装 `@ethan/shared/ui/toast.tsx`，导出 `Toast`、`ToastProvider`、`useToast`、`toast` 与完整类型，同步 `data-prism-theme` 到 `.prism-toast-viewport`。
+- `@ethan/shared/components/toaster.tsx` 底层切换至 `@ethan/shared/ui/toast`（`position="top-center"`、`maxToasts={3}`、`defaultDuration={3500}`，`error`/`danger` 默认 `5000ms`），保留 `toast.success` / `toast.error` / `toast.info` 既有调用契约并扩展 `toast.warning` / `toast.danger` / `action` / `description` / `dismissAll`，Web（`web/app/providers.tsx`）与 Desktop（`desktop/src/App.tsx`）及全部业务消费点（`schedule-tags`、`schedule-view`、`chat-header`、`plugins-tab`、`mcp-mubu-card`）无缝接入。
+- **样式桥接**（`packages/shared/src/ui/prism-theme.css`）：
+  - 在 `@layer prism-base` 中补充 `--prism-glass-surface-strong: var(--popover)` 与 `--prism-glass-border: var(--border)`，避免 `.dark` 模式下沿用 Prism 默认浅色玻璃底色；
+  - 将 `.eth-prism-drawer.prism-drawer-popup` 边框与 `.eth-prism-toast-viewport .prism-toast` 内边距/边框放在 `@layer` 外，避免被 Tailwind v4 `@layer base` preflight 归零。
+- **保留例外（不强行替换）**：
+  - `web/components/update-toast.tsx`：Service Worker 更新横幅（`SKIP_WAITING` + `window.location.reload()`），属于 SW 生命周期常驻横幅而非命令式瞬态 toast；
+  - `desktop/src/components/update-toast.tsx`：Tauri 桌面端自动更新卡片（含 `downloading` 阶段 `@ethan/shared/ui/progress` 进度条、`ready` 阶段版本说明与「立即安装并重启」/「下次再说」、`error` 态），属于多状态持久化更新控件。
+
+### 3. 剩余待迁移项状态
+
+- 已就绪待按需启用：`Popover`、`Pagination`、`Panel`、`Tabs`、`Accordion`、`Slider`、`Toggle`、`ToggleGroup`、`PreviewCard`、`Kbd`。
+- 仍有缺口 / 保持自有实现：`Select`（定位与滚动箭头受 Prism API 限制）、`Command`、`InputGroup`、`UpdateToast`（Web SW 横幅与 Desktop Tauri 更新卡片）。
 
 ### 第十六批验证记录
 

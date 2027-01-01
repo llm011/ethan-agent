@@ -1,21 +1,21 @@
-
 import * as React from "react"
+import { Drawer as PrismDrawer, type DrawerSize } from "@llm011/prism-ui/react/drawer"
 import { Dialog as SheetPrimitive } from "@base-ui/react/dialog"
 
 import { cn } from "../lib/utils"
 import { Button } from "./button"
 import { XIcon } from "lucide-react"
 
-function Sheet({ ...props }: SheetPrimitive.Root.Props) {
-  return <SheetPrimitive.Root data-slot="sheet" {...props} />
+function Sheet({ ...props }: React.ComponentProps<typeof PrismDrawer>) {
+  return <PrismDrawer {...props} />
 }
 
-function SheetTrigger({ ...props }: SheetPrimitive.Trigger.Props) {
-  return <SheetPrimitive.Trigger data-slot="sheet-trigger" {...props} />
+function SheetTrigger({ ...props }: React.ComponentProps<typeof PrismDrawer.Trigger>) {
+  return <PrismDrawer.Trigger data-slot="sheet-trigger" {...props} />
 }
 
-function SheetClose({ ...props }: SheetPrimitive.Close.Props) {
-  return <SheetPrimitive.Close data-slot="sheet-close" {...props} />
+function SheetClose({ ...props }: React.ComponentProps<typeof PrismDrawer.Close>) {
+  return <PrismDrawer.Close data-slot="sheet-close" {...props} />
 }
 
 function SheetPortal({ ...props }: SheetPrimitive.Portal.Props) {
@@ -35,47 +35,186 @@ function SheetOverlay({ className, ...props }: SheetPrimitive.Backdrop.Props) {
   )
 }
 
+const SHEET_CONTENT_BASE_CLASS =
+  "eth-prism-drawer flex flex-col gap-4 bg-popover bg-clip-padding text-sm text-popover-foreground shadow-lg outline-none"
+
+type SheetContentProps = Omit<
+  React.HTMLAttributes<HTMLElement>,
+  "title"
+> & {
+  side?: "top" | "right" | "bottom" | "left"
+  size?: DrawerSize
+  showCloseButton?: boolean
+  "aria-label"?: string
+  "aria-labelledby"?: string
+}
+
+function resolvePrismTheme(): "dark" | "light" {
+  if (typeof document === "undefined") return "light"
+  return document.documentElement.classList.contains("dark") ? "dark" : "light"
+}
+
 function SheetContent({
   className,
   children,
   side = "right",
+  size = "md",
   showCloseButton = true,
-  ...props
-}: SheetPrimitive.Popup.Props & {
-  side?: "top" | "right" | "bottom" | "left"
-  showCloseButton?: boolean
-}) {
+  style,
+  onClick,
+  "aria-label": ariaLabel,
+  "aria-labelledby": ariaLabelledBy,
+  ...restProps
+}: SheetContentProps) {
+  const [container] = React.useState<HTMLDivElement | null>(() => {
+    if (typeof document === "undefined") return null
+    const el = document.createElement("div")
+    el.dataset.ethanPrismPortal = ""
+    return el
+  })
+
+  const contentClassName = cn(SHEET_CONTENT_BASE_CLASS, className)
+
+  const latest = React.useRef<{
+    contentClassName: string
+    side: "top" | "right" | "bottom" | "left"
+    style?: React.CSSProperties
+    onClick?: React.MouseEventHandler<HTMLElement>
+    ariaLabel?: string
+    ariaLabelledBy?: string
+    restProps: Record<string, unknown>
+  }>({
+    contentClassName,
+    side,
+    style,
+    onClick,
+    ariaLabel,
+    ariaLabelledBy,
+    restProps,
+  })
+  latest.current = {
+    contentClassName,
+    side,
+    style,
+    onClick,
+    ariaLabel,
+    ariaLabelledBy,
+    restProps,
+  }
+
+  const boundPopups = React.useRef(new WeakSet<HTMLElement>())
+
+  const apply = React.useCallback(() => {
+    if (!container) return
+    const theme = resolvePrismTheme()
+    const backdrop = container.querySelector<HTMLElement>(".prism-drawer-backdrop")
+    if (backdrop) {
+      backdrop.dataset.slot = "sheet-overlay"
+      backdrop.dataset.prismTheme = theme
+    }
+
+    const popup = container.querySelector<HTMLElement>(".prism-drawer-popup")
+    if (!popup) return
+
+    if (!boundPopups.current.has(popup)) {
+      boundPopups.current.add(popup)
+      popup.addEventListener("click", (event) => {
+        latest.current.onClick?.(event as unknown as React.MouseEvent<HTMLElement>)
+      })
+    }
+
+    const current = latest.current
+    const nextClasses = current.contentClassName.split(/\s+/).filter(Boolean)
+    const oldClasses = (popup.dataset.ethanClass ?? "").split(/\s+/).filter(Boolean)
+    popup.classList.remove(...oldClasses)
+    popup.classList.add(...nextClasses)
+    popup.dataset.ethanClass = current.contentClassName
+    popup.dataset.slot = "sheet-content"
+    popup.dataset.side = current.side
+    popup.dataset.prismTheme = theme
+
+    const camelToKebab = (key: string) =>
+      key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)
+    const previousStyle = (popup.dataset.ethanStyle ?? "")
+      .split(/\s*;\s*/)
+      .filter(Boolean)
+    for (const declaration of previousStyle) {
+      const [key] = declaration.split(":")
+      if (key) popup.style.removeProperty(camelToKebab(key.trim()))
+    }
+    if (current.style) {
+      Object.assign(popup.style, current.style)
+      popup.dataset.ethanStyle = Object.keys(current.style).join(";")
+    } else {
+      delete popup.dataset.ethanStyle
+    }
+
+    for (const [key, value] of Object.entries(current.restProps)) {
+      if (value === undefined || value === null || typeof value === "function") continue
+      if (key.startsWith("data-") || key.startsWith("aria-") || key === "id" || key === "role") {
+        popup.setAttribute(key, String(value))
+      }
+    }
+
+    if (current.ariaLabel) {
+      popup.setAttribute("aria-label", current.ariaLabel)
+    } else if (current.ariaLabelledBy) {
+      popup.setAttribute("aria-labelledby", current.ariaLabelledBy)
+    } else if (!popup.getAttribute("aria-labelledby") && !popup.getAttribute("aria-label")) {
+      const hasTitle = Boolean(popup.querySelector("[data-slot='sheet-title'], .prism-drawer__title"))
+      if (!hasTitle) popup.setAttribute("aria-label", "抽屉")
+    }
+  }, [container])
+
+  React.useLayoutEffect(() => {
+    if (!container) return
+    if (!container.isConnected) document.body.appendChild(container)
+
+    apply()
+    const observer = new MutationObserver(apply)
+    observer.observe(container, { childList: true, subtree: true })
+
+    const themeObserver = new MutationObserver(apply)
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class"],
+    })
+
+    return () => {
+      observer.disconnect()
+      themeObserver.disconnect()
+      container.remove()
+    }
+  }, [container, apply])
+
+  React.useLayoutEffect(() => {
+    apply()
+  })
+
   return (
-    <SheetPortal>
-      <SheetOverlay />
-      <SheetPrimitive.Popup
-        data-slot="sheet-content"
-        data-side={side}
-        className={cn(
-          "fixed z-50 flex flex-col gap-4 bg-popover bg-clip-padding text-sm text-popover-foreground shadow-lg transition duration-200 ease-in-out data-ending-style:opacity-0 data-starting-style:opacity-0 data-[side=bottom]:inset-x-0 data-[side=bottom]:bottom-0 data-[side=bottom]:h-auto data-[side=bottom]:border-t data-[side=bottom]:data-ending-style:translate-y-[2.5rem] data-[side=bottom]:data-starting-style:translate-y-[2.5rem] data-[side=left]:inset-y-0 data-[side=left]:left-0 data-[side=left]:h-full data-[side=left]:w-3/4 data-[side=left]:border-r data-[side=left]:data-ending-style:translate-x-[-2.5rem] data-[side=left]:data-starting-style:translate-x-[-2.5rem] data-[side=right]:inset-y-0 data-[side=right]:right-0 data-[side=right]:h-full data-[side=right]:w-3/4 data-[side=right]:border-l data-[side=right]:data-ending-style:translate-x-[2.5rem] data-[side=right]:data-starting-style:translate-x-[2.5rem] data-[side=top]:inset-x-0 data-[side=top]:top-0 data-[side=top]:h-auto data-[side=top]:border-b data-[side=top]:data-ending-style:translate-y-[-2.5rem] data-[side=top]:data-starting-style:translate-y-[-2.5rem] data-[side=left]:sm:max-w-sm data-[side=right]:sm:max-w-sm",
-          className
-        )}
-        {...props}
-      >
-        {children}
-        {showCloseButton && (
-          <SheetPrimitive.Close
-            data-slot="sheet-close"
-            render={
-              <Button
-                variant="ghost"
-                className="absolute top-3 right-3"
-                size="icon-sm"
-              />
-            }
-          >
-            <XIcon
+    <PrismDrawer.Content
+      side={side}
+      size={size}
+      container={container ?? undefined}
+      aria-label={ariaLabel}
+    >
+      {children}
+      {showCloseButton && (
+        <PrismDrawer.Close
+          data-slot="sheet-close"
+          render={
+            <Button
+              variant="ghost"
+              className="absolute top-3 right-3 z-10"
+              size="icon-sm"
             />
-            <span className="sr-only">Close</span>
-          </SheetPrimitive.Close>
-        )}
-      </SheetPrimitive.Popup>
-    </SheetPortal>
+          }
+        >
+          <XIcon />
+          <span className="sr-only">Close</span>
+        </PrismDrawer.Close>
+      )}
+    </PrismDrawer.Content>
   )
 }
 
@@ -99,9 +238,12 @@ function SheetFooter({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-function SheetTitle({ className, ...props }: SheetPrimitive.Title.Props) {
+function SheetTitle({
+  className,
+  ...props
+}: React.ComponentProps<typeof PrismDrawer.Title>) {
   return (
-    <SheetPrimitive.Title
+    <PrismDrawer.Title
       data-slot="sheet-title"
       className={cn(
         "font-heading text-base font-medium text-foreground",
@@ -115,9 +257,9 @@ function SheetTitle({ className, ...props }: SheetPrimitive.Title.Props) {
 function SheetDescription({
   className,
   ...props
-}: SheetPrimitive.Description.Props) {
+}: React.ComponentProps<typeof PrismDrawer.Description>) {
   return (
-    <SheetPrimitive.Description
+    <PrismDrawer.Description
       data-slot="sheet-description"
       className={cn("text-sm text-muted-foreground", className)}
       {...props}
@@ -134,4 +276,6 @@ export {
   SheetFooter,
   SheetTitle,
   SheetDescription,
+  SheetPortal,
+  SheetOverlay,
 }
