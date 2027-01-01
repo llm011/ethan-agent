@@ -1,6 +1,6 @@
 # Prism UI 迁移盘点
 
-本文记录 Web / Desktop 共用界面向 `@llm011/prism-ui` 的正式迁移进度。当前包版本为 `0.3.1`（第十三批 Tooltip 起；0.2.0 历史批次见下），来源为公共 npm registry；不使用本地 tarball、模拟接口或私有数据。
+本文记录 Web / Desktop 共用界面向 `@llm011/prism-ui` 的正式迁移进度。当前包版本为 `0.6.3`（第十六批升级并接入 `ScrollArea`；`0.3.1` 与 `0.2.0` 历史批次见下），来源为公共 npm registry；不使用本地 tarball、模拟接口或私有数据。
 
 ## 基线与范围
 
@@ -373,6 +373,50 @@ Prism 0.3.1 的 DropdownMenu 已补齐 Ethan 所需的 `className`、`side/align
 新增 `@ethan/shared/ui/table` 兼容层，仅复用 Prism 0.3.1 Table 的外壳与滚动容器（关闭默认玻璃描边/阴影、hover 与 grid 分隔），表面和边框由 Ethan token 桥接。本批仅替换 Web/Desktop 文档视图 Markdown 表格的外层容器；`th/td` 仍由 docs-view 的 Markdown 渲染器使用原生 Ethan 类，不声称迁移单元格。聊天 Markdown 的 `.table-wrapper` 滚动契约、PPT 表格和工具等级表保持现有业务布局，不做强制重写。
 
 真实浏览器与 main 同视口对比：390px 下两侧内容表格宽度均为 306px，main 滚动区 96px、本分支因 Prism 滚动条 gutter 为 90px，属于容器宽度差异而非内容列压缩；横向滚动不溢出。键盘 End/方向键在 main 与本分支均不能稳定滚动到末列（既有滚动容器行为），本批不扩大修复范围。亮/暗主题外壳背景和边框使用 Ethan token。相关滚动与 Markdown 测试通过。
+
+## 第十六批：升级 `@llm011/prism-ui@0.6.3` 并接入 `ScrollArea`
+
+### 升级与回归排查（`0.3.1 -> 0.6.3`）
+
+- `@llm011/prism-ui` 从 `0.3.1` 升级到精确版本 `0.6.3`（同步 `pnpm-workspace.yaml` 的 `minimumReleaseAgeExclude` 与 `pnpm-lock.yaml`）。
+- 主题桥接核查：`0.6.1`/`0.6.2` 新增的 `prism-light`（冰川日光棱镜）与 `prism`（深海暗黑棱镜）均仅作用于显式 `[data-prism-theme="prism"]` / `[data-prism-theme="prism-light"]` 选择器；Ethan 通过 `:root:root` / `:root:root .prism-root` / `:root:root [data-prism-theme]`（特异性 `(0,2,0)`/`(0,3,0)`）桥接 `--prism-*` token 并由 `.dark` 控制 `color-scheme`，亮色与暗色主题未被覆盖。
+- 已迁移原语（Button、Dialog、AlertDialog、Input/Textarea、Avatar、Checkbox、Switch、RadioGroup、Badge、Card、Separator、Alert、Progress、Spinner、Tooltip、DropdownMenu、Table）在 `0.6.3` 下单测全部通过；`0.6.3` 对 `.prism-table__scroll` 修复了横向溢出时的垂直 wheel scroll chaining（`overscroll-behavior-x: contain; overscroll-behavior-y: auto`）。
+
+### `ScrollArea` 兼容层与消费点
+
+- `@ethan/shared/ui/scroll-area` 底层从 `@base-ui/react/scroll-area` 切换到 `@llm011/prism-ui/react/scroll-area`（`PrismScrollArea` / `PrismScrollBar`），保留 `ScrollArea`、`ScrollBar`、`data-slot="scroll-area"`/`"scroll-area-scrollbar"`、`viewportRef`、`onScroll`、`onReachTop`/`onReachBottom`/`reachThreshold`、`verticalScrollbar`/`horizontalScrollbar`、`scrollbarVisibility`、`prism-scroll-area--bleed` 与复合子组件导出。
+- 样式桥接（`prism-theme.css`）：
+  - `.eth-scroll-area.prism-scroll-area` 使用 `display: flex; flex-direction: column;` + viewport `flex: 1 1 auto; min-block-size: 0;`，确保 `max-h-72`（历史导入弹窗）与 `flex-1` 容器均能正确约束 viewport 高度并滚动。
+  - `.prism-scroll-area--bleed` 负边距与滚动条占位 `padding-inline-end` / `padding-block-end` 放在 `@layer` 之外，避免 Tailwind v4 `@layer base` preflight（`* { margin: 0; padding: 0 }`）覆盖 `@layer prism-base` 的边距/内边距规则。
+- 消费点核对（共 17 处共享/Web/Desktop `ScrollArea` 调用点均通过 `@ethan/shared/ui/scroll-area` 自动接入，无调用签名变更）：
+  - Shared：`history-import-dialog.tsx`（`max-h-72`）。
+  - Web & Desktop：`memory-view.tsx`（含 `viewportRef`）、`documents-view.tsx`、`schedule-view.tsx`、`background-tasks-view.tsx`、`skills-view.tsx`、`knowledge-view.tsx`、`channels-view.tsx`。
+- 保留的例外（不强行重写）：聊天消息流、左右侧边栏（使用 `useScrollbarAutoHide` 与 `theme-scrollbars.css` 原生滚动条槽位方案，保留指针拖拽与惯性手感）、Markdown `.table-wrapper`/代码块、PPT 预览及工具等级表。
+
+### 剩余未迁移原语在 `0.6.3` 中的就绪清单
+
+| 原语 / 能力 | `0.6.3` 状态 | 缺口 / 迁移说明 |
+| --- | --- | --- |
+| `Drawer` / `Sheet` | **已就绪**（0.5.0 新增 `/react/drawer`） | 支持 `side`、`sm..full` 预设、复合插槽、焦点锁定、Esc/遮罩关闭与 z-index 分层（`--prism-z-drawer: 90`）；可安排替换 `@ethan/shared/ui/sheet` |
+| `Toast` | **已就绪**（0.5.0 新增 `/react/toast`） | 提供 `ToastProvider`、`useToast`、`toast()` 命令式调用、自动消失与暂停；当前 Ethan 桌面端更新提示与部分页面仍用自定义 toast，可按需接入 |
+| `Pagination` | **已就绪**（0.5.0 新增 `/react/pagination`） | 支持页码与游标模式、省略号、ARIA 与 `zh-CN` i18n；Ethan 当前多为滚动加载，按需启用 |
+| `Panel` | **已就绪**（0.4.0 新增 + 0.5.0 增强） | 支持 `flush`、`divider`、`collapsible`、`loading`/`empty`、`stickyHeader` |
+| `Popover` | **已就绪**（0.2.0 新增 `/react/popover`） | 基础弹出层已可用，可按页面需要替换手写浮层 |
+| `Tabs` / `Accordion` / `Slider` / `Toggle` / `ToggleGroup` / `PreviewCard` / `Kbd` | **已就绪** | 0.0.1–0.2.0 已提供，当前 Ethan 无共享封装或仅有局部手写实现，按后续批次需要启用 |
+| `Select`（定位与滚动箭头） | **仍有缺口** | Prism `Select.Content` 仍固定 `align="start"` / `sideOffset={6}`，不开放定位覆盖与 `ScrollUpArrow`/`ScrollDownArrow`；当前兼容层继续屏蔽定位 props 差异 |
+| `Command` / `InputGroup` | **无对应导出** | `0.6.3` 未提供 `Command`（cmdk 封装）与 `InputGroup`，继续保留 Ethan 自有共享封装 |
+
+### 第十六批验证记录
+
+- `pnpm install --frozen-lockfile`：通过。
+- `pnpm --filter web build` 与 `pnpm --filter ethan-desktop build`（含 `tsc --noEmit`）：通过。
+- 单测：`desktop/src/__tests__/prism-scroll-area.spec.tsx`（3/3）及全部 9 个 Prism 专项测试文件（69/69）通过；全量 Vitest 存在基线既有 4 个文件 48 个失败，无新增失败。
+- 无头 Chromium 验收（隔离临时目录 + 临时本地路由，验收后已删除）：
+  - `max-h-72`（288px）viewport 可滚动（`scrollHeight=1109 > clientHeight=286`），滚轮与键盘 `PageDown` 均正常滚动；
+  - `prism-scroll-area--bleed` 贴边对齐实测 `rootRight === shellInnerRight === 1255`（`marginInlineEnd: -16px`）；
+  - 嵌套滚动互不干扰，`onReachTop`/`onReachBottom` 均正常触发；
+  - 亮色（`lab(90.9088 -4.60503 1.33663)`）与暗色（`lab(100 0 0 / 0.12)`）滚动条滑块随主题切换；390px 窄屏 `scrollWidth === 390` 无横向溢出；
+  - 抽检 `Tooltip`、`DropdownMenu`、`Dialog` 与 `Table`（`overscroll-behavior-x: contain; overscroll-behavior-y: auto`）在 `0.6.3` 下无回归。
 
 ## 后续批次建议
 
