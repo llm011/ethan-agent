@@ -657,3 +657,37 @@ label.prism-radio:has(.eth-radio-segmented) .prism-radio-label {
   color: var(--card-foreground);
   box-shadow: none;
 }
+
+/* ScrollArea：使用 flex 列布局让 max-h-*（如历史导入弹窗的 max-h-72）与 flex-1
+   场景都能正确约束 viewport 高度，同时保留 Prism 的 overflow/bleed/滚动条样式。
+   bleed 与滚动条占位 padding 必须放在 @layer 外，避免 Tailwind preflight
+   `@layer base` 的 `* { margin: 0; padding: 0 }` 覆盖 `@layer prism-base`。 */
+.eth-scroll-area.prism-scroll-area {
+  display: flex;
+  flex-direction: column;
+}
+
+.eth-scroll-area.prism-scroll-area > .prism-scroll-area__viewport {
+  flex: 1 1 auto;
+  min-block-size: 0;
+}
+
+.eth-scroll-area.prism-scroll-area--bleed {
+  margin-inline-end: calc(-1 * var(--prism-scroll-area-bleed, 0px));
+}
+
+.eth-scroll-area.prism-scroll-area--bleed > .prism-scroll-area__viewport {
+  padding-inline-end: var(--prism-scroll-area-bleed, 0px);
+}
+
+.eth-scroll-area.prism-scroll-area[data-has-overflow-y='']:not(.prism-scroll-area--y-off):not(.prism-scroll-area--bleed) > .prism-scroll-area__viewport {
+  padding-inline-end: var(--prism-scroll-area-bar-size, 10px);
+}
+
+.eth-scroll-area.prism-scroll-area--bleed[data-has-overflow-y='']:not(.prism-scroll-area--y-off) > .prism-scroll-area__viewport {
+  padding-inline-end: calc(var(--prism-scroll-area-bleed, 0px) + var(--prism-scroll-area-bar-size, 10px));
+}
+
+.eth-scroll-area.prism-scroll-area[data-has-overflow-x='']:not(.prism-scroll-area--x-off) > .prism-scroll-area__viewport {
+  padding-block-end: var(--prism-scroll-area-bar-size, 10px);
+}
